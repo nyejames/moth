@@ -348,7 +348,7 @@
     (let ((labels (flatten-tree (funcall imenu-create-index-function))))
       (should (member "display" labels))
       (should (member "show_card" labels)))
-    (should (moth-test--face-p (moth-test--point "show_card |") 'font-lock-function-name-face))
+    (should (moth-test--face-p (moth-test--point "show_card {") 'font-lock-function-name-face))
     (dolist (witness '(("display(fallback" . font-lock-function-call-face)
                        ("assert(ready" . font-lock-builtin-face)))
       (let ((face (get-text-property (moth-test--point (car witness)) 'face)))
@@ -356,11 +356,12 @@
     (should-not (moth-test--face-p (moth-test--point "-- return fake_call()") 'font-lock-comment-face))
     (should-not (equal comment-start "-- ")))
   (with-temp-buffer
-    (insert "display |this Label| -> String {\nreturn \"x\"\n}\n")
+    (insert "display {\nthis Label -> String\n:\n--[: shown]\ntext = \"x\"\nreturn text\n}\n")
     (moth-ts-mode)
     (setq-local indent-tabs-mode nil)
     (indent-region (point-min) (point-max))
-    (should (equal (buffer-string) "display |this Label| -> String {\n    return \"x\"\n}\n"))))
+    (should (equal (buffer-string)
+                   "display {\n    this Label -> String\n:\n    --[: shown]\n    text = \"x\"\n    return text\n}\n"))))
 
 (ert-deftest moth-ts-mon-indentation-comment-and-teardown ()
   (with-temp-buffer
@@ -463,7 +464,7 @@
 
 (ert-deftest moth-ts-preserves-user-command-and-replacement-root ()
   (with-temp-buffer
-    (insert "display || {\n    return\n}\n")
+    (insert "display {:\n    return\n}\n")
     (let ((moth-ts-mode-map (copy-keymap moth-ts-mode-map)))
       (moth-ts-mode)
       (define-key moth-ts-mode-map [remap beginning-of-defun] #'ignore)

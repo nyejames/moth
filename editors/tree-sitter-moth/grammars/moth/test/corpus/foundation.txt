@@ -90,12 +90,12 @@ other = "bye"
 
 (source_file
   (annotated_declaration
-    (documentation_comment body: (template_body (template_text)))
+    (documentation_comment (construction body: (template_body (template_text))))
     target: (binding name: (identifier) value: (string)))
   (annotated_declaration
-    (documentation_comment
+    (documentation_comment (construction
       head: (construction_head formatter: (formatter_directive))
-      body: (template_body (template_text)))
+      body: (template_body (template_text))))
     target: (binding name: (identifier) value: (string))))
 
 ==================
@@ -110,11 +110,115 @@ present = true
 ---
 
 (source_file
-  (documentation_comment body: (template_body (template_text)))
+  (documentation_comment (construction body: (template_body (template_text))))
   (binding name: (identifier) value: (boolean))
   (annotated_declaration
-    (documentation_comment body: (template_body (template_text)))
+    (documentation_comment (construction body: (template_body (template_text))))
     target: (binding name: (identifier) value: (boolean))))
+
+==================
+An adjacent bracket is a comment unless it starts a code line
+==================
+value = 1 --[note
+run {: --[note
+    if value { --[note
+        case 1: --[note
+            --[$md:
+                case study
+                - item
+            ]
+            show()
+        else: --[note
+            hide()
+    }
+    -- [note
+    --[:Local]
+    last = 2
+}
+---
+
+(source_file
+  (binding name: (identifier) value: (number))
+  (comment)
+  (function_definition name: (identifier)
+    (comment)
+    body: (match_expression
+      subject: (identifier)
+      (comment)
+      arm: (match_arm pattern: (number)
+        (comment)
+        body: (match_arm_body
+          (annotated_statement
+            (documentation_comment (construction
+              head: (construction_head formatter: (formatter_directive))
+              body: (template_body (template_text))))
+            target: (call callee: (identifier) arguments: (arguments)))))
+      alternative: (match_else_arm
+        (comment)
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments)))))
+    (comment)
+    body: (annotated_statement
+      (documentation_comment (construction body: (template_body (template_text))))
+      target: (binding name: (identifier) value: (number)))))
+
+==================
+Documentation away from a declaration spans its brackets
+==================
+f {a I32,
+    --[$code: ["] a] -- trailing
+    b I32 -> I32:
+    return a + b
+}
+shown = f(
+    --[-- "x
+    : first
+    second [f("]")] ]
+    1, 2)
+total = 1 +
+--[ note ]
+    2
+Name = (
+    --[:Field]
+    value I32,
+)
+noted #= [f(
+    --[note] stays a comment
+    1, 2)]
+text = [:
+--[shown] "quoted]
+---
+
+(source_file
+  (function_definition name: (identifier)
+    signature: (callable_head
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      (invalid_documentation_comment)
+      (comment)
+      (parameter name: (identifier) type: (type_name (builtin_type)))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (return_statement
+      value: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier))))
+  (binding name: (identifier)
+    value: (call callee: (identifier)
+      arguments: (arguments (invalid_documentation_comment) (number) (number))))
+  (binding name: (identifier)
+    value: (binary_expression left: (number) operator: (symbolic_operator)
+      (invalid_documentation_comment)
+      right: (number)))
+  (custom_type_declaration name: (identifier)
+    definition: (type_body
+      (invalid_documentation_comment)
+      fields: (field_list
+        (field_declaration name: (identifier) type: (type_name (builtin_type))))))
+  (binding name: (identifier)
+    value: (construction head: (construction_head
+      (call callee: (identifier) arguments: (arguments (comment) (number) (number))))))
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (template_text)
+      (construction head: (construction_head (identifier)))
+      (template_text)))))
 
 ==================
 Source directives do not take attached argument lists

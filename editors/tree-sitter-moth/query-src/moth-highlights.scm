@@ -121,8 +121,8 @@
 ]
 [(invalid_dependency_name) (invalid_configuration_name)] @error
 
-(documentation_comment "--[" @comment.documentation close: "]" @comment.documentation)
-(documentation_comment separator: ":" @punctuation.delimiter)
+(documentation_comment "--" @comment.documentation)
+(invalid_documentation_comment) @error
 
 [
   (export_directive "$export" @keyword.directive)

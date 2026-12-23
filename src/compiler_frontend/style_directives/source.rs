@@ -1,10 +1,10 @@
 //! Source-prefix attachment syntax and operand folding.
 //!
-//! WHAT: captures the `$` directives and `must NAME` constraints of one prefix run and folds a
-//!       required compile-time `String` operand through the ordinary expression/template parser.
+//! WHAT: captures the `$` directives, `must NAME` constraints and `--[...]` documentation of one
+//!       prefix run and folds documentation through the ordinary expression/template parser.
 //! WHY: header and statement attachment run at different parse stages but must share one operand
-//!      contract, one depth rule and one constant-folding lane. Keeping both here prevents a
-//!      second directive scanner or a documentation-specific formatter.
+//!      contract and one constant-folding lane. Keeping both here prevents a second prefix
+//!      scanner or a documentation-specific formatter.
 
 use crate::compiler_frontend::ast::AstDocFragment;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -29,15 +29,18 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::invalid_constraint_use;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation::invalid_documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidConstraintUseReason, InvalidTemplateDirectiveReason,
+    InvalidConstraintUseReason, InvalidDocumentationReason, InvalidTemplateDirectiveReason,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::declaration_syntax::declaration_shell::binding_target_can_start;
 use crate::compiler_frontend::execution_constraints::{
     AuthoredConstraint, ExecutionConstraint, RequiredConstraints,
 };
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
@@ -51,7 +54,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
 };
 use crate::compiler_frontend::type_coercion::parse_context::{CastTargetContext, ExpectedType};
 use crate::compiler_frontend::utilities::token_scan::{
-    NestingDepth, innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
+    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use std::rc::Rc;
@@ -98,40 +101,12 @@ pub(crate) struct PublicExportRouteOperand {
     pub(crate) path_syntax: PathSyntaxId,
 }
 
-/// Typed operand retained by one source directive annotation.
-///
-/// WHAT: no operand, one expression token range, a declaration label or a public route.
-/// WHY: `$doc` and `$todo` fold an expression with the ordinary constant pipeline while `$export`
-///      retains a path identity. One typed enum keeps every reader from reinterpreting an
-///      optional range by directive name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Typed operand of one `$` directive: nothing, a declaration label or a public route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceDirectiveOperand {
     None,
-    Expression(TokenRange),
     PublicRoute(PublicExportRouteOperand),
     RegionLabel { name: StringId, span: SourceSpan },
-}
-
-impl SourceDirectiveOperand {
-    /// The authored expression range retained for a folded operand.
-    ///
-    /// Routes are namespace identities rather than expressions, so they deliberately return
-    /// `None` here and never enter expression, ordering or file-value lanes.
-    pub(crate) fn expression_range(&self) -> Option<TokenRange> {
-        match self {
-            Self::Expression(range) => Some(*range),
-            Self::None | Self::PublicRoute(_) | Self::RegionLabel { .. } => None,
-        }
-    }
-
-    /// Move this operand's authored spans into a finalised source identity.
-    pub(crate) fn rebind_source_identity(&mut self, file_id: SourceId) {
-        match self {
-            Self::Expression(range) => *range = range.rebind_source(file_id),
-            Self::RegionLabel { span, .. } => *span = SourceSpan::new(file_id, span.local()),
-            Self::None | Self::PublicRoute(_) => {}
-        }
-    }
 }
 
 /// Capture-local failure lane for source-directive operands.
@@ -166,30 +141,35 @@ impl From<SourceOperandCaptureError> for ExpressionParseError {
     }
 }
 
-/// What one prefix annotation is.
+/// What one prefix annotation is, with the facts only that prefix has.
 ///
-/// WHY: directives and constraints share a run and its attachment rules, but only a `$` name
-///      comes from the directive registry and each kind reports misuse in its own family.
+/// WHY: the three prefixes share a run and its attachment rules, but only a `$` name comes from
+///      the directive registry and each kind reports misuse in its own family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrefixAnnotationKind {
-    Directive(SourceDirectiveKind),
-    Constraint(ExecutionConstraint),
+    Directive {
+        kind: SourceDirectiveKind,
+        name: StringId,
+        operand: SourceDirectiveOperand,
+    },
+    Constraint {
+        constraint: ExecutionConstraint,
+        name: StringId,
+    },
+    /// The template folds later with the same parser and constant store as other expressions.
+    Documentation { template: TokenRange },
 }
 
 /// One recognised prefix waiting for its target construct.
 ///
-/// WHAT: the prefix kind, authored name and span, plus a directive's typed operand. A constraint
-///       spans `must` through its name and has no operand.
+/// WHAT: the prefix and its authored span. A constraint spans `must` through its name and
+///       documentation spans its `--`.
 /// WHY: attachment must validate each prefix independently after the whole contiguous run is
-///      known. Retaining the expression range lets the AST stage fold documentation and `$todo`
-///      operands with the same parser and constant store as every other expression, while an
-///      export route retains its already-resolved path identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///      known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PrefixAnnotation {
     pub(crate) kind: PrefixAnnotationKind,
-    pub(crate) name_id: StringId,
     pub(crate) span: SourceSpan,
-    pub(crate) operand: SourceDirectiveOperand,
 }
 
 /// A source-ordered entry attachment. The range ends just before the target,
@@ -201,13 +181,30 @@ pub struct PreparedEntryRun {
 }
 
 impl PrefixAnnotation {
-    pub(crate) fn is_directive(&self, kind: SourceDirectiveKind) -> bool {
-        self.kind == PrefixAnnotationKind::Directive(kind)
+    pub(crate) fn is_directive(&self, expected: SourceDirectiveKind) -> bool {
+        matches!(self.kind, PrefixAnnotationKind::Directive { kind, .. } if kind == expected)
     }
 
-    /// Whether this prefix carries an operand the declaration owner must fold.
-    pub(crate) fn folds_operand(&self) -> bool {
-        self.is_directive(SourceDirectiveKind::Doc) || self.is_directive(SourceDirectiveKind::Todo)
+    /// Whether both are the same prefix, whatever operand or text each one carries.
+    pub(crate) fn repeats(&self, earlier: &Self) -> bool {
+        match (earlier.kind, self.kind) {
+            (
+                PrefixAnnotationKind::Directive { kind: earlier, .. },
+                PrefixAnnotationKind::Directive { kind, .. },
+            ) => kind == earlier,
+            (
+                PrefixAnnotationKind::Constraint {
+                    constraint: earlier,
+                    ..
+                },
+                PrefixAnnotationKind::Constraint { constraint, .. },
+            ) => constraint == earlier,
+            (
+                PrefixAnnotationKind::Documentation { .. },
+                PrefixAnnotationKind::Documentation { .. },
+            ) => true,
+            _ => false,
+        }
     }
 
     /// The run ended before any target.
@@ -215,6 +212,7 @@ impl PrefixAnnotation {
         self.rejected(
             InvalidTemplateDirectiveReason::DanglingModifier,
             InvalidConstraintUseReason::Dangling,
+            InvalidDocumentationReason::NoTarget,
         )
     }
 
@@ -223,7 +221,19 @@ impl PrefixAnnotation {
         self.rejected(
             InvalidTemplateDirectiveReason::WrongTarget,
             InvalidConstraintUseReason::WrongTarget,
+            InvalidDocumentationReason::UnsuitableTarget,
         )
+    }
+
+    /// The next item is an arm or a branch that continues the enclosing construct.
+    fn before_arm(&self) -> DiagnosticDraft {
+        match self.kind {
+            // Documentation has found an item, but not one it can describe.
+            PrefixAnnotationKind::Documentation { .. } => self.wrong_target(),
+            PrefixAnnotationKind::Directive { .. } | PrefixAnnotationKind::Constraint { .. } => {
+                self.dangling()
+            }
+        }
     }
 
     /// The target runs only during compilation.
@@ -231,24 +241,32 @@ impl PrefixAnnotation {
         self.rejected(
             InvalidTemplateDirectiveReason::CompileTimeFunctionTarget,
             InvalidConstraintUseReason::CompileTimeTarget,
+            InvalidDocumentationReason::UnsuitableTarget,
         )
     }
 
-    /// The same name appears again at `repeated_span` in one run.
+    /// The same prefix appears again at `repeated_span` in one run.
     pub(crate) fn repeated(&self, repeated_span: SourceSpan) -> DiagnosticDraft {
         match self.kind {
-            PrefixAnnotationKind::Directive(_) => templates::invalid_template_directive(
-                Some(self.name_id),
+            PrefixAnnotationKind::Directive { name, .. } => templates::invalid_template_directive(
+                Some(name),
                 InvalidTemplateDirectiveReason::DuplicateModifier,
                 Some(repeated_span),
             )
             .with_label(Some(self.span), Some(LabelDraftMessage::EarlierDirective)),
-            PrefixAnnotationKind::Constraint(_) => invalid_constraint_use(
+            PrefixAnnotationKind::Constraint { name, .. } => invalid_constraint_use(
                 InvalidConstraintUseReason::Duplicate,
-                Some(self.name_id),
+                Some(name),
                 Some(repeated_span),
             )
             .with_label(Some(self.span), Some(LabelDraftMessage::EarlierConstraint)),
+            PrefixAnnotationKind::Documentation { .. } => {
+                invalid_documentation(InvalidDocumentationReason::Repeated, Some(repeated_span))
+                    .with_label(
+                        Some(self.span),
+                        Some(LabelDraftMessage::EarlierDocumentation),
+                    )
+            }
         }
     }
 
@@ -256,29 +274,46 @@ impl PrefixAnnotation {
         &self,
         directive_reason: InvalidTemplateDirectiveReason,
         constraint_reason: InvalidConstraintUseReason,
+        documentation_reason: InvalidDocumentationReason,
     ) -> DiagnosticDraft {
         match self.kind {
-            PrefixAnnotationKind::Directive(_) => templates::invalid_template_directive(
-                Some(self.name_id),
-                directive_reason,
-                Some(self.span),
-            ),
-            PrefixAnnotationKind::Constraint(_) => {
-                invalid_constraint_use(constraint_reason, Some(self.name_id), Some(self.span))
+            PrefixAnnotationKind::Directive { name, .. } => {
+                templates::invalid_template_directive(Some(name), directive_reason, Some(self.span))
+            }
+            PrefixAnnotationKind::Constraint { name, .. } => {
+                invalid_constraint_use(constraint_reason, Some(name), Some(self.span))
+            }
+            PrefixAnnotationKind::Documentation { .. } => {
+                invalid_documentation(documentation_reason, Some(self.span))
             }
         }
     }
 
     pub(crate) fn remap_string_ids(&mut self, remap: &StringIdRemap) {
-        self.name_id = remap.get(self.name_id);
-        if let SourceDirectiveOperand::RegionLabel { name, .. } = &mut self.operand {
-            *name = remap.get(*name);
+        match &mut self.kind {
+            PrefixAnnotationKind::Directive { name, operand, .. } => {
+                *name = remap.get(*name);
+                if let SourceDirectiveOperand::RegionLabel { name, .. } = operand {
+                    *name = remap.get(*name);
+                }
+            }
+            PrefixAnnotationKind::Constraint { name, .. } => *name = remap.get(*name),
+            PrefixAnnotationKind::Documentation { .. } => {}
         }
     }
 
     pub(crate) fn rebind_source_identity(&mut self, file_id: SourceId) {
         self.span = SourceSpan::new(file_id, self.span.local());
-        self.operand.rebind_source_identity(file_id);
+        match &mut self.kind {
+            PrefixAnnotationKind::Directive {
+                operand: SourceDirectiveOperand::RegionLabel { span, .. },
+                ..
+            } => *span = SourceSpan::new(file_id, span.local()),
+            PrefixAnnotationKind::Documentation { template } => {
+                *template = template.rebind_source(file_id);
+            }
+            PrefixAnnotationKind::Directive { .. } | PrefixAnnotationKind::Constraint { .. } => {}
+        }
     }
 }
 
@@ -320,11 +355,70 @@ pub(crate) fn capture_constraint_prefix(
         return Err(authored.rejected(InvalidConstraintUseReason::NotOnOwnLine));
     }
     Ok(PrefixAnnotation {
-        kind: PrefixAnnotationKind::Constraint(authored.constraint),
-        name_id: authored.name_id,
+        kind: PrefixAnnotationKind::Constraint {
+            constraint: authored.constraint,
+            name: authored.name_id,
+        },
         span: authored.span,
-        operand: SourceDirectiveOperand::None,
     })
+}
+
+/// Capture one `--[...]` documentation comment whose closer ends its physical line.
+///
+/// ENTRY INVARIANT: the cursor is positioned immediately after `marker`, on the `[` the lexer
+///                  requires beside it.
+/// EXIT INVARIANT: the cursor is positioned immediately after the matching `]`.
+///
+/// WHY: header and statement attachment share the bracket and line rules here. The lexer's
+///      bracket pairing decides the range, so nothing inside the template is scanned again.
+pub(crate) fn capture_documentation(
+    cursor: &mut TokenCursor<'_>,
+    marker: TokenRef<'_>,
+    string_table: &mut StringTable,
+) -> Result<PrefixAnnotation, SourceOperandCaptureError> {
+    let tokens = cursor.source_tokens();
+    let opening = cursor.position();
+    let Some(closer) = tokens.bracket_closer(opening) else {
+        let eof = TokenIndex::try_from_index(tokens.len() - 1)
+            .and_then(|index| tokens.token(index).ok())
+            .ok_or_else(|| malformed_documentation("its source has no end token"))?;
+        return Err(unclosed_delimiter_eof_diagnostic(
+            innermost_unclosed_delimiter(tokens, opening, eof.index()),
+            Some(eof.source_span()),
+            Some("]"),
+            string_table,
+        )
+        .into());
+    };
+    let end = TokenIndex::from_raw(closer.raw() + 1);
+    cursor
+        .set_position(end)
+        .map_err(|_| malformed_documentation("a parser view ends inside its brackets"))?;
+
+    // A bounded parser view can hide code on the closing line, so read the source owner.
+    if let Ok(after) = tokens.token(end)
+        && !matches!(after.tag(), TokenTag::NEWLINE | TokenTag::EOF)
+    {
+        return Err(invalid_documentation(
+            InvalidDocumentationReason::CodeAfterCloser,
+            Some(after.source_span()),
+        )
+        .into());
+    }
+
+    let template = TokenRange::try_new_for(tokens, opening, end)
+        .map_err(|_| malformed_documentation("its brackets do not form a source range"))?;
+    Ok(PrefixAnnotation {
+        kind: PrefixAnnotationKind::Documentation { template },
+        span: marker.source_span(),
+    })
+}
+
+fn malformed_documentation(detail: &str) -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::HeaderParsing,
+        format!("documentation comment is malformed: {detail}"),
+    )
 }
 
 /// Whether a token at outer source depth ends a directive's operand.
@@ -340,24 +434,17 @@ fn ends_directive_operand(tag: TokenTag) -> bool {
 
 /// Captures one source directive's operand from the token after its name.
 ///
-/// WHAT: at outer source depth, the next prefix, newline or EOF ends an expression
-///       operand; a newline inside balanced syntax stays part of it. An optional public route is
-///       exactly one `PATH` token resolved through the caller's file-owned path table. A real EOF
-///       reached with a group still open reports the missing closer through the shared EOF
-///       diagnostic, while a bounded statement view that ends mid-group leaves the report to its
-///       caller's boundary diagnostic.
-/// WHY: `$doc [$md: ...]` must not treat the nested `$md` as the next outer directive, and a
-///       multi-line balanced operand must keep all of its tokens. The header stage resolves route
-///       rows from its preparing table, while the AST stage resolves them through the immutable
-///       table attached to the canonical source owner. The caller owns target-line validation
-///       after the complete run is captured.
+/// WHAT: a required label is exactly one symbol. An optional public route is exactly one `PATH`
+///       token resolved through the caller's file-owned path table.
+/// WHY: the header stage resolves route rows from its preparing table, while the AST stage
+///      resolves them through the immutable table attached to the canonical source owner. The
+///      caller owns target-line validation after the complete run is captured.
 pub(crate) fn capture_source_directive_operand(
     cursor: &mut TokenCursor<'_>,
     operand_contract: SourceModifierOperand,
     name_id: StringId,
     directive_span: SourceSpan,
     path_syntax: &PathSyntaxTable,
-    string_table: &mut StringTable,
 ) -> Result<SourceDirectiveOperand, SourceOperandCaptureError> {
     match operand_contract {
         SourceModifierOperand::None => {
@@ -455,75 +542,11 @@ pub(crate) fn capture_source_directive_operand(
             }
             Ok(SourceDirectiveOperand::PublicRoute(route))
         }
-        SourceModifierOperand::RequiredSingleString => {
-            let start = cursor.position();
-            let first = cursor.current();
-            if first.is_none_or(|token| ends_directive_operand(token.tag())) {
-                return Err(templates::invalid_template_directive(
-                    Some(name_id),
-                    InvalidTemplateDirectiveReason::MissingArgument,
-                    Some(directive_span),
-                )
-                .into());
-            }
-            if first.is_some_and(|token| token.shape().open_parenthesis_is_attached()) {
-                return Err(templates::invalid_template_directive(
-                    Some(name_id),
-                    InvalidTemplateDirectiveReason::UnexpectedArguments,
-                    first.map(|token| token.source_span()),
-                )
-                .into());
-            }
-
-            let mut depth = NestingDepth::default();
-            while let Some(token) = cursor.current() {
-                let tag = token.tag();
-                // EOF is a stable token: `advance` never moves past it. An operand that is still
-                // inside an open group when EOF arrives is unterminated, so stop here instead of
-                // spinning on the same token.
-                if tag == TokenTag::EOF {
-                    break;
-                }
-                if depth.is_top_level() && ends_directive_operand(tag) {
-                    break;
-                }
-                depth.step_tag(tag);
-                cursor.advance();
-            }
-
-            // Only a real `EOF` token owns the end-of-file diagnostic. A bounded statement view
-            // that exhausts first falls through, leaving its authored dangling-target report to
-            // the statement run rather than claiming a spanless end of file.
-            if !depth.is_top_level()
-                && let Some(eof) = cursor.current()
-                && eof.tag() == TokenTag::EOF
-            {
-                return Err(unclosed_delimiter_eof_diagnostic(
-                    innermost_unclosed_delimiter(cursor.source_tokens(), start, cursor.position()),
-                    Some(eof.source_span()),
-                    None,
-                    string_table,
-                )
-                .into());
-            }
-
-            let end = cursor.position();
-            TokenRange::try_new_for(cursor.source_tokens(), start, end)
-                .map(SourceDirectiveOperand::Expression)
-                .map_err(|_| {
-                    templates::invalid_template_directive(
-                        Some(name_id),
-                        InvalidTemplateDirectiveReason::InvalidArgument { detail: None },
-                        Some(directive_span),
-                    )
-                    .into()
-                })
-        }
     }
 }
 
-/// Resources shared by every source-directive operand fold.
-pub(crate) struct SourceOperandFoldResources<'a, 'env> {
+/// Resources shared by every documentation fold.
+pub(crate) struct DocumentationFoldResources<'a, 'env> {
     pub(crate) type_interner: &'a mut AstTypeInterner<'env>,
     pub(crate) expression_builder: &'a mut AstExpressionBuilder,
     pub(crate) const_values: &'a mut ConstValueStore,
@@ -531,55 +554,39 @@ pub(crate) struct SourceOperandFoldResources<'a, 'env> {
     pub(crate) path_fork: &'a mut PathInternerFork,
 }
 
-/// Folds one required compile-time `String` source-directive operand.
+/// Folds the template of one documentation comment.
 ///
-/// WHAT: parses the retained operand through the ordinary expression/template pipeline, requires a
-///       compile-time value and returns its final text.
-/// WHY: `$doc` and `$todo` share one value contract. A runtime interpolation or a non-`String`
-///       expression must fail with the directive's authored span instead of silently producing
-///       metadata or an empty string.
-pub(crate) fn fold_source_directive_operand(
-    annotation: &PrefixAnnotation,
+/// WHAT: parses `template` through the ordinary expression/template pipeline, requires a
+///       compile-time value and returns its final text with the span of its opening bracket.
+/// WHY: a runtime interpolation must fail at the document instead of silently producing metadata
+///      or an empty string.
+pub(crate) fn fold_documentation(
+    template: TokenRange,
     source: &Arc<SourceTokens>,
     origin_cursor: Option<&AstCursor<'_>>,
     context: &ScopeContext,
-    resources: SourceOperandFoldResources<'_, '_>,
+    resources: DocumentationFoldResources<'_, '_>,
 ) -> Result<(StringId, SourceSpan), ExpressionParseError> {
-    let Some(operand) = annotation.operand.expression_range() else {
-        return Err(templates::invalid_template_directive(
-            Some(annotation.name_id),
-            InvalidTemplateDirectiveReason::MissingArgument,
-            Some(annotation.span),
-        )
-        .into());
-    };
-    let operand_span = source
-        .token(operand.start())
-        .map(|token| token.source_span())
-        .unwrap_or(annotation.span);
-
-    // Statement directives are parsed from a cursor that may carry a frozen donor payload
-    // origin. Keep that origin for the bounded operand parse so imported generic bodies resolve
+    // Statement documentation is parsed from a cursor that may carry a frozen donor payload
+    // origin. Keep that origin for the bounded template parse so imported generic bodies resolve
     // donor string and path handles against their issuing tables, not the requester's.
     let mut cursor = match origin_cursor {
-        Some(parent) => parent.nested_cursor(operand).map_err(|error| {
+        Some(parent) => parent.nested_cursor(template).map_err(|error| {
             InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                format!("source directive operand did not form a bounded cursor: {error:?}"),
+                format!("documentation did not form a bounded cursor: {error:?}"),
             )
         })?,
-        None => AstCursor::from_source_tokens(source, operand)?,
+        None => AstCursor::from_source_tokens(source, template)?,
     };
-    // A statement annotation has its own required expression even inside an interpreted branch.
-    let operand_context = if context.in_const_initializer_body() || context.is_const_body() {
-        context.directive_operand_scope()
-    } else {
-        None
-    };
+    let span = cursor.current_span();
+    // A document is its own required expression, whichever scope it is written in. That scope
+    // completes compile-time calls and rejects an enclosing runtime local whose type is pending.
+    let operand_context = context.directive_operand_scope();
     let context = operand_context.as_ref().unwrap_or(context);
-    let resume = context
-        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::SourceDirectiveOperand(_)));
-    let expression = if let Some(DirectiveFrame::SourceDirectiveOperand(expression)) = resume {
+    let resume =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::Documentation(_)));
+    let expression = if let Some(DirectiveFrame::Documentation(expression)) = resume {
         complete_required_const_calls(
             context,
             expression,
@@ -593,7 +600,7 @@ pub(crate) fn fold_source_directive_operand(
         let mut expected_type = ExpectedType::Known(builtin_type_ids::STRING);
         let mut cast_target_context = CastTargetContext::None;
         let value_mode = ValueMode::ImmutableOwned;
-        let mut input = ExpressionParseInput::ordinary(
+        let input = ExpressionParseInput::ordinary(
             ExpressionParseResources {
                 token_stream: &mut cursor,
                 scope_context: context,
@@ -608,23 +615,7 @@ pub(crate) fn fold_source_directive_operand(
             },
             false,
         );
-        input.stop_at_adjacent_operand = true;
         let expression = create_expression_with_trailing_newline_policy(input)?;
-
-        // The captured range is exactly one operand expression. A parser stop before the range end
-        // means a second adjacent expression was authored on the same directive line.
-        if cursor.position() != cursor.length() {
-            let trailing_span = cursor
-                .current()
-                .map(|token| token.source_span())
-                .unwrap_or(operand_span);
-            return Err(templates::invalid_template_directive(
-                Some(annotation.name_id),
-                InvalidTemplateDirectiveReason::UnexpectedArguments,
-                Some(trailing_span),
-            )
-            .into());
-        }
 
         if operand_context.is_some()
             && has_deferred_required_call(expression.id(), resources.expression_builder, context)?
@@ -638,7 +629,7 @@ pub(crate) fn fold_source_directive_operand(
                 )?;
                 return Err(DirectiveWait::for_operand(
                     callees,
-                    DirectiveFrame::SourceDirectiveOperand(expression),
+                    DirectiveFrame::Documentation(expression),
                 ));
             }
             complete_required_const_calls(
@@ -667,12 +658,9 @@ pub(crate) fn fold_source_directive_operand(
         )
     })?;
     if !kind.is_compile_time_value() {
-        return Err(templates::invalid_template_directive(
-            Some(annotation.name_id),
-            InvalidTemplateDirectiveReason::InvalidArgument { detail: None },
-            Some(operand_span),
-        )
-        .into());
+        return Err(
+            invalid_documentation(InvalidDocumentationReason::NotFinalText, Some(span)).into(),
+        );
     }
 
     let value = resolve_const_expression_content(
@@ -683,46 +671,32 @@ pub(crate) fn fold_source_directive_operand(
         context,
         resources.string_table,
     )?;
-    let text = source_directive_text(
-        value,
-        resources.const_values,
-        resources.string_table,
-        annotation.name_id,
-        operand_span,
-    )?;
-    Ok((text, operand_span))
+    let text = documentation_text(value, resources.const_values, resources.string_table)
+        .ok_or_else(|| {
+            invalid_documentation(InvalidDocumentationReason::NotFinalText, Some(span))
+        })?;
+    Ok((text, span))
 }
 
-/// Extracts final text from a folded source-directive value.
+/// Extracts the final text of a folded documentation template, if it has one.
 ///
 /// WHAT: unwraps coercions, accepts a literal `String` or a fully folded template, and flattens
 ///       authored site-root spelling while rejecting structural resource text.
-/// WHY: the operand is compile-time metadata, not builder output, so every accepted value must
+/// WHY: documentation is compile-time metadata, not builder output, so every accepted value must
 ///       already be final text.
-fn source_directive_text(
+fn documentation_text(
     mut value: ConstValueId,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
-    name_id: StringId,
-    span: SourceSpan,
-) -> Result<StringId, ExpressionParseError> {
+) -> Option<StringId> {
     loop {
-        match const_values.payload(value) {
-            Some(ConstValuePayload::Coerced(inner)) => value = *inner,
-            Some(ConstValuePayload::String(text)) => {
-                return flatten_source_string(text, string_table, span);
-            }
-            Some(ConstValuePayload::Template {
+        match const_values.payload(value)? {
+            ConstValuePayload::Coerced(inner) => value = *inner,
+            ConstValuePayload::String(text)
+            | ConstValuePayload::Template {
                 folded: Some(text), ..
-            }) => return flatten_source_string(text, string_table, span),
-            Some(ConstValuePayload::Template { folded: None, .. }) | Some(_) | None => {
-                return Err(templates::invalid_template_directive(
-                    Some(name_id),
-                    InvalidTemplateDirectiveReason::InvalidArgument { detail: None },
-                    Some(span),
-                )
-                .into());
-            }
+            } => return flatten_documentation_text(text, string_table),
+            _ => return None,
         }
     }
 }
@@ -760,20 +734,47 @@ fn is_region_statement_target(cursor: &AstCursor<'_>) -> Result<bool, Expression
     Ok(true)
 }
 
+/// Rejects the prefix run written above a decision arm.
+///
+/// WHAT: captures the run so that a malformed, repeated or detached prefix keeps its own error,
+///       then reports that an arm can't be its target.
+/// WHY: the first arm has no preceding body whose statement parser would meet the run.
+pub(crate) fn reject_prefixed_arm(
+    cursor: &mut AstCursor<'_>,
+    context: &ScopeContext,
+    string_table: &mut StringTable,
+) -> ExpressionParseError {
+    let Some(source) = cursor.canonical_owner().cloned() else {
+        return InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "decision arm prefix has no canonical source owner",
+        )
+        .into();
+    };
+    match capture_statement_source_directives(cursor, context, &source, string_table) {
+        Ok((annotations, _)) => annotations
+            .first()
+            .expect("a parsed source-directive run is never empty")
+            .before_arm()
+            .into(),
+        Err(error) => error,
+    }
+}
+
 /// Parses one contiguous prefix run at an executable statement boundary.
 ///
-/// WHAT: consumes every directive and constraint in the run, requires the target construct to
-///       start on a later line, validates `$doc`'s declaration target, folds `$doc`/`$todo`
-///       operands and returns the statement's role, fast mode and required constraints. Entry
-///       runs already carry captured operands.
+/// WHAT: consumes every prefix in the run, requires the target construct to start on a later
+///       line, validates documentation's declaration target, folds its template and returns the
+///       statement's role, fast mode and required constraints. Entry runs already carry captured
+///       operands.
 /// WHY: attachment leaves the cursor on the target. The caller consumes runtime output
 ///      immediately and re-enters ordinary dispatch for other executable statements.
 pub(crate) fn parse_statement_source_directive_run(
     cursor: &mut AstCursor<'_>,
     context: &mut ScopeContext,
-    resources: SourceOperandFoldResources<'_, '_>,
+    resources: DocumentationFoldResources<'_, '_>,
 ) -> Result<StatementSourceAttachment, ExpressionParseError> {
-    let SourceOperandFoldResources {
+    let DocumentationFoldResources {
         type_interner,
         expression_builder,
         const_values,
@@ -797,28 +798,26 @@ pub(crate) fn parse_statement_source_directive_run(
             Some(annotations) => (annotations, true),
             None => capture_statement_source_directives(cursor, context, &source, string_table)?,
         };
-        if matches!(
-            cursor.current_tag(),
+        let first = annotations
+            .first()
+            .expect("a parsed source-directive run is never empty");
+        let continues_construct = match cursor.current_tag() {
             TokenTag::EOF
-                | TokenTag::END
-                | TokenTag::ELSE
-                | TokenTag::CLOSE_CURLY
-                | TokenTag::CLOSE_PARENTHESIS
-                | TokenTag::TEMPLATE_CLOSE
-        ) || (matches!(
-            cursor.current_tag(),
-            TokenTag::CATCH | TokenTag::CASE | TokenTag::WHEN
-        ) && !annotations
-            .iter()
-            .any(|annotation| annotation.is_directive(SourceDirectiveKind::Region)))
-        {
-            return Err(dangling_statement_run(&annotations));
+            | TokenTag::END
+            | TokenTag::CLOSE_CURLY
+            | TokenTag::CLOSE_PARENTHESIS
+            | TokenTag::TEMPLATE_CLOSE => return Err(first.dangling().into()),
+            TokenTag::ELSE => true,
+            TokenTag::CATCH | TokenTag::CASE | TokenTag::WHEN => !annotations
+                .iter()
+                .any(|annotation| annotation.is_directive(SourceDirectiveKind::Region)),
+            _ => false,
+        };
+        if continues_construct {
+            return Err(first.before_arm().into());
         }
         if !saw_line_break {
-            let annotation = annotations
-                .first()
-                .expect("a parsed source-directive run is never empty");
-            return Err(annotation.wrong_target().into());
+            return Err(first.wrong_target().into());
         }
         let declaration_target =
             statement_declaration_target(cursor, context, string_table, path_fork)?;
@@ -837,13 +836,13 @@ pub(crate) fn parse_statement_source_directive_run(
         .publish_source_docs
         .then(|| Rc::clone(&context.source_docs));
     while let Some(annotation) = run.pending.take().or_else(|| run.annotations.next()) {
-        let directive = match annotation.kind {
-            PrefixAnnotationKind::Constraint(constraint) => {
+        let (directive, operand) = match annotation.kind {
+            PrefixAnnotationKind::Constraint { constraint, name } => {
                 reject_compile_time_statement(&annotation, context, &run)?;
                 if constraint == ExecutionConstraint::NotSuspend {
                     return Err(invalid_constraint_use(
                         InvalidConstraintUseReason::SuspensionOnStatement,
-                        Some(annotation.name_id),
+                        Some(name),
                         Some(annotation.span),
                     )
                     .into());
@@ -857,24 +856,16 @@ pub(crate) fn parse_statement_source_directive_run(
                 }
                 continue;
             }
-            PrefixAnnotationKind::Directive(directive) => directive,
-        };
-        match directive {
-            SourceDirectiveKind::Doc | SourceDirectiveKind::Todo => {
-                let doc_target = if directive == SourceDirectiveKind::Doc {
-                    Some(
-                        run.declaration_target
-                            .ok_or_else(|| annotation.wrong_target())?,
-                    )
-                } else {
-                    None
-                };
-                let folded = fold_source_directive_operand(
-                    &annotation,
+            PrefixAnnotationKind::Documentation { template } => {
+                let target = run
+                    .declaration_target
+                    .ok_or_else(|| annotation.wrong_target())?;
+                let folded = fold_documentation(
+                    template,
                     &source,
                     Some(cursor),
                     context,
-                    SourceOperandFoldResources {
+                    DocumentationFoldResources {
                         type_interner: &mut *type_interner,
                         expression_builder: &mut *expression_builder,
                         const_values: &mut *const_values,
@@ -890,20 +881,24 @@ pub(crate) fn parse_statement_source_directive_run(
                     }
                     result => result?,
                 };
-                if let (Some(doc_sink), Some(target)) = (&doc_sink, doc_target) {
+                if let Some(doc_sink) = &doc_sink {
                     doc_sink.borrow_mut().push(AstDocFragment {
-                        target,
+                        target: DocumentationTarget::Declaration(target),
                         value,
                         span: Some(span),
                     });
                 }
+                continue;
             }
+            PrefixAnnotationKind::Directive { kind, operand, .. } => (kind, operand),
+        };
+        match directive {
             SourceDirectiveKind::FastMath => {
                 reject_compile_time_statement(&annotation, context, &run)?;
                 run.fast_math = true;
             }
             SourceDirectiveKind::Region => {
-                let SourceDirectiveOperand::RegionLabel { name, span } = annotation.operand else {
+                let SourceDirectiveOperand::RegionLabel { name, span } = operand else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         "region annotation lost its required label",
@@ -989,18 +984,17 @@ fn capture_statement_source_directives(
     let mut annotations: Vec<PrefixAnnotation> = Vec::new();
 
     loop {
-        let annotation = if cursor.current_tag() == TokenTag::MUST {
-            let annotation = capture_statement_constraint(cursor, string_table)?;
-            if let Some(earlier) = annotations
-                .iter()
-                .find(|earlier| earlier.name_id == annotation.name_id)
-            {
-                return Err(earlier.repeated(annotation.span).into());
-            }
-            annotation
-        } else {
-            capture_statement_directive(cursor, context, source, &annotations, string_table)?
+        let annotation = match cursor.current_tag() {
+            TokenTag::MUST => capture_statement_constraint(cursor, string_table)?,
+            TokenTag::DOC_COMMENT => capture_statement_documentation(cursor, string_table)?,
+            _ => capture_statement_directive(cursor, context, source, string_table)?,
         };
+        if let Some(earlier) = annotations
+            .iter()
+            .find(|earlier| annotation.repeats(earlier))
+        {
+            return Err(earlier.repeated(annotation.span).into());
+        }
         annotations.push(annotation);
 
         // Directives may share a line, and a line break also continues the run when the next
@@ -1011,12 +1005,15 @@ fn capture_statement_source_directives(
                 .current()
                 .is_some_and(|token| token.shape().newline_has_blank_line())
             {
-                return Err(dangling_statement_run(&annotations));
+                let first = annotations
+                    .first()
+                    .expect("the run holds the prefix captured above");
+                return Err(first.dangling().into());
             }
             saw_line_break = true;
             cursor.advance();
         }
-        if cursor.current_tag() == TokenTag::MUST {
+        if matches!(cursor.current_tag(), TokenTag::MUST | TokenTag::DOC_COMMENT) {
             continue;
         }
         if cursor.current_tag() == TokenTag::STYLE_DIRECTIVE {
@@ -1069,12 +1066,31 @@ fn capture_statement_constraint(
     )?)
 }
 
-/// Capture one `$` directive and its operand after rejecting a name `annotations` already holds.
+/// Capture one `--[...]` from the statement cursor.
+fn capture_statement_documentation(
+    cursor: &mut AstCursor<'_>,
+    string_table: &mut StringTable,
+) -> Result<PrefixAnnotation, ExpressionParseError> {
+    let Some(marker) = cursor.current() else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "statement documentation has no `--` token",
+        )
+        .into());
+    };
+    cursor.advance();
+    Ok(capture_documentation(
+        cursor.token_cursor_mut(),
+        marker,
+        string_table,
+    )?)
+}
+
+/// Capture one `$` directive and its operand.
 fn capture_statement_directive(
     cursor: &mut AstCursor<'_>,
     context: &ScopeContext,
     source: &SourceTokens,
-    annotations: &[PrefixAnnotation],
     string_table: &mut StringTable,
 ) -> Result<PrefixAnnotation, ExpressionParseError> {
     let Some(name_id) = cursor.current_string_id_in(string_table)? else {
@@ -1103,13 +1119,6 @@ fn capture_statement_directive(
         .into());
     };
 
-    if let Some(earlier) = annotations
-        .iter()
-        .find(|earlier| earlier.name_id == name_id)
-    {
-        return Err(earlier.repeated(directive_span).into());
-    }
-
     // The capture helper reads from the token after the directive name.
     cursor.advance();
     let operand_start = cursor.position();
@@ -1120,7 +1129,6 @@ fn capture_statement_directive(
         name_id,
         directive_span,
         path_syntax,
-        &mut *string_table,
     )?;
     if let SourceDirectiveOperand::RegionLabel { name, .. } = &mut operand
         && cursor.payload_strings().is_some()
@@ -1135,10 +1143,12 @@ fn capture_statement_directive(
             })?;
     }
     Ok(PrefixAnnotation {
-        kind: PrefixAnnotationKind::Directive(kind),
-        name_id,
+        kind: PrefixAnnotationKind::Directive {
+            kind,
+            name: name_id,
+            operand,
+        },
         span: directive_span,
-        operand,
     })
 }
 
@@ -1151,21 +1161,13 @@ fn missing_source_directive_separator(name_id: StringId, span: SourceSpan) -> Ex
     .into()
 }
 
-/// The first prefix decides which family reports a run without a target.
-fn dangling_statement_run(annotations: &[PrefixAnnotation]) -> ExpressionParseError {
-    annotations
-        .first()
-        .expect("a parsed source-directive run is never empty")
-        .dangling()
-        .into()
-}
-
 /// Returns the local declaration path when the next statement starts a new declaration.
 ///
 /// WHAT: checks only the syntactic declaration shape and existing-name facts the declaration
 ///       parser already uses.
-/// WHY: `$doc` must reject an assignment or call target before parsing it as a declaration. The
-///      declaration parser remains the sole semantic owner of the resulting binding.
+/// WHY: documentation must reject an assignment or call target before parsing it as a
+///      declaration. The declaration parser remains the sole semantic owner of the resulting
+///      binding, so an annotated target starts with whatever its grammar accepts.
 fn statement_declaration_target(
     cursor: &AstCursor<'_>,
     context: &ScopeContext,
@@ -1197,12 +1199,12 @@ fn statement_declaration_target(
     };
     let follower_tag = follower.tag();
     let declaration_shape = follower_tag.is_assignment_operator()
+        || binding_target_can_start(follower_tag)
         || matches!(
             follower_tag,
-            TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE | TokenTag::HASH | TokenTag::SYMBOL
+            TokenTag::TYPE_PARAMETER_BRACKET | TokenTag::TYPE
         );
     if !declaration_shape
-        || matches!(follower_tag, TokenTag::OPEN_PARENTHESIS | TokenTag::DOT)
         || context.get_reference(&symbol_id).is_some()
         || context
             .lookup_visible_external_function(symbol_id)
@@ -1221,7 +1223,7 @@ fn statement_declaration_target(
 /// WHAT: reads only the declaration marker after the binding name: the `#` compile-time constant
 ///       marker (`name #= ...`, `name #Type = ...`) and the `::` constant-template shape.
 /// WHY: fast mode and execution constraints describe runtime behaviour, so a compile-time
-///      declaration is not a valid target even though `$doc` may still document it.
+///      declaration is not a valid target even though documentation may still describe it.
 fn statement_target_is_compile_time_declaration(cursor: &AstCursor<'_>) -> bool {
     let symbol_offset = match cursor.current_tag() {
         TokenTag::SYMBOL => 0usize,
@@ -1233,39 +1235,28 @@ fn statement_target_is_compile_time_declaration(cursor: &AstCursor<'_>) -> bool 
         .is_some_and(|follower| matches!(follower.tag(), TokenTag::HASH | TokenTag::DOUBLE_COLON))
 }
 
-/// Flatten an already-folded source-directive operand into final text.
+/// Flatten already-folded documentation into final text.
 ///
 /// WHAT: returns a plain value's existing `StringId` or joins structural pieces in authored order,
-///       spelling the site root and rejecting resource pieces that need builder URL context.
+///       spelling the site root. A resource piece needs builder URL context, so it has no text.
 /// WHY: the const-value store is read-only here and the string table is independently mutable, so
 ///      borrowing the payload avoids copying every text run before flattening.
-fn flatten_source_string(
+fn flatten_documentation_text(
     text: &ConstStringValue,
     string_table: &mut StringTable,
-    span: SourceSpan,
-) -> Result<StringId, ExpressionParseError> {
+) -> Option<StringId> {
     match text {
-        ConstStringValue::Text(value) => Ok(*value),
+        ConstStringValue::Text(value) => Some(*value),
         ConstStringValue::Pieces(pieces) => {
             let mut output = String::new();
             for piece in pieces {
                 match piece {
                     ConstStringPiece::Text(value) => output.push_str(string_table.resolve(*value)),
                     ConstStringPiece::SiteRoot => output.push_str("@/"),
-                    ConstStringPiece::Resource(_) => {
-                        let operation = string_table.intern("source directive");
-                        return Err(
-                            crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::compile_time_evaluation_error(
-                                CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText,
-                                Some(operation),
-                                Some(span),
-                            )
-                            .into(),
-                        );
-                    }
+                    ConstStringPiece::Resource(_) => return None,
                 }
             }
-            Ok(string_table.get_or_intern(output))
+            Some(string_table.get_or_intern(output))
         }
     }
 }

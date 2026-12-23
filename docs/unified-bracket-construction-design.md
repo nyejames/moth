@@ -420,7 +420,7 @@ Report a missing type at the slot source with a concrete example. For an unsuppo
 
 #### Formatters and migration
 
-Replace `$slot`, `$supplied` and `$in` with `from`, `if from` and `in` respectively. The cutover provides no aliases. Keep these structural forms out of the formatter registry. The child-only `$note` contributes no value or type evidence. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `String` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural forms.
+Replace `$slot`, `$supplied` and `$in` with `from`, `if from` and `in` respectively. The cutover provides no aliases. Keep these structural forms out of the formatter registry. Brackets that hold only a comment contribute no value or type evidence in template text and are an error elsewhere. The formatters `$md`, `$html`, `$css`, `$escape_html`, `$code` and `$raw` require character output. They establish `String` when no capacity is supplied. Section 8 applies to an immediate fixed character receiver. Maps have no template bodies or structural forms.
 
 Use the existing `StyleDirectiveSpec` registry in `src/compiler_frontend/style_directives/{specs,builtins}.rs`. Distinguish character output from general ordered output with the smallest shared requirement. Resolve it in the local type environment. Keep module-local `TypeId` values out of shared tables. Validate operands and source placement separately. Builders and packages cannot add parsing, conversion or evaluation hooks.
 

@@ -96,7 +96,7 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{CastDestination, CastTargetContext};
 use crate::compiler_frontend::utilities::token_scan::{
-    BodyChildViolation, TemplateBalance, TemplateBodyChildForm, classify_template_body_bracket,
+    BodyChildViolation, TemplateBalance, TemplateBodyChildForm, classify_ast_bracket,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::words::SourceWord;
@@ -985,7 +985,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
     ) -> BodyParseResult<()> {
         add_ast_counter(AstCounter::TemplateNestedTemplateParses, 1);
 
-        let mut head = classify_template_body_bracket(self.token_stream, self.string_table);
+        let mut head = classify_ast_bracket(self.token_stream);
         let pending = super::tir::resolve_wrapper_application(
             &mut head,
             self.token_stream,
@@ -1031,9 +1031,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         let retain_body_operand = single_expression_child && retain_text_slot_operands;
         let opening = self.token_stream.position();
         let intake = construction_context.slot_intake();
-        let structural_insert = if head.body_child_form == TemplateBodyChildForm::Note {
-            None
-        } else if let Some((insert, intake)) = &construction_context.carrier_insert {
+        let structural_insert = if let Some((insert, intake)) = &construction_context.carrier_insert
+        {
             Some((*insert, intake.clone()))
         } else if let Some(close) = head.closing_position
             && (intake.is_some() || matches!(input.build_state.kind, TemplateType::SlotInsert(_)))
@@ -1453,9 +1452,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         child_template.span,
                     )?;
                 }
-                TemplateType::Comment
-                | TemplateType::SlotDefinition(_)
-                | TemplateType::Supplied(_) => {}
+                TemplateType::SlotDefinition(_) | TemplateType::Supplied(_) => {}
                 _ => {
                     let node = construction_context.record_child_template(
                         &child_template.tir_reference,
@@ -1476,10 +1473,6 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         // The already-known child kind owns dispatch: control-flow children are
         // ordinary child templates recorded above, so no TIR search is needed.
         match &child_kind {
-            TemplateType::Comment => {
-                return Ok(());
-            }
-
             TemplateType::String | TemplateType::StringFunction | TemplateType::SlotInsert(_) => {}
 
             TemplateType::Supplied(key) => {

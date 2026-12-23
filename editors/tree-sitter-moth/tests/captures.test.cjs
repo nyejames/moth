@@ -651,7 +651,7 @@ test("head-local operands, targets and balanced modes have independent ranges", 
     writeFileSync(query, `
 (construction head: "=" @empty_map)
 (construction body: (listing_body) @listing)
-(head_comment) @comment
+(comment) @comment
 (construction_head formatter: (code_directive operand: (_) @language))
 (slot_read default: (_) @default)
 (slot_source type: (_) @source_type)
@@ -791,18 +791,29 @@ test("typed slot reads, predicates and whole inserts keep key, type, test and ca
     }
 });
 
-test("documentation comments expose explicit formatter and body separately", (t) => {
-    const text = '--[:**Intro**\r\n]\r\nintro = 1\r--[$raw: literal ]\nnotes = 2';
+test("documentation the compiler rejects is an error through its closing bracket", (t) => {
+    const text = "y = f(\r\n    --[: one\r\n    two]\r\n    1)\nx = [f(\n    --[note] rest\n    1)]";
     const bytes = Buffer.from(text);
-    const fixture = parserFixture(t, "moth");
-    const query = `${fixture.sourcePath}.scm`;
-    writeFileSync(query, `
-(documentation_comment body: (template_body) @body)
-(documentation_comment head: (construction_head formatter: (formatter_directive) @formatter))
-`);
-    assert.deepEqual(captureRanges(fixture, text, 0, query), [
-        namedRange(bytes, "body", "**Intro**\r\n"),
-        namedRange(bytes, "formatter", "$raw"),
-        namedRange(bytes, "body", " literal "),
+    const roles = new Set(["comment", "comment.documentation", "error", "string"]);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)), [
+        namedRange(bytes, "error", "--[: one\r\n    two]"),
+        namedRange(bytes, "comment", "--[note] rest"),
+    ]);
+});
+
+test("documentation marks only its dashes and leaves other dashes to line comments", (t) => {
+    const text = '--[:Olá -- text\r\n] --[after\r\nintro = 1 --[beside\r--[$raw: literal ]\nnotes = 2\n-- [spaced';
+    const bytes = Buffer.from(text);
+    const roles = new Set(["comment", "comment.documentation", "keyword.directive", "string"]);
+    const documentation = from => namedRange(bytes, "comment.documentation", "--", bytes.indexOf(from));
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), text).filter(([role]) => roles.has(role)), [
+        documentation("--[:"),
+        namedRange(bytes, "string", "Olá -- text\r\n"),
+        namedRange(bytes, "comment", "--[after"),
+        namedRange(bytes, "comment", "--[beside"),
+        documentation("--[$raw"),
+        namedRange(bytes, "keyword.directive", "$raw"),
+        namedRange(bytes, "string", " literal "),
+        namedRange(bytes, "comment", "-- [spaced"),
     ]);
 });

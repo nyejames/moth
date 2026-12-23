@@ -44,10 +44,9 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 // Parses a structural bracket expression and folds it to text or a collection where possible.
-// WHY: templates appear in expression positions but have their own grammar (slots, definitions,
-//      discarded-body comments). Every template in expression position yields a value, so the
-//      function decides whether it stays a runtime value or folds at compile time. A `$note`
-//      is a body child, not an expression, and is rejected at its directive.
+// WHY: templates appear in expression positions but have their own grammar (slots and
+//      definitions). Every template in expression position yields a value, so the function
+//      decides whether it stays a runtime value or folds at compile time.
 #[allow(
     clippy::too_many_arguments,
     reason = "template expression parsing keeps the token stream, scope, type interner, expression builder, const store, closing-parenthesis policy, value mode, string table, and path fork as separate borrows"
@@ -266,15 +265,6 @@ pub(super) fn parse_template_expression(
                 context,
             )
         }
-
-        // A `$note` is a discarded child of a template body, never a value or a skip marker.
-        TemplateType::Comment => Err(templates::note_outside_template_body(
-            string_table.intern("note"),
-            template
-                .body_only_directive_span
-                .map_or(template_span, |cover| cover.anchor),
-        )
-        .into()),
 
         // An `[if from ...]` guard is a body child, never a value: its presence belongs to the
         // receiving application, which an expression position never provides.

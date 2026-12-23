@@ -142,6 +142,7 @@ pub(crate) fn prepare_moth_template_file(
         dependency_selections: Vec::new(),
         headers,
         top_level_const_fragments: Vec::new(),
+        documents: Vec::new(),
         source_token_stream: Some(source_token_stream),
         const_template_count: 0,
         runtime_fragment_count: 0,

@@ -6,16 +6,16 @@
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
 // Keep each root's external order in sync with lexical.js and the Moth
-// grammar. MON stops at PAYLOAD_OPEN, MTF at SOURCE_VARIANT_UNICODE_START.
+// grammar. MON stops at PAYLOAD_OPEN, MTF at COMMENT.
 enum {
     FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, SLOT_KEY_START, SLOT_KEY_UNICODE_START,
-    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_COMMENT,
+    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_END, COMMENT,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP, BINDING_OPTIONAL,
-    TYPE_COMMA, RETURN_ARROW, DOC_COMMENT_OPEN,
+    TYPE_COMMA, RETURN_ARROW, OPENER_LINE, DOC_COMMENT_OPEN, INVALID_DOCUMENTATION_COMMENT,
     ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
     INLINE_BRANCH_GAP, ARM_COLON,
     CASE_PATTERN_START, REQUIRED_ARM_COLON,
@@ -138,9 +138,7 @@ static bool starts_branch_header(TSLexer *lexer) {
 }
 
 static void advance_line_comment(TSLexer *lexer) {
-    do {
-        lexer->advance(lexer, false);
-    } while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead));
+    while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead)) lexer->advance(lexer, false);
 }
 
 static bool follows_line_initial_sum(TSLexer *lexer) {
@@ -171,6 +169,9 @@ static int line_initial_continuation(TSLexer *lexer, const bool *valid) {
         if (lexer->lookahead != '-') {
             return valid[SUM_BREAK] && follows_line_initial_sum(lexer) ? SUM_BREAK : STATEMENT_BREAK;
         }
+        lexer->advance(lexer, false);
+        // Documentation can span lines and starts a statement of its own.
+        if (lexer->lookahead == '[') return STATEMENT_BREAK;
         advance_line_comment(lexer);
     }
     if (valid[SUM_BREAK] && lexer->lookahead == '+') {
@@ -245,11 +246,9 @@ static bool follows_annotation_break(TSLexer *lexer, bool configuration) {
         lexer->advance(lexer, false);
         if (lexer->lookahead != '-') return !configuration;
         lexer->advance(lexer, false);
-        // `--[` opens a structured documentation template, not a skipped line comment.
-        if (lexer->lookahead == '[') return !configuration;
-        while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead)) {
-            lexer->advance(lexer, false);
-        }
+        // `--[` opens a documentation template, which joins the same run.
+        if (lexer->lookahead == '[') return true;
+        advance_line_comment(lexer);
         if (lexer->eof(lexer)) return false;
         advance_line_ending(lexer);
     }
@@ -515,21 +514,21 @@ static bool scan_inline_branch_gap(TSLexer *lexer, const char *keyword) {
     return true;
 }
 
-// Structured documentation begins with `--[` with no space between dashes and bracket.
-// Caller has already consumed the opening `--`.
-static bool finish_doc_comment_open(TSLexer *lexer) {
-    if (lexer->lookahead != '[') return false;
-    return finish_token(lexer, DOC_COMMENT_OPEN);
-}
-
 // Do not give an empty arm the beginning of the next arm as its body.
 // Comments and line breaks in this lookahead still belong to the parser.
 static bool starts_arm_body(TSLexer *lexer) {
+    bool line_start = false;
     for (;;) {
-        while (is_whitespace(lexer->lookahead)) lexer->advance(lexer, false);
+        while (is_whitespace(lexer->lookahead)) {
+            line_start |= is_line_ending(lexer->lookahead);
+            lexer->advance(lexer, false);
+        }
         if (lexer->lookahead != '-') break;
         lexer->advance(lexer, false);
         if (lexer->lookahead != '-') return true;
+        lexer->advance(lexer, false);
+        // Documentation starts a body, unlike a `--[` beside the arm colon.
+        if (line_start && lexer->lookahead == '[') return true;
         advance_line_comment(lexer);
     }
     return !lexer->eof(lexer) && lexer->lookahead != '}' && !starts_branch_header(lexer);
@@ -547,10 +546,8 @@ static bool scan_arm_colon(TSLexer *lexer, bool required) {
 }
 #endif
 
-// In a template head, `--` starts a single-line comment that balances inner
-// square brackets and leaves an unmatched `]` for the enclosing head closer.
-// Caller has already consumed the opening `--`.
-static bool finish_head_comment(TSLexer *lexer) {
+// Stop at the line ending or before the first `]` that closes no `[` of the comment.
+static void advance_head_comment(TSLexer *lexer) {
     int depth = 0;
     while (!lexer->eof(lexer) && !is_line_ending(lexer->lookahead)) {
         const int32_t next = lexer->lookahead;
@@ -562,10 +559,94 @@ static bool finish_head_comment(TSLexer *lexer) {
         }
         lexer->advance(lexer, false);
     }
+}
+
+// HEAD_END is never emitted. It is valid only where a template head or bracketed
+// type can end, so a comment there must leave an unmatched `]` for it. Everywhere
+// else the generated lexer runs a comment to the line ending.
+// Caller has already consumed the opening `--`.
+static bool finish_head_comment(TSLexer *lexer) {
+    advance_head_comment(lexer);
     lexer->mark_end(lexer);
-    lexer->result_symbol = HEAD_COMMENT;
+    lexer->result_symbol = COMMENT;
     return true;
 }
+
+#ifdef SCAN_MOTH_BINDINGS
+enum { MAX_CONSTRUCTION_DEPTH = 64 };
+
+// Consume a construction through its closing `]`, starting inside its head.
+// Quotes, comments and a body colon follow the source lexer. With `enclosing`,
+// start at unknown depth instead and only ask whether an unmatched `]` follows.
+static bool advance_construction(TSLexer *lexer, bool enclosing, int depth) {
+    if (depth == MAX_CONSTRUCTION_DEPTH) return false;
+    int groups = 0;
+    bool body = false;
+    bool listing = false;
+    int listing_brackets = 0;
+    bool line_start = false;
+    while (!lexer->eof(lexer)) {
+        const int32_t ch = lexer->lookahead;
+        lexer->advance(lexer, false);
+        const bool starts_line = line_start;
+        line_start = is_line_ending(ch) || (line_start && is_whitespace(ch));
+        if (ch == ']') {
+            if (listing_brackets == 0) return true;
+            listing_brackets--;
+        } else if (ch == '[') {
+            if (body && listing) listing_brackets++;
+            else if (!advance_construction(lexer, false, depth + 1)) return false;
+        } else if (body) {
+            continue;
+        } else if (ch == '"' || ch == '`') {
+            while (!lexer->eof(lexer) && lexer->lookahead != ch) {
+                const bool escape = ch == '"' && lexer->lookahead == '\\';
+                lexer->advance(lexer, false);
+                if (escape && !lexer->eof(lexer)) lexer->advance(lexer, false);
+            }
+            if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+        } else if (ch == '\'') {
+            if (lexer->lookahead == '\\') lexer->advance(lexer, false);
+            if (!lexer->eof(lexer)) lexer->advance(lexer, false);
+            if (lexer->lookahead == '\'') lexer->advance(lexer, false);
+        } else if (ch == '-' && lexer->lookahead == '-') {
+            lexer->advance(lexer, false);
+            // Later documentation can span lines, so step over it as a construction.
+            if (!(enclosing && starts_line && lexer->lookahead == '[')) advance_head_comment(lexer);
+        } else if (ch == '(' || ch == '{') {
+            groups++;
+        } else if (ch == ')' || ch == '}') {
+            groups--;
+        } else if (ch == '$' && lexer->lookahead == 'c') {
+            listing |= match_word(lexer, "code");
+        } else if (ch == ':') {
+            if (lexer->lookahead == ':') lexer->advance(lexer, false);
+            else body = !enclosing && groups == 0;
+        }
+    }
+    return false;
+}
+
+// Caller has consumed `--` at the start of a line and stands on `[`. Inside a
+// template head it is an ordinary comment, which the parser state cannot show
+// within parentheses, so look for the head's closer.
+static bool finish_invalid_documentation(TSLexer *lexer) {
+    lexer->advance(lexer, false);
+    if (!advance_construction(lexer, false, 0)) return false;
+    lexer->mark_end(lexer);
+    if (advance_construction(lexer, true, 0)) return false;
+    lexer->result_symbol = INVALID_DOCUMENTATION_COMMENT;
+    return true;
+}
+
+// Literal text admits the extra but no other scanner token.
+static bool expects_code(const bool *valid) {
+    for (int symbol = 0; symbol <= DEPENDENCY_RESERVED_PREFIX; symbol++) {
+        if (valid[symbol] && symbol != COMMENT && symbol != INVALID_DOCUMENTATION_COMMENT) return true;
+    }
+    return false;
+}
+#endif
 
 static bool scan_symbol_start(TSLexer *lexer, const bool *valid, int symbol, int unicode_symbol) {
     lexer->mark_end(lexer);
@@ -584,7 +665,7 @@ static bool scan_symbol_start(TSLexer *lexer, const bool *valid, int symbol, int
 }
 
 static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizontal,
-                                 bool gap, bool selection_gap) {
+                                 bool line_start, bool gap, bool selection_gap) {
     const int32_t ch = lexer->lookahead;
 #ifdef SCAN_MOTH_BINDINGS
     // After the break token, the operator may be at column zero.
@@ -593,17 +674,26 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         return !is_line_ending(lexer->lookahead) && finish_spaced_operator(lexer, CONTINUED_SUM_OPERATOR);
     }
 #endif
-    if (ch == '-' && (valid[HEAD_COMMENT]
+    if (ch == '-' && (valid[HEAD_END]
 #ifdef SCAN_MOTH_BINDINGS
-        || valid[DOC_COMMENT_OPEN]
+        || valid[DOC_COMMENT_OPEN] || line_start
 #endif
     )) {
         lexer->advance(lexer, false);
         if (lexer->lookahead == '-') {
             lexer->advance(lexer, false);
-            if (valid[HEAD_COMMENT]) return finish_head_comment(lexer);
+            if (valid[HEAD_END]) return finish_head_comment(lexer);
 #ifdef SCAN_MOTH_BINDINGS
-            if (valid[DOC_COMMENT_OPEN]) return finish_doc_comment_open(lexer);
+            // The grammar admits documentation only between statements. Leave
+            // its adjacent `[` to the ordinary construction.
+            if (lexer->lookahead == '[' && valid[DOC_COMMENT_OPEN] && !valid[OPENER_LINE]) {
+                lexer->mark_end(lexer);
+                lexer->result_symbol = DOC_COMMENT_OPEN;
+                return true;
+            }
+            if (lexer->lookahead == '[' && line_start && expects_code(valid)) {
+                return finish_invalid_documentation(lexer);
+            }
 #endif
             return false;
         }
@@ -789,6 +879,9 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     // ending, which can start a map separator's gap but not a field's gap.
     bool horizontal = true;
     bool gap = false;
+#ifdef SCAN_MOTH_EXPRESSIONS
+    uint32_t indent = 0;
+#endif
     while (is_whitespace(lexer->lookahead)) {
         if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
 #ifdef SCAN_MOTH_EXPRESSIONS
@@ -813,6 +906,7 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
         }
 #ifdef SCAN_MOTH_EXPRESSIONS
         selection_gap &= lexer->lookahead == ' ' || lexer->lookahead == '\t';
+        indent++;
 #endif
         gap = true;
         lexer->advance(lexer, true);
@@ -846,7 +940,11 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     }
     if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
 #ifdef SCAN_MOTH_EXPRESSIONS
-        return moth && scan_moth_expression(lexer, valid_symbols, horizontal, gap, selection_gap);
+        if (!moth) return false;
+        // A break token ends at column zero, before this scan's whitespace.
+        const bool line_start = lexer->lookahead == '-' &&
+                                (!horizontal || lexer->get_column(lexer) == indent);
+        return scan_moth_expression(lexer, valid_symbols, horizontal, line_start, gap, selection_gap);
 #else
         return false;
 #endif

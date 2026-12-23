@@ -17,6 +17,9 @@ const malformedUnicodeIdentifier = new RegExp(
     `(?:${identifier.source}${invalidUnicodeScalar(identifierContinue)}|${invalidUnicodeScalar(identifierStart)})` +
     approximateIdentifierTail, "u",
 );
+// The scanner never emits `_head_end`. Its validity marks where a comment has
+// to leave an unmatched `]` for the enclosing bracket.
+const headEnd = $ => optional($._head_end);
 const codeExtras = $ => [/\p{White_Space}+/u, $.comment];
 const codeExternals = $ => [$.field_separator, $.map_separator, $._char_escape_quote];
 const mothExternals = $ => [
@@ -27,7 +30,8 @@ const mothExternals = $ => [
     $._selection_gap, $._capture_open, $._inline_gap, $._path_member_dot,
     $._directive_operand_start, $._slot_key_start, $._slot_key_unicode_start,
     $._source_variant_start, $._source_variant_unicode_start,
-    $.head_comment,
+    // `comment` is also an ordinary token. Only a bracket that can close needs the scanner's form.
+    $._head_end, $.comment,
 ];
 const stringEscape = /\\["\\nrt]/;
 const charEscape = /\\['\\nrt]/;
@@ -68,6 +72,6 @@ function lexicalRules(mon = false) {
 }
 
 module.exports = {
-    codeExternals, codeExtras, identifier, identifierWithNonAsciiContinuation, lexicalRules,
+    codeExternals, codeExtras, headEnd, identifier, identifierWithNonAsciiContinuation, lexicalRules,
     malformedUnicodeIdentifier, mothExternals,
 };

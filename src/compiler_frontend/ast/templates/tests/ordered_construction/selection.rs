@@ -1343,11 +1343,12 @@ fn module_constant_value_blocks_prepare_templates_with_live_and_nested_bindings(
 }
 
 #[test]
-fn module_constant_preserves_branch_progress_across_directive_waits() {
+fn module_constant_preserves_branch_progress_across_documentation_waits() {
     let source = "Record = (value I32)\n\
         gate #{-> Bool: return true}\n\
         out #I32 = if gate() {\n\
-            $todo Record(3).note()\n\
+            --[:[Record(3).note()]]\n\
+            noted = 1\n\
             first [I32] = [[:[10][from key = [Record(3).first_value()]]]:]\n\
             {\n\
                 second [I32] = [[:[20][from key = [Record(5).second_value()]]]:]\n\

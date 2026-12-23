@@ -106,18 +106,18 @@ pub(super) fn build_module_symbols(
         if !file_output.qualified_references.is_empty() {
             let mut occurrences = std::mem::take(&mut file_output.qualified_references);
             for occurrence in &mut occurrences {
-                occurrence.owning_header_index = occurrence
-                    .owning_header_index
-                    .checked_add(header_base)
-                    .ok_or_else(|| {
-                        HeaderPreparationFailure::Infrastructure(
-                            InfrastructureFailure::internal(
-                                CompilerStage::HeaderParsing,
-                                "qualified-reference header index overflowed the module header domain",
-                            )
-                            .into(),
+                let Some(header_index) = &mut occurrence.owning_header_index else {
+                    continue;
+                };
+                *header_index = header_index.checked_add(header_base).ok_or_else(|| {
+                    HeaderPreparationFailure::Infrastructure(
+                        InfrastructureFailure::internal(
+                            CompilerStage::HeaderParsing,
+                            "qualified-reference header index overflowed the module header domain",
                         )
-                    })?;
+                        .into(),
+                    )
+                })?;
             }
             module_symbols
                 .qualified_references_by_source

@@ -36,7 +36,7 @@ use crate::compiler_frontend::ast::statements::value_production::types::ValueBlo
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::raw::configure_raw_style;
 use crate::compiler_frontend::ast::templates::template::{
-    BodyWhitespacePolicy, SlotDeclaration, SlotKey, SlotParameter, Style, TemplateType,
+    BodyWhitespacePolicy, SlotDeclaration, SlotKey, SlotParameter,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::tir::{
@@ -60,7 +60,6 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::CoreStyleDirectiveKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
@@ -1117,30 +1116,15 @@ fn slot_declaration_ends_at(tag: TokenTag) -> bool {
     )
 }
 
-pub(super) fn parse_core_style_directive(
+pub(super) fn parse_raw_directive(
     token_stream: &mut AstCursor,
     build_state: &mut TemplateBuildState,
     directive_name: &str,
-    kind: CoreStyleDirectiveKind,
     string_table: &mut StringTable,
 ) -> CoreDirectiveResult<()> {
-    // The registry owns the name; reuse its interned id instead of re-interning literals.
     let directive_name_id = string_table.intern(directive_name);
-    match kind {
-        CoreStyleDirectiveKind::Raw => {
-            reject_directive_operand(directive_name_id, token_stream)?;
-            configure_raw_style(build_state);
-        }
-
-        CoreStyleDirectiveKind::Note => {
-            let directive_span = token_stream.current_span();
-            reject_directive_operand(directive_name_id, token_stream)?;
-            build_state.kind = TemplateType::Comment;
-            build_state.style = Style::default();
-            build_state.body_only_directive_span = Some(directive_span.into());
-        }
-    }
-
+    reject_directive_operand(directive_name_id, token_stream)?;
+    configure_raw_style(build_state);
     Ok(())
 }
 

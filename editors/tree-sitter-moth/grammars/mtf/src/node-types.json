@@ -761,16 +761,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "head_comment",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -948,10 +938,6 @@
         },
         {
           "type": "grouped_expression",
-          "named": true
-        },
-        {
-          "type": "head_comment",
           "named": true
         },
         {
@@ -3987,10 +3973,6 @@
   {
     "type": "from",
     "named": false
-  },
-  {
-    "type": "head_comment",
-    "named": true
   },
   {
     "type": "identifier",

@@ -118,9 +118,9 @@ fn region_label_does_not_create_const_function_self_reference() {
 }
 
 #[test]
-fn todo_operand_still_creates_initializer_dependency() {
+fn documentation_still_creates_initializer_dependency() {
     let source = "out #I32 = if true {\n\
-        $todo later\n\
+        --[:[later]]\n\
         value = 1\n\
         then value\n\
     else:\n\
@@ -133,7 +133,7 @@ fn todo_operand_still_creates_initializer_dependency() {
         "MOTH-RULE-0053",
         Some("compile_time_evaluation_error.same_file_forward_constant_reference"),
     );
-    let span = ast_error_primary_span(diagnostic).expect("authored todo operand");
+    let span = ast_error_primary_span(diagnostic).expect("authored documentation");
     let start = u32::try_from(source.find("later").expect("fixture reference")).unwrap();
     assert_eq!(inline_byte_range(span), Some((start, start + 5)));
 }

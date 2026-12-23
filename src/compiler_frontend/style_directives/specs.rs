@@ -9,17 +9,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::compatibility::TemplateHeadCompatibility;
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 
-/// The `$doc` source directive name.
-///
-/// Both the registry and AST metadata owners read the name from here so recognition and
-/// diagnostic wording cannot drift apart.
-pub(crate) const DOC_DIRECTIVE_NAME: &str = "doc";
-
-/// The `$todo` source directive name.
-///
-/// Both the registry and AST validation owners read the name from here so recognition and
-/// diagnostic wording cannot drift apart.
-pub(crate) const TODO_DIRECTIVE_NAME: &str = "todo";
 pub(crate) const REGION_DIRECTIVE_NAME: &str = "region";
 pub(crate) const RUNTIME_DIRECTIVE_NAME: &str = "runtime";
 
@@ -63,8 +52,6 @@ pub(crate) enum DirectiveOccurrence {
 pub enum SourceDirectiveKind {
     Config,
     Export,
-    Doc,
-    Todo,
     Region,
     Runtime,
     FastMath,
@@ -98,25 +85,16 @@ pub(crate) struct StatementSourceAttachment {
 
 /// Operand shape a source directive requires after its name.
 ///
-/// WHAT: `None` accepts no operand; `RequiredSingleString` requires exactly one compile-time
-///       String expression whose tokens the AST owner parses and folds; `OptionalPublicRoute`
-///       accepts at most one authored path spelling the facade-relative public suffix.
+/// WHAT: `None` accepts no operand; `RequiredLabel` requires exactly one symbol;
+///       `OptionalPublicRoute` accepts at most one authored path spelling the facade-relative
+///       public suffix.
 /// WHY: the header and statement attachment owners read one contract per directive instead of
-///      hard-coding operand acceptance by directive name, and `$export` keeps its optional
-///      operand distinct from the expression operands `$doc` and `$todo` fold.
+///      hard-coding operand acceptance by directive name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceModifierOperand {
     None,
-    RequiredSingleString,
     RequiredLabel,
     OptionalPublicRoute,
-}
-
-/// Core language directive behavior handled directly by compiler-owned template parsing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CoreStyleDirectiveKind {
-    Note,
-    Raw,
 }
 
 /// Supported optional single-operand types for handler-based directives.
@@ -160,19 +138,14 @@ pub struct StyleDirectiveHandlerSpec {
 /// Directive class contract.
 #[derive(Clone, Debug)]
 pub enum StyleDirectiveKind {
-    Core(CoreStyleDirectiveKind),
+    /// `$raw`, which template parsing applies itself instead of running a formatter.
+    Raw,
     Handler(StyleDirectiveHandlerSpec),
     /// A source-only directive with its semantic kind and operand shape.
     SourceModifier {
         kind: SourceDirectiveKind,
         operand: SourceModifierOperand,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TemplateOutputRequirement {
-    Any,
-    Character,
 }
 
 /// Frontend-owned contract for one style directive.
@@ -185,7 +158,6 @@ pub struct StyleDirectiveSpec {
     pub name: String,
     pub body_mode: Option<TemplateBodyMode>,
     pub head_compatibility: TemplateHeadCompatibility,
-    pub output_requirement: TemplateOutputRequirement,
     pub kind: StyleDirectiveKind,
 }
 
@@ -201,25 +173,7 @@ impl StyleDirectiveSpec {
             name: name.into(),
             body_mode,
             head_compatibility,
-            output_requirement: TemplateOutputRequirement::Character,
             kind: StyleDirectiveKind::Handler(handler),
-        }
-    }
-
-    /// Internal helper for compiler-owned core template directives.
-    pub(crate) fn core(
-        name: &str,
-        body_mode: Option<TemplateBodyMode>,
-        head_compatibility: TemplateHeadCompatibility,
-        kind: CoreStyleDirectiveKind,
-        output_requirement: TemplateOutputRequirement,
-    ) -> Self {
-        Self {
-            name: name.to_string(),
-            body_mode,
-            head_compatibility,
-            output_requirement,
-            kind: StyleDirectiveKind::Core(kind),
         }
     }
 
@@ -233,7 +187,6 @@ impl StyleDirectiveSpec {
             name: name.to_string(),
             body_mode: None,
             head_compatibility: TemplateHeadCompatibility::default(),
-            output_requirement: TemplateOutputRequirement::Any,
             kind: StyleDirectiveKind::SourceModifier { kind, operand },
         }
     }

@@ -1,6 +1,0 @@
-$doc [:hello
-]
-greeting #= "Hello"
-
-$runtime
-[: [greeting]]

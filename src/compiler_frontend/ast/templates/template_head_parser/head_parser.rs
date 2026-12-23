@@ -12,8 +12,7 @@
 use super::control_flow_suffix::{parse_if_suffix, parse_loop_suffix, parse_slot_predicate_suffix};
 use super::core_directives::{
     GuardDeclaration, RetainedTemplateOperand, mark_template_body_whitespace_style_controlled,
-    parse_core_style_directive, parse_in_target, parse_presence_guard_declaration,
-    parse_slot_declaration,
+    parse_in_target, parse_presence_guard_declaration, parse_raw_directive, parse_slot_declaration,
 };
 use super::directive_args::{declaration_operand, parse_independent_operand};
 use super::handler_directives::apply_handler_style_directive;
@@ -96,13 +95,12 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::style_directives::{
-    CoreStyleDirectiveKind, StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility,
-    TemplateHeadTag,
+    StyleDirectiveKind, StyleDirectiveSpec, TemplateHeadCompatibility, TemplateHeadTag,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::syntax_errors::expression_position::spread_typo_span;
-use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::tokenizer::tokens::{TemplateBodyMode, TokenTag};
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
@@ -481,11 +479,10 @@ fn validate_empty_template_body(
     let ordered = construction_context.is_ordered();
 
     let has_ordinary_head = head_state.seen_tags.intersects(TemplateHeadTag::EXPRESSION);
-    if head_state.seen_tags.intersects(
-        TemplateHeadTag::INSERT_DIRECTIVE
-            | TemplateHeadTag::PRESENCE_GUARD
-            | TemplateHeadTag::COMMENT_DIRECTIVE,
-    ) {
+    if head_state
+        .seen_tags
+        .intersects(TemplateHeadTag::INSERT_DIRECTIVE | TemplateHeadTag::PRESENCE_GUARD)
+    {
         return Ok(());
     }
 
@@ -2391,8 +2388,7 @@ fn parse_head_items(
                     )
                     .into());
                 };
-                head_state.balanced_body |=
-                    spec.body_mode.is_some_and(|mode| mode.is_balanced_mode());
+                head_state.balanced_body |= spec.body_mode == Some(TemplateBodyMode::Balanced);
                 // Recognition happens by name first; only then does the directive's declared
                 // context decide whether this head may use it.
                 if matches!(spec.kind, StyleDirectiveKind::SourceModifier { .. }) {
@@ -2407,9 +2403,7 @@ fn parse_head_items(
                     .into());
                 }
                 let restriction = match &spec.kind {
-                    StyleDirectiveKind::Core(CoreStyleDirectiveKind::Raw) => {
-                        Some(OrderedConstructionRestriction::RawFormatter)
-                    }
+                    StyleDirectiveKind::Raw => Some(OrderedConstructionRestriction::RawFormatter),
                     StyleDirectiveKind::Handler(_) => {
                         Some(OrderedConstructionRestriction::Formatter)
                     }
@@ -2536,14 +2530,8 @@ fn parse_style_directive_from_spec(
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
 ) -> TemplateHeadResult<bool> {
     let operand_consumed = match &spec.kind {
-        StyleDirectiveKind::Core(kind) => {
-            parse_core_style_directive(
-                token_stream,
-                build_state,
-                directive_name,
-                *kind,
-                string_table,
-            )?;
+        StyleDirectiveKind::Raw => {
+            parse_raw_directive(token_stream, build_state, directive_name, string_table)?;
             false
         }
         StyleDirectiveKind::Handler(handler_spec) => apply_handler_style_directive(

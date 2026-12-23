@@ -71,6 +71,7 @@ pub(crate) fn prepare_plain_markdown_file(
         dependency_selections: Vec::new(),
         headers: vec![content_header],
         top_level_const_fragments: Vec::new(),
+        documents: Vec::new(),
         source_token_stream: None,
         const_template_count: 0,
         runtime_fragment_count: 0,

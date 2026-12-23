@@ -9381,52 +9381,80 @@ contract = "language.templates.unclosed_delimiter_rejected"
 role = "boundary"
 
 [[case]]
-id = "template_unclosed_note_body_rejected"
-path = "template_unclosed_note_body_rejected"
+id = "template_unclosed_commented_head_rejected"
+path = "template_unclosed_commented_head_rejected"
 tags = ["integration","templates","diagnostics"]
 contract = "language.templates.unclosed_delimiter_rejected"
 role = "boundary"
 
 [[case]]
-id = "template_note_child_template_only_success"
-path = "template_note_child_template_only_success"
+id = "template_head_comments_success"
+path = "template_head_comments_success"
+tags = ["integration","templates","collections"]
+contract = "language.templates.head_line_comments"
+role = "primary"
+
+[[case]]
+id = "template_comment_only_child_success"
+path = "template_comment_only_child_success"
+tags = ["integration","templates","slots"]
+contract = "language.templates.comment_only_child_is_absent"
+role = "primary"
+
+[[case]]
+id = "template_comment_line_breaks_success"
+path = "template_comment_line_breaks_success"
 tags = ["integration","templates"]
-contract = "language.templates.note_is_a_discarded_child_template"
+contract = "language.templates.comment_keeps_surrounding_text"
 role = "primary"
 
 [[case]]
-id = "template_note_only_expression_rejected"
-path = "template_note_only_expression_rejected"
+id = "template_comment_only_body_rejected"
+path = "template_comment_only_body_rejected"
 tags = ["integration","templates","diagnostics"]
-contract = "language.templates.note_outside_a_template_body_rejected"
+contract = "language.templates.comment_only_child_is_absent"
+role = "boundary"
+
+[[case]]
+id = "template_comment_only_value_rejected"
+path = "template_comment_only_value_rejected"
+tags = ["integration","templates","diagnostics"]
+contract = "language.templates.comment_only_brackets_rejected"
 role = "primary"
 
 [[case]]
-id = "template_note_source_root_fragment_rejected"
-path = "template_note_source_root_fragment_rejected"
+id = "template_comment_only_head_operand_rejected"
+path = "template_comment_only_head_operand_rejected"
 tags = ["integration","templates","diagnostics"]
-contract = "language.templates.note_outside_a_template_body_rejected"
+contract = "language.templates.comment_only_brackets_rejected"
 role = "boundary"
 
 [[case]]
-id = "template_note_multiline_head_source_root_rejected"
-path = "template_note_multiline_head_source_root_rejected"
+id = "template_comment_only_source_fragment_rejected"
+path = "template_comment_only_source_fragment_rejected"
 tags = ["integration","templates","diagnostics"]
-contract = "language.templates.note_outside_a_template_body_rejected"
+contract = "language.templates.comment_only_brackets_rejected"
 role = "boundary"
 
 [[case]]
-id = "template_note_runtime_fragment_rejected"
-path = "template_note_runtime_fragment_rejected"
+id = "template_comment_only_multiline_brackets_rejected"
+path = "template_comment_only_multiline_brackets_rejected"
 tags = ["integration","templates","diagnostics"]
-contract = "language.templates.note_outside_a_template_body_rejected"
+contract = "language.templates.comment_only_brackets_rejected"
 role = "boundary"
 
 [[case]]
-id = "template_note_function_body_rejected"
-path = "template_note_function_body_rejected"
+id = "template_comment_only_runtime_fragment_rejected"
+path = "template_comment_only_runtime_fragment_rejected"
 tags = ["integration","templates","diagnostics"]
-contract = "language.templates.note_outside_a_template_body_rejected"
+contract = "language.templates.comment_only_brackets_rejected"
+role = "boundary"
+
+[[case]]
+id = "template_comment_only_statement_rejected"
+path = "template_comment_only_statement_rejected"
+tags = ["integration","templates","diagnostics"]
+contract = "language.templates.comment_only_brackets_rejected"
 role = "boundary"
 
 [[case]]
@@ -23199,38 +23227,38 @@ contract = "language.collections.statement_terminator_in_top_level_entry_rejecte
 role = "primary"
 
 [[case]]
-id = "source_directive_unclosed_template_operand_rejected"
-path = "source_directive_unclosed_template_operand_rejected"
-tags = ["integration", "directives", "diagnostics"]
-contract = "language.directives.unclosed_source_directive_operand_rejected"
+id = "documentation_success"
+path = "documentation_success"
+tags = ["integration", "directives", "templates", "modules"]
+contract = "language.documentation.declaration_and_file_acceptance"
 role = "primary"
 
 [[case]]
-id = "source_directive_unclosed_parenthesis_operand_rejected"
-path = "source_directive_unclosed_parenthesis_operand_rejected"
-tags = ["integration", "directives", "diagnostics"]
-contract = "language.directives.unclosed_source_directive_operand_rejected"
-role = "boundary"
-
-[[case]]
-id = "source_directive_unclosed_brace_operand_rejected"
-path = "source_directive_unclosed_brace_operand_rejected"
-tags = ["integration", "directives", "diagnostics"]
-contract = "language.directives.unclosed_source_directive_operand_rejected"
-role = "boundary"
-
-[[case]]
-id = "source_directive_unclosed_statement_operand_rejected"
-path = "source_directive_unclosed_statement_operand_rejected"
-tags = ["integration", "directives", "diagnostics"]
-contract = "language.directives.unclosed_statement_source_directive_operand_rejected"
+id = "documentation_orders_no_declaration_success"
+path = "documentation_orders_no_declaration_success"
+tags = ["integration", "directives", "dependencies"]
+contract = "language.documentation.no_ordering_edge"
 role = "primary"
 
 [[case]]
-id = "source_directive_multiline_operand_success"
-path = "source_directive_multiline_operand_success"
-tags = ["integration", "directives"]
-contract = "language.directives.balanced_multiline_source_directive_operand_acceptance"
+id = "documentation_unclosed_rejected"
+path = "documentation_unclosed_rejected"
+tags = ["integration", "directives", "diagnostics"]
+contract = "language.documentation.unclosed_rejected"
+role = "primary"
+
+[[case]]
+id = "documentation_repeated_rejected"
+path = "documentation_repeated_rejected"
+tags = ["integration", "directives", "diagnostics"]
+contract = "language.documentation.repeated_rejected"
+role = "primary"
+
+[[case]]
+id = "documentation_resource_text_rejected"
+path = "documentation_resource_text_rejected"
+tags = ["integration", "directives", "diagnostics", "resources"]
+contract = "language.documentation.resource_text_rejected"
 role = "primary"
 
 [[case]]

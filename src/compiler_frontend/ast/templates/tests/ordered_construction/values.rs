@@ -324,7 +324,10 @@ fn retained_ordered_expressions_preserve_membership() {
 fn completed_empty_text_children_are_members() {
     for (body, expected) in [
         ("[$md:[if false:never]]", &[""][..]),
-        ("[$raw:[$note:skip]][\"second\"]", &["", "second"][..]),
+        (
+            "[$raw:[if false:never][-- Unused]][\"second\"]",
+            &["", "second"][..],
+        ),
     ] {
         let source = format!("words #[String] = [:{body}]\nresult = words\n");
         let (ast, _, strings) = parse_single_file_ast(&source);

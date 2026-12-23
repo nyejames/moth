@@ -601,17 +601,17 @@ fn balanced_template_region_errors_on_eof_before_close_from_source() {
     assert_eq!(error, "missing template close");
 }
 
-/// A `$doc` body keeps its balanced literal brackets. The scan must consume the whole
-/// documentation template rather than closing at the inner literal pair.
+/// A styled body keeps its balanced literal brackets. The scan must consume the whole
+/// template rather than closing at the inner literal pair.
 #[test]
-fn balanced_template_region_consumes_doc_body_literal_brackets() {
+fn balanced_template_region_consumes_styled_body_literal_brackets() {
     let mut string_table = StringTable::new();
-    let doc_directive = string_table.intern("doc");
+    let style_directive = string_table.intern("md");
     let owner = source_tokens_from_parts(
         SourceId::COMPILATION_ROOT,
         vec![
             FixturePart::Static(TokenTag::TEMPLATE_HEAD),
-            FixturePart::StyleDirective(doc_directive),
+            FixturePart::StyleDirective(style_directive),
             FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
             FixturePart::StringSlice(string_table.intern("see ")),
             FixturePart::Static(TokenTag::TEMPLATE_HEAD),
@@ -632,7 +632,7 @@ fn balanced_template_region_consumes_doc_body_literal_brackets() {
         |_eof| String::from("unexpected eof"),
         |error| format!("infrastructure failure: {error:?}"),
     )
-    .expect("balanced documentation template should scan successfully");
+    .expect("balanced styled template should scan successfully");
 
     assert_eq!(
         end,
@@ -644,18 +644,18 @@ fn balanced_template_region_consumes_doc_body_literal_brackets() {
     );
 }
 
-/// An unclosed documentation template reports its own opening, even when a literal bracket in
+/// An unclosed styled template reports its own opening, even when a literal bracket in
 /// its body is still unbalanced.
 #[test]
-fn balanced_template_region_labels_doc_opening_on_eof() {
+fn balanced_template_region_labels_styled_opening_on_eof() {
     let mut string_table = StringTable::new();
-    let doc_directive = string_table.intern("doc");
-    let doc_opening = SourceSpan::new(SourceId::COMPILATION_ROOT, fixture_span(0, 1));
+    let style_directive = string_table.intern("md");
+    let styled_opening = SourceSpan::new(SourceId::COMPILATION_ROOT, fixture_span(0, 1));
     let owner = source_tokens_from_parts(
         SourceId::COMPILATION_ROOT,
         vec![
             FixturePart::SpannedStatic(TokenTag::TEMPLATE_HEAD, fixture_span(0, 1)),
-            FixturePart::StyleDirective(doc_directive),
+            FixturePart::StyleDirective(style_directive),
             FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
             FixturePart::StringSlice(string_table.intern("see ")),
             FixturePart::SpannedStatic(TokenTag::TEMPLATE_HEAD, fixture_span(10, 1)),
@@ -685,7 +685,7 @@ fn balanced_template_region_labels_doc_opening_on_eof() {
 
     assert_eq!(
         assert_template_missing_close(TokenScanFailure::Diagnostic(diagnostic)),
-        doc_opening
+        styled_opening
     );
 }
 
@@ -797,7 +797,7 @@ fn collect_scanned_symbol_references_matches_initializer_behavior_for_choice_nam
 fn reference_scans_exclude_only_required_directive_labels() {
     let mut strings = StringTable::new();
     let region = strings.intern("region");
-    let todo = strings.intern("todo");
+    let fast_math = strings.intern("fast_math");
     let label = strings.intern("label");
     let extra = strings.intern("extra");
     let note = strings.intern("note");
@@ -808,7 +808,7 @@ fn reference_scans_exclude_only_required_directive_labels() {
             FixturePart::StyleDirective(region),
             FixturePart::Symbol(label),
             FixturePart::Symbol(extra),
-            FixturePart::StyleDirective(todo),
+            FixturePart::StyleDirective(fast_math),
             FixturePart::Symbol(note),
             FixturePart::StyleDirective(region),
             FixturePart::Static(TokenTag::NEWLINE),

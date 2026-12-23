@@ -68,10 +68,9 @@ concrete characters.
 A runtime HTML entry fragment executes Moth code and supplies `String`. It isn't a
 second build-time template evaluator. Direct entry templates annotated with
 `$runtime` contribute to the normal entry's fragment result collection.
-Compiler-owned `$doc` metadata attaches to declaration identities and `$todo`
-has no output. `$note` is a
-discarded child template inside a template body, so a note never reaches this
-collection. None of them becomes a body fragment or builder slot.
+Documentation comments become compiler metadata for a declaration or its file.
+The lexer drops ordinary comments, including those in template heads. None of
+them becomes a body fragment or builder slot.
 
 Each folded fragment records how many runtime fragments precede it. For a
 constant fragment A, a runtime fragment B and another constant fragment C, the

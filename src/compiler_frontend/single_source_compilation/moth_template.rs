@@ -813,6 +813,7 @@ fn fold_template_ast(
             module_symbols: sorted.module_symbols,
             binding_environment: sorted.binding_environment,
             top_level_const_fragments: sorted.top_level_const_fragments,
+            documents: sorted.documents,
             recovery_policy: AstRecoveryPolicy::configured_defaults(),
             source_build_config_contract_names: Arc::new(Default::default()),
         },

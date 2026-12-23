@@ -2408,8 +2408,7 @@ fn fold_tir_dynamic_expression(
         let template_kind = nested_template_kind(&tir_reference, store)?;
 
         // Slot inserts remain composition helpers and must be rejected if they reach this final
-        // nested-value fold boundary. A `$note` never reaches it: expression parsing rejects a
-        // note before it can become a value, and body notes are discarded before TIR recording.
+        // nested-value fold boundary.
         reject_slot_insert_template(template_kind)?;
 
         let nested_result = fold_template_reference(&tir_reference, fold_context, fold_input)?;

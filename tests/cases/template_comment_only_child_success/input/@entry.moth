@@ -1,0 +1,37 @@
+@docs/intro content as intro_text
+
+two #= [:<[from 1]|[from 2]>]
+guarded #= [:[if from:shown][from = "empty"]]
+note #= [:[if from note:noted ][from note = "default"]]
+bounded #[2 String] = [:[from]]
+numbers #[I32] = [:[1][-- two [2] is skipped][3]]
+named #= [:<[from]|[from n]>]
+texts #[String] = [:[from 1 String]]
+
+$runtime
+[:[:Ready[-- Old wording [old_name].]!]|[:A[-- x]B]]
+-- Names, directives and openers in a comment are inert.
+$runtime
+[:[:Alpha [-- nested [missing_name] "quoted, text: ( $bogus] Omega]]
+$runtime
+[:[:A[
+    -- one [line
+    -- another line [of
+]B]|[$code: a[-- literal]b]|[:a -- literal]]
+-- A comment is no positional value, text run, presence or name reference.
+$runtime
+[:[two:[-- first]["a"][-- between]["b"][-- last]][two:["a"]["b"]]]
+$runtime
+[:[guarded:[-- x]][guarded:]|[note:[-- in note:x]][note:]|[loop [bounded:["a"][-- x]["b"]] |item|:([item])]|[loop numbers |item|:([item])]]
+-- Text on both sides of a comment stays one run for formatting, trimming and routing.
+$runtime
+[$md:wo[-- x]rd *em[-- x]ph* @https://e[-- x]x.com (la[-- x]bel)]
+$runtime
+[:[: [-- x]
+        a
+        b
+]|[named:a [-- x] [in n:N]]|[loop [texts: [-- x] a[-- x]b] |item|:([item])]]
+$runtime
+[:[intro_text]]
+[:Root [-- root [comment] text] end]
+[:Last]

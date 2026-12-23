@@ -126,7 +126,7 @@ impl<'source> CodeScanner<'source> {
             return false;
         };
         let start = self.index;
-        if frame.body_mode.is_balanced_mode() {
+        if frame.body_mode == TemplateBodyMode::Balanced {
             // As in the lexer, quotes and group punctuation are payload; only
             // square brackets can nest or close this body.
             let mut nested_brackets = 0;
@@ -144,6 +144,49 @@ impl<'source> CodeScanner<'source> {
         }
         self.expected_word_role = None;
         self.index != start
+    }
+
+    /// True when the `--` at the cursor opens a `--[...]` documentation comment.
+    ///
+    /// WHAT: like the lexer, requires an exact `--[` as the first thing on a line of code.
+    pub(super) fn moth_documentation_starts_here(&self) -> bool {
+        self.template_frames.is_empty()
+            && self.first_on_line()
+            && self.bytes.get(self.index + 2) == Some(&b'[')
+    }
+
+    /// True when only horizontal whitespace precedes the cursor on its line.
+    fn first_on_line(&self) -> bool {
+        let prefix = self.source[..self.index].trim_end_matches([' ', '\t']);
+        prefix.is_empty() || prefix.ends_with(['\n', '\r'])
+    }
+
+    /// Returns where the lexer ends the line comment at the cursor.
+    ///
+    /// WHAT: a comment stops before its line break. In a bracket head it also stops before the
+    ///       first `]` that closes no `[` of the same comment.
+    pub(super) fn moth_line_comment_end(&self) -> usize {
+        let in_head = self
+            .template_frames
+            .last()
+            .is_some_and(|frame| !frame.in_body);
+        let mut open_brackets = 0usize;
+
+        for (offset, &byte) in self.bytes[self.index..].iter().enumerate() {
+            match byte {
+                b'\n' | b'\r' => return self.index + offset,
+                b'[' if in_head => open_brackets += 1,
+                b']' if in_head => {
+                    if open_brackets == 0 {
+                        return self.index + offset;
+                    }
+                    open_brackets -= 1;
+                }
+                _ => {}
+            }
+        }
+
+        self.bytes.len()
     }
 
     pub(super) fn scan_moth_char_literal(&mut self, output: &mut String) {
@@ -312,15 +355,10 @@ impl<'source> CodeScanner<'source> {
         if rest.starts_with('(') || self.next_word_is(word_end, "type") {
             return Some(CodeHighlightRole::Function);
         }
-        if self.moth_delimiter_closers.is_empty()
+        (self.moth_delimiter_closers.is_empty()
             && (rest.starts_with('{') || rest.starts_with("#{"))
-        {
-            let prefix = self.source[..self.index].trim_end_matches([' ', '\t']);
-            if prefix.is_empty() || prefix.ends_with('\n') {
-                return Some(CodeHighlightRole::Function);
-            }
-        }
-        None
+            && self.first_on_line())
+        .then_some(CodeHighlightRole::Function)
     }
 
     /// Resets contract-list and generic-declaration context at structural

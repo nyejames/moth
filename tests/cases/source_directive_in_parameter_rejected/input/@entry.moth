@@ -1,3 +1,3 @@
-parse {$doc [:Param.] source String  -> String:
+parse {$fast_math source String  -> String:
     return source
 }

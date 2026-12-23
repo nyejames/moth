@@ -2,40 +2,47 @@ const { identifier } = require("../../common/lexical");
 
 const invalid = ($, rule) => alias(rule, $.invalid_source_annotations);
 
-function annotationTail($, stack, target, gate = $._annotation_break) {
-    // The external gate never consumes the physical break. Keep the ordinary
-    // statement-break token available to the surrounding code on recovery.
-    return choice(seq($._annotation_gap, stack),
-        seq(gate, token.immediate(/\r\n?|\n/), choice(stack, target)));
-}
+// The external gate never consumes the physical break. Keep the ordinary
+// statement-break token available to the surrounding code on recovery.
+const lineTail = ($, stack, target, gate = $._annotation_break) =>
+    seq(gate, token.immediate(/\r\n?|\n/), choice(stack, target));
 
-const configurationTail = $ => annotationTail($, $._configuration_annotation_run,
+const annotationTail = ($, stack, ...rest) =>
+    choice(seq($._annotation_gap, stack), lineTail($, stack, ...rest));
+
+// Documentation ends its line. Only a directive can share one.
+const documented = ($, ...tail) => seq($.documentation_comment, lineTail($, ...tail));
+
+const configurationTail = $ => [
+    $._configuration_annotation_run,
     choice(
         field("target", alias($._configuration_binding, $.binding)),
         invalid($, $._malformed_configuration_binding),
-    ), $._configuration_break);
+    ),
+    $._configuration_break,
+];
 
 const annotationRules = {
     annotated_declaration: $ => $._root_annotation_run,
     // After `$config`, the same run must end at an explicitly typed constant.
     _root_annotation_run: $ => choice(
         seq($._source_annotation, annotationTail($, $._root_annotation_run, field("target", $._root_item))),
-        seq($.documentation_comment, $._annotation_break, token.immediate(/\r\n?|\n/), choice($._root_annotation_run, field("target", $._root_item))),
-        seq($.configuration_directive, configurationTail($)),
+        documented($, $._root_annotation_run, field("target", $._root_item)),
+        seq($.configuration_directive, annotationTail($, ...configurationTail($))),
         invalid($, $._dangling_annotation),
         invalid($, $._dangling_configuration),
     ),
     _configuration_annotation_run: $ => choice(
-        seq(choice($._source_annotation, $.configuration_directive), configurationTail($)),
-        seq($.documentation_comment, $._annotation_break, token.immediate(/\r\n?|\n/), choice($._configuration_annotation_run, field("target", alias($._configuration_binding, $.binding)))),
+        seq(choice($._source_annotation, $.configuration_directive), annotationTail($, ...configurationTail($))),
+        documented($, ...configurationTail($)),
         invalid($, $._dangling_annotation),
         invalid($, $._dangling_configuration),
     ),
     annotated_statement: $ => $._body_annotation_run,
     _body_annotation_run: $ => choice(
+        documented($, $._body_annotation_run, field("target", $._body_source_item)),
         seq($._source_annotation, annotationTail($, $._body_annotation_run, field("target", $._body_source_item))),
-        seq($.constraint_clause, $._annotation_break, token.immediate(/\r\n?|\n/), choice($._body_annotation_run, field("target", $._body_source_item))),
-        seq($.documentation_comment, $._annotation_break, token.immediate(/\r\n?|\n/), choice($._body_annotation_run, field("target", $._body_source_item))),
+        seq($.constraint_clause, lineTail($, $._body_annotation_run, field("target", $._body_source_item))),
         invalid($, $._dangling_annotation),
         invalid($, $._misplaced_configuration),
         invalid($, $.constraint_clause),
@@ -51,16 +58,8 @@ const annotationRules = {
         $.test_directive,
         $.unknown_source_directive,
     ),
-    // Structured doc comment: `--[...]` at the start of a logical code line.
-    // Its body uses the ordinary template construction grammar (minus the opening `[`).
-    documentation_comment: $ => seq(
-        alias($._doc_comment_open, "--["),
-        optional(choice(
-            seq(field("head", $.construction_head), optional(seq(field("separator", ":"), optional(field("body", $.template_body))))),
-            seq(field("separator", ":"), optional(field("body", $.template_body))),
-        )),
-        field("close", "]"),
-    ),
+    // `--[...]` at the start of a code line is an ordinary template.
+    documentation_comment: $ => seq(alias($._doc_comment_open, "--"), $.construction),
     export_directive: $ => seq("$export", optional(seq($._directive_operand_start, field("operand", $.export_route)))),
     configuration_directive: _ => "$config",
     fast_math_directive: _ => "$fast_math",

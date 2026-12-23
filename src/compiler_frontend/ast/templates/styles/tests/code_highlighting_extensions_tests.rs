@@ -426,7 +426,6 @@ fn moth_balanced_directive_payloads_keep_inner_brackets_and_quotes_plain() {
     for source in [
         "snippet #= [$code \"text\": [(}: ']]\nok #= true",
         "snippet #= [$css: [(}: ']]\nok #= true",
-        "snippet #= [:[$note: [(}: ']]]\nok #= true",
     ] {
         let highlighted = highlight_code_html(source, CodeLanguage::Moth);
         assert!(
@@ -435,6 +434,57 @@ fn moth_balanced_directive_payloads_keep_inner_brackets_and_quotes_plain() {
         );
         assert!(
             highlighted.ends_with("<span class='moth-code-literal'>true</span>"),
+            "{highlighted}"
+        );
+    }
+}
+
+#[test]
+fn moth_head_comments_end_at_the_bracket_the_lexer_closes() {
+    let comment = |text: &str| format!("<span class='moth-code-comment'>{text}</span>");
+    for (source, expected) in [
+        (
+            "ok = [:a[-- see [b] and \"c]d]",
+            comment("-- see [b] and &quot;c"),
+        ),
+        ("ok = [:a[--\rb]d]", comment("--")),
+        ("-- outside ] a head", comment("-- outside ] a head")),
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(highlighted.contains(&expected), "{source}: {highlighted}");
+    }
+
+    let after_comment = highlight_code_html("[:a[-- note]b] return", CodeLanguage::Moth);
+    assert!(
+        after_comment.contains("-- note</span><span class='moth-code-delimiter'>]</span>b"),
+        "{after_comment}"
+    );
+    assert!(
+        after_comment.ends_with("<span class='moth-code-keyword'>return</span>"),
+        "{after_comment}"
+    );
+}
+
+/// Documentation is a template behind a comment marker, so only the marker is a comment.
+#[test]
+fn moth_documentation_highlights_its_template() {
+    let documented = highlight_code_html("\n  --[$md: text [name]]\nreturn", CodeLanguage::Moth);
+    assert!(
+        documented.contains(
+            "<span class='moth-code-comment'>--</span><span class='moth-code-delimiter'>["
+        ),
+        "{documented}"
+    );
+    assert!(
+        documented.ends_with("<span class='moth-code-keyword'>return</span>"),
+        "{documented}"
+    );
+
+    for ordinary in ["-- [: text]", "x --[: text]"] {
+        let highlighted = highlight_code_html(ordinary, CodeLanguage::Moth);
+        let comment = &ordinary[ordinary.find("--").expect("a comment marker")..];
+        assert!(
+            highlighted.ends_with(&format!("<span class='moth-code-comment'>{comment}</span>")),
             "{highlighted}"
         );
     }

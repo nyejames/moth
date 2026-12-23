@@ -28,6 +28,7 @@ use crate::compiler_frontend::headers::dependency_target::DependencyTargetKind;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::file_references::PreparedFileReferenceTable;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::semantic_identity::{
@@ -35,8 +36,8 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
-    PrefixAnnotation, PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveKind,
-    SourceDirectiveOperand, StyleDirectiveRegistry,
+    PrefixAnnotation, PrefixAnnotationKind, PreparedEntryRun, PublicExportRouteOperand,
+    SourceDirectiveKind, SourceDirectiveOperand, StyleDirectiveRegistry,
 };
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
@@ -176,6 +177,8 @@ pub struct PreparedHeaderSyntax {
     /// so the later config barrier can consume one retained source identity.
     pub source_build_config_contracts: Vec<SourceBuildConfigContract>,
     pub top_level_const_fragments: Vec<TopLevelConstFragment>,
+    /// Documentation of every file and top-level declaration, in file and source order.
+    pub(crate) documents: Vec<RetainedDocument>,
     /// Number of top-level runtime templates in the active module root.
     ///
     /// WHY: only the active module root produces runtime slots; header parsing is the single authoritative
@@ -219,6 +222,8 @@ pub struct BoundModuleHeaders {
     /// module-local static-value projection in AST construction.
     pub source_build_config_contracts: Vec<SourceBuildConfigContract>,
     pub top_level_const_fragments: Vec<TopLevelConstFragment>,
+    /// Documentation of every file and top-level declaration, in file and source order.
+    pub(crate) documents: Vec<RetainedDocument>,
     pub entry_runtime_fragment_count: usize,
     pub const_fragment_count: usize,
     pub token_stats: TokenStats,
@@ -247,6 +252,33 @@ pub struct TopLevelConstFragment {
     pub span: SourceSpan,
     /// The key of the fragment head's own `in` item.
     pub root_insert: Option<DirectRootInsert>,
+}
+
+/// Documentation of one file or top-level declaration, waiting for its fold.
+///
+/// WHAT: the authored template and what it describes.
+/// WHY: documentation describes its target and is never a prerequisite of it. Keeping it apart
+///      from the headers lets every document fold after them, so it can't order a declaration.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RetainedDocument {
+    pub(crate) template: TokenRange,
+    pub(crate) target: DocumentationTarget,
+}
+
+impl RetainedDocument {
+    fn rebind_source_identity(
+        &mut self,
+        final_file_id: SourceId,
+        provisional_source_file: PathId,
+        logical_path: PathId,
+        path_fork: &mut PathInternerFork,
+    ) -> Result<(), InfrastructureFailure> {
+        self.template = self.template.rebind_source(final_file_id);
+        let (DocumentationTarget::Declaration(path) | DocumentationTarget::File(path)) =
+            &mut self.target;
+        *path = rebind_required_path(*path, provisional_source_file, logical_path, path_fork)?;
+        Ok(())
+    }
 }
 
 /// The authored key of a top-level `[in name ...]`.
@@ -764,11 +796,10 @@ pub struct Header {
     pub name_span: Option<SourceSpan>,
     /// Ordered source-directive annotations attached to this declaration.
     ///
-    /// WHAT: retained `$doc`/`$todo` and other source-directive operands whose semantics apply
-    ///       after the target header is known. `$export` is absent because `export_mode` owns its
-    ///       one route fact.
-    /// WHY: the header parser validates attachment once and the AST stage folds retained operands
-    ///      with the ordinary constant-expression pipeline. No later stage re-scans directive
+    /// WHAT: source directives whose semantics apply after the target header is known. `$export`
+    ///       is absent because `export_mode` owns its one route fact, and documentation because
+    ///       [`RetainedDocument`] owns it.
+    /// WHY: the header parser validates attachment once, so no later stage re-scans directive
     ///      tokens.
     pub source_directives: Vec<PrefixAnnotation>,
     /// Explicit source-kind adapter facts for generated `content #String` declarations.
@@ -1872,6 +1903,8 @@ pub struct FileFrontendPrepareOutput {
     pub dependency_selections: Vec<DependencySelection>,
     pub headers: Vec<Header>,
     pub top_level_const_fragments: Vec<TopLevelConstFragment>,
+    /// Documentation of this file and its top-level declarations, in source order.
+    pub(crate) documents: Vec<RetainedDocument>,
     /// The canonical `SourceTokens` owner retained for this file after header parsing.
     /// It is shared at module scope as the sole source owner for bounded body cursors.
     pub(crate) source_token_stream: Option<Arc<SourceTokens>>,
@@ -2072,6 +2105,7 @@ impl FileFrontendPrepareOutput {
             dependency_selections: Vec::new(),
             headers: Vec::new(),
             top_level_const_fragments: Vec::new(),
+            documents: Vec::new(),
             source_token_stream: None,
             const_template_count: 0,
             runtime_fragment_count: 0,
@@ -2170,6 +2204,9 @@ impl FileFrontendPrepareOutput {
         for fragment in &mut self.top_level_const_fragments {
             fragment.remap_path_ids(remap);
         }
+        for document in &mut self.documents {
+            document.target.remap_path_ids(remap);
+        }
         self.path_syntax.table_mut()?.remap_path_ids(remap);
         Ok(())
     }
@@ -2265,6 +2302,14 @@ impl FileFrontendPrepareOutput {
         }
         for fragment in &mut self.top_level_const_fragments {
             fragment.rebind_source_identity(
+                final_file_id,
+                provisional_source_file,
+                final_logical_path,
+                path_fork,
+            )?;
+        }
+        for document in &mut self.documents {
+            document.rebind_source_identity(
                 final_file_id,
                 provisional_source_file,
                 final_logical_path,
@@ -2401,6 +2446,14 @@ impl FileFrontendPrepareOutput {
                 fragment.root_insert.map(|insert| insert.span),
                 self.file_id,
                 "top-level const fragment insert key",
+            )?;
+        }
+        for document in &self.documents {
+            validate_source_range(
+                Some(document.template),
+                source_tokens,
+                self.file_id,
+                "documentation",
             )?;
         }
         Ok(())
@@ -2752,14 +2805,21 @@ fn validate_header_kind(
                 )?;
                 for annotation in &run.annotations {
                     validate_source_span(Some(annotation.span), file_id, "entry directive")?;
-                    validate_source_range(
-                        annotation.operand.expression_range(),
-                        source_tokens,
-                        file_id,
-                        "entry directive operand",
-                    )?;
-                    if let SourceDirectiveOperand::RegionLabel { span, .. } = annotation.operand {
-                        validate_source_span(Some(span), file_id, "entry region label")?;
+                    match annotation.kind {
+                        PrefixAnnotationKind::Documentation { template } => {
+                            validate_source_range(
+                                Some(template),
+                                source_tokens,
+                                file_id,
+                                "entry documentation",
+                            )?;
+                        }
+                        PrefixAnnotationKind::Directive {
+                            operand: SourceDirectiveOperand::RegionLabel { span, .. },
+                            ..
+                        } => validate_source_span(Some(span), file_id, "entry region label")?,
+                        PrefixAnnotationKind::Directive { .. }
+                        | PrefixAnnotationKind::Constraint { .. } => {}
                     }
                 }
             }

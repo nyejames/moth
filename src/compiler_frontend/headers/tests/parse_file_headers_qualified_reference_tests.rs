@@ -387,8 +387,8 @@ fn call_argument_commas_separate_two_occurrences() {
 }
 
 #[test]
-fn config_declaration_directive_operand_records_qualified_occurrence() {
-    let source = "$config\n$doc @math square\napi_url #String = \"https://example.test\"\n";
+fn config_declaration_documentation_records_qualified_occurrence() {
+    let source = "$config\n--[:[@math square]]\napi_url #String = \"https://example.test\"\n";
     let mut string_table = StringTable::new();
     let (output, _span_builder) = prepare_single_file(
         source,
@@ -401,7 +401,7 @@ fn config_declaration_directive_operand_records_qualified_occurrence() {
     assert_eq!(occurrences.len(), 1);
     assert!(
         occurrences[0].demand == HeaderExpressionDemand::Required,
-        "a source-directive operand fold must retain its declaration-ordering edge"
+        "a documentation fold must retain its declaration-ordering edge"
     );
     assert_eq!(string_table.resolve(occurrences[0].selected), "square");
     assert!(

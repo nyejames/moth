@@ -72,7 +72,7 @@ pub(crate) enum DirectiveFrame {
     ProducedValues(Box<super::statements::value_production::parse_values::ProducedValuesFrame>),
     LocalConstant(OwnedExpr, usize),
     LocalDeclaration(Box<super::statements::declarations::LocalDeclarationFrame>),
-    SourceDirectiveOperand(OwnedExpr),
+    Documentation(OwnedExpr),
     SourceDirectiveRun(Box<crate::compiler_frontend::style_directives::SourceDirectiveRunFrame>),
 }
 

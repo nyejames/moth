@@ -73,6 +73,8 @@ fn source_span_for(source: &str, needle: &str, occurrence: usize) -> SourceSpan 
 use crate::compiler_frontend::value_mode::ValueMode;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[path = "documentation_tests.rs"]
+mod documentation_tests;
 #[path = "parse_file_headers_cast_trait_tests.rs"]
 mod parse_file_headers_cast_trait_tests;
 #[path = "parse_file_headers_closer_label_tests.rs"]

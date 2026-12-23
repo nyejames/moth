@@ -1087,7 +1087,10 @@ fn empty_structural_children_keep_presence_and_defaults() {
         folded_template_output("[:before[if false:]after]"),
         "beforeafter"
     );
-    assert_eq!(folded_template_output("[:[from][from name][$note:]]"), "");
+    assert_eq!(
+        folded_template_output("[:[from][from name][-- Unused]]"),
+        ""
+    );
 }
 
 /// Builds a `Template` handle whose TIR root is constructed directly in the

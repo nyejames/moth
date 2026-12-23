@@ -1,0 +1,12 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "Ready!|AB\nAlpha  Omega\nAB|<code class='codeblock'> a<span class='moth-code-delimiter'>[</span><span class='moth-code-operator'>-</span><span class='moth-code-operator'>-</span> literal<span class='moth-code-delimiter'>]</span>b</code>|a -- literal\n<a|b><a|b>\nemptyempty|defaultdefault|(a)(b)|(1)(3)\n<p>word <em>emph</em> <a href=\"https://ex.com\">label</a></p>\na\nb|<a  |N>|(  ab)\n<p>Before  after -- literal.</p>"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = ["Root  end"]
+must_not_contain = ["old_name", "nested [", "root [", "mtf ["]

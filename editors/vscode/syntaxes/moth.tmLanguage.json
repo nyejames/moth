@@ -59,7 +59,7 @@
     }
   ],
   "injections": {
-    "L:(meta.embedded.block.html.moth | meta.embedded.block.css.moth) - (meta.template.code | meta.template.comment.head | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+    "L:(meta.embedded.block.html.moth | meta.embedded.block.css.moth) - (meta.template.code | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
       "comment": "An enclosing head can contain a guest template. Inhibit interpolation only inside opaque literals, not the enclosing head.",
       "patterns": [{ "include": "#template-nested" }]
     }
@@ -242,84 +242,10 @@
     "template-nested": {
       "patterns": [
         {
-          "include": "#template-head-comment"
-        },
-        {
           "include": "#template-slot"
         },
         {
-          "include": "#template-code-js"
-        },
-        {
-          "include": "#template-code-ts"
-        },
-        {
-          "include": "#template-code-py"
-        },
-        {
-          "include": "#template-code-rs"
-        },
-        {
-          "include": "#template-code-shell"
-        },
-        {
-          "include": "#template-code-moth"
-        },
-        {
-          "include": "#template-code-html"
-        },
-        {
-          "include": "#template-code-markdown"
-        },
-        {
-          "include": "#template-code-toml"
-        },
-        {
-          "include": "#template-code-json"
-        },
-        {
-          "include": "#template-code-yaml"
-        },
-        {
-          "include": "#template-code-css"
-        },
-        {
-          "include": "#template-code-c"
-        },
-        {
-          "include": "#template-code-sql"
-        },
-        {
-          "include": "#template-code-text"
-        },
-        {
-          "include": "#template-code-generic"
-        },
-        {
-          "include": "#template-html"
-        },
-        {
-          "include": "#template-markdown"
-        },
-        {
-          "include": "#template-raw"
-        },
-        {
-          "include": "#template-escape-html"
-        },
-        {
           "include": "#template-generic"
-        }
-      ]
-    },
-    "template-head": {
-      "name": "meta.template.head.moth",
-      "contentName": "meta.embedded.inline.moth",
-      "begin": "(?=[^:\\]])",
-      "end": "(?=:(?!:)|\\])",
-      "patterns": [
-        {
-          "include": "#template-head-patterns"
         }
       ]
     },
@@ -489,7 +415,7 @@
           }
         },
         {
-          "match": "(\\$code)([ \\t]+)(\"(?:[^\"\\\\]|\\\\.)*\")",
+          "match": "(\\$code)([ \\t]*)(\"(?:[^\"\\\\]|\\\\.)*\")",
           "captures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -521,10 +447,15 @@
         }
       ]
     },
+    "template-head-comment": {
+      "comment": "Stop before the first bracket that closes the head. An inner bracket left open takes the rest of the line.",
+      "name": "comment.line.double-dash.template-head.moth",
+      "match": "--(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*+)(?:\\[[^\\r\\n]*)?"
+    },
     "template-default-expression": {
       "patterns": [
         {
-          "include": "#comments"
+          "include": "#template-head-comment"
         },
         {
           "include": "#template-nested"
@@ -606,343 +537,6 @@
         }
       ]
     },
-    "template-head-comment": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.comment.head.moth",
-          "begin": "\\[(?=--)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "name": "comment.line.double-dash.template-head.moth",
-              "match": "--(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)"
-            }
-          ]
-        }
-      ]
-    },
-    "template-markdown": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.markdown.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$md\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-markdown"
-            }
-          ]
-        }
-      ]
-    },
-    "template-raw": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.raw.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$raw\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-generic"
-            }
-          ]
-        }
-      ]
-    },
-    "template-escape-html": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.escape-html.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$escape_html\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-generic"
-            }
-          ]
-        }
-      ]
-    },
-    "template-html": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.html.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$html\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-html"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-js": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.js.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:js|javascript)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-js"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-ts": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.ts.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:ts|typescript)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-ts"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-py": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.py.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:py|python)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-py"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-rs": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.rs.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:rs|rust)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-rs"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-shell": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.shell.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:sh|shell|bash)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-shell"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-moth": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.mothlang.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:moth)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-moth"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-text": {
-      "name": "meta.template.moth meta.template.code.text.moth",
-      "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:txt|text)\"[^\\[\\]:]*:)",
-      "beginCaptures": {
-        "0": { "name": "punctuation.section.template.begin.moth" }
-      },
-      "end": "\\]",
-      "endCaptures": {
-        "0": { "name": "punctuation.section.template.end.moth" }
-      },
-      "patterns": [
-        { "include": "#template-head" },
-        { "include": "#template-body-code-text" }
-      ]
-    },
-    "template-code-generic": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.generic.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\b[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-generic"
-            }
-          ]
-        }
-      ]
-    },
     "template-generic": {
       "patterns": [
         {
@@ -961,10 +555,13 @@
           },
           "patterns": [
             {
+              "include": "#template-head-comment"
+            },
+            {
               "include": "#template-head-until-formatter"
             },
             {
-              "include": "#template-formatter-fallbacks"
+              "include": "#template-formatters"
             },
             {
               "include": "#template-body-generic"
@@ -2018,8 +1615,7 @@
     "template-head-patterns": {
       "patterns": [
         {
-          "name": "comment.line.double-dash.template-head.moth",
-          "match": "--(?<body>(?:[^\\[\\]\\r\\n]++|\\[\\g<body>\\])*)"
+          "include": "#template-head-comment"
         },
         {
           "include": "#template-head-directive-targets"
@@ -2044,11 +1640,11 @@
         }
       ]
     },
-    "template-formatter-fallbacks": {
+    "template-formatters": {
       "patterns": [
         {
           "name": "meta.template.code.js.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:js|javascript)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:js|javascript)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2069,7 +1665,7 @@
         },
         {
           "name": "meta.template.code.ts.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:ts|typescript)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:ts|typescript)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2090,7 +1686,7 @@
         },
         {
           "name": "meta.template.code.py.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:py|python)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:py|python)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2111,7 +1707,7 @@
         },
         {
           "name": "meta.template.code.rs.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:rs|rust)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:rs|rust)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2132,7 +1728,7 @@
         },
         {
           "name": "meta.template.code.shell.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:sh|shell|bash)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:sh|shell|bash)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2153,7 +1749,7 @@
         },
         {
           "name": "meta.template.code.mothlang.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:moth)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:moth)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2174,7 +1770,7 @@
         },
         {
           "name": "meta.template.code.html.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:html)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:html)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2195,7 +1791,7 @@
         },
         {
           "name": "meta.template.code.markdown.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:md|markdown)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:md|markdown)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2216,7 +1812,7 @@
         },
         {
           "name": "meta.template.code.toml.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:toml)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:toml)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2237,7 +1833,7 @@
         },
         {
           "name": "meta.template.code.json.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:json)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:json)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2258,7 +1854,7 @@
         },
         {
           "name": "meta.template.code.yaml.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:yaml|yml)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:yaml|yml)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2279,7 +1875,7 @@
         },
         {
           "name": "meta.template.code.css.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:css)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:css)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2300,7 +1896,7 @@
         },
         {
           "name": "meta.template.code.c.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:c)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:c)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2321,7 +1917,7 @@
         },
         {
           "name": "meta.template.code.sql.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:sql)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:sql)\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2342,7 +1938,7 @@
         },
         {
           "name": "meta.template.code.text.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"(?:txt|text)\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"(?:txt|text)\")",
           "beginCaptures": {
             "1": { "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth" },
             "3": { "name": "string.quoted.double.moth" }
@@ -2355,7 +1951,7 @@
         },
         {
           "name": "meta.template.code.generic.moth",
-          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]+)(\"[^\"]*\")",
+          "begin": "(?<![A-Za-z0-9_])(\\$code)([ \\t]*)(\"[^\"]*\")",
           "beginCaptures": {
             "1": {
               "name": "keyword.other.template.code.directive.moth keyword.control.directive.template.moth"
@@ -2552,40 +2148,16 @@
           },
           "patterns": [
             {
+              "include": "#template-head-comment"
+            },
+            {
               "include": "#template-head-until-formatter"
             },
             {
-              "include": "#template-formatter-fallbacks"
+              "include": "#template-formatters"
             },
             {
               "include": "#template-body-markdown"
-            }
-          ]
-        }
-      ]
-    },
-    "template-code-html": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.html.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:html)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-html"
             }
           ]
         }
@@ -2628,33 +2200,6 @@
         },
         {
           "include": "text.html.basic"
-        }
-      ]
-    },
-    "template-code-markdown": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.markdown.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:md|markdown)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-markdown"
-            }
-          ]
         }
       ]
     },
@@ -2729,33 +2274,6 @@
         }
       ]
     },
-    "template-code-toml": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.toml.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:toml)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-toml"
-            }
-          ]
-        }
-      ]
-    },
     "template-body-code-toml": {
       "patterns": [
         {
@@ -2795,33 +2313,6 @@
         { "include": "source.toml.moth#value" }
       ]
     },
-    "template-code-json": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.json.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:json)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-json"
-            }
-          ]
-        }
-      ]
-    },
     "template-body-code-json": {
       "patterns": [
         {
@@ -2859,33 +2350,6 @@
         },
         {
           "include": "source.json"
-        }
-      ]
-    },
-    "template-code-yaml": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.yaml.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:yaml|yml)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-yaml"
-            }
-          ]
         }
       ]
     },
@@ -2929,33 +2393,6 @@
         }
       ]
     },
-    "template-code-css": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.css.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:css)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-css"
-            }
-          ]
-        }
-      ]
-    },
     "template-body-code-css": {
       "patterns": [
         {
@@ -2996,33 +2433,6 @@
         }
       ]
     },
-    "template-code-c": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.c.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:c)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-c"
-            }
-          ]
-        }
-      ]
-    },
     "template-body-code-c": {
       "patterns": [
         {
@@ -3060,33 +2470,6 @@
         },
         {
           "include": "source.c"
-        }
-      ]
-    },
-    "template-code-sql": {
-      "patterns": [
-        {
-          "name": "meta.template.moth meta.template.code.sql.moth",
-          "begin": "\\[(?=[^\\[\\]:]*\\$code\\s*\"(?:sql)\"[^\\[\\]:]*:)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.template.begin.moth"
-            }
-          },
-          "end": "\\]",
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.template.end.moth"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#template-head"
-            },
-            {
-              "include": "#template-body-code-sql"
-            }
-          ]
         }
       ]
     },

@@ -239,7 +239,7 @@ impl ModuleCompilerMetadata {
     ///      identities, so both are rewritten through the supplied remap.
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         for fragment in &mut self.doc_fragments {
-            fragment.target = remap.get(fragment.target);
+            fragment.target.remap_path_ids(remap);
         }
         if let Some(context) = &mut self.materialisation_context {
             Arc::make_mut(context).remap_path_ids(remap);

@@ -23,11 +23,28 @@
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 
 // -------------------------
 //  Resolved documentation fragments
 // -------------------------
+
+/// What one documentation fragment describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentationTarget {
+    /// The declaration at this module-local path.
+    Declaration(PathId),
+    /// The whole source file at this path.
+    File(PathId),
+}
+
+impl DocumentationTarget {
+    pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
+        match self {
+            Self::Declaration(path) | Self::File(path) => *path = remap.get(*path),
+        }
+    }
+}
 
 /// WHAT: carries the fully resolved documentation text and its authored source span, when one
 ///       exists. Generated documentation remains spanless rather than inventing provenance.
@@ -35,13 +52,13 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 ///      is compiler metadata, not executable HIR state.
 #[derive(Debug, Clone)]
 pub struct ModuleDocFragment {
-    /// Stable module-local declaration identity this documentation belongs to.
+    /// Stable module-local identity this documentation belongs to.
     ///
-    /// WHAT: the target declaration path, never the documentation's own source position.
-    /// WHY: consumers must join documentation to the declaration it documents; an unattached
-    ///      position would let later tooling pair text with the wrong declaration.
+    /// WHAT: the target declaration or file, never the documentation's own source position.
+    /// WHY: consumers must join documentation to what it documents; an unattached position would
+    ///      let later tooling pair text with the wrong declaration.
     #[allow(dead_code)] // Retained for deferred documentation-metadata consumers.
-    pub target: PathId,
+    pub target: DocumentationTarget,
     /// The resolved documentation text.
     ///
     /// WHY: preserved for builder/documentation-metadata consumers. Currently read only in tests;

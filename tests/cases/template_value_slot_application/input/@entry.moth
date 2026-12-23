@@ -140,13 +140,13 @@ $runtime
 ]
 -- Loose text is one value, even when a comment or insert splits it.
 $runtime
-[:noted [noted:hi][noted:a[$note: x]b][noted:]|[noted_local:hi][noted_local:a[$note: x]b][noted_local:]
+[:noted [noted:hi][noted:a[-- x]b][noted:]|[noted_local:hi][noted_local:a[-- x]b][noted_local:]
 ]
 $runtime
-[:notes [show_notes([notes:a[$note: x]b])][show_notes([notes:])]|[show_notes([notes_local:a[$note: x]b])][show_notes([notes_local:])]
+[:notes [show_notes([notes:a[-- x]b])][show_notes([notes:])]|[show_notes([notes_local:a[-- x]b])][show_notes([notes_local:])]
 ]
 $runtime
-[:bounded [bounded:ab[$note: x]c][bounded:a[in t:T]b]|[bounded_local:ab[$note: x]c][bounded_local:a[in t:T]b]
+[:bounded [bounded:ab[-- x]c][bounded:a[in t:T]b]|[bounded_local:ab[-- x]c][bounded_local:a[in t:T]b]
 ]
 -- A loop fills a bounded value slot. A guard keeps none of its loose content, so nothing bounds it.
 $runtime

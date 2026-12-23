@@ -1,0 +1,6 @@
+--[: Shapes with [@names unit] sides.]
+
+@names
+
+$export
+sides #= 4

@@ -991,30 +991,6 @@ fn duplicate_formatter_directive_names_the_repeated_directive() {
 }
 
 #[test]
-fn repeated_comment_directive_uses_duplicate_wording() {
-    let style_directives = frontend_test_style_directives();
-    let (diagnostic, string_table, _) =
-        parse_template_failure("[$note, $note: ignored]", &style_directives);
-    let view = diagnostic
-        .first()
-        .expect("duplicate comment directive should compact to one record");
-    let facts = view
-        .family_view::<InvalidTemplateStructureView>()
-        .expect("duplicate comment directive should retain typed structure facts");
-    assert_eq!(
-        facts
-            .head_conflict
-            .expect("duplicate note should retain its typed conflict")
-            .reason,
-        TemplateHeadConflictReason::DiscardedCommentDirectiveMustBeOnlyMeaningfulItem
-    );
-    assert_eq!(
-        rendered_diagnostic_message(&diagnostic, &string_table),
-        "`$note` cannot appear more than once in a template head."
-    );
-}
-
-#[test]
 fn repeated_slot_declaration_uses_duplicate_wording() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =

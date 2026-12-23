@@ -36,6 +36,7 @@ use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
 use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
@@ -936,12 +937,16 @@ fn extracts_ast_doc_fragments_into_module_metadata() {
     let mut string_table = StringTable::new();
     let first_doc = string_table.intern("First doc");
     let second_doc = string_table.intern("Second doc");
-    let first_target = path_fork
-        .try_intern_child(PathId::ROOT, string_table.intern("first"))
-        .expect("test path fits");
-    let second_target = path_fork
-        .try_intern_child(PathId::ROOT, string_table.intern("second"))
-        .expect("test path fits");
+    let first_target = DocumentationTarget::File(
+        path_fork
+            .try_intern_child(PathId::ROOT, string_table.intern("first"))
+            .expect("test path fits"),
+    );
+    let second_target = DocumentationTarget::Declaration(
+        path_fork
+            .try_intern_child(PathId::ROOT, string_table.intern("second"))
+            .expect("test path fits"),
+    );
 
     let start_function = super::entry_start_node(
         FunctionSignature {

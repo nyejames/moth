@@ -970,11 +970,7 @@ pub(crate) fn parse_symbol_statement(
                     .token_ref_at_offset(2)
                     .is_some_and(|token| token.tag() == TokenTag::OPEN_PARENTHESIS)
                 && crate::compiler_frontend::headers::starts_custom_members(
-                    (3..).map_while(|offset| {
-                        token_stream
-                            .token_ref_at_offset(offset)
-                            .map(|token| token.tag())
-                    }),
+                    token_stream.token_cursor_at(token_stream.position() + 3)?,
                     false,
                 ))
             || (next == Some(TokenTag::HASH)

@@ -25,6 +25,7 @@ mod constraints;
 pub(super) mod context;
 mod control_flow;
 mod declarations;
+mod documentation;
 mod import_config;
 mod paths;
 mod payload;
@@ -39,6 +40,7 @@ pub(crate) use constraints::*;
 pub(crate) use context::*;
 pub(crate) use control_flow::*;
 pub(crate) use declarations::*;
+pub(crate) use documentation::*;
 pub(crate) use import_config::*;
 pub(crate) use paths::*;
 pub(crate) use payload::*;
@@ -450,9 +452,6 @@ pub(crate) fn invalid_template_directive_message(
             "region" => "`$region` requires a bare label, such as `$region scratch`.".to_owned(),
             "in" => "`in` needs a bare slot name. Write `[in title: ...]` or `[in title, value]`.".to_owned(),
             "from" => "Supply a compile-time default after `=` or remove `=` to leave the slot without a default.".to_owned(),
-            "doc" | "todo" => {
-                format!("`${name}` requires exactly one compile-time `String` operand.")
-            }
             _ => format!("Template directive '{name}' is missing a required argument."),
         },
         InvalidTemplateDirectiveReason::RetiredDirective { directive } => match directive {
@@ -490,9 +489,6 @@ pub(crate) fn invalid_template_directive_message(
         InvalidTemplateDirectiveReason::InvalidArgument { detail } => {
             let message = match name {
                 "region" => "`$region` requires one bare snake_case label, not `_` or a value.".to_owned(),
-                "doc" | "todo" => {
-                    format!("`${name}` requires exactly one compile-time `String` operand.")
-                }
                 _ => format!("Invalid argument for template directive '{name}'."),
             };
             match detail {
@@ -518,11 +514,6 @@ pub(crate) fn invalid_template_directive_message(
             "config" => {
                 format!(
                     "`${name}` takes no operand and must occupy its own line. Remove the operand, colon, or parentheses after it."
-                )
-            }
-            "doc" | "todo" => {
-                format!(
-                    "`${name}` takes one bare operand. Remove parentheses or the extra value."
                 )
             }
             "from" => {
@@ -643,14 +634,8 @@ pub(crate) fn invalid_template_directive_message(
             "export" => {
                 "`$export` is a source modifier and cannot appear in a template head.".to_owned()
             }
-            "doc" | "todo" => {
-                format!("`${name}` is a source directive and cannot appear in a template head.")
-            }
             "fast_math" => {
                 format!("`${name}` is a source modifier and cannot appear in a template head.")
-            }
-            "note" => {
-                "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
             }
             "in" => {
                 "Move `[in title: ...]` or `[in title, value]` into a template body that applies the receiving wrapper.".to_owned()
@@ -672,8 +657,6 @@ pub(crate) fn invalid_template_directive_message(
             "region" => "`$region name` must precede an eligible standalone runtime scope, loop or statement `if` on a later line, with no intervening blank line. Add that construct or remove the directive.".to_owned(),
             "export" => "`$export` must immediately precede an eligible public declaration or direct-selection dependency clause.\n                 Add an eligible item on the following line, or remove the directive.".to_owned(),
             "config" => "`$config` must immediately precede an explicitly typed top-level compile-time `#` binding.\n                 Add that binding on the following line, or remove the directive.".to_owned(),
-            "doc" => "`$doc` must immediately precede an eligible declaration.\n                 Add the declaration on the following line, or remove the directive.".to_owned(),
-            "todo" => "`$todo` must immediately precede an eligible declaration or executable statement.\n                 Add that construct on the following line, or remove the directive.".to_owned(),
             "fast_math" => format!(
                 "`${name}` must immediately precede a function declaration or a complete executable statement.\n                 Add that construct on the following line, or remove the directive."
             ),
@@ -697,9 +680,6 @@ pub(crate) fn invalid_template_directive_message(
                 "`$export` must modify an eligible public declaration or a direct-selection dependency clause."
                     .to_owned()
             }
-            "doc" => "`$doc` must attach to an eligible declaration.".to_owned(),
-            "todo" => "`$todo` must attach to an eligible declaration or executable statement."
-                .to_owned(),
             "fast_math" => format!(
                 "`${name}` must attach to a runtime function declaration (including methods and generic functions) or a complete executable statement."
             ),
@@ -724,7 +704,7 @@ pub(crate) fn render_invalid_template_directive(
     // The terse protocol reserves pipes for field separators. Keep binding examples in guidance.
     let guidance = match facts.reason {
         InvalidTemplateDirectiveCode::UnknownDirective => vec![
-            "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, and the `$export`, `$config` and `$fast_math` source modifiers.".to_owned(),
+            "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code` and the `$export`, `$config` and `$fast_math` source modifiers.".to_owned(),
         ],
         InvalidTemplateDirectiveCode::RetiredBeforeDirective
         | InvalidTemplateDirectiveCode::RetiredAfterDirective => {

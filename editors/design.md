@@ -59,7 +59,7 @@ Prefer the grammar DSL. Use a small external C scanner only where tests demonstr
 
 ## Template modes and embedded highlighting
 
-Moth syntax owns all outer delimiters, even when a formatter body contains another language. In ordinary code, `--` begins a line comment. In a template body it is content. Braces, strings, backticks and colons obey the active mode. A quoted Moth string can contribute literal bracket characters. Raw text must not be retokenized as expressions because of a receiving type.
+Moth syntax owns all outer delimiters, even when a formatter body contains another language. In ordinary code, `--` begins a line comment. An adjacent `--[` that starts a code line opens a documentation template instead. In a template head, `--` always begins a comment, which ends at the line break or before the bracket that closes the head. In a template body `--` is content. Braces, strings, backticks and colons obey the active mode. A quoted Moth string can contribute literal bracket characters. Raw text must not be retokenized as expressions because of a receiving type.
 
 Recognise a formatter in its authored head, including a head with a wrapper, insert or control suffix. The formatter applies to its own body, not the head or arbitrary descendants. In an `.mtf` file, the implicit outer body and nested constructions with no explicit formatter default to Moth Markdown. Explicit nested formatters override that default. Outside that file kind, do not infer inherited formatting beyond the canonical contract.
 
@@ -70,9 +70,8 @@ V1 classification:
 - `$md`: Moth's Markdown subset, including headings, lists, emphasis, inline code, Moth-aware links and explicit section IDs.
 - `$code "language"`: the named supported source language, including Moth itself. The compiler-owned language inventory defines aliases and available names.
 - `$code` without an operand: generic code highlighting. `$code "text"`, `$raw` and `$escape_html`: plain text, subject to the applicable child rules.
-- `$note`: comment across its entire balanced body, with no nested live Moth highlights.
 
-A plain template operand of `$doc` receives the same Moth Markdown presentation as `$md`. This is an editor-only default, not implicit compiler formatting. Explicit formatters override the default. The documentation directive and its operand keep distinct scopes. `$todo` remains a source annotation with its own role.
+A documentation template with no formatter receives the same Moth Markdown presentation as `$md`. This is an editor-only default, not implicit compiler formatting. Explicit formatters override the default. The `--` marker keeps its own documentation scope, apart from the template it opens.
 
 The `$code` body keeps balanced brackets as listing source and does not evaluate nested Moth contributions. Highlight that source using the selected language, not ordinary template interpolation. Unknown, unavailable or nonliteral language operands use the documented generic or plain fallback. A valid literal supported language must highlight in a normal supported installation. A missing parser is an explicit degraded state, not a reason to silently claim complete support.
 
@@ -84,7 +83,7 @@ Some hosts have different query predicates, child exclusion rules, parser availa
 
 ### Early prototype gates
 
-Before completing the whole grammar, exercise the same small mixed-language fixtures in all four hosts. Include HTML attributes containing interpolation, a CSS declaration body, nested Markdown with links and IDs, a code listing containing Moth brackets and notes, sibling bodies using the same guest language and an unclosed template head. Measure recovery when editing the delimiters. Prove that code and guest captures do not overlap incorrectly.
+Before completing the whole grammar, exercise the same small mixed-language fixtures in all four hosts. Include HTML attributes containing interpolation, a CSS declaration body, nested Markdown with links and IDs, a code listing containing Moth brackets and comments, sibling bodies using the same guest language and an unclosed template head. Measure recovery when editing the delimiters. Prove that code and guest captures do not overlap incorrectly.
 
 VS Code is the main integration risk because the public extension APIs do not offer the same native injection mechanism as Zed and Neovim. Test token appearance with semantic highlighting enabled and disabled, language configuration behaviour inside guest bodies and parser availability. Do not lower the release requirement or turn the fallback TextMate grammar into a full competing parser to get around a failed prototype. Bring a concrete limitation and options to the project lead before selecting a different approach.
 

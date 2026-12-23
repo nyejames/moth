@@ -1,4 +1,4 @@
 Box = (
-    $doc [:Field docs.]
+    $fast_math
     label String,
 )

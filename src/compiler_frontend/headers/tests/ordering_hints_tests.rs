@@ -165,24 +165,20 @@ fn constant_initializer_content_value_records_content_hint() {
 }
 
 #[test]
-fn source_directive_operand_records_content_hint() {
-    let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("$doc [:[@docs/intro.mtf]]\nvalue #= 1\n");
+fn documentation_discovers_content_without_ordering_its_declaration() {
+    for source in [
+        "--[:[@docs/intro.mtf]]\nvalue #= 1\n",
+        "$config\n--[:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
+    ] {
+        let (output, ..) = prepare_source(source);
+        let header = header_of_kind(&output.headers, "constant", |kind| {
+            matches!(kind, HeaderKind::Constant { .. })
+        });
 
-    let header = header_of_kind(&output.headers, "constant", |kind| {
-        matches!(kind, HeaderKind::Constant { .. })
-    });
-
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
-    assert_eq!(occurrences.len(), 1);
-    let mut expected = HashSet::new();
-    expected.insert(content_hint(
-        "docs/intro.mtf/content",
-        occurrences[0],
-        &mut strings,
-        &mut path_fork,
-    ));
-    assert_hints(header, &expected);
+        let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+        assert_eq!(occurrences.len(), 1, "{source}");
+        assert_hints(header, &HashSet::new());
+    }
 }
 
 #[test]
@@ -402,28 +398,6 @@ fn recollecting_content_hints_deduplicates_into_the_hint_set() {
             .eq(std::iter::repeat_n(1usize, 2)),
         "each shell with one content value should hold exactly one hint"
     );
-}
-
-#[test]
-fn config_declaration_directive_operand_records_content_hint() {
-    let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "$config\n$doc [:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
-    );
-
-    let header = header_of_kind(&output.headers, "constant", |kind| {
-        matches!(kind, HeaderKind::Constant { .. })
-    });
-
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
-    assert_eq!(occurrences.len(), 1);
-    let mut expected = HashSet::new();
-    expected.insert(content_hint(
-        "docs/intro.mtf/content",
-        occurrences[0],
-        &mut strings,
-        &mut path_fork,
-    ));
-    assert_hints(header, &expected);
 }
 
 // ------------------------

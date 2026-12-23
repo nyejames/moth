@@ -6,6 +6,7 @@
 
 use super::super::schema::DiagnosticCategory;
 use super::calls_data::InvalidMultiBindCode;
+use super::documentation::misplaced_documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
     CharFact, CountFact, FactCapacityError, FactCodec, IdRemap, OptPathFact, OptStringFact,
@@ -865,7 +866,7 @@ diagnostic_family! {
         facts: [expected: TokenFact, found: OptTokenFact],
         labels: [],
         extra: None,
-        ctor: generated expected_token_from_projections,
+        ctor: generated expected_token,
         view: ExpectedTokenView,
         render: render_expected_token,
     }
@@ -1168,11 +1169,26 @@ diagnostic_family! {
     }
 }
 
+/// The draft for a `found` token that stands where `expected` belongs.
+pub(crate) fn expected_token_from_projections(
+    expected: DiagnosticToken,
+    found: Option<DiagnosticToken>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    if let Some(misplaced) = found.and_then(|found| misplaced_documentation(found.tag(), span)) {
+        return misplaced;
+    }
+    expected_token(expected, found, span)
+}
+
 /// The unexpected-token draft for a token the parser did not expect, at `span`.
 pub(crate) fn unexpected_token_from_tag(
     found: DiagnosticToken,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
+    if let Some(misplaced) = misplaced_documentation(found.tag(), span) {
+        return misplaced;
+    }
     DiagnosticDraft::with_facts(&UNEXPECTED_TOKEN, span, |cursor| {
         cursor.push::<UnexpectedTokenFact>(&UnexpectedTokenShape::Token(found))
     })

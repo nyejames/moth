@@ -29,7 +29,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::TemplateOutput;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{StyleDirectiveSpec, TemplateOutputRequirement};
+use crate::compiler_frontend::style_directives::{StyleDirectiveKind, StyleDirectiveSpec};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -1059,28 +1059,12 @@ fn skip_carrier_layout(
     index: usize,
     strings: &mut StringTable,
 ) -> Result<Option<usize>, InfrastructureFailure> {
-    use crate::compiler_frontend::utilities::token_scan::{
-        TemplateBodyChildForm, template_body_directive_form,
-    };
     match cursor.token_ref_at(index).map(|token| token.tag()) {
         Some(TokenTag::NEWLINE) => Ok(Some(index + 1)),
         Some(TokenTag::RAW_STRING_LITERAL | TokenTag::STRING_SLICE_LITERAL) => Ok(cursor
             .token_string_id_at_in(index, strings)?
             .filter(|id| is_layout_text(strings.resolve(*id)))
             .map(|_| index + 1)),
-        Some(TokenTag::TEMPLATE_HEAD)
-            if cursor
-                .token_ref_at(cursor.after_newlines(index + 1))
-                .is_some_and(|token| {
-                    token.tag() == TokenTag::STYLE_DIRECTIVE
-                        && template_body_directive_form(cursor, token, strings)
-                            == Some(TemplateBodyChildForm::Note)
-                }) =>
-        {
-            // Consume only the note's token boundary. The ordinary parser
-            // still diagnoses malformed or incompatible directives.
-            Ok(cursor.bracket_closer_position(index).map(|close| close + 1))
-        }
         _ => Ok(None),
     }
 }
@@ -1152,7 +1136,7 @@ pub(crate) fn is_layout_text(text: &str) -> bool {
 }
 
 fn directive_establishes_text(spec: &StyleDirectiveSpec) -> bool {
-    spec.output_requirement == TemplateOutputRequirement::Character
+    !matches!(spec.kind, StyleDirectiveKind::SourceModifier { .. })
 }
 
 fn is_string_cast_target(cast_target: CastTargetContext, environment: &TypeEnvironment) -> bool {

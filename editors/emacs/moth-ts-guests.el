@@ -76,15 +76,6 @@
           (unless has-expression (throw 'opaque nil))))
       first-close)))
 
-(defun moth-ts--plain-doc-operand-p (operand)
-  (let ((owner (treesit-node-parent operand)))
-    (while (and owner (equal (treesit-node-type owner) "grouped_expression")
-                (treesit-node-eq operand (treesit-node-child-by-field-name owner "value")))
-      (setq operand owner
-            owner (treesit-node-parent operand)))
-    (and owner (equal (treesit-node-type owner) "documentation")
-         (treesit-node-eq operand (treesit-node-child-by-field-name owner "operand")))))
-
 (defun moth-ts--body-guest-language (body construction implicit-markdown)
   (when (and construction (equal (treesit-node-type construction) "construction")
              (treesit-node-eq body (treesit-node-child-by-field-name construction "body")))
@@ -118,7 +109,9 @@
                                         (or (string-suffix-p "_directive" type)
                                             (equal type "slot_insert"))))
                                     (treesit-node-children head t))))
-                 (or implicit-markdown (moth-ts--plain-doc-operand-p construction)))
+                 (or implicit-markdown
+                     (equal (treesit-node-type (treesit-node-parent construction))
+                            "documentation_comment")))
             'moth-guest-moth-markdown)))))))
 
 (defun moth-ts--generic-listing-p (body)

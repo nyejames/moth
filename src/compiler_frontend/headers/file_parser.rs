@@ -10,17 +10,20 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::invalid_constraint_use;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation::invalid_documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::compiler_messages::{
-    InvalidConstraintUseReason, InvalidDeclarationReason, InvalidReceiverDeclarationReason,
-    InvalidStatementPositionReason, InvalidTemplateDirectiveReason,
+    InvalidConstraintUseReason, InvalidDeclarationReason, InvalidDocumentationReason,
+    InvalidReceiverDeclarationReason, InvalidStatementPositionReason,
+    InvalidTemplateDirectiveReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -36,7 +39,8 @@ use crate::compiler_frontend::headers::public_export_route_conflicts::{
     PublicExportRouteClaim, case_conflicting_public_export_route_diagnostic,
 };
 use crate::compiler_frontend::headers::qualified_references::{
-    collect_export_operand_paths, collect_qualified_references, push_header_expression_ranges,
+    HeaderExpressionRange, collect_export_operand_paths, collect_qualified_references,
+    push_header_expression_ranges,
 };
 use crate::compiler_frontend::headers::start_capture::capture_entry_bracket_range;
 use crate::compiler_frontend::headers::symbol_collection::is_receiver_method_candidate;
@@ -47,8 +51,9 @@ use crate::compiler_frontend::headers::top_level_classifier::{
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, Header,
     HeaderBuildContext, HeaderExportMode, HeaderKind, HeaderParseContext, HeaderParseFailure,
-    RetainedDependencyClause, SourceTokenOwner,
+    RetainedDependencyClause, RetainedDocument, SourceTokenOwner,
 };
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::file_references::classify_prepared_file_references;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
@@ -56,8 +61,8 @@ use crate::compiler_frontend::source_packages::root_file::file_name_is_config_fi
 use crate::compiler_frontend::style_directives::{
     PrefixAnnotation, PrefixAnnotationKind, PreparedEntryRun, SourceDirectiveKind,
     SourceDirectiveOperand, SourceModifierOperand, SourceOperandCaptureError,
-    StyleDirectiveRegistry, capture_constraint_prefix, capture_source_directive_operand,
-    source_modifier_contract,
+    StyleDirectiveRegistry, capture_constraint_prefix, capture_documentation,
+    capture_source_directive_operand, source_modifier_contract,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -94,31 +99,38 @@ fn export_mode_for(
     annotations: &[PrefixAnnotation],
     context: &HeaderParseContext<'_>,
 ) -> FileParserResult<HeaderExportMode> {
-    let Some(annotation) = annotations
+    let Some((name, operand)) = annotations
         .iter()
-        .find(|annotation| annotation.is_directive(SourceDirectiveKind::Export))
+        .find_map(|annotation| match annotation.kind {
+            PrefixAnnotationKind::Directive {
+                kind: SourceDirectiveKind::Export,
+                name,
+                operand,
+            } => Some((name, operand)),
+            _ => None,
+        })
     else {
         return Ok(HeaderExportMode::Private);
     };
 
-    let route = match annotation.operand {
+    let route = match operand {
         SourceDirectiveOperand::None => None,
         SourceDirectiveOperand::PublicRoute(route) => {
             if let Err(reason) =
                 validate_export_route(route.path, context.path_fork, context.string_table)
             {
                 return Err(diagnostic_failure(templates::invalid_template_directive(
-                    Some(annotation.name_id),
+                    Some(name),
                     InvalidTemplateDirectiveReason::InvalidExportRoute { reason },
                     Some(route.span),
                 )));
             }
             Some(route)
         }
-        SourceDirectiveOperand::Expression(_) | SourceDirectiveOperand::RegionLabel { .. } => {
+        SourceDirectiveOperand::RegionLabel { .. } => {
             crate::compiler_bug!(
                 CompilerStage::HeaderParsing,
-                "`$export` retained an expression operand though its contract accepts only a public route",
+                "`$export` retained a label though its contract accepts only a public route",
             );
         }
     };
@@ -221,10 +233,22 @@ impl PendingSourceDirectiveRun {
             .expect("a pending source directive run is never empty")
     }
 
-    fn named(&self, name_id: StringId) -> Option<&PrefixAnnotation> {
-        self.annotations
-            .iter()
-            .find(|annotation| annotation.name_id == name_id)
+    /// Add one prefix after checking that the pending run doesn't already hold it.
+    fn extend_unique(
+        pending: &mut Option<Self>,
+        annotation: PrefixAnnotation,
+        start_index: TokenIndex,
+    ) -> FileParserResult<()> {
+        if let Some(earlier) = pending.as_ref().and_then(|pending| {
+            pending
+                .annotations
+                .iter()
+                .find(|earlier| annotation.repeats(earlier))
+        }) {
+            return Err(diagnostic_failure(earlier.repeated(annotation.span)));
+        }
+        Self::extend(pending, annotation, start_index);
+        Ok(())
     }
 
     /// Add one prefix to the pending run, starting the run when none is waiting.
@@ -245,6 +269,41 @@ impl PendingSourceDirectiveRun {
     }
 }
 
+/// Settles a run that a blank line or the end of the file separates from any target.
+///
+/// WHAT: documentation on its own describes the file when no source item precedes it. Every other
+///       run is missing its target.
+/// WHY: only the header walk sees both the blank line and whether the file has begun.
+fn finish_untargeted_run(
+    run: PendingSourceDirectiveRun,
+    source_item_seen: bool,
+    source_file: PathId,
+    state: &mut HeaderFileParseState,
+) -> FileParserResult<()> {
+    let template = match run.annotations.as_slice() {
+        [
+            PrefixAnnotation {
+                kind: PrefixAnnotationKind::Documentation { template },
+                ..
+            },
+        ] if !source_item_seen => *template,
+        _ => return Err(diagnostic_failure(run.first().dangling())),
+    };
+    let marker = run.first().span;
+    if let Some(earlier) = state.file_documentation_marker {
+        return Err(diagnostic_failure(
+            invalid_documentation(InvalidDocumentationReason::RepeatedForFile, Some(marker))
+                .with_label(Some(earlier), Some(LabelDraftMessage::EarlierDocumentation)),
+        ));
+    }
+    state.file_documentation_marker = Some(marker);
+    state.documents.push(RetainedDocument {
+        template,
+        target: DocumentationTarget::File(source_file),
+    });
+    Ok(())
+}
+
 /// Build the diagnostic for a declaration header that rejects a prefix.
 ///
 /// WHAT: fast mode and constraints on a compile-time `#` function get their own reason, because
@@ -257,26 +316,30 @@ fn rejected_header_prefix(kind: &HeaderKind, annotation: &PrefixAnnotation) -> D
     };
     let compile_time = signature.evaluation == CallableEvaluation::Const;
     match annotation.kind {
-        PrefixAnnotationKind::Directive(SourceDirectiveKind::FastMath)
-        | PrefixAnnotationKind::Constraint(_)
+        PrefixAnnotationKind::Directive {
+            kind: SourceDirectiveKind::FastMath,
+            ..
+        }
+        | PrefixAnnotationKind::Constraint { .. }
             if compile_time =>
         {
             annotation.compile_time_target()
         }
-        PrefixAnnotationKind::Constraint(_) => invalid_constraint_use(
+        PrefixAnnotationKind::Constraint { name, .. } => invalid_constraint_use(
             InvalidConstraintUseReason::BelongsInHead,
-            Some(annotation.name_id),
+            Some(name),
             Some(annotation.span),
         ),
-        PrefixAnnotationKind::Directive(_) => annotation.wrong_target(),
+        PrefixAnnotationKind::Directive { .. } | PrefixAnnotationKind::Documentation { .. } => {
+            annotation.wrong_target()
+        }
     }
 }
 
 /// Whether this file may author the directive's declared target at all.
 ///
 /// WHAT: `$export` belongs only to an API facade root; `$config` keeps its existing placement
-///       contract, which its declaration-level target check owns. `$doc` and `$todo` are ordinary
-///       source directives with no file-role restriction.
+///       contract, which its declaration-level target check owns.
 /// WHY: an ineligible file is a placement failure at the directive, not a missing or wrong target
 ///      on the next item.
 fn source_directive_allowed_in_file(
@@ -284,10 +347,7 @@ fn source_directive_allowed_in_file(
     context: &HeaderParseContext<'_>,
 ) -> bool {
     match kind {
-        SourceDirectiveKind::Config
-        | SourceDirectiveKind::Doc
-        | SourceDirectiveKind::Todo
-        | SourceDirectiveKind::FastMath => true,
+        SourceDirectiveKind::Config | SourceDirectiveKind::FastMath => true,
         SourceDirectiveKind::Region => !context.is_config_file,
         SourceDirectiveKind::Runtime => {
             !context.is_config_file && context.file_role == FileRole::ActiveEntryRoot
@@ -333,8 +393,19 @@ fn source_directive_for(
 /// WHY: attachment is a syntactic fact, but recording the prefix on an ineligible declaration
 ///      would hand a later stage a target its contract cannot accept.
 fn header_accepts_prefix(kind: &HeaderKind, prefix: PrefixAnnotationKind) -> bool {
-    let PrefixAnnotationKind::Directive(directive) = prefix else {
-        return false;
+    let directive = match prefix {
+        PrefixAnnotationKind::Directive { kind, .. } => kind,
+        PrefixAnnotationKind::Constraint { .. } => return false,
+        PrefixAnnotationKind::Documentation { .. } => {
+            return matches!(
+                kind,
+                HeaderKind::Function { .. }
+                    | HeaderKind::Custom { .. }
+                    | HeaderKind::TypeAlias { .. }
+                    | HeaderKind::Trait { .. }
+                    | HeaderKind::Constant { .. }
+            );
+        }
     };
     match directive {
         SourceDirectiveKind::Config => {
@@ -347,14 +418,6 @@ fn header_accepts_prefix(kind: &HeaderKind, prefix: PrefixAnnotationKind) -> boo
         }
         SourceDirectiveKind::Region | SourceDirectiveKind::Runtime => false,
         SourceDirectiveKind::Export => kind.is_authored_public_export_declaration(),
-        SourceDirectiveKind::Doc | SourceDirectiveKind::Todo => matches!(
-            kind,
-            HeaderKind::Function { .. }
-                | HeaderKind::Custom { .. }
-                | HeaderKind::TypeAlias { .. }
-                | HeaderKind::Trait { .. }
-                | HeaderKind::Constant { .. }
-        ),
         // Free functions, receiver methods and generic functions are all this header kind. Const
         // functions run only at compile time, so they never select a runtime numeric mode.
         SourceDirectiveKind::FastMath => matches!(
@@ -367,20 +430,19 @@ fn header_accepts_prefix(kind: &HeaderKind, prefix: PrefixAnnotationKind) -> boo
 
 /// Whether the AST statement owner may validate this prefix against a following statement.
 ///
-/// WHAT: documentation, TODO, region labels, fast mode and constraints travel into the entry body
-///       for statement attachment. Export and config never do.
+/// WHAT: documentation, region labels, fast mode and constraints travel into the entry body for
+///       statement attachment. Export and config never do.
 /// WHY: the header walk must keep rejecting declaration-only directives at the header boundary
 ///       while leaving runtime root statements to the one statement parser that owns them.
 fn prefix_may_target_statement(prefix: PrefixAnnotationKind) -> bool {
     matches!(
         prefix,
-        PrefixAnnotationKind::Constraint(_)
-            | PrefixAnnotationKind::Directive(
-                SourceDirectiveKind::Doc
-                    | SourceDirectiveKind::Todo
-                    | SourceDirectiveKind::Region
-                    | SourceDirectiveKind::FastMath
-            )
+        PrefixAnnotationKind::Constraint { .. }
+            | PrefixAnnotationKind::Documentation { .. }
+            | PrefixAnnotationKind::Directive {
+                kind: SourceDirectiveKind::Region | SourceDirectiveKind::FastMath,
+                ..
+            }
     )
 }
 
@@ -426,6 +488,9 @@ fn parse_headers_in_file_inner(
     // One source-modifier run awaiting the next eligible top-level declaration or dependency
     // clause.
     let mut pending_source_directive: Option<PendingSourceDirectiveRun> = None;
+    // Set by the first token that isn't documentation. Only documentation before it can describe
+    // the file.
+    let mut source_item_seen = false;
     loop {
         let current_index = cursor.position();
         let current = cursor.current().ok_or_else(|| {
@@ -435,6 +500,12 @@ fn parse_headers_in_file_inner(
             ))
         })?;
         let current_tag = current.tag();
+        if !matches!(
+            current_tag,
+            TokenTag::MODULE_START | TokenTag::NEWLINE | TokenTag::EOF | TokenTag::DOC_COMMENT
+        ) {
+            source_item_seen = true;
+        }
         if !runtime_delimiters.is_top_level() && current_tag != TokenTag::EOF {
             if current_tag == TokenTag::TEMPLATE_HEAD {
                 // A rejected foreign-root body has no AST consumer, so validate nested template
@@ -478,13 +549,16 @@ fn parse_headers_in_file_inner(
             classify_current_item_ref(canonical, current, follower)
         };
 
+        // A blank physical line ends the run. Comment-only lines keep it because comments produce
+        // no token and do not add a line break to this token.
+        let ends_run = current_tag == TokenTag::EOF
+            || (current_tag == TokenTag::NEWLINE && current.shape().newline_has_blank_line());
+        if ends_run && let Some(run) = pending_source_directive.take() {
+            finish_untargeted_run(run, source_item_seen, source_file, state)?;
+        }
+
         if let Some(pending) = pending_source_directive.as_ref() {
             if current_tag == TokenTag::NEWLINE {
-                // A blank physical line ends the directive run; comment-only lines keep it
-                // because comments produce no token and do not add a line break to this token.
-                if current.shape().newline_has_blank_line() {
-                    return Err(diagnostic_failure(pending.first().dangling()));
-                }
                 if let Some(pending) = pending_source_directive.as_mut() {
                     pending.saw_line_break = true;
                 }
@@ -497,16 +571,18 @@ fn parse_headers_in_file_inner(
                     item,
                     HeaderFileItem::StyleDirective(_)
                         | HeaderFileItem::ConstraintPrefix
-                        | HeaderFileItem::Eof
+                        | HeaderFileItem::Documentation
                 )
             {
                 return Err(diagnostic_failure(pending.first().wrong_target()));
             }
 
             match &item {
-                // The next prefix is handled by its own arm so a repeated name can cite both
-                // authored spans.
-                HeaderFileItem::StyleDirective(_) | HeaderFileItem::ConstraintPrefix => {}
+                // The next prefix is handled by its own arm so a repeat can cite both authored
+                // spans.
+                HeaderFileItem::StyleDirective(_)
+                | HeaderFileItem::ConstraintPrefix
+                | HeaderFileItem::Documentation => {}
                 HeaderFileItem::Dependency => {
                     if let Some(annotation) = pending
                         .annotations
@@ -530,7 +606,7 @@ fn parse_headers_in_file_inner(
                         }
                         // A top-level entry binding is a runtime-body local declaration. The
                         // statement owner distinguishes it from an ordinary expression and
-                        // attaches `$doc` only when the declaration shape is eligible.
+                        // attaches documentation only when the declaration shape is eligible.
                         record_pending_run_for_statement(
                             canonical,
                             state,
@@ -553,9 +629,8 @@ fn parse_headers_in_file_inner(
                     {
                         return Err(diagnostic_failure(annotation.wrong_target()));
                     }
-                    // Statement attachment validates `$doc` against a declaration and accepts
-                    // `$todo` on executable statements. Carry the complete run into the entry
-                    // body instead of rejecting declaration targets here.
+                    // Statement attachment validates documentation against a declaration. Carry
+                    // the complete run into the entry body instead of rejecting targets here.
                     record_pending_run_for_statement(
                         canonical,
                         state,
@@ -564,9 +639,8 @@ fn parse_headers_in_file_inner(
                     )?;
                     continue;
                 }
-                HeaderFileItem::Eof => {
-                    return Err(diagnostic_failure(pending.first().dangling()));
-                }
+                // The end of the file already ended the run above.
+                HeaderFileItem::Eof => {}
             }
         }
 
@@ -636,12 +710,12 @@ fn parse_headers_in_file_inner(
                     for annotation in &run.annotations {
                         let allowed = matches!(
                             annotation.kind,
-                            PrefixAnnotationKind::Constraint(_)
-                                | PrefixAnnotationKind::Directive(
-                                    SourceDirectiveKind::Runtime
-                                        | SourceDirectiveKind::Todo
-                                        | SourceDirectiveKind::FastMath
-                                )
+                            PrefixAnnotationKind::Constraint { .. }
+                                | PrefixAnnotationKind::Directive {
+                                    kind: SourceDirectiveKind::Runtime
+                                        | SourceDirectiveKind::FastMath,
+                                    ..
+                                }
                         );
                         if !runtime || !allowed {
                             return Err(diagnostic_failure(annotation.wrong_target()));
@@ -674,17 +748,20 @@ fn parse_headers_in_file_inner(
                 let annotation =
                     capture_constraint_prefix(cursor, current, name_id, context.string_table)
                         .map_err(diagnostic_failure)?;
-                if let Some(earlier) = pending_source_directive
-                    .as_ref()
-                    .and_then(|pending| pending.named(annotation.name_id))
-                {
-                    return Err(diagnostic_failure(earlier.repeated(annotation.span)));
-                }
-                PendingSourceDirectiveRun::extend(
+                PendingSourceDirectiveRun::extend_unique(
                     &mut pending_source_directive,
                     annotation,
                     current_index,
-                );
+                )?;
+            }
+
+            HeaderFileItem::Documentation => {
+                let annotation = capture_documentation(cursor, current, context.string_table)?;
+                PendingSourceDirectiveRun::extend_unique(
+                    &mut pending_source_directive,
+                    annotation,
+                    current_index,
+                )?;
             }
 
             HeaderFileItem::StyleDirective(name_id) => {
@@ -701,10 +778,12 @@ fn parse_headers_in_file_inner(
                     )));
                 }
 
-                if let Some(earlier) = pending_source_directive
-                    .as_ref()
-                    .and_then(|pending| pending.named(name_id))
-                {
+                if let Some(earlier) = pending_source_directive.as_ref().and_then(|pending| {
+                    pending
+                        .annotations
+                        .iter()
+                        .find(|annotation| annotation.is_directive(kind))
+                }) {
                     return Err(diagnostic_failure(earlier.repeated(current_span)));
                 }
                 if pending_source_directive.is_some()
@@ -723,15 +802,16 @@ fn parse_headers_in_file_inner(
                     name_id,
                     current_span,
                     &context.path_syntax,
-                    context.string_table,
                 )?;
                 PendingSourceDirectiveRun::extend(
                     &mut pending_source_directive,
                     PrefixAnnotation {
-                        kind: PrefixAnnotationKind::Directive(kind),
-                        name_id,
+                        kind: PrefixAnnotationKind::Directive {
+                            kind,
+                            name: name_id,
+                            operand,
+                        },
                         span: current_span,
-                        operand,
                     },
                     current_index,
                 );
@@ -883,10 +963,18 @@ fn handle_symbol_item(
             annotation,
         )));
     }
-    // `$export` has already contributed its one route fact to `export_mode` and passed target
-    // validation. Keeping the annotation would retain a second copy of the route through every
-    // path remap and source rebind without any production reader.
-    source_directives.retain(|directive| !directive.is_directive(SourceDirectiveKind::Export));
+    // `export_mode` already owns the route, and documentation folds after every header, so
+    // neither stays on the header it was written above.
+    source_directives.retain(|annotation| {
+        if let PrefixAnnotationKind::Documentation { template } = annotation.kind {
+            state.documents.push(RetainedDocument {
+                template,
+                target: DocumentationTarget::Declaration(declaration_path),
+            });
+            return false;
+        }
+        !annotation.is_directive(SourceDirectiveKind::Export)
+    });
     header.source_directives = source_directives;
 
     // Structural directive targets are already settled by the pending-run preflight and
@@ -1413,27 +1501,30 @@ fn attach_structural_file_facts(
         // rows are still consumed so the file-reference classifier never treats them as file
         // values. Reuse the same range collection the expression lane uses instead of repeating
         // its header match.
-        for expression_range in header_ranges.iter().copied() {
-            // A source-directive operand is metadata syntax, not part of the config contract
-            // value. Keep it in the ordinary expression lane so its content and qualified
-            // references stay visible to ordering and file-reference discovery.
-            if header.source_directives.iter().any(|directive| {
-                directive.operand.expression_range() == Some(expression_range.range)
-            }) {
-                qualified_reference_ranges.push(
-                    crate::compiler_frontend::headers::qualified_references::HeaderExpressionRange::const_required(
-                        header_index,
-                        expression_range.range,
-                    ),
-                );
-                continue;
-            }
+        for expression_range in &header_ranges {
             append_source_range_paths(
                 &mut consumed_path_syntax_ids,
                 canonical,
                 expression_range.range,
             )?;
         }
+    }
+
+    // Documentation orders no header but discovers paths like any other expression.
+    consumed_path_syntax_ids.extend(collect_export_operand_paths(
+        canonical,
+        output.documents.iter().map(|document| document.template),
+        output.path_syntax.table(),
+        style_directives,
+        string_table,
+    )?);
+    if !is_config_file {
+        qualified_reference_ranges.extend(
+            output
+                .documents
+                .iter()
+                .map(|document| HeaderExpressionRange::documentation(document.template)),
+        );
     }
 
     let first_occurrence_shell_ordinal = u32::try_from(output.file_dependency_clauses.len())

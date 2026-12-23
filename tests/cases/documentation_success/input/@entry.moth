@@ -1,0 +1,34 @@
+-- An ordinary comment may come first.
+--[$md:
+    # [title]
+
+    [@notes/about.mtf]
+
+    Uses [sides] sides and [@shapes sides] again. [: Nested [title]] ["]"]
+]
+
+@shapes sides
+@kit kit_name
+@only_documented as documented
+
+--[: Named after its later use.]
+title #= "Fixture"
+
+--[:
+    Adds the sides.
+
+    The blank line above is content.
+] -- An ordinary comment may follow.
+add {value I32 -> I32:
+    --[: A local of a collection type.]
+    amounts [I32] = [value, sides]
+    --[: The running total.]
+    total ~= 0
+    loop amounts |amount| {
+        ~total += amount
+    }
+    return total
+}
+
+$runtime
+[: [kit_name()] total=[add(38)]]

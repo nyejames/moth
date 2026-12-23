@@ -58,8 +58,8 @@ impl HeaderExpressionDemand {
 /// An authored expression interval and its declaration-ordering demand.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeaderExpressionRange {
-    /// Index of the header shell that owns this range.
-    pub(crate) header_index: usize,
+    /// Index of the header shell that owns this range, or `None` for documentation.
+    pub(crate) header_index: Option<usize>,
     /// Exact authored token interval.
     pub(crate) range: TokenRange,
     /// The ordering demand of this range.
@@ -73,7 +73,19 @@ impl HeaderExpressionRange {
     ///      ranges with one explicit constructor instead of reconstructing the flag per range.
     pub(crate) fn const_required(header_index: usize, range: TokenRange) -> Self {
         Self {
-            header_index,
+            header_index: Some(header_index),
+            range,
+            demand: HeaderExpressionDemand::Required,
+        }
+    }
+
+    /// Build the range of one document's template.
+    ///
+    /// WHY: documents fold after every declaration, so a reference in one must never order the
+    ///      declaration it describes.
+    pub(crate) fn documentation(range: TokenRange) -> Self {
+        Self {
+            header_index: None,
             range,
             demand: HeaderExpressionDemand::Required,
         }
@@ -81,7 +93,7 @@ impl HeaderExpressionRange {
 
     pub(crate) fn expression(header_index: usize, range: TokenRange) -> Self {
         Self {
-            header_index,
+            header_index: Some(header_index),
             range,
             demand: HeaderExpressionDemand::Runtime,
         }
@@ -99,12 +111,13 @@ impl HeaderExpressionRange {
 ///      deliberately not a dependency clause and never enters file visibility.
 #[derive(Clone, Debug)]
 pub struct QualifiedReferenceOccurrence {
-    /// Index of the header shell that authored this occurrence in source order.
+    /// Index of the header shell that authored this occurrence in source order, or `None` for
+    /// one in documentation.
     ///
     /// WHAT: file preparation numbers its own headers from zero; symbol collection rebases the
     ///       index into the module-wide header vector.
     /// WHY: Stage 3 ordering reads occurrences per header without rescanning token ranges.
-    pub owning_header_index: usize,
+    pub owning_header_index: Option<usize>,
     /// Authored provider path and shell identity, shared with ordinary direct-selection clauses.
     pub dependency: RetainedDependencyPath,
     /// The single selected symbol immediately after the path on the same physical line.
@@ -543,7 +556,7 @@ pub(crate) fn push_const_required_expression_ranges(
                         HeaderExpressionDemand::ConstParameter,
                     );
                     ranges.push(HeaderExpressionRange {
-                        header_index,
+                        header_index: Some(header_index),
                         range: default.view(source)?.source_extent(),
                         demand,
                     });
@@ -560,7 +573,7 @@ pub(crate) fn push_const_required_expression_ranges(
             for member in syntax.all_fields() {
                 if let Some(default) = member.default {
                     ranges.push(HeaderExpressionRange {
-                        header_index,
+                        header_index: Some(header_index),
                         range: default.view(source)?.source_extent(),
                         demand: HeaderExpressionDemand::FieldDefault(index),
                     });
@@ -573,7 +586,7 @@ pub(crate) fn push_const_required_expression_ranges(
 
     let mut push = |range: TokenRange, demand| {
         ranges.push(HeaderExpressionRange {
-            header_index,
+            header_index: Some(header_index),
             range,
             demand,
         });
@@ -581,7 +594,7 @@ pub(crate) fn push_const_required_expression_ranges(
     match &header.kind {
         HeaderKind::Constant { declaration } => {
             // A config-qualified initializer stays ordering-neutral until config validation
-            // succeeds, but attached source-directive operands still fold during emission.
+            // succeeds.
             if declaration.config_contract.is_none() {
                 if let Some(range) = declaration.initializer_range {
                     push(range, HeaderExpressionDemand::Required);
@@ -616,16 +629,6 @@ pub(crate) fn push_const_required_expression_ranges(
         | HeaderKind::Trait { .. }
         | HeaderKind::TraitConformance { .. }
         | HeaderKind::TraitIncompatibility { .. } => {}
-    }
-
-    // Source-directive operands fold before their target is emitted, exactly like a const
-    // initializer, so their qualified references must create the same ordering edge and content
-    // dependency. A public export route is a namespace identity rather than an expression, so
-    // only typed expression operands contribute a range.
-    for directive in &header.source_directives {
-        if let Some(operand) = directive.operand.expression_range() {
-            push(operand, HeaderExpressionDemand::Required);
-        }
     }
     Ok(())
 }

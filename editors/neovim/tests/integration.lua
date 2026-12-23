@@ -224,7 +224,7 @@ eq(html, language_for_byte(parser, 1, 52), 'last included UTF-8 byte of HTML str
 eq('moth_template', language_for_byte(parser, 1, 54), 'Moth-owned HTML hole')
 eq(html, language_for_byte(parser, 1, 60), 'first HTML byte after interpolation')
 eq(markdown, language_for_byte(parser, 1, 90), 'nested Markdown body')
-eq('moth_template', language_for_byte(parser, 5, 52), 'opaque note stays with root')
+eq('moth_template', language_for_byte(parser, 5, 52), 'opaque head comment stays with root')
 
 local configured_path = vim.fn.tempname() .. '.mtf'
 vim.fn.writefile({ '# User-selected plain text' }, configured_path)
@@ -474,7 +474,7 @@ end
 local source = open(vim.fs.joinpath(fixtures, 'source-structure.moth'), 'moth')
 local source_parser = parse(source, 'moth')
 assert(not source_parser:parse(true)[1]:root():has_error(), 'shared source fixture did not parse')
-assert(has_capture(source, 26, 4, 'moth', 'function.builtin'), 'missing built-in source assert capture')
+assert(has_capture(source, 34, 4, 'moth', 'function.builtin'), 'missing built-in source assert capture')
 local function enable_folds()
   vim.wo.foldmethod, vim.wo.foldexpr = 'expr', 'v:lua.vim.treesitter.foldexpr()'
   vim.cmd('normal! zx')
@@ -482,36 +482,37 @@ local function enable_folds()
 end
 
 enable_folds()
-eq(11, vim.fn.foldclosed(12), 'display block native fold')
-eq(18, vim.fn.foldclosedend(12), 'display block ends at its authored brace')
-eq(2, vim.fn.foldlevel(13), 'nested if inside display')
-eq(0, vim.fn.foldlevel(19), 'fold does not swallow following conformance')
+eq(12, vim.fn.foldclosed(13), 'display function native fold')
+eq(21, vim.fn.foldclosedend(13), 'display function ends at its authored brace')
+eq(2, vim.fn.foldlevel(16), 'nested if inside display')
+eq(0, vim.fn.foldlevel(22), 'fold does not swallow the following blank line')
 vim.wo.foldmethod = 'manual'
-local indented = scratch('.moth', { 'display |this Label| -> String {', 'return "x"', '}' })
+local indented = scratch('.moth', { 'display {', 'this Label -> String', ':', '--[: shown]', 'text = "x"', 'return text', '}' })
 vim.bo[indented].shiftwidth = 2
 vim.cmd('normal! gg=G')
-eq('  return "x"', api.nvim_buf_get_lines(indented, 1, 2, false)[1], 'indent a real source body')
+eq({ '  this Label -> String', ':', '  --[: shown]', '  text = "x"', '  return text', '}' },
+  api.nvim_buf_get_lines(indented, 1, 7, false), 'indent a real source signature and body')
 
 local docs = scratch('.moth', {
-  '$doc (([:*grouped*]))', 'part = true',
-  '$doc [$raw:**not markup**]', 'raw = true',
-  '$doc (compose([:*not a plain operand*]))', 'ignored = true',
+  '--[-- why', ':*documented*]', 'part = true',
+  '--[$raw:**not markup**]', 'raw = true',
+  'late = 1 --[:*not documentation*]',
   'page = [: **ordinary text** [$md:*nested*]]',
 })
 local docs_parser = parse(docs, 'moth')
 local docs_bodies = projected(docs, assert(docs_parser:children()[markdown]))
-eq({ ['*grouped*'] = true, ['*nested*'] = true }, vim.tbl_map(function() return true end, docs_bodies),
-  'only the plain grouped documentation operand and independently explicit child default to Markdown')
+eq({ ['*documented*'] = true, ['*nested*'] = true }, vim.tbl_map(function() return true end, docs_bodies),
+  'only plain documentation and an explicit child select Markdown')
 
-local docs_fold = scratch('.moth', { '$doc (([:', '  *Documented*', ']))', 'part = true' })
+local docs_fold = scratch('.moth', { '--[:', '  *Documented*', ']', 'part = true' })
 local _, docs_fold_tree = parse(docs_fold, 'moth')
 local body_fold
 for _, node in ts.query.get('moth', 'folds'):iter_captures(docs_fold_tree:root(), docs_fold) do
   if node:type() == 'construction' then body_fold = { node:range() } end
 end
-eq({ 0, 7, 2, 1 }, body_fold, 'the grouped body itself folds, not just its parentheses')
+eq({ 0, 2, 2, 1 }, body_fold, 'the documentation template folds from its own bracket')
 enable_folds()
-eq(1, vim.fn.foldclosed(2), 'grouped plain documentation folds as Markdown')
+eq(1, vim.fn.foldclosed(2), 'plain documentation folds as Markdown')
 vim.wo.foldmethod = 'manual'
 
 local mixed_indent = scratch('.mtf', {

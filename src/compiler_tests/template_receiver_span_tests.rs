@@ -288,14 +288,14 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
         // A formatter must see its text, so only that text is published.
         (
             "key, $raw",
-            "[$note:ignored]",
+            "[if false:never]",
             "[String]",
             r#"[if from key:["G"]]"#,
             "invalid_template_slot.imported_insert_non_text_operand",
         ),
         (
             "key, $html",
-            "[$note:ignored]",
+            "[if false:never]",
             "[I32]",
             "[from key]",
             "invalid_template_slot.imported_insert_non_text_operand",

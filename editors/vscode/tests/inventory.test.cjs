@@ -66,12 +66,9 @@ test("retired source scopes and grammar roles are removed", () => {
 
 test("literal listing aliases and embedded editing languages agree with the guest inventory", () => {
     const { repository } = grammars.get("source.moth");
-    const directIncludes = repository["template-nested"].patterns.map(rule => rule.include);
-    const fallbackRules = repository["template-formatter-fallbacks"].patterns;
-    const directGenericIndex = directIncludes.indexOf("#template-code-generic");
-    const fallbackGenericIndex = fallbackRules.findIndex(rule => rule.name === "meta.template.code.generic.moth");
-    assert.ok(directGenericIndex >= 0, "missing generic direct rule");
-    assert.ok(fallbackGenericIndex >= 0, "missing generic fallback rule");
+    const rules = repository["template-formatters"].patterns;
+    const genericIndex = rules.findIndex(rule => rule.name === "meta.template.code.generic.moth");
+    assert.ok(genericIndex >= 0, "missing generic rule");
 
     const aliasesIn = rule => rule.begin?.match(/"\(\?:([a-z|]+)\)"/)?.[1].split("|").sort();
     const ruleNames = { javascript: "js", typescript: "ts", python: "py", rust: "rs", bash: "shell" };
@@ -81,17 +78,10 @@ test("literal listing aliases and embedded editing languages agree with the gues
         if (!guest.aliases) continue;
         const ruleName = ruleNames[id] ?? id;
         const scopeSuffix = id === "moth" ? "mothlang" : ruleName;
-        const directInclude = `#template-code-${ruleName}`;
-        const fallbackName = `meta.template.code.${scopeSuffix}.moth`;
-        const directIndex = directIncludes.indexOf(directInclude);
-        const fallbackIndex = fallbackRules.findIndex(rule => rule.name === fallbackName);
-        assert.ok(directIndex >= 0 && directIndex < directGenericIndex, `${directInclude} must precede generic`);
-        assert.ok(fallbackIndex >= 0 && fallbackIndex < fallbackGenericIndex, `${fallbackName} must precede generic`);
-
-        const directRule = repository[directInclude.slice(1)];
-        const expectedAliases = [...guest.aliases].sort();
-        assert.deepEqual(aliasesIn(directRule.begin ? directRule : directRule.patterns[0]), expectedAliases, directInclude);
-        assert.deepEqual(aliasesIn(fallbackRules[fallbackIndex]), expectedAliases, fallbackName);
+        const name = `meta.template.code.${scopeSuffix}.moth`;
+        const index = rules.findIndex(rule => rule.name === name);
+        assert.ok(index >= 0 && index < genericIndex, `${name} must precede generic`);
+        assert.deepEqual(aliasesIn(rules[index]), [...guest.aliases].sort(), name);
         expectedLanguages[`meta.embedded.block.code.${scopeSuffix}.moth`] = hostLanguages[id] ?? id;
     }
     const bodyScopes = new Set();

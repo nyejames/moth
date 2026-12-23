@@ -59,7 +59,7 @@ use crate::compiler_frontend::execution_constraints::RequiredConstraints;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    SourceOperandFoldResources, StatementRole, parse_statement_source_directive_run,
+    DocumentationFoldResources, StatementRole, parse_statement_source_directive_run,
 };
 use crate::compiler_frontend::symbols::identifier_policy;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -129,12 +129,12 @@ struct StatementTemplateResources<'a, 'env> {
     path_fork: &'a mut PathInternerFork,
 }
 
-/// Parses one template that statement dispatch owns and rejects a root body-only directive.
+/// Parses one template that statement dispatch owns and rejects a root presence guard.
 ///
-/// WHAT: a `$note` or `if from` belongs inside a template body, so a root one reports its
-///       placement error at the directive. Every other parsed template returns to the caller.
-/// WHY: the parsed root kind is authoritative. A literal or identifier merely spelled `note` is
-///      ordinary content, and only the template parser knows which directive the head holds.
+/// WHAT: an `if from` guard belongs inside a template body, so a root one reports its placement
+///       error at the guard. Every other parsed template returns to the caller.
+/// WHY: the parsed root kind is authoritative, and only the template parser knows what the head
+///      holds.
 fn parse_statement_template(
     token_stream: &mut AstCursor,
     context: &ScopeContext,
@@ -178,10 +178,6 @@ fn parse_statement_template(
             .body_only_directive_span
             .unwrap_or_else(|| template_span.into());
         match template_ir.kind {
-            TemplateType::Comment => Some(templates::note_outside_template_body(
-                string_table.intern("note"),
-                directive_span.anchor,
-            )),
             // A guard is a template-body child. A statement or runtime fragment root never
             // supplies the receiving application that owns its presence.
             TemplateType::Supplied(_) => Some(templates::presence_guard_outside_template_body(
@@ -576,11 +572,14 @@ fn parse_body_draft(
             return Err(diagnostic.into());
         }
 
-        if matches!(current_tag, TokenTag::STYLE_DIRECTIVE | TokenTag::MUST) {
+        if matches!(
+            current_tag,
+            TokenTag::STYLE_DIRECTIVE | TokenTag::MUST | TokenTag::DOC_COMMENT
+        ) {
             let attachment = parse_statement_source_directive_run(
                 token_stream,
                 context,
-                SourceOperandFoldResources {
+                DocumentationFoldResources {
                     type_interner,
                     expression_builder,
                     const_values,

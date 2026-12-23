@@ -638,6 +638,7 @@ impl<'a> CompilerFrontend<'a> {
                 module_symbols: sorted.module_symbols,
                 binding_environment: sorted.binding_environment,
                 top_level_const_fragments: sorted.top_level_const_fragments,
+                documents: sorted.documents,
             },
             AstBuildContext {
                 external_package_registry: Arc::clone(self.external_package_registry),

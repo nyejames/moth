@@ -456,9 +456,8 @@ unit_code! {
     impl TemplateHeadConflictReason {
         MultipleFormatters = 1,
         DuplicateExclusiveDirective = 2,
-        DiscardedCommentDirectiveMustBeOnlyMeaningfulItem = 3,
-        PresenceGuardMustBeExclusive = 4,
-        SlotDeclarationMustBeExclusive = 5,
+        PresenceGuardMustBeExclusive = 3,
+        SlotDeclarationMustBeExclusive = 4,
     }
 }
 
@@ -604,6 +603,7 @@ unit_code! {
         SlotLoopMissingItemBinding = 62,
         SlotCaptureUnsupportedOperation = 63,
         MissingRequiredBuilderRootSlot = 64,
+        CommentOnlyBrackets = 65,
     }
 }
 
@@ -795,6 +795,9 @@ impl InvalidTemplateStructureCode {
             }
             InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
                 (Self::BodyChildMapMustBeOutsideText, None, None)
+            }
+            InvalidTemplateStructureReason::CommentOnlyBrackets => {
+                (Self::CommentOnlyBrackets, None, None)
             }
             InvalidTemplateStructureReason::OrdinaryEntryFragment => {
                 (Self::OrdinaryEntryFragment, None, None)
@@ -990,6 +993,7 @@ impl InvalidTemplateStructureCode {
             Self::BodyChildMapMustBeOutsideText => {
                 InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
             }
+            Self::CommentOnlyBrackets => InvalidTemplateStructureReason::CommentOnlyBrackets,
             Self::OrdinaryEntryFragment => InvalidTemplateStructureReason::OrdinaryEntryFragment,
             Self::SpreadInSlotArgument => InvalidTemplateStructureReason::SpreadInSlotArgument,
             Self::SpreadRequiresCollection => {
@@ -1299,22 +1303,6 @@ pub(crate) fn invalid_template_directive(
         cursor.push::<OptStringFact>(&detail)?;
         Ok(())
     })
-}
-
-/// Builds the `$note` placement diagnostic for a note outside a template body.
-///
-/// WHAT: one constructor for every owner that rejects a parsed root note at its directive.
-/// WHY: expression, statement and direct-fragment owners each reject a misplaced note, so the
-///      directive name and reason live here once instead of at every site.
-pub(crate) fn note_outside_template_body(
-    note_name: StringId,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    invalid_template_directive(
-        Some(note_name),
-        InvalidTemplateDirectiveReason::WrongContext,
-        span,
-    )
 }
 
 /// Builds the `if from` placement diagnostic for a guard outside a template body.

@@ -126,12 +126,6 @@ pub enum TemplateType {
     /// `[in name: ...]` and `[in name, value]` helpers carry a contribution that only an
     /// immediate parent template can consume during slot composition.
     SlotInsert(SlotKey),
-
-    /// A `$note` comment whose balanced body is discarded without output.
-    ///
-    /// Only a direct child of a template body accepts one; expression, template-head value and
-    /// direct source-fragment positions reject it at the directive.
-    Comment,
 }
 
 /// Classifies how "constant" a template value is during AST evaluation.
@@ -364,10 +358,10 @@ pub struct Template {
     /// Exact authored source range for this template, when available.
     pub span: Option<SourceSpan>,
 
-    /// Authored `$note`, `if from` or `from` site. Expression, fragment and statement
-    /// checks use the template kind to reject misplaced notes and guards, then report
-    /// this site rather than the opening bracket. A plain slot read also records a
-    /// site, so the span alone doesn't identify a child-only form.
+    /// Authored `if from` or `from` site. Expression, fragment and statement checks use
+    /// the template kind to reject a misplaced guard, then report this site rather than
+    /// the opening bracket. A plain slot read also records a site, so the span alone
+    /// doesn't identify a guard.
     pub(crate) body_only_directive_span: Option<SourceSpanCover>,
 }
 

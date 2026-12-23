@@ -68,9 +68,9 @@ pub struct AstConstTopLevelFragment {
 ///
 /// WHAT: carries the folded value, its validated builder destination and its dependencies.
 /// WHY: fragment collection pairs these two facts with the header's authored span and runtime
-///      insertion index; folding produces nothing else a const fragment needs. Root `$note` and
-///      `if from` templates never reach this record because placement validation rejects them
-///      before folding.
+///      insertion index; folding produces nothing else a const fragment needs. Root `if from`
+///      templates never reach this record because placement validation rejects them before
+///      folding.
 pub(crate) struct FoldedConstTemplateResult {
     pub(crate) value: ConstFragmentValue,
     pub(crate) destination: ConstFragmentDestination,

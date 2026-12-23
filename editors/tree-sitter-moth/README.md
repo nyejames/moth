@@ -5,7 +5,7 @@ The workspace builds the Moth, MTF and MON parsers, the internal Moth Markdown g
 The [design](../design.md), [highlighting vocabulary](../highlighting.md) and [roadmap](../roadmap.md) own scope. The three root languages share ordinary JavaScript rule definitions. Tree-sitter generates the parser sources and node metadata per grammar.
 
 - `common/`: shared lexical leaves, expressions, records, types, control headers and templates.
-- `grammars/moth/`: source root with bindings, typed signatures, nominal and generic declarations, traits, statement blocks and documentation operands.
+- `grammars/moth/`: source root with bindings, typed signatures, nominal and generic declarations, traits, statement blocks and documentation comments.
 - `grammars/mtf/`: implicit template root.
 - `grammars/mon/`: explicit or implicit literal record root, nominal records, choices, sequences and maps.
 - `grammars/moth-markdown/`: internal presentation guest with no file association. It exposes authored highlights, not rendered Markdown.
@@ -28,7 +28,7 @@ npm run validate
 
 For qualification, run `npm run generate` a second time and compare the generated grammar C, node metadata, headers and materialised queries against the first run and the tracked files. Run the host gates after building all parser assets. See the [shared fixture commands](../tests/README.md#integration-and-release-checks) and [measured qualification](../pre-activation-progress.md) for the clean-checkout evidence.
 
-With Emscripten SDK 4.0.21 active, also run `npm run validate:wasm`. This gate builds from the same generated sources and compares fresh and incremental native and Wasm trees after edits in all four grammars (`test:scanner`). It then checks the same shared fixture as an implicit `.mtf`, an explicit `[$md:…]` and a plain `$doc` operand in Web Tree-sitter 0.25.10 (`test:markdown`). Neither test exercises an editor host.
+With Emscripten SDK 4.0.21 active, also run `npm run validate:wasm`. This gate builds from the same generated sources and compares fresh and incremental native and Wasm trees after edits in all four grammars (`test:scanner`). It then checks the same shared fixture as an implicit `.mtf`, an explicit `[$md:…]` and a plain `--[:…]` documentation comment in Web Tree-sitter 0.25.10 (`test:markdown`). Neither test exercises an editor host.
 
 Build the portable parser inventory and check native/Wasm parity:
 
@@ -55,7 +55,11 @@ Slot reads, `if from` guards, `in` inserts and slot loops (`[loop from rows [Str
 
 In `[in title, value]` the `construction_head` holds the argument in its `value` field beside the `slot_insert`. A head has that field only for one whole argument without a body. In `[in title, value:...]` the same item stays an ordinary head item. The parser can't put the argument inside `slot_insert` because the colon that rules it out comes later.
 
-MTF defaults unformatted bodies to Moth Markdown, including an `if from` guard or slot loop body without its own formatter. An `in` insert body gets no implicit Markdown. Explicit formatters override that default. A `--[...]` documentation comment body has the same editor-only Markdown default. The grammar already omits `$doc`, `$todo` and `$note`, which the compiler accepts until documentation comments replace them.
+MTF defaults unformatted bodies to Moth Markdown, including an `if from` guard or slot loop body without its own formatter. An `in` insert body gets no implicit Markdown. Explicit formatters override that default. A `documentation_comment` is the `--` marker and an ordinary `construction`, whose unformatted body gets the same editor-only Markdown default.
+
+`--[` at the start of a source or block line opens documentation. After code on the same line, including an opener or an arm colon, it is a `comment`. In a template head or bracketed type the scanner ends a `comment` before the closing bracket. Two external tokens that the scanner never emits, `_head_end` and `_opener_line`, mark those positions.
+
+The compiler rejects a line-start `--[` anywhere else in code, such as in arguments, a type body or a callable head. The scanner takes the whole template as one `invalid_documentation_comment`, so the code after it still parses. Inside a template head the same spelling is a `comment`. The parser can't tell which one applies within parentheses, so the scanner looks ahead for the head's closing bracket. An unclosed template, or a later stray `]` in code or a line comment, also leaves it a `comment`.
 
 Each current body owns one ordered range list. HTML and CSS receive only direct `template_text` intervals. CSS inline declarations use the same native grammar entry as a stylesheet. Moth Markdown also receives the authored `[]` bytes for a head-only expression anchor or `[` for an opaque child. Raw text alone cannot distinguish those kinds of gap. The runtime clips captures to content intervals, excluding every marker and Moth interpolation. Use native indices for each runtime: Web Tree-sitter uses UTF-16 indices and columns.
 

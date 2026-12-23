@@ -793,7 +793,7 @@ fn duplicate_source_modifier_messages_name_the_incoming_conflict() {
     // incoming one is already attached.
     let mut string_table = StringTable::new();
 
-    for name in ["export", "config", "doc", "todo"] {
+    for name in ["export", "config"] {
         let name_id = string_table.intern(name);
         let compact = compact_bag_for_test(
             DiagnosticBag::from(templates::invalid_template_directive(
@@ -834,7 +834,6 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
     let template_directive = string_table.intern("insert");
     let export_directive = string_table.intern("export");
     let config_directive = string_table.intern("config");
-    let note_directive = string_table.intern("note");
     let namespace_name = string_table.intern("card");
     let cases = [
         (
@@ -905,15 +904,6 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
                 None,
             ),
             "`$export` is a source modifier and cannot appear in a template head.",
-            "WrongContext",
-        ),
-        (
-            templates::invalid_template_directive(
-                Some(note_directive),
-                InvalidTemplateDirectiveReason::WrongContext,
-                None,
-            ),
-            "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.",
             "WrongContext",
         ),
         (

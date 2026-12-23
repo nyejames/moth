@@ -1,0 +1,5 @@
+-- The document reads `b`, which depends on the constant it documents.
+--[: See [@y b] and [twice(3)].]
+a #= 1
+
+twice #{value I32 -> I32: return value * 2}

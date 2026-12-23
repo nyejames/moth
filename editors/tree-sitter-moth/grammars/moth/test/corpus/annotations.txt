@@ -41,8 +41,9 @@ parse_text {
             (builtin_type))))
       body: (annotated_statement
         (documentation_comment
-          body: (template_body
-            (template_text)))
+          (construction
+            body: (template_body
+              (template_text))))
         target: (binding
           name: (identifier)
           type: (type_annotation
@@ -70,8 +71,9 @@ count #I32 = 3
 (source_file
   (annotated_declaration
     (documentation_comment
-      body: (template_body
-        (template_text)))
+      (construction
+        body: (template_body
+          (template_text))))
     (configuration_directive)
     target: (binding
       name: (identifier)

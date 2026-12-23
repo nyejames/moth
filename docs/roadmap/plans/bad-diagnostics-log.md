@@ -62,3 +62,15 @@ wrapper #String = [:[if from title String? is none,:t]]
 ```
 
 This reports MOTH-SYNTAX-0021 "`if from` requires a `:` body" although the colon follows the comma. It should point at the comma and say to remove it.
+
+## A comment in template text widens a formatter diagnostic
+
+```moth
+page #String = [$md:
+First line. [-- check this]
+
+Link: @#Bad_1!
+]
+```
+
+The invalid marker is reported at the start of the text run instead of on the line that holds it. Removing the comment restores the exact position. The text on both sides of the comment is one token whose span also covers the comment, so `SourceSpan::narrow_inline` can't map an offset back to the source and the callers in `styles/validation.rs`, `styles/whitespace.rs` and `styles/markdown/types.rs` use the whole run. Ending the token at the comment isn't a fix on its own: whitespace trimming, the empty body check, the space before a named insert and collection text slots each read one text piece at a time, so output changed. The run needs its own offsets for the removed parts.

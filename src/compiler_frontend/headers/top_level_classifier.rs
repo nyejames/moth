@@ -6,8 +6,12 @@
 
 use crate::compiler_frontend::declaration_syntax::type_syntax::builtin_scalar_type_name_for_tag;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRef, TokenTag};
-use crate::compiler_frontend::utilities::token_scan::{TokenFactView, logical_line_continues};
+use crate::compiler_frontend::tokenizer::tokens::{
+    SourceTokens, TokenCursor, TokenIndex, TokenRef, TokenTag,
+};
+use crate::compiler_frontend::utilities::token_scan::{
+    TokenFactView, logical_line_continues, skip_documentation,
+};
 
 pub(super) enum HeaderFileItem {
     Symbol(StringId),
@@ -20,6 +24,8 @@ pub(super) enum HeaderFileItem {
     StyleDirective(StringId),
     /// A `must NAME` constraint prefix at a top-level statement boundary.
     ConstraintPrefix,
+    /// The `--` of a `--[...]` documentation comment at a top-level statement boundary.
+    Documentation,
     Eof,
     StartBodyToken,
 }
@@ -73,6 +79,10 @@ pub(super) fn classify_tagged_item(
 
     if current_tag == TokenTag::MUST && at_statement_boundary {
         return HeaderFileItem::ConstraintPrefix;
+    }
+
+    if current_tag == TokenTag::DOC_COMMENT && at_statement_boundary {
+        return HeaderFileItem::Documentation;
     }
 
     if current_tag == TokenTag::MUST || current_tag == TokenTag::TRAIT_THIS {
@@ -208,19 +218,29 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
 /// At module scope, empty members, a variant colon or a declared field identify a type.
 /// Grouped value expressions and ordinary named-entry literals remain initializers.
 fn starts_custom_type(tokens: TokenFactView<'_>, first: usize) -> bool {
-    starts_custom_members(
-        (first..tokens.len()).filter_map(|index| tokens.get(index).map(|token| token.tag)),
-        true,
-    )
+    let members = tokens
+        .cursor_at(first)
+        .expect("the opening parenthesis before these members is in the view");
+    starts_custom_members(members, true)
 }
 
 /// Empty parentheses at any depth indicate a declaration only at module scope.
-pub(crate) fn starts_custom_members(
-    tags: impl Iterator<Item = TokenTag>,
-    module_scope: bool,
-) -> bool {
+/// Documentation proves nothing about its surroundings, so the item after it decides.
+pub(crate) fn starts_custom_members(mut members: TokenCursor<'_>, module_scope: bool) -> bool {
     use crate::compiler_frontend::declaration_syntax::type_syntax::token_can_start_type_specification;
-    let mut tags = tags.filter(|tag| *tag != TokenTag::NEWLINE);
+    let mut tags = std::iter::from_fn(|| {
+        loop {
+            let skipped = skip_documentation(&mut members)
+                .expect("a complete bracket pair closes inside its own token view");
+            if skipped {
+                continue;
+            }
+            let tag = members.advance().map(TokenRef::tag);
+            if tag != Some(TokenTag::NEWLINE) {
+                return tag;
+            }
+        }
+    });
     loop {
         return match tags.next() {
             Some(TokenTag::CLOSE_PARENTHESIS) if module_scope => true,

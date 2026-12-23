@@ -605,12 +605,12 @@ $export
 styled_table #= [$html:
     <table style="border-collapse: collapse; border: 1px solid; padding: 1em;">
 
-        [$note: The first row is styled differently to indicate that it is a header row.]
+        [-- The first row is styled differently to indicate that it is a header row.]
         <tr style="background-color: hsla(192, 100%, 32%, 0.23);">
             [from 1]
         </tr>
 
-        [$note: Each remaining row is styled with a dotted border to separate the rows visually.]
+        [-- Each remaining row is styled with a dotted border to separate the rows visually.]
         [loop from [String] |row|:<tr style="border-bottom: 1px dotted grey;">[row]</tr>]
 
     </table>

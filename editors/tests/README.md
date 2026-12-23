@@ -18,7 +18,7 @@ Use one shared fixture per behaviour where practical. Each editor checks the sam
 - CSS stylesheet rules and inline declarations, including a nested contribution.
 - Moth Markdown headings, emphasis, inline code, Moth-aware links and IDs. Verify unsupported CommonMark forms do not receive structural captures.
 - A Moth code listing containing bracket constructions, plus a listing in another supported language. A listing never becomes live outer interpolation.
-- Every literal supported `$code` language and alias, generic code, plain text, raw/escaped bodies and balanced notes.
+- Every literal supported `$code` language and alias, generic code, plain text, raw/escaped bodies and head comments.
 - Two sibling bodies of the same guest language, with an unclosed child in one. Verify unrelated siblings do not merge or lose highlighting.
 - An implicit .mtf body with nested default Markdown and an explicit formatter override.
 - A MON implicit/explicit root, nested records, sequences and maps, Unicode escapes and forbidden source-only expressions.

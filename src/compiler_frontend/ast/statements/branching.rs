@@ -63,6 +63,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::style_directives::reject_prefixed_arm;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
@@ -922,6 +923,9 @@ pub(crate) fn parse_match_block(
                 .map(|body| MatchArmBody::Else(body, arm_span))
             }
             TokenTag::WHEN => return Err(mixed_arms(token_stream)),
+            TokenTag::DOC_COMMENT | TokenTag::STYLE_DIRECTIVE | TokenTag::MUST => {
+                return Err(reject_prefixed_arm(token_stream, context, string_table));
+            }
             _ => return Err(expected_arm(token_stream)),
         };
         match arm {
@@ -1905,6 +1909,9 @@ pub(crate) fn parse_ordered_decision(
                 )));
             }
             TokenTag::WHEN => return Err(mixed_arms(token_stream)),
+            TokenTag::DOC_COMMENT | TokenTag::STYLE_DIRECTIVE | TokenTag::MUST => {
+                return Err(reject_prefixed_arm(token_stream, context, string_table));
+            }
             _ => return Err(expected_arm(token_stream)),
         };
         match arm {

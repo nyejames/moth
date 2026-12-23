@@ -72,11 +72,10 @@ use crate::compiler_frontend::compiler_messages::{
     GenericSubstitutionDiagnostic, InvalidTemplateStructureReason, PreparedFailure,
 };
 use crate::compiler_frontend::execution_constraints::ConstraintObligations;
+use crate::compiler_frontend::headers::RetainedDocument;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
-use crate::compiler_frontend::style_directives::{
-    SourceDirectiveKind, SourceOperandFoldResources, fold_source_directive_operand,
-};
+use crate::compiler_frontend::style_directives::{DocumentationFoldResources, fold_documentation};
 use std::sync::Arc;
 
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
@@ -205,17 +204,6 @@ impl ScopeFrameCapacityBudget {
         self.remaining_roots -= 1;
         capacity
     }
-
-    /// Returns the reservation for one header metadata fold without spending body capacity.
-    ///
-    /// WHAT: always zero and deliberately leaves `remaining_frames` and `remaining_roots` alone.
-    /// WHY: `$doc`/`$todo` folding owns a separate arena at a non-counted root. Spending a slice
-    ///      here would starve the annotated executable root that follows. The metadata arena still
-    ///      grows normally when an operand contains control flow; a plain String operand needs its
-    ///      single root frame only.
-    fn next_metadata_fold_capacity(&mut self) -> usize {
-        0
-    }
 }
 
 /// Rebase each parameter's [`PathId`] from a bare name to a fully qualified path
@@ -246,7 +234,7 @@ fn rebase_signature_parameters(
 /// template body; start headers and top-level const templates also parse in their own root
 /// contexts.
 /// WHY: the module-wide capacity estimate must be distributed over root parse contexts that can
-/// consume it once. Metadata-only source-directive folding starts an unreserved arena and is
+/// consume it once. Metadata-only documentation folding starts an unreserved arena and is
 /// deliberately outside this distribution, so it cannot starve the executable root it annotates.
 fn count_root_scope_arena_consumers(headers: &[Header]) -> usize {
     headers
@@ -547,77 +535,74 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         context
     }
 
-    /// Folds declaration-attached `$doc`/`$todo` operands for one header.
+    /// Folds the documentation of one file or top-level declaration.
     ///
-    /// WHAT: parses each retained operand through the ordinary expression/template pipeline and
-    ///       records `$doc` text against the header's declaration path.
-    /// WHY: both directives must share constant semantics with every other expression, and only
-    ///      documentation with a real target belongs in module metadata. `$todo` is validated and
-    ///      dropped until a consumer exists.
-    fn fold_header_source_directives(
+    /// WHAT: parses the retained template through the ordinary expression/template pipeline and
+    ///       records its text against its target.
+    /// WHY: documentation shares constant semantics with every other expression. Folding it after
+    ///      every header means a document can name any visible constant without ordering anything.
+    fn fold_retained_document(
         &mut self,
-        header: &Header,
-        source_file_scope: PathId,
-        visibility: Arc<FileVisibility>,
-        scope_frame_capacity: usize,
+        document: RetainedDocument,
         string_table: &mut StringTable,
     ) -> Result<(), PreparedFailure> {
+        let RetainedDocument { template, target } = document;
+        let lookups = &self.environment.lookups;
+        let source_file_scope = lookups
+            .module_symbols
+            .source_paths_by_source_id
+            .get(&template.source())
+            .copied()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "documentation has no prepared source path",
+                )
+            })
+            .map_err(|error| self.error_messages(error, string_table))?;
+        let visibility = Arc::clone(
+            lookups
+                .binding_environment
+                .visibility_for(&source_file_scope)
+                .map_err(|error| self.error_messages(error, string_table))?,
+        );
         let source = self
-            .canonical_owner_for_header(header)
+            .canonical_owner(template.source())
             .map_err(|error| self.error_messages(error, string_table))?;
         let context = self.build_base_scope_context(BaseScopeContextInput {
             kind: ContextKind::Constant,
             scope: source_file_scope,
             top_level_declarations: &self.environment.lookups.declaration_table,
             visibility,
-            declaring_file_id: header.tokens.source(),
+            declaring_file_id: template.source(),
             source_file_scope,
-            scope_frame_capacity,
+            // Text needs its root frame only. Control flow in the template grows the arena.
+            scope_frame_capacity: 0,
         });
 
-        {
-            let mut type_interner = AstTypeInterner::new(
-                &mut self.environment.type_environment,
-                &mut self.compatibility_cache,
-            );
-            let mut fold_error = None;
-            for directive in header
-                .source_directives
-                .iter()
-                .filter(|directive| directive.folds_operand())
-            {
-                let folded = fold_source_directive_operand(
-                    directive,
-                    &source,
-                    None,
-                    &context,
-                    SourceOperandFoldResources {
-                        type_interner: &mut type_interner,
-                        expression_builder: &mut self.context.expression_builder,
-                        const_values: &mut self.context.const_values,
-                        string_table,
-                        path_fork: &mut *self.path_fork,
-                    },
-                );
-                let (value, span) = match folded {
-                    Ok(value) => value,
-                    Err(error) => {
-                        fold_error = Some(error);
-                        break;
-                    }
-                };
-                if directive.is_directive(SourceDirectiveKind::Doc) {
-                    self.doc_fragments.borrow_mut().push(AstDocFragment {
-                        target: header.declaration_path,
-                        value,
-                        span: Some(span),
-                    });
-                }
-            }
-            if let Some(error) = fold_error {
-                return Err(self.expression_error_messages(error, string_table));
-            }
-        }
+        let folded = fold_documentation(
+            template,
+            &source,
+            None,
+            &context,
+            DocumentationFoldResources {
+                type_interner: &mut AstTypeInterner::new(
+                    &mut self.environment.type_environment,
+                    &mut self.compatibility_cache,
+                ),
+                expression_builder: &mut self.context.expression_builder,
+                const_values: &mut self.context.const_values,
+                string_table,
+                path_fork: &mut *self.path_fork,
+            },
+        );
+        let (value, span) =
+            folded.map_err(|error| self.expression_error_messages(error, string_table))?;
+        self.doc_fragments.borrow_mut().push(AstDocFragment {
+            target,
+            value,
+            span: Some(span),
+        });
         for warning in context.take_emitted_warnings() {
             self.warnings.push(warning);
         }
@@ -658,15 +643,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         &self,
         header: &Header,
     ) -> Result<Arc<SourceTokens>, InfrastructureFailure> {
-        let owner = self
-            .source_token_owners
-            .get(&header.tokens.source())
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "header body range has no canonical prepared source stream",
-                )
-            })?;
+        self.canonical_owner(header.tokens.source())
+    }
+
+    fn canonical_owner(
+        &self,
+        source: SourceId,
+    ) -> Result<Arc<SourceTokens>, InfrastructureFailure> {
+        let owner = self.source_token_owners.get(&source).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "retained source range has no canonical prepared source stream",
+            )
+        })?;
         Ok(Arc::clone(owner.tokens()))
     }
 
@@ -707,6 +696,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
     pub(in crate::compiler_frontend::ast) fn emit(
         mut self,
         sorted_headers: Vec<Header>,
+        documents: Vec<RetainedDocument>,
         string_table: &mut StringTable,
     ) -> Result<AstEmission, PreparedFailure> {
         // The environment owns the single resolved declaration table. Body contexts clone only
@@ -771,20 +761,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     .visibility_for(&source_file_scope)
                     .map_err(|error| self.error_messages(error, string_table))?,
             );
-
-            if header
-                .source_directives
-                .iter()
-                .any(|directive| directive.folds_operand())
-            {
-                self.fold_header_source_directives(
-                    &header,
-                    source_file_scope,
-                    Arc::clone(&visibility),
-                    scope_frame_capacity_budget.next_metadata_fold_capacity(),
-                    string_table,
-                )?;
-            }
 
             match &header.kind {
                 HeaderKind::Function {
@@ -936,6 +912,10 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         // finalization, so a failed body's provisional requests stay an inert ledger suffix.
         if recovery.is_active() {
             return Err(self.capture_recovered_failure(recovery, string_table));
+        }
+
+        for document in documents {
+            self.fold_retained_document(document, string_table)?;
         }
 
         let deferred_generic_requests = self.take_generic_request_ledger();
@@ -1921,18 +1901,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             .root_template()
             .map_err(|error| self.error_messages(error, string_table))?
             .kind;
-
-        // A `$note` is a discarded child of a template body. A direct source fragment is not a
-        // body, so it has to be rejected before folding can publish or drop anything.
-        if matches!(root_kind, TemplateType::Comment) {
-            let diagnostic = templates::note_outside_template_body(
-                string_table.intern("note"),
-                template
-                    .body_only_directive_span
-                    .map_or(template.span, |cover| cover.anchor),
-            );
-            return Err(self.diagnostic_messages(diagnostic, string_table));
-        }
 
         // A `if from` guard is a child of a template body. A direct source fragment is not a
         // body, so reject it before preparation can fold the guard's selected content as an

@@ -151,6 +151,47 @@ test("constraint contracts, directives, typed slots and head comments follow fin
     assertToken(comment, 28, "!", "string.unquoted.template.body.moth");
 });
 
+test("head comments run to the line ending or the head closer in every template form", async () => {
+    const comment = "comment.line.double-dash.template-head.moth";
+    for (const [scope, offset] of [["source.moth", 1], ["source.mtf", 0]]) {
+        // [head, comment, rest of the line, next line, its literal body]
+        for (const [head, note, rest, next, body] of [
+            ["[name ", "-- a: \"b, [c]", "]", " tail", ""],
+            ["[", "-- a $md: b", "]", " tail", ""],
+            ["[from title String ", "-- c: d", "]", " tail", ""],
+            ["[a = 1 ", "-- c: d", "]", " tail", ""],
+            ["[$raw, ", "-- open [ $css: x]", "", ":Ready]", "Ready"],
+            ["[", "-- $css \"inline", "", "$raw:Ready]", "Ready"],
+        ]) {
+            const prefix = offset ? "[:" : "";
+            const [first, second] = await tokenize(scope, [prefix + head + note + rest, next]);
+            const start = prefix.length + head.length;
+            assertToken(first, start, note, comment);
+            if (rest) {
+                assert.ok(first.at(-1).scopes.includes("punctuation.section.template.end.moth"), head);
+                assert.ok(!second[0].scopes.some(name => /comment|template\.head/.test(name)), head);
+            } else {
+                assertToken(second, next.indexOf(body), body, "string.unquoted.template.body.moth");
+            }
+        }
+    }
+});
+
+test("documentation starts only at the start of a line", async () => {
+    const [beside, spaced, value, head, body, after] = await tokenize("source.moth", [
+        "run {: --[note", "    -- [note", "    first = 1 --[$md:note", "    --[-- why: [see", "    :**Ready** [-- TODO] -- text] --[after", "    second = 2",
+    ]);
+    assertToken(beside, 7, "--[note", "comment.line.double-dash.moth");
+    assertToken(spaced, 4, "-- [note", "comment.line.double-dash.moth");
+    assertToken(value, 14, "--[$md:note", "comment.line.double-dash.moth");
+    assertToken(head, 4, "--[", "comment.block.documentation.begin.moth");
+    assertToken(head, 7, "-- why: [see", "comment.line.double-dash.template-head.moth", "meta.documentation.moth");
+    assertToken(body, 7, "Ready", "markup.bold.markdown", "meta.documentation.moth");
+    assertToken(body, 16, "-- TODO", "comment.line.double-dash.template-head.moth");
+    assertToken(body, 34, "--[after", "comment.line.double-dash.moth");
+    assertToken(after, 13, "2", "constant.numeric.moth");
+});
+
 test("a bracketed slot type leaves the read and its parent template balanced", async () => {
     const reads = ["[from title [I32]]", "[from, [I32]]", "[from 2 [I32?] = [1]]"];
     const lines = await tokenize("source.moth", reads.map(read => `[:${read} tail]`));
@@ -409,7 +450,7 @@ test("inline CSS, HTML templates and Markdown listings leave the template close 
 
 test("direct listing heads keep guest styling during an adjacent operand edit", async () => {
     const [tokens] = await tokenize("source.moth", ['[$code"javascript":const x = 1;]']);
-    assertToken(tokens, 1, "$code", "keyword.control.directive.template.moth", "meta.template.head.moth");
+    assertToken(tokens, 1, "$code", "keyword.control.directive.template.moth", "meta.template.code.js.moth");
     assertToken(tokens, 19, "const", "storage.type.js", "meta.embedded.block.code.js.moth");
 });
 

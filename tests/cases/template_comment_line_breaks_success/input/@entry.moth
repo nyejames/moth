@@ -1,0 +1,11 @@
+-- A comment alone on its line leaves both line breaks, so it splits the paragraph.
+-- A comment inside a line leaves the line whole.
+$runtime
+[:[$md:
+    One
+    [-- alone on its line]
+    Two
+]|[$md:
+    Three [-- inside a line] four
+    Five
+]]

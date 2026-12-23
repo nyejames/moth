@@ -407,6 +407,7 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
             module_symbols: sorted_headers.module_symbols,
             binding_environment: sorted_headers.binding_environment,
             top_level_const_fragments: sorted_headers.top_level_const_fragments,
+            documents: sorted_headers.documents,
             recovery_policy: AstRecoveryPolicy::configured_defaults(),
             source_build_config_contract_names: Arc::new(Default::default()),
         },
@@ -824,6 +825,7 @@ css_private #= "private"
                 module_symbols: sorted_headers.module_symbols,
                 binding_environment: sorted_headers.binding_environment,
                 top_level_const_fragments: sorted_headers.top_level_const_fragments,
+                documents: sorted_headers.documents,
                 recovery_policy: AstRecoveryPolicy::configured_defaults(),
                 source_build_config_contract_names: Arc::new(Default::default()),
             },
@@ -1675,10 +1677,10 @@ fn moth_template_body_sees_flat_html_prelude_constants() {
 }
 
 #[test]
-fn moth_template_note_is_a_discarded_implicit_body_child() {
-    // A `.mtf` document is one implicit parent template body, so a top-level note is a valid
-    // child there even though the same spelling is rejected in `.moth` source.
-    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[$note: hidden]visible")]);
+fn moth_template_comment_is_a_dropped_implicit_body_child() {
+    // A `.mtf` document is one implicit parent template body, so top-level comment brackets are
+    // a child there even though the same spelling is rejected in `.moth` source.
+    let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[-- hidden]visible")]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
         "src/intro.mtf",
         &["@core/html/@package.moth", "src/intro.mtf"],
@@ -1691,7 +1693,7 @@ fn moth_template_note_is_a_discarded_implicit_body_child() {
     );
     assert!(
         !content.contains("hidden"),
-        "the implicit body must discard the note text, got {content:?}"
+        "the implicit body must drop the comment, got {content:?}"
     );
 }
 
@@ -2532,6 +2534,7 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
             module_symbols: sorted_headers.module_symbols,
             binding_environment: sorted_headers.binding_environment,
             top_level_const_fragments: sorted_headers.top_level_const_fragments,
+            documents: sorted_headers.documents,
             recovery_policy: AstRecoveryPolicy::configured_defaults(),
             source_build_config_contract_names: Arc::new(Default::default()),
         },

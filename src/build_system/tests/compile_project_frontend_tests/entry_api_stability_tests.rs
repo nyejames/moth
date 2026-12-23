@@ -252,6 +252,31 @@ fn entry_implementation_edits_preserve_facade_interface_fingerprints() {
     );
 }
 
+/// WHAT: editing a facade's documentation leaves its public interface unchanged.
+/// WHY:  documentation is module metadata, so rewording it must not rebuild any consumer.
+#[test]
+fn documentation_edits_preserve_the_facade_interface_fingerprint() {
+    let interface = |facade: &str| {
+        let compiled = compile_fixture(&[
+            ("src/@mod.moth", facade),
+            ("src/@entry.moth", "[: entry]\n"),
+        ]);
+        let artifact = only_project_artifact(&compiled);
+        assert_eq!(artifact.module.metadata.doc_fragments.len(), 2);
+        interface_fingerprint_content(
+            artifact
+                .normal_interface
+                .as_ref()
+                .expect("the fixture must publish its normal facade interface"),
+        )
+    };
+
+    assert_eq!(
+        interface("--[: The file.]\n\n--[: A label.]\n$export\nlabel #= \"same\"\n"),
+        interface("--[: Reworded.]\n\n--[: Longer\n\ntext.]\n$export\nlabel #= \"same\"\n"),
+    );
+}
+
 /// WHAT: changing a shared helper's exported surface changes the provider interface, while a
 ///       private helper body edit does not.
 /// WHY:  consumers rebuild only when the provider public-interface fingerprint changes. The

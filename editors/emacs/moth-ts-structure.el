@@ -13,23 +13,22 @@
 (defconst moth-ts--expression-lists
   '("arguments" "construction" "grouped_expression" "record"))
 (defconst moth-ts--source-lists
-  (append '("catch_body" "collection_type" "field_list" "fixed_collection_type"
-            "map_type" "option_pattern" "parameters" "pattern_payload"
-            "statement_block")
+  (append '("callback_signature" "catch_body" "closure_expression" "collection_type"
+            "fixed_collection_type" "map_type" "option_pattern" "pattern_payload"
+            "statement_block" "type_body")
           moth-ts--expression-lists))
 (defconst moth-ts--mon-lists '("arguments" "map" "record" "sequence"))
 (defconst moth-ts--source-indent-forms
-  (append '("choice_declaration" "trait_declaration" "match_expression"
-            "match_arm" "match_else_arm")
+  (append '("function_definition" "trait_declaration" "match_expression"
+            "select_statement" "match_arm" "when_arm" "match_else_arm")
           moth-ts--source-lists))
 
 (defconst moth-ts--source-definitions
-  (rx string-start (or "function_definition" "choice_declaration"
-                      "struct_declaration" "trait_declaration" "type_alias")
+  (rx string-start (or "function_definition" "custom_type_declaration"
+                      "generic_declaration" "trait_declaration" "type_alias")
       string-end))
 (defconst moth-ts--opaque-indent-nodes
-  '("template_file" "template_body" "template_text" "listing_body" "note_body"
-    "ERROR"))
+  '("template_file" "template_body" "template_text" "listing_body" "ERROR"))
 
 (defun moth-ts--formatter-name (node)
   (when-let* ((head (treesit-node-child-by-field-name node "head"))
@@ -37,9 +36,8 @@
     (treesit-node-text formatter t)))
 
 (defun moth-ts--definition-name (node)
-  (let ((owner (or (treesit-node-child-by-field-name node "signature") node)))
-    (when-let* ((name (treesit-node-child-by-field-name owner "name")))
-      (treesit-node-text name t))))
+  (when-let* ((name (treesit-node-child-by-field-name node "name")))
+    (treesit-node-text name t)))
 
 (defun moth-ts--top-level-binding-p (node)
   (let ((parent (treesit-node-parent node)))
@@ -85,6 +83,8 @@
                              (point))
                            (if (and (treesit-node-eq form parent)
                                     (or (member type '("}" "]" ")" "else_clause"))
+                                        (and (equal type ":")
+                                             (equal kind "function_definition"))
                                         (and (equal type "|")
                                              (> bol (treesit-node-start form)))))
                                0
@@ -157,7 +157,7 @@ Guest text is selected using its host CST boundaries."
   (setq-local treesit-thing-settings
               `((,language
                  (list ,(concat "\\`" (regexp-opt (moth-ts--list-types language)) "\\'"))
-                 (text ,(rx string-start (or "template_text" "listing_body" "note_body"
+                 (text ,(rx string-start (or "template_text" "listing_body"
                                              "comment" "string" "character") string-end)))))
   (pcase language
     ('moth-ts-moth
@@ -166,7 +166,7 @@ Guest text is selected using its host CST boundaries."
                  treesit-simple-imenu-settings
                  `(("Functions" ,(rx string-start "function_definition" string-end)
                     nil nil)
-                   ("Types" ,(rx string-start (or "choice_declaration" "struct_declaration"
+                   ("Types" ,(rx string-start (or "custom_type_declaration" "generic_declaration"
                                                   "trait_declaration" "type_alias") string-end)
                     nil nil)
                    ("Bindings" ,(rx string-start "binding" string-end)

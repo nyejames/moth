@@ -59,6 +59,7 @@ pub(crate) struct SortedHeaders {
     pub(crate) source_build_config_contracts:
         Vec<crate::compiler_frontend::declaration_syntax::build_config_contract::SourceBuildConfigContract>,
     pub(crate) top_level_const_fragments: Vec<TopLevelConstFragment>,
+    pub(crate) documents: Vec<crate::compiler_frontend::headers::RetainedDocument>,
     pub(crate) entry_runtime_fragment_count: usize,
     pub(crate) module_symbols: ModuleSymbols,
     pub(crate) binding_environment: HeaderBindingEnvironment,
@@ -538,6 +539,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         source_token_owners,
         source_build_config_contracts,
         top_level_const_fragments,
+        documents,
         entry_runtime_fragment_count,
         mut module_symbols,
         binding_environment,
@@ -649,6 +651,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         headers: sorted,
         source_build_config_contracts,
         top_level_const_fragments,
+        documents,
         entry_runtime_fragment_count,
         module_symbols,
         binding_environment,

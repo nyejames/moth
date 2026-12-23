@@ -26,14 +26,6 @@ local function clean_prefix(construction, boundary)
   return false
 end
 
-local function is_doc_operand(node)
-  local parent = node:parent()
-  while parent and parent:type() == 'grouped_expression' and field(parent, 'value') == node do
-    node, parent = parent, parent:parent()
-  end
-  return parent and parent:type() == 'documentation' and field(parent, 'operand') == node
-end
-
 local function body_allowed(body, mode)
   local owner = body:parent()
   local separator = field(owner, 'separator')
@@ -58,7 +50,7 @@ local function body_allowed(body, mode)
       end
     end
   end
-  return mode == 'implicit' or is_doc_operand(owner)
+  return mode == 'implicit' or owner:parent():type() == 'documentation_comment'
 end
 
 local function expression_close(node)

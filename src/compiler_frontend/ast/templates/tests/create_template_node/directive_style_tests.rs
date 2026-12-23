@@ -302,12 +302,12 @@ fn reject_operand_succeeds_when_directive_is_bare() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$note]",
+        "[$raw]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("note");
+    let directive_name = string_table.intern("raw");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -327,12 +327,12 @@ fn reject_operand_fails_when_value_present() {
     let mut path_fork = PathInternerFork::empty();
     let mut span_builder = ExtendedSpanBuilder::new();
     let file_tokens = directive_tokens(
-        "[$note()]",
+        "[$raw()]",
         &mut string_table,
         &mut span_builder,
         &mut path_fork,
     );
-    let directive_name = string_table.intern("note");
+    let directive_name = string_table.intern("raw");
     let canonical_owner = file_tokens.canonical_owner();
     let canonical_range = canonical_owner
         .full_range()
@@ -1089,45 +1089,6 @@ fn wrong_operand_type_is_rejected() {
 }
 
 #[test]
-fn note_template_does_not_render_content() {
-    let note_rendered = folded_template_output("[:before[$note:ignored]after]");
-
-    assert_eq!(note_rendered, "beforeafter");
-}
-
-#[test]
-fn note_only_template_folds_to_empty_text() {
-    // The outer template is an ordinary String value; the discarded note child leaves no text.
-    assert_eq!(folded_template_output("[:[$note: hi]]"), "");
-}
-
-#[test]
-fn deeply_nested_body_note_does_not_render_content() {
-    assert_eq!(folded_template_output("[:a[:b[$note: c]d]e]"), "abde");
-}
-
-#[test]
-fn todo_and_doc_are_rejected_in_template_heads() {
-    for directive in ["todo", "doc"] {
-        let source = format!("[${directive}:ignored]");
-        let error = template_parse_error(&source);
-        assert!(
-            error.contains(&format!(
-                "`${directive}` is a source directive and cannot appear in a template head."
-            )),
-            "expected a source-head rejection for '{source}', got: {error}"
-        );
-    }
-}
-
-#[test]
-fn note_directive_rejects_arguments() {
-    let note_error = template_parse_error("[$note(\"x\"): ignored]");
-
-    assert!(!note_error.is_empty());
-}
-
-#[test]
 fn slot_declaration_must_be_alone_in_template_head() {
     let expected = "`from` cannot be combined with an expression because a `[from ...]` slot declaration must be the template head's only meaningful item.";
     let before_error = template_parse_error("[\"prefix\", from]");
@@ -1165,30 +1126,6 @@ fn a_comma_after_from_requires_a_type() {
             "expected the missing slot type for {source}, got: {error}"
         );
     }
-}
-
-#[test]
-fn note_directive_must_be_alone_in_template_head() {
-    let expected = "`$note` cannot be combined with an expression because a discarded comment directive must be the template's only meaningful head item.";
-    for source in ["[\"prefix\", $note]", "[$note, \"suffix\"]"] {
-        let error = template_parse_error(source);
-
-        assert!(
-            error.contains(expected),
-            "expected the note-directive reason for '{source}', got: {error}"
-        );
-    }
-}
-
-#[test]
-fn note_conflict_with_another_directive_names_both() {
-    let error = template_parse_error("[$note, $md]");
-    assert!(
-        error.contains(
-            "`$note` cannot be combined with `$md` because a discarded comment directive must be the template's only meaningful head item."
-        ),
-        "unexpected note-directive pair reason: {error}"
-    );
 }
 
 #[test]

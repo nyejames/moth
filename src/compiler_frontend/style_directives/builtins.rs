@@ -13,10 +13,9 @@ use crate::compiler_frontend::style_directives::compatibility::{
     TemplateHeadCompatibility, TemplateHeadTag,
 };
 use crate::compiler_frontend::style_directives::specs::{
-    CONFIG_DIRECTIVE_NAME, CoreStyleDirectiveKind, DOC_DIRECTIVE_NAME, EXPORT_DIRECTIVE_NAME,
-    FAST_MATH_DIRECTIVE_NAME, REGION_DIRECTIVE_NAME, RUNTIME_DIRECTIVE_NAME, SourceDirectiveKind,
-    SourceModifierOperand, StyleDirectiveArgumentType, StyleDirectiveHandlerSpec,
-    StyleDirectiveSpec, TODO_DIRECTIVE_NAME, TemplateOutputRequirement,
+    CONFIG_DIRECTIVE_NAME, EXPORT_DIRECTIVE_NAME, FAST_MATH_DIRECTIVE_NAME, REGION_DIRECTIVE_NAME,
+    RUNTIME_DIRECTIVE_NAME, SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
+    StyleDirectiveHandlerSpec, StyleDirectiveKind, StyleDirectiveSpec,
 };
 use crate::compiler_frontend::tokenizer::tokens::TemplateBodyMode;
 
@@ -27,28 +26,12 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
     );
 
     vec![
-        StyleDirectiveSpec::core(
-            "note",
-            Some(TemplateBodyMode::DiscardBalanced),
-            TemplateHeadCompatibility {
-                presence_tags: TemplateHeadTag::MEANINGFUL_ITEM
-                    | TemplateHeadTag::COMMENT_DIRECTIVE,
-                required_absent_tags: TemplateHeadTag::MEANINGFUL_ITEM,
-                blocks_future_tags: TemplateHeadTag::MEANINGFUL_ITEM,
-                conflict_reason: Some(
-                    TemplateHeadConflictReason::DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
-                ),
-            },
-            CoreStyleDirectiveKind::Note,
-            TemplateOutputRequirement::Any,
-        ),
-        StyleDirectiveSpec::core(
-            "raw",
-            Some(TemplateBodyMode::Normal),
-            formatter_compatibility,
-            CoreStyleDirectiveKind::Raw,
-            TemplateOutputRequirement::Character,
-        ),
+        StyleDirectiveSpec {
+            name: "raw".to_owned(),
+            body_mode: Some(TemplateBodyMode::Normal),
+            head_compatibility: formatter_compatibility,
+            kind: StyleDirectiveKind::Raw,
+        },
         StyleDirectiveSpec::handler(
             "md",
             Some(TemplateBodyMode::Normal),
@@ -113,16 +96,6 @@ pub(crate) fn frontend_built_in_directives() -> Vec<StyleDirectiveSpec> {
             CONFIG_DIRECTIVE_NAME,
             SourceDirectiveKind::Config,
             SourceModifierOperand::None,
-        ),
-        StyleDirectiveSpec::source_modifier(
-            DOC_DIRECTIVE_NAME,
-            SourceDirectiveKind::Doc,
-            SourceModifierOperand::RequiredSingleString,
-        ),
-        StyleDirectiveSpec::source_modifier(
-            TODO_DIRECTIVE_NAME,
-            SourceDirectiveKind::Todo,
-            SourceModifierOperand::RequiredSingleString,
         ),
         StyleDirectiveSpec::source_modifier(
             REGION_DIRECTIVE_NAME,

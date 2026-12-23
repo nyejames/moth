@@ -1693,13 +1693,13 @@ fn bracket_head_groups_keep_single_colons_as_code() {
 
 #[test]
 fn nested_directive_cannot_change_the_owning_brackets_body_mode() {
-    let (lexed, strings) = tokenize_source("[f($note: arg), {$code: arg}:outer[:inner]]");
+    let (lexed, strings) = tokenize_source("[f($css: arg), {$code: arg}:outer[:inner]]");
     let tokens = &lexed.tokens;
     let colons: Vec<_> = token_refs(tokens)
         .filter(|token| token.tag() == TokenTag::COLON)
         .map(token_byte_range)
         .collect();
-    assert_eq!(colons, [(8, 9), (22, 23)]);
+    assert_eq!(colons, [(7, 8), (21, 22)]);
     let body_literals: Vec<_> = token_refs(tokens)
         .filter(|token| token.tag() == TokenTag::STRING_SLICE_LITERAL)
         .map(|token| strings.resolve(token.string_id().expect("body text handle")))
@@ -1806,7 +1806,7 @@ fn rejects_unknown_source_directive_with_source_suggestions() {
     );
     assert_eq!(
         string_table.resolve(facts.supported_directives),
-        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math'",
+        "'$export', '$config', '$region', '$runtime', '$fast_math'",
         "source suggestions must include source modifiers but not template-only directives"
     );
 }
@@ -1876,6 +1876,33 @@ fn rejects_legacy_style_child_template_prefix_syntax() {
         result.is_err(),
         "legacy '$[' child-template syntax should fail"
     );
+}
+
+#[test]
+fn comment_only_bracket_diagnostics_span_both_brackets() {
+    let brackets = "[-- é [one]\n    -- two\n]";
+    let source = format!("value = [{brackets}, 1]\n");
+
+    let (diagnostics, _) = tokenize_source_error(&source);
+
+    let (start, end) = diagnostic_byte_range(&diagnostics);
+    assert_eq!(source.get(start as usize..end as usize), Some(brackets));
+}
+
+#[test]
+fn rejects_removed_comment_directives_in_source_and_heads() {
+    for name in ["doc", "note", "todo"] {
+        assert_unknown_directive(
+            &format!("${name} \"later\"\nvalue = 1\n"),
+            name,
+            DirectiveOccurrence::Source,
+        );
+        assert_unknown_directive(
+            &format!("[:a[${name}: later]b]"),
+            name,
+            DirectiveOccurrence::TemplateHead,
+        );
+    }
 }
 
 #[test]
@@ -2239,33 +2266,73 @@ fn balanced_directive_uses_general_balanced_mode() {
     assert!(body_literal.contains("data-kind"));
 }
 
+/// A head comment ends at a line break or at its head's own `]`, whichever comes first.
+///
+/// The authored slices prove both the skipped text and the span of every following token.
 #[test]
-fn note_template_bodies_are_discarded_until_balanced_close() {
-    let source = "[$note:\n[this [body] has [nested [brackets]] and should be discarded]\n]";
-    let (file_tokens, string_table) = tokenize_source(source);
-    let tokens = file_tokens.tokens.as_ref();
+fn head_comments_leave_the_line_break_and_closing_bracket_to_the_head() {
+    let cases: &[(&str, &[&str])] = &[
+        ("[a -- x [y] \"),: 'z]", &["", "[", "a", "]", ""]),
+        (
+            "[a, -- [open\r\n b -- é]",
+            &["", "[", "a", ",", "\r\n ", "b", "]", ""],
+        ),
+        ("[a--[b]c]", &["", "[", "a", "]", ""]),
+        ("[a--[b]c\r]", &["", "[", "a", "\r", "]", ""]),
+        // Comment-only brackets join the text on both sides into one run.
+        ("[:é[-- [b] c]d]", &["", "[", ":", "é[-- [b] c]d", "]", ""]),
+        ("[:[\r\n-- b]]", &["", "[", ":", "]", ""]),
+        // Whitespace alone is an empty collection, not a comment.
+        ("[:a[ ]]", &["", "[", ":", "a", "[", "]", "]", ""]),
+    ];
 
-    let template_heads = token_refs(tokens)
-        .filter(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
-        .count();
-    let template_closes = token_refs(tokens)
-        .filter(|token| token.tag() == TokenTag::TEMPLATE_CLOSE)
-        .count();
+    for (source, expected) in cases {
+        let (file_tokens, _string_table) = tokenize_source(source);
+        let authored: Vec<&str> = token_refs(file_tokens.tokens.as_ref())
+            .map(|token| {
+                let (start, end) = token_byte_range(token);
+                &source[start as usize..end as usize]
+            })
+            .collect();
+        assert_eq!(authored, *expected, "{source:?}: token byte ranges");
+    }
+}
 
-    assert_eq!(template_heads, 1);
-    assert_eq!(template_closes, 1);
-    assert!(token_refs(tokens).any(|token| {
-        token.tag() == TokenTag::STYLE_DIRECTIVE && token_string_is(token, &string_table, "note")
-    }));
-    assert!(
-        !token_refs(tokens).any(|token| {
-            token.tag() == TokenTag::STRING_SLICE_LITERAL
-                && token
-                    .string_id()
-                    .is_some_and(|id| string_table.resolve(id).contains("discarded"))
-        }),
-        "expected $note body text to be discarded during tokenization"
-    );
+/// Only an exact `--[` that starts a line in ordinary code marks documentation. Its template
+/// then lexes like any other, and every other form stays a comment without a token.
+#[test]
+fn documentation_marker_must_be_exact_and_start_its_line() {
+    let cases: &[(&str, &[&str])] = &[
+        ("--[:a]", &["", "--", "[", ":", "a", "]", ""]),
+        (
+            "é\r\n\t--[\"]\"]\r\n",
+            &["", "é", "\r\n\t", "--", "[", "\"]\"", "]", "\r\n", ""],
+        ),
+        ("-- [:a]", &["", ""]),
+        ("---[:a]", &["", ""]),
+        ("a --[:b]", &["", "a", ""]),
+        ("(--[:b]\n)", &["", "(", "\n", ")", ""]),
+        (
+            "[:\n--[a]]",
+            &["", "[", ":", "\n--", "[", "a", "]", "]", ""],
+        ),
+    ];
+    for (source, expected) in cases {
+        let (file_tokens, _string_table) = tokenize_source(source);
+        let authored: Vec<&str> = token_refs(file_tokens.tokens.as_ref())
+            .map(|token| {
+                let (start, end) = token_byte_range(token);
+                &source[start as usize..end as usize]
+            })
+            .collect();
+        assert_eq!(authored, *expected, "{source:?}: token byte ranges");
+        assert_eq!(
+            token_refs(file_tokens.tokens.as_ref())
+                .any(|token| token.tag() == TokenTag::DOC_COMMENT),
+            expected.contains(&"--"),
+            "{source:?}"
+        );
+    }
 }
 
 #[test]
@@ -2401,20 +2468,20 @@ fn token_start_lines_match_line_index_across_newline_shapes() {
     );
 }
 
-/// A discarded template body still anchors its closing bracket at the authored byte.
+/// A head comment still anchors its closing bracket at the authored byte.
 ///
-/// The lexer skips a discarded body's text, so the close span is checked directly against its
+/// The lexer skips the comment's text, so the close span is checked directly against its
 /// authored byte range and then mapped through the lazy line index.
 #[test]
-fn discarded_template_body_close_resolves_to_its_authored_line() {
-    let source = "[$note:one\rtwo]x = 1";
+fn head_comment_close_resolves_to_its_authored_line() {
+    let source = "[1 -- one\r-- two]x = 1";
     let (file_tokens, _string_table) = tokenize_source(source);
     let line_starts = line_start_offsets(source);
     let line_index = LineIndex::new(source, &line_starts);
 
     let close = token_refs(file_tokens.tokens.as_ref())
         .find(|token| token.tag() == TokenTag::TEMPLATE_CLOSE)
-        .expect("a discarded body must still emit its closing bracket");
+        .expect("a commented head must still emit its closing bracket");
 
     let (start_byte, end_byte) = token_byte_range(close);
     assert_eq!(
@@ -2424,7 +2491,7 @@ fn discarded_template_body_close_resolves_to_its_authored_line() {
     assert_eq!(
         line_index.line_of_offset(start_byte),
         Some(1),
-        "the closing bracket is authored on the line after the discarded body's carriage return"
+        "the closing bracket is authored on the line after the head comment's carriage return"
     );
 }
 
@@ -2493,7 +2560,7 @@ fn token_byte_ranges_recover_the_authored_text() {
 
 /// Tokens returned while skipping trivia must span the token, never the trivia before it.
 ///
-/// Whitespace runs, comments and discarded template bodies are consumed without producing a token.
+/// Whitespace runs and comments are consumed without producing a token.
 /// A following token's range starts at its first authored character, after all skipped text.
 #[test]
 fn skipped_trivia_is_excluded_from_the_following_token_range() {
@@ -2504,8 +2571,6 @@ fn skipped_trivia_is_excluded_from_the_following_token_range() {
         ("\n\n  \nz", &["", "\n\n  \n", "z", ""]),
         ("-- hi\n", &["", "\n", ""]),
         ("-- hi", &["", ""]),
-        // The discarded body is skipped; only its closing bracket is emitted.
-        ("[$note: abc]", &["", "[", "$note", ":", "]", ""]),
         ("y!", &["", "y", "!", ""]),
         ("`raw`", &["", "`raw`", ""]),
     ];
@@ -2584,10 +2649,11 @@ fn malformed_and_unclosed_diagnostics_keep_recorded_byte_ranges() {
 /// compared against the lexeme the author wrote.
 ///
 /// Token starts must not run backwards, but they may leave gaps, which is where the tokenizer
-/// skipped trivia or discarded a template body.
+/// skipped trivia.
 #[test]
 fn every_token_span_matches_authored_bytes() {
-    let source = "name = \"café😀\"\r\nvalue = \"quoted\"\rbody = [$md:\nbody\r]\n[$note:\ndiscarded\r]\nlast = 2";
+    let source =
+        "name = \"café😀\"\r\nvalue = \"quoted\"\rbody = [$md:\nbody\r]\n[1 -- skipped]\nlast = 2";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let source_path = path_fork
@@ -2653,9 +2719,8 @@ fn every_token_span_matches_authored_bytes() {
             "]",
             "\n",
             "[",
-            "$note",
-            ":",
-            "]", // the discarded body's closing bracket, anchored past the skipped run
+            "1",
+            "]", // anchored past the skipped comment
             "\n",
             "last",
             "=",

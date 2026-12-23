@@ -301,6 +301,7 @@ fn compile_prepared_config_source(
             module_symbols: sorted.module_symbols,
             binding_environment: sorted.binding_environment,
             top_level_const_fragments: sorted.top_level_const_fragments,
+            documents: sorted.documents,
             recovery_policy: AstRecoveryPolicy::configured_defaults(),
             source_build_config_contract_names: std::sync::Arc::new(Default::default()),
         },

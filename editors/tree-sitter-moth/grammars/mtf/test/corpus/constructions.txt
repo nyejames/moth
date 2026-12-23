@@ -34,7 +34,7 @@ Styles [$css "inline":color: [colour];] [-- [draft]] [$code "text":[literal]] th
       (construction head: (construction_head (identifier)))
       (template_text)))
   (template_text)
-  (construction head: (construction_head (head_comment)))
+  (construction (comment))
   (template_text)
   (construction head: (construction_head formatter: (code_directive operand: (string)))
     body: (listing_body (listing_brackets (listing_body (listing_text)))))
@@ -55,6 +55,21 @@ Keep [value] then [$code "text":[literal]
   (construction head: (construction_head formatter: (code_directive operand: (string)))
     body: (listing_body (listing_brackets (listing_body (listing_text))))
     close: (MISSING "]")))
+
+==================
+Comments in slot types leave the type closer
+==================
+[from title [String -- c]][loop from rows [String -- c] |row|:[row]]
+---
+
+(template_file
+  (construction head: (construction_head (slot_read target: (identifier)
+    type: (collection_type element: (type_name (builtin_type)) (comment)))))
+  (construction
+    head: (construction_head (loop_header
+      source: (slot_source target: (identifier) type: (slot_type element: (type_name (builtin_type)) (comment)))
+      bindings: (loop_bindings item: (identifier))))
+    body: (template_body (construction head: (construction_head (identifier))))))
 
 ==================
 Typed value slots, whole-argument inserts and head spreads parse cleanly
@@ -322,15 +337,15 @@ loop from rows [String] |v|:x][$md -- e
 
 (template_file
   (construction
+    (comment)
     (construction_head
-      (head_comment)
       (slot_read
         (identifier)
         (type_name
           (builtin_type)))))
   (construction
+    (comment)
     (construction_head
-      (head_comment)
       (slot_guard
         (identifier)))
     (template_body
@@ -338,14 +353,14 @@ loop from rows [String] |v|:x][$md -- e
   (construction
     (construction_head
       (formatter_directive)
-      (head_comment)
+      (comment)
       (slot_guard
         (identifier)))
     (template_body
       (template_text)))
   (construction
+    (comment)
     (construction_head
-      (head_comment)
       (loop_header
         (slot_source
           (identifier)
@@ -358,19 +373,19 @@ loop from rows [String] |v|:x][$md -- e
       (template_text)))
   (construction
     (construction_head
-      (formatter_directive)
-      (head_comment))
+      (formatter_directive))
+    (comment)
     (template_body
       (template_text)))
   (construction
     (construction_head
       (code_directive
-        (string))
-      (head_comment))
+        (string)))
+    (comment)
     (listing_body
       (listing_text)))
   (construction
-    (head_comment)
+    (comment)
     (map_entries
       (map_entry
         (string)

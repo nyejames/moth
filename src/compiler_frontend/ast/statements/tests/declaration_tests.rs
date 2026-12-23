@@ -1457,157 +1457,6 @@ fn rejects_discarded_comparison_statement_with_comparison_reason() {
 }
 
 #[test]
-fn doc_attaches_to_an_entry_local_declaration() {
-    let (ast, path_fork, string_table) = parse_single_file_ast("$doc [:Local docs.]\nvalue = 1\n");
-    assert_eq!(
-        ast.doc_fragments.len(),
-        1,
-        "the declaration should retain one attached doc record"
-    );
-    let target = ast.doc_fragments[0].target;
-    let target_name = path_fork
-        .try_component(target)
-        .expect("the doc target is a declaration path");
-    assert_eq!(string_table.resolve(target_name), "value");
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Local docs."
-    );
-    assert!(
-        ast.doc_fragments[0].span.is_some(),
-        "source docs retain their authored operand span"
-    );
-}
-
-#[test]
-fn todo_attaches_to_a_return_statement_without_runtime_work() {
-    let (ast, _path_fork, _string_table) = parse_single_file_ast(
-        "calculate {  -> I32:\n    $todo [: Implement the rest.]\n    return 1\n}\n",
-    );
-    assert!(
-        ast.doc_fragments.is_empty(),
-        "`$todo` is validation-only and publishes no metadata"
-    );
-}
-
-#[test]
-fn todo_before_a_top_level_runtime_fragment_is_accepted() {
-    let (ast, _path_fork, _string_table) = parse_single_file_ast(
-        "Record = (value I32)\n\
-         $todo Record(3).note()\n$runtime\n[:[1]]\n\
-         [:fixed]\n\
-         $runtime $todo Record(4).note()\n[:[2]]\n\
-         note #{this Record -> String: return \"checked\"}\n",
-    );
-    assert_eq!(
-        ast.const_values.execution_meter().borrow().entered_calls,
-        2,
-        "each retained operand folds exactly once"
-    );
-    assert!(
-        ast.doc_fragments.is_empty(),
-        "`$todo` never becomes documentation metadata"
-    );
-}
-
-#[test]
-fn doc_before_a_top_level_runtime_fragment_is_wrong_target() {
-    let source = "$doc [: Runtime docs.]\n$runtime\n[: [1]]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_target"),
-    );
-}
-
-#[test]
-fn adjacent_source_directive_operands_are_rejected() {
-    let source = "calculate {  -> I32:\n    $todo [: one] [: two]\n    return 1\n}\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.unexpected_arguments"),
-    );
-}
-
-#[test]
-fn runtime_marker_rejects_a_note_template() {
-    let failure = parse_single_file_ast_diagnostic("$runtime\n[$note: hidden]\n");
-    assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
-}
-
-#[test]
-fn runtime_marker_rejects_a_multiline_note_at_the_authored_directive() {
-    let source = "$runtime\n[\n    $note: hidden\n]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
-    let mut spans = ExtendedSpanBuilder::new();
-    let note = LocalSpan::exact(
-        source
-            .find("$note")
-            .expect("fixture contains the directive") as u32,
-        "$note".len() as u32,
-        &mut spans,
-    )
-    .expect("directive span fits");
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(SourceSpan::new(SourceId::COMPILATION_ROOT, note)),
-    );
-}
-
-#[test]
-fn direct_note_root_fragment_is_rejected_at_the_directive() {
-    let source = "[$note: hidden]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(note_span(source)),
-        "a direct root note must be reported at its own directive"
-    );
-}
-
-#[test]
-fn direct_multiline_note_root_fragment_is_rejected_at_the_directive() {
-    let source = "[\n    $note: hidden\n]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.wrong_context"),
-    );
-    assert_eq!(ast_error_primary_span(diagnostic), Some(note_span(source)));
-}
-
-/// The five-byte `$note` directive span inside `source`.
-///
-/// WHY: every note placement reports the authored directive, never the enclosing bracket.
-fn note_span(source: &str) -> SourceSpan {
-    let mut spans = ExtendedSpanBuilder::new();
-    let offset = source
-        .find("$note")
-        .expect("fixture contains the directive") as u32;
-    let note =
-        LocalSpan::exact(offset, "$note".len() as u32, &mut spans).expect("directive span fits");
-    SourceSpan::new(SourceId::COMPILATION_ROOT, note)
-}
-
-#[test]
 fn template_inside_an_executable_block_is_not_direct_metadata() {
     let source = "if false {\n[:unexpected]\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
@@ -1641,46 +1490,6 @@ fn a_standalone_template_in_a_catch_has_no_expression_replay_consumer() {
 }
 
 #[test]
-fn note_in_statement_position_is_rejected_at_the_directive() {
-    // The statement owner parses the template first, so the note placement rule names the
-    // misunderstanding instead of the generic standalone-template rule.
-    for source in [
-        "run { :\n    [$note: hidden]\n}\n",
-        "if false {\n    [$note: hidden]\n}\n",
-    ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.wrong_context"),
-        );
-        assert_eq!(ast_error_primary_span(diagnostic), Some(note_span(source)));
-    }
-}
-
-#[test]
-fn note_after_a_root_fragment_reports_the_line_boundary_first() {
-    // The line rule owns any code after a root fragment, so a same-line note gets the layout
-    // repair before its own placement error.
-    let source = "[:x] [$note: hi]\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-SYNTAX-0030",
-        Some("invalid_statement_position.content_after_root_fragment"),
-    );
-    let span = ast_error_primary_span(diagnostic).expect("the follow-on template keeps its span");
-    assert_eq!(span.source(), SourceId::COMPILATION_ROOT);
-    let spans = ExtendedSpanBuilder::new();
-    let range = span.resolve_with(spans.resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(
-        range.start(),
-        source.rfind('[').expect("fixture has a second opener") as u32,
-        "the diagnosis should point at the second template opener"
-    );
-}
-
-#[test]
 fn stray_closer_after_a_root_fragment_keeps_its_own_diagnostic() {
     // The line rule passes a `;` on, so the top-level closer check names the stray closer.
     let failure = parse_single_file_ast_diagnostic("[:x];\n");
@@ -1707,62 +1516,19 @@ fn removed_hash_template_spelling_is_rejected() {
 }
 
 #[test]
-fn doc_attaches_to_a_function_local_declaration() {
-    let source =
-        "calculate {  -> I32:\n    $doc [:Local docs.]\n    value = 1\n    return value\n}\n";
-    let (ast, _path_fork, string_table) = parse_single_file_ast(source);
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Local docs."
-    );
-}
-
-#[test]
-fn doc_operand_accepts_a_compile_time_string_binding() {
-    let source = "label #= \"Constant docs\"\n$doc label\ncalculate {  -> I32:\n    return 1\n}\n";
-    let (ast, _path_fork, string_table) = parse_single_file_ast(source);
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Constant docs"
-    );
-}
-
-#[test]
-fn template_head_doc_and_todo_forms_are_rejected() {
-    for source in ["[$doc: text]\n", "[$todo: text]\n"] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.wrong_context"),
-        );
-    }
-}
-
-#[test]
 fn local_source_directive_target_must_start_on_a_later_line() {
-    let failure = parse_single_file_ast_diagnostic("f { :\n    $doc [:x] value = 1\n}\n");
+    let failure = parse_single_file_ast_diagnostic("f { :\n    $fast_math value = 1\n}\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0021",
-        Some("invalid_template_directive.dangling_modifier"),
+        Some("invalid_template_directive.unexpected_arguments"),
     );
-}
-
-#[test]
-fn local_multiline_directive_run_attaches_each_annotation() {
-    let (ast, _path_fork, string_table) =
-        parse_single_file_ast("f { :\n    $doc [:First.]\n    $todo [:Later.]\n    value = 1\n}\n");
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(string_table.resolve(ast.doc_fragments[0].value), "First.");
 }
 
 #[test]
 fn local_multiline_duplicate_directives_are_rejected() {
     let failure = parse_single_file_ast_diagnostic(
-        "f { :\n    $todo [:First.]\n    $todo [:Second.]\n    value = 1\n}\n",
+        "f { :\n    $fast_math\n    $fast_math\n    value = 1\n}\n",
     );
     assert_ast_diagnostic(
         &failure,
@@ -1772,20 +1538,9 @@ fn local_multiline_duplicate_directives_are_rejected() {
 }
 
 #[test]
-fn local_doc_attaches_to_explicitly_typed_declaration() {
-    let (ast, _path_fork, string_table) =
-        parse_single_file_ast("f { :\n    $doc [:Typed docs.]\n    text #String = \"x\"\n}\n");
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Typed docs."
-    );
-}
-
-#[test]
 fn generic_body_local_docs_publish_one_authored_fragment() {
     let (ast, _path_fork, string_table) = parse_single_file_ast(
-        "draw type T {name T  -> String:\n    $doc [:Local docs.]\n    text #String = \"x\"\n    return text\n}\nfirst = draw(1)\nsecond = draw(\"a\")\n",
+        "draw type T {name T  -> String:\n    --[:Local docs.]\n    text #String = \"x\"\n    return text\n}\nfirst = draw(1)\nsecond = draw(\"a\")\n",
     );
     assert_eq!(
         ast.doc_fragments.len(),
@@ -1795,17 +1550,6 @@ fn generic_body_local_docs_publish_one_authored_fragment() {
     assert_eq!(
         string_table.resolve(ast.doc_fragments[0].value),
         "Local docs."
-    );
-}
-
-#[test]
-fn local_doc_attaches_to_a_nominally_typed_declaration() {
-    let source = "Note = (text String)\nf {  -> String:\n    $doc [:Nominal docs.]\n    note Note = Note(text = \"x\")\n    return note.text\n}\n";
-    let (ast, _path_fork, string_table) = parse_single_file_ast(source);
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Nominal docs."
     );
 }
 
@@ -1828,26 +1572,38 @@ fn constraints_attach_to_statements_inside_match_and_ordered_arms() {
 
 #[test]
 fn prepared_directives_require_a_statement_before_folding() {
-    for (directive, name) in [("$fast_math", "$fast_math"), ("$todo missing()", "$todo")] {
-        let source = format!("{directive}\ncatch {{ then 1 }}\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
+    for (prefix, marker, code, reason) in [
+        (
+            "$fast_math",
+            "$fast_math",
             "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.dangling_modifier"),
-        );
+            "invalid_template_directive.dangling_modifier",
+        ),
+        (
+            "--[: [missing()]]",
+            "--",
+            "MOTH-RULE-0094",
+            "invalid_documentation.unsuitable_target",
+        ),
+    ] {
+        let source = format!("{prefix}\ncatch {{ then 1 }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
         let range = ast_error_primary_span(diagnostic)
             .unwrap()
             .local()
             .inline_range()
             .unwrap();
-        assert_eq!(&source[range.start() as usize..range.end() as usize], name);
+        assert_eq!(
+            &source[range.start() as usize..range.end() as usize],
+            marker
+        );
     }
 }
 
 #[test]
 fn source_directive_at_a_match_arm_boundary_is_dangling() {
-    let source = "Signal = (:\n    Ready,\n    Waiting,\n)\nf {  -> String:\n    value = Signal::Ready\n    if value {\n        case Ready:\n            $todo [:dangling]\n        case Waiting: return \"waiting\"\n    }\n}\n";
+    let source = "Signal = (:\n    Ready,\n    Waiting,\n)\nf {  -> String:\n    value = Signal::Ready\n    if value {\n        case Ready:\n            $fast_math\n        case Waiting: return \"waiting\"\n    }\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -2222,7 +1978,7 @@ fn fast_math_is_rejected_in_template_heads() {
 
 #[test]
 fn docs_and_constraints_stack_on_one_local_declaration() {
-    let source = "run {  -> I32:\n    $doc [:Local docs.]\n    must NOT_FAIL\n    value = 1\n    return value\n}\n";
+    let source = "run {  -> I32:\n    --[:Local docs.]\n    must NOT_FAIL\n    value = 1\n    return value\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(
         string_table.resolve(ast.doc_fragments[0].value),
@@ -2232,19 +1988,4 @@ fn docs_and_constraints_stack_on_one_local_declaration() {
         statement_boundary_at(&ast, source, "value = 1"),
         &[ExecutionConstraint::NotFail],
     );
-}
-
-#[test]
-fn nested_entry_block_doc_attaches_to_the_local_declaration() {
-    let source = "if false {\n    $doc [:Block docs.]\n    value #String = \"x\"\n}\n";
-    let (ast, path_fork, string_table) = parse_single_file_ast(source);
-    assert_eq!(ast.doc_fragments.len(), 1);
-    assert_eq!(
-        string_table.resolve(ast.doc_fragments[0].value),
-        "Block docs."
-    );
-    let target_name = path_fork
-        .try_component(ast.doc_fragments[0].target)
-        .expect("the nested local declaration owns its doc target");
-    assert_eq!(string_table.resolve(target_name), "value");
 }

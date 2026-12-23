@@ -11,6 +11,11 @@ function statementLines($, item) {
     return seq(repeat(choice(separator, seq(item, separator))), optional(item));
 }
 
+// The scanner never emits `_opener_line`. Its validity marks code on the
+// opener's own line, where `--[` is a comment.
+const openerLine = $ => optional($._opener_line);
+const blockLines = $ => seq(openerLine($), statementLines($, $._body_statement));
+
 const mothRules = {
     ...lexicalRules(),
     ...recordRules,
@@ -19,4 +24,4 @@ const mothRules = {
     ...headerRules,
 };
 
-module.exports = { mothRules, statementLines };
+module.exports = { blockLines, mothRules, openerLine, statementLines };

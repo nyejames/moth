@@ -73,6 +73,39 @@ test("declaration delimiter and trait receiver boundaries survive native and Was
     ], /\(trait_requirement\b[^]*\(binding\b/);
 });
 
+test("misplaced documentation tracks later closers across runtimes", (t) => {
+    const original = Buffer.from("y = f(\n    --[note]\n    1)\nz = 1\n");
+    const start = original.indexOf("y = ") + 4;
+    assertReplay(parserFixture(t, "moth"), original, [
+        // An enclosing head turns the same bytes into a comment, decided by a distant bracket.
+        [start, 0, "[", 1],
+        [original.indexOf("1)") + 3, 0, "]", 0, /\(comment \[1, 4\]/],
+        [original.indexOf("1)") + 3, 1, "", 1],
+        [start, 1, "", 0, /\(invalid_documentation_comment \[1, 4\] - \[1, 12\]\)/],
+    ], /\(call\b/);
+});
+
+test("comment and documentation edits replay across runtimes", (t) => {
+    const original = Buffer.from("run {:\r\n    --[: note]\r\n    first = 1\r\n}\r\n" +
+        "head = [a -- é: \"x] \r\nlast = [:keep]");
+    const line = original.indexOf("\r\n    --[");
+    const marker = original.indexOf("--[");
+    const closer = original.indexOf("] \r\n");
+    const dashes = original.indexOf("-- é");
+    assertReplay(parserFixture(t, "moth"), original, [
+        // The same bytes are documentation on their own line and a comment beside the opener.
+        [line, 2, "", 0, /\(comment \[0, 10\] - \[0, 20\]\)/],
+        [line, 0, "\r\n", 0, /\(documentation_comment \[1, 4\] - \[1, 14\]/],
+        [marker + 2, 0, " ", 0, /\(comment \[1, 4\] - \[1, 15\]\)/],
+        [marker + 2, 1, "", 0, /\(documentation_comment \[1, 4\] - \[1, 14\]/],
+        // Opening a bracket in a head comment moves the head's closer.
+        [closer, 0, "[", 1],
+        [closer, 1, "", 0, /\(comment \[4, 10\]/],
+        [dashes, 2, "+", 0],
+        [dashes, 1, "--", 0, /\(comment \[4, 10\]/],
+    ], /\(template_text\b/);
+});
+
 test("compound writes and line-leading comparisons replay across runtimes", (t) => {
     const original = Buffer.from("ajuster { compte ~I32, actif Bool -> Bool :\r\n" +
         "    ~compte //=\u00a02\r\n    return actif\r\n\r\n    -- compare the result\r\n" +

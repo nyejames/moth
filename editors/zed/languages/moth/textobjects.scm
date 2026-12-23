@@ -8,5 +8,4 @@
   definition: (type_body "(" . (_)? @class.inside (_)? @class.inside . ")")) @class.around
 (trait_declaration "{" . (_)? @class.inside (_)? @class.inside . "}") @class.around
 
-[(comment) (head_comment)] @comment.around
-(documentation_comment) @comment.around
+[(comment) (documentation_comment)] @comment.around

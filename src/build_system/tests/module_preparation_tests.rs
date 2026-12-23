@@ -43,7 +43,7 @@ use crate::compiler_frontend::source::{
 };
 use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
-use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+use crate::compiler_frontend::style_directives::{PrefixAnnotationKind, StyleDirectiveRegistry};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
@@ -3043,7 +3043,7 @@ fn adopted_facade_remaps_prepared_declaration_identity() {
     let mut spans = ExtendedSpanBuilder::new();
     let output = parsed_prepared_output(
         "facade.moth",
-        "$todo \"review\"\nfacade_value #= 1\n",
+        "$config\nfacade_value #I32 = 1\n",
         &mut facade_strings,
         &mut facade_paths,
         &mut spans,
@@ -3064,12 +3064,10 @@ fn adopted_facade_remaps_prepared_declaration_identity() {
         .iter()
         .find(|header| matches!(header.kind, HeaderKind::Constant { .. }))
         .expect("facade declaration should survive adoption");
-    assert_eq!(
-        syntax
-            .string_table
-            .resolve(declaration.source_directives[0].name_id),
-        "todo"
-    );
+    let PrefixAnnotationKind::Directive { name, .. } = declaration.source_directives[0].kind else {
+        panic!("the declaration keeps its directive")
+    };
+    assert_eq!(syntax.string_table.resolve(name), "config");
     assert_eq!(
         syntax.render_portable_path(declaration.declaration_path),
         "facade.moth/facade_value",

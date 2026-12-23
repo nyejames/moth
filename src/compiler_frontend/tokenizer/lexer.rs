@@ -12,8 +12,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, DiagnosticCompoundAssignmentOperator, DiagnosticOperator,
-    InvalidTemplateDirectiveReason, MissingWhitespace, ReservedNameOwner, RetiredTemplateDirective,
-    SourceSpanCapacityResource, SymbolicSpacingConstruct, SymbolicSpacingError,
+    InvalidTemplateDirectiveReason, InvalidTemplateStructureReason, MissingWhitespace,
+    ReservedNameOwner, RetiredTemplateDirective, SourceSpanCapacityResource,
+    SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::keywords::{
     attached_bang_keyword_token_tag, reserved_word_spelling, token_tag_for_source_word,
@@ -29,8 +30,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::newline_handling::normalize_consumed_carriage_return_newline;
 use crate::compiler_frontend::tokenizer::numeric::tokenize_numeric_literal;
 use crate::compiler_frontend::tokenizer::text_modes::{
-    tokenize_code_template_body, tokenize_discard_template_body, tokenize_raw_string,
-    tokenize_string, tokenize_template_body,
+    tokenize_code_template_body, tokenize_raw_string, tokenize_string, tokenize_template_body,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokenBuildError, SourceTokens, TemplateBodyMode, TokenEmitError, TokenStream, TokenTag,
@@ -661,9 +661,6 @@ fn get_token_tag(
                 TemplateBodyMode::Balanced => {
                     return tokenize_code_template_body(current_char, stream, string_table);
                 }
-                TemplateBodyMode::DiscardBalanced => {
-                    return tokenize_discard_template_body(current_char, stream);
-                }
                 TemplateBodyMode::Normal => {
                     if current_char != ']' && current_char != '[' {
                         return tokenize_template_body(current_char, stream, string_table);
@@ -722,6 +719,18 @@ fn get_token_tag(
         // ---------------------
 
         if current_char == '[' {
+            if consume_comment_only_brackets(stream) {
+                // Comments leave no token, so later stages couldn't tell these brackets from `[]`.
+                if stream.mode == TokenizeMode::TemplateBody {
+                    continue 'next_token;
+                }
+                return Err(templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::CommentOnlyBrackets,
+                    Some(current_source_span(stream)?),
+                )
+                .into());
+            }
+
             // Nested templates begin with '[' and switch to TemplateHead mode.
             stream.push_template_head();
             return emit_static(stream, TokenTag::TEMPLATE_HEAD);
@@ -896,13 +905,17 @@ fn get_token_tag(
             if next_char == '-' {
                 stream.next();
 
-                while let Some(ch) = stream.peek() {
-                    if is_line_break(*ch) {
-                        break;
-                    }
-
-                    stream.next();
+                // Exact `--[` opens documentation, but only as the first thing on a source line.
+                // The next step lexes `[` as an ordinary template.
+                let starts_line = matches!(
+                    context.previous_token_tag,
+                    Some(TokenTag::NEWLINE | TokenTag::MODULE_START)
+                );
+                if starts_line && stream.mode == TokenizeMode::Normal && stream.peek() == Some(&'[')
+                {
+                    return emit_static(stream, TokenTag::DOC_COMMENT);
                 }
+                skip_line_comment(stream, stream.mode);
 
                 // WHY: Comments do not produce tokens. Loop back to lex the next item.
                 continue 'next_token;
@@ -1449,6 +1462,65 @@ pub(crate) fn tokenize_identifier_or_keyword(
 
         return Err(token_lexical::invalid_identifier(Some(current_source_span(stream)?)).into());
     }
+}
+
+/// Skip one line comment, starting after its `--`.
+///
+/// WHAT: stops before the line break. In a template head it also stops before the first `]` that
+///       closes no `[` of the same comment.
+/// WHY: the closing bracket and the line break keep their existing owners. Comment text is
+///      opaque, so quotes and group delimiters never affect the count.
+fn skip_line_comment(stream: &mut TokenStream<'_>, mode: TokenizeMode) {
+    let in_template_head = mode == TokenizeMode::TemplateHead;
+    let mut open_brackets = 0usize;
+
+    while let Some(&character) = stream.peek() {
+        match character {
+            _ if is_line_break(character) => break,
+            '[' if in_template_head => open_brackets += 1,
+            ']' if in_template_head => {
+                if open_brackets == 0 {
+                    break;
+                }
+                open_brackets -= 1;
+            }
+            _ => {}
+        }
+        stream.next();
+    }
+}
+
+/// Consume brackets that hold only comments and layout, starting after their `[`.
+///
+/// WHAT: returns `true` with the matching `]` consumed. Otherwise the cursor returns to the
+///       character after `[` and the brackets lex as an ordinary head.
+/// WHY: the scan stops at the first other character, including a nested `[`, so nested and
+///      repeated brackets stay linear.
+pub(super) fn consume_comment_only_brackets(stream: &mut TokenStream<'_>) -> bool {
+    if !stream
+        .peek()
+        .is_some_and(|&character| character == '-' || character.is_whitespace())
+    {
+        return false;
+    }
+
+    let after_opening = stream.source_position();
+    let mut has_comment = false;
+    while let Some(character) = stream.next() {
+        match character {
+            '-' if stream.peek() == Some(&'-') => {
+                stream.next();
+                skip_line_comment(stream, TokenizeMode::TemplateHead);
+                has_comment = true;
+            }
+            ']' if has_comment => return true,
+            _ if character.is_whitespace() => {}
+            _ => break,
+        }
+    }
+
+    stream.rewind(after_opening);
+    false
 }
 
 /// Consume the whitespace that follows one line break and report whether it holds another.

@@ -4,6 +4,7 @@
 //! WHY: the group keeps each family beside its stable code, facts, labels, and renderer.
 
 use super::super::schema::DiagnosticCategory;
+use super::documentation::misplaced_documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
     FactCapacityError, FactCodec, IdRemap, OptStringFact, OptTokenFact, StringFact, UnitFact,
@@ -694,6 +695,9 @@ pub(crate) fn invalid_type_annotation(
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
     let (code, token) = InvalidTypeAnnotationCode::split(&reason);
+    if let Some(misplaced) = token.and_then(|found| misplaced_documentation(found.tag(), span)) {
+        return misplaced;
+    }
     DiagnosticDraft::with_facts(&INVALID_TYPE_ANNOTATION, span, |cursor| {
         cursor.push::<UnitFact<TypeAnnotationContext>>(&context)?;
         cursor.push::<UnitFact<InvalidTypeAnnotationCode>>(&code)?;

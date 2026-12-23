@@ -1054,8 +1054,6 @@ pub enum TemplateHeadConflictReason {
     MultipleFormatters,
     /// A directive may appear at most once in one head.
     DuplicateExclusiveDirective,
-    /// `$note` discards its body, so nothing else may be rendered in the head.
-    DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
     /// A `[from ...]` slot declaration must be the only meaningful item in its template head.
     SlotDeclarationMustBeExclusive,
     /// An `[if from ...]` guard may share its template head only with a preceding formatter.
@@ -1217,6 +1215,8 @@ pub enum InvalidTemplateStructureReason {
     },
     BodyChildMustBeExpression,
     BodyChildMapMustBeOutsideText,
+    /// Brackets outside a template body hold only comments, so they build nothing.
+    CommentOnlyBrackets,
     OrdinaryEntryFragment,
     SpreadInSlotArgument,
     SpreadRequiresCollection {
@@ -2561,6 +2561,23 @@ pub enum InvalidConstraintUseReason {
     AfterRequirement,
     /// A trait states constraints and declares no method for them to apply to.
     TraitWithoutRequirement,
+}
+
+/// Why one `--[...]` documentation comment is rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvalidDocumentationReason {
+    /// Nothing follows it that it could document.
+    NoTarget,
+    /// It precedes or sits inside something that can't have documentation.
+    UnsuitableTarget,
+    /// Two documents share one prefix run.
+    Repeated,
+    /// The file already has a document.
+    RepeatedForFile,
+    /// Code follows the closing bracket on its line.
+    CodeAfterCloser,
+    /// The template doesn't produce text during compilation.
+    NotFinalText,
 }
 
 /// Why one `must NOT_USE_FAST_MATH` or `must NOT_FAIL` boundary failed verification.

@@ -10,7 +10,8 @@ use crate::compiler_frontend::compiler_messages::InvalidStringEscapeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{
-    TokenizeResult, current_source_span, map_token_emit_error, source_span_for_bytes,
+    TokenizeResult, consume_comment_only_brackets, current_source_span, map_token_emit_error,
+    source_span_for_bytes,
 };
 use crate::compiler_frontend::tokenizer::newline_handling::{
     consume_pending_carriage_return_newline, normalize_consumed_carriage_return_newline,
@@ -162,6 +163,10 @@ fn escape_span(
     source_span_for_bytes(stream, start_byte, end_byte)
 }
 
+/// Tokenize one run of body text up to the next child bracket or the body's own `]`.
+///
+/// Comment-only brackets don't split the run. The text on both sides therefore reaches
+/// formatting, layout and slot routing exactly as it would without the comment.
 pub(super) fn tokenize_template_body(
     current_char: char,
     stream: &mut TokenStream<'_>,
@@ -172,10 +177,17 @@ pub(super) fn tokenize_template_body(
 
     while let Some(ch) = stream.peek() {
         match ch {
-            '[' | ']' => {
-                let interned_string = string_table.intern(&token_value);
-                return emit_string(stream, interned_string);
+            '[' => {
+                let before_opening = stream.source_position();
+                stream.next();
+                if consume_comment_only_brackets(stream) {
+                    continue;
+                }
+                stream.rewind(before_opening);
+                break;
             }
+
+            ']' => break,
 
             '\r' => {
                 let normalized_char = consume_pending_carriage_return_newline(stream);
@@ -236,55 +248,6 @@ pub(super) fn tokenize_code_template_body(
 
     let interned_string = string_table.intern(&token_value);
     emit_string(stream, interned_string)
-}
-
-/// Consume a discarded template body, emitting only its closing bracket.
-///
-/// The body text is skipped rather than tokenized, so the emitted `TemplateClose` and the
-/// unterminated-body `Eof` are re-anchored: their spans denote the bracket and the insertion
-/// point, never the discarded run that preceded them.
-pub(super) fn tokenize_discard_template_body(
-    current_char: char,
-    stream: &mut TokenStream<'_>,
-) -> TokenizeResult<TokenTag> {
-    match current_char {
-        '[' => stream.register_template_body_open_square_bracket(),
-        ']' => {
-            if stream.template_body_next_close_balances_brackets() {
-                stream.register_template_body_close_square_bracket();
-                stream.pop_template_mode();
-                return emit_static(stream, TokenTag::TEMPLATE_CLOSE);
-            }
-            stream.register_template_body_close_square_bracket();
-        }
-        _ => {}
-    }
-
-    while let Some(&ch) = stream.peek() {
-        match ch {
-            '[' => {
-                stream.next();
-                stream.register_template_body_open_square_bracket();
-            }
-            ']' => {
-                if stream.template_body_next_close_balances_brackets() {
-                    stream.next();
-                    stream.begin_token_bytes_at_consumed_char();
-                    stream.register_template_body_close_square_bracket();
-                    stream.pop_template_mode();
-                    return emit_static(stream, TokenTag::TEMPLATE_CLOSE);
-                }
-                stream.next();
-                stream.register_template_body_close_square_bracket();
-            }
-            _ => {
-                stream.next();
-            }
-        }
-    }
-
-    stream.begin_token_bytes_at_cursor();
-    emit_static(stream, TokenTag::EOF)
 }
 
 fn append_code_template_body_char(

@@ -562,6 +562,7 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::RedundantEmptyBody => "invalid_template_structure.redundant_empty_body",
         &InvalidTemplateStructureCode::BodyChildMustBeExpression
         | &InvalidTemplateStructureCode::BodyChildMapMustBeOutsideText => "invalid_template_structure.body_child_must_be_expression",
+        &InvalidTemplateStructureCode::CommentOnlyBrackets => "invalid_template_structure.comment_only_brackets",
         &InvalidTemplateStructureCode::OrdinaryEntryFragment => "invalid_template_structure.ordinary_entry_fragment",
         &InvalidTemplateStructureCode::SpreadInSlotArgument => "invalid_template_structure.spread_in_slot_argument",
         &InvalidTemplateStructureCode::SpreadRequiresCollection => "invalid_template_structure.spread_requires_collection",
@@ -1232,6 +1233,15 @@ define_stable_reason_keys! {
         &InvalidConstraintUseReason::NameUsedAsTrait => "invalid_constraint_use.name_used_as_trait",
         &InvalidConstraintUseReason::AfterRequirement => "invalid_constraint_use.after_requirement",
         &InvalidConstraintUseReason::TraitWithoutRequirement => "invalid_constraint_use.trait_without_requirement",
+    },
+
+    InvalidDocumentationReason => {
+        &InvalidDocumentationReason::NoTarget => "invalid_documentation.no_target",
+        &InvalidDocumentationReason::UnsuitableTarget => "invalid_documentation.unsuitable_target",
+        &InvalidDocumentationReason::Repeated => "invalid_documentation.repeated",
+        &InvalidDocumentationReason::RepeatedForFile => "invalid_documentation.repeated_for_file",
+        &InvalidDocumentationReason::CodeAfterCloser => "invalid_documentation.code_after_closer",
+        &InvalidDocumentationReason::NotFinalText => "invalid_documentation.not_final_text",
     },
 
     InvalidSourceConstraintReason => {

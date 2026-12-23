@@ -155,7 +155,7 @@ next = false
 (source_file
   (binding (identifier)
     (construction (ERROR)
-      (construction_head (identifier) (head_comment) (ERROR) (boolean))))
+      (construction_head (identifier) (comment) (ERROR) (boolean))))
   (binding (identifier) (boolean)))
 
 ==================

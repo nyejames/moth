@@ -1,0 +1,18 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0094"]
+message_contains = ["This documentation follows another comment for the same item."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0094"
+reason = "invalid_documentation.repeated"
+path = "input/@entry.moth"
+line = 2
+column = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 1

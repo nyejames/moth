@@ -194,8 +194,8 @@ test("actual Markdown guest uses the same authored fixture and offsets in all th
         }, true);
     });
 
-    await t.test("an unclosed note cannot hide completed sibling Markdown bodies during recovery", () => {
-        const source = "[:[$md:*safe*][:**also safe**][$note:keep [x]";
+    await t.test("an unclosed head comment cannot hide completed sibling Markdown bodies during recovery", () => {
+        const source = "[:[$md:*safe*][:**also safe**][-- keep [x]";
         createCase(source, parsers.mtf, queries.mtf, assets, (markup) => {
             assert.deepEqual(styledBytes(source, markup), spans(source, {
                 "markup.italic": ["*safe*"], "markup.strong": ["**also safe**"],

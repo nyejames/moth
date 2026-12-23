@@ -1,6 +1,6 @@
 identity type T {value T  -> T:
-    $doc [:Identity value.]
-    $todo [:Imported generic directives.]
+    --[:Identity value.]
+    -- TODO: Imported generic directives.
     result = value
     return result
 }

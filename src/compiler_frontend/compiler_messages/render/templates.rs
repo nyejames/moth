@@ -490,9 +490,6 @@ fn incompatible_template_head_item_message(
         TemplateHeadConflictReason::DuplicateExclusiveDirective => {
             format!("{subject} cannot appear more than once in a template head.")
         }
-        TemplateHeadConflictReason::DiscardedCommentDirectiveMustBeOnlyMeaningfulItem => format!(
-            "{subject} cannot be combined with {other} because a discarded comment directive must be the template's only meaningful head item."
-        ),
         TemplateHeadConflictReason::SlotDeclarationMustBeExclusive => format!(
             "{subject} cannot be combined with {other} because a `[from ...]` slot declaration must be the template head's only meaningful item."
         ),
@@ -538,6 +535,9 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         }
         InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText => {
             "A text body cannot render a map. Build the map outside the text body, then interpolate an individual value.".to_owned()
+        }
+        InvalidTemplateStructureReason::CommentOnlyBrackets => {
+            "These brackets hold only a comment, so they make no value. Write a value, move the comment outside the brackets or use `[]` for an empty collection.".to_owned()
         }
         InvalidTemplateStructureReason::OrdinaryEntryFragment => {
             "Entry fragments require String; an ordinary bracket builds a collection or map. Use a text body such as `[:[42]]` or `[:[page]]`, or `[:[\"\"]]` for empty text.".to_owned()

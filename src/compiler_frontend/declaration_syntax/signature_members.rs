@@ -10,6 +10,7 @@ use super::custom_type::{CustomTypeSyntax, parse_custom_type_nested};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
@@ -1455,6 +1456,12 @@ fn collect_member_default_range(
             {
                 break;
             }
+            // The marker completes no operand, so nothing below would stop at it.
+            if let Some(misplaced) =
+                documentation::misplaced_documentation(tag, Some(current.source_span()))
+            {
+                return Err(misplaced.into());
+            }
 
             if callable {
                 let cursor = token_stream.canonical_cursor();
@@ -1847,7 +1854,13 @@ fn parse_return_contract_syntax(
                 )
                 .into());
             }
-            _unexpected_token => {
+            unexpected => {
+                if let Some(misplaced) = documentation::misplaced_documentation(
+                    unexpected,
+                    current_source_span(token_stream),
+                ) {
+                    return Err(misplaced.into());
+                }
                 let found =
                     current_diagnostic_token(token_stream, string_table)?.ok_or_else(|| {
                         InfrastructureFailure::internal(

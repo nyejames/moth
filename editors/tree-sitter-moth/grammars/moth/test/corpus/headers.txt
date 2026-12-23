@@ -97,7 +97,7 @@ valid = true
   (if_statement
     (if_header
       (grouped_expression
-        (ERROR (call (identifier) (arguments)) (identifier) (UNEXPECTED '{'))
+        (ERROR (call (identifier) (arguments)) (UNEXPECTED '{'))
         (boolean)
         (ERROR)))
     (statement_block))

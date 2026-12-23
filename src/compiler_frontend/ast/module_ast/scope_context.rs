@@ -729,14 +729,14 @@ pub struct ScopeShared {
     pub(crate) source_file_scope: Option<PathId>,
     /// Declaration-attached source documentation emitted by this module.
     ///
-    /// WHAT: one shared ledger for top-level and local `$doc` records.
+    /// WHAT: one shared ledger for file, top-level and local documentation records.
     /// WHY: body parsing runs inside nested scope contexts, while module metadata is assembled by
     ///      the emitter. One sink keeps both owners recording into the same ordered metadata
     ///      without attaching non-HIR state to executable nodes.
     pub(crate) source_docs: Rc<RefCell<Vec<AstDocFragment>>>,
-    /// Whether authored `$doc` records reach the module documentation ledger.
+    /// Whether authored documentation reaches the module documentation ledger.
     ///
-    /// WHAT: generated generic instances validate directive operands but must not republish the
+    /// WHAT: generated generic instances validate prefix operands but must not republish the
     ///       authored declaration's documentation under an instance-specific target.
     pub(crate) publish_source_docs: bool,
     /// The function or entry body whose statements this scope parses.

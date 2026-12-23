@@ -50,6 +50,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
@@ -689,6 +690,12 @@ fn parse_call_arguments_inner(
             current
         } else {
             let argument_span = Some(token_stream.current_span());
+            // A missing name or the argument order must not take the blame.
+            if let Some(misplaced) =
+                documentation::misplaced_documentation(token_stream.current_tag(), argument_span)
+            {
+                return Err(misplaced.into());
+            }
 
             reject_simple_generic_argument_type_ascription(
                 token_stream,

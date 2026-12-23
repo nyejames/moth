@@ -286,11 +286,11 @@ $runtime
 ---
 
 (source_file
-  (documentation_comment
+  (documentation_comment (construction
     head: (construction_head formatter: (formatter_directive))
-    body: (template_body (template_text)))
+    body: (template_body (template_text))))
   (annotated_declaration
-    (documentation_comment body: (template_body (template_text)))
+    (documentation_comment (construction body: (template_body (template_text))))
     (export_directive)
     (test_directive)
     target: (function_definition

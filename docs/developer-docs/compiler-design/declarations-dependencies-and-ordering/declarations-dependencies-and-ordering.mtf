@@ -13,7 +13,8 @@ From located tokens, syntax preparation extracts **shells**:
 - const-template and entry-root body shells
 - entry-root activity and fragment-placement metadata
 - structural provider references and structural file references for the graph
-- retained runs of independently attached source directives with unique names, `$config` input contracts, per-item `$export` visibility and `$doc`/`$todo` operand ranges
+- retained runs of independently attached source directives with unique names, `$config` input contracts, per-item `$export` visibility
+- documentation comments with the declaration or file each one describes
 - local declaration-ordering hints
 - source locations and remap information
 
@@ -73,10 +74,14 @@ A dependency-bound declaration is never a node in the consumer's local declarati
 
 A contiguous run of source directives belongs to one following declaration or
 statement. Retain each directive and its span at the target. For example,
-`$export` controls visibility while `$doc` carries documentation. At the
+`$export` controls visibility while a `--["[...]"]` comment carries documentation. At the
 entry root, `$runtime` selects a direct body fragment for runtime evaluation.
 A bare fragment must fold. Resolving attachment here keeps later consumers
 from having to infer intent from line breaks.
+
+Documents for a file or a top-level declaration fold after every declaration.
+Their references are discovered like any other, but they add no ordering edge.
+A document can therefore name something that depends on its own target.
 
 ## Binding retained dependencies
 

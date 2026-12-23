@@ -9,6 +9,7 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
@@ -45,6 +46,16 @@ type TraitHeaderResult<T> = Result<T, HeaderParseFailure>;
 
 fn cursor_span(cursor: &TokenCursor<'_>) -> Option<SourceSpan> {
     cursor.current().map(TokenRef::source_span)
+}
+
+fn unexpected_trait_token(cursor: &TokenCursor<'_>) -> HeaderParseFailure {
+    let span = cursor_span(cursor);
+    HeaderParseFailure::Diagnostic(
+        cursor
+            .current()
+            .and_then(|token| documentation::misplaced_documentation(token.tag(), span))
+            .unwrap_or_else(|| token_lexical::unexpected_token_in_declaration(span)),
+    )
 }
 
 fn skip_cursor_newlines(cursor: &mut TokenCursor<'_>) {
@@ -197,17 +208,13 @@ fn parse_trait_requirement(
     trait_path: PathId,
     context: &mut HeaderBuildContext<'_>,
 ) -> TraitHeaderResult<TraitRequirementSyntax> {
-    let Some(first) = cursor.current() else {
-        return Err(HeaderParseFailure::Diagnostic(
-            token_lexical::unexpected_token_in_declaration(None),
-        ));
+    let Some(first) = cursor
+        .current()
+        .filter(|token| token.tag() == TokenTag::SYMBOL)
+    else {
+        return Err(unexpected_trait_token(cursor));
     };
     let name_span = first.source_span();
-    if first.tag() != TokenTag::SYMBOL {
-        return Err(HeaderParseFailure::Diagnostic(
-            token_lexical::unexpected_token_in_declaration(Some(name_span)),
-        ));
-    }
     let method_name = checked_symbol_id(first, context.string_table)?;
     ensure_bindable_name(method_name, Some(name_span), context.string_table)?;
     validate_identifier_naming(
@@ -222,9 +229,7 @@ fn parse_trait_requirement(
         .current()
         .is_none_or(|token| token.tag() != TokenTag::OPEN_CURLY)
     {
-        return Err(HeaderParseFailure::Diagnostic(
-            token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),
-        ));
+        return Err(unexpected_trait_token(cursor));
     }
 
     // Requirement-member identifiers are retained declaration syntax, so they must live below
@@ -313,9 +318,7 @@ pub(super) fn parse_trait_conformance(
                     ),
                 ));
             }
-            return Err(HeaderParseFailure::Diagnostic(
-                token_lexical::unexpected_token_in_declaration(Some(current.source_span())),
-            ));
+            return Err(unexpected_trait_token(cursor));
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
@@ -356,9 +359,7 @@ pub(super) fn parse_trait_conformance(
             }
 
             _ => {
-                return Err(HeaderParseFailure::Diagnostic(
-                    token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),
-                ));
+                return Err(unexpected_trait_token(cursor));
             }
         }
     }
@@ -384,9 +385,7 @@ pub(super) fn parse_specialized_conformance_target(
             }
 
             TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => {
-                return Err(HeaderParseFailure::Diagnostic(
-                    token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),
-                ));
+                return Err(unexpected_trait_token(cursor));
             }
 
             _ => {
@@ -424,9 +423,7 @@ pub(super) fn parse_trait_incompatibility(
                     ),
                 ));
             }
-            return Err(HeaderParseFailure::Diagnostic(
-                token_lexical::unexpected_token_in_declaration(Some(current.source_span())),
-            ));
+            return Err(unexpected_trait_token(cursor));
         }
         let trait_name = checked_symbol_id(current, context.string_table)?;
         let trait_span = current.source_span();
@@ -466,9 +463,7 @@ pub(super) fn parse_trait_incompatibility(
             }
 
             _ => {
-                return Err(HeaderParseFailure::Diagnostic(
-                    token_lexical::unexpected_token_in_declaration(cursor_span(cursor)),
-                ));
+                return Err(unexpected_trait_token(cursor));
             }
         }
     }

@@ -1072,10 +1072,7 @@ fn comma_separates_signature_member(
             return false;
         }
         following.advance();
-        return crate::compiler_frontend::headers::starts_custom_members(
-            std::iter::from_fn(|| following.advance().map(TokenRef::tag)),
-            true,
-        );
+        return crate::compiler_frontend::headers::starts_custom_members(following, true);
     }
     // Leave a brace with the member parser so it can report the invalid annotation there.
     next == TokenTag::OPEN_CURLY || token_can_start_type_specification(next)

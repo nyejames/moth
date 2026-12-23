@@ -54,12 +54,13 @@ pub(crate) enum IfHeaderShape {
 }
 
 /// Syntax-only dispatch at a known opening brace. An ill-placed arm still fixes the grammar so
-/// its owner diagnoses it there instead of retrying the header as a Boolean condition.
+/// its owner diagnoses it there instead of retrying the header as a Boolean condition. A prefix
+/// above the first arm doesn't change the grammar either: the arm parser rejects it.
 pub(crate) fn classify_braced_if(
     token_stream: &AstCursor,
     opening_index: usize,
 ) -> Result<IfHeaderShape, ExpressionParseError> {
-    let first_arm = token_stream.after_newlines(opening_index + 1);
+    let first_arm = token_stream.after_prefixes(opening_index + 1)?;
     let first_token = token_stream.token_ref_at(first_arm);
     let tag = first_token
         .map(|token| token.tag())

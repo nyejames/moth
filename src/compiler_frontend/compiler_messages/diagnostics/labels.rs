@@ -92,6 +92,7 @@ pub(crate) enum LabelDraftMessage {
     /// The trait's own `must` for the guarantee a conformance requires.
     TraitConstraint,
     EarlierConstraint,
+    EarlierDocumentation,
     ConstraintEvidence,
     ConstraintCallHop,
 }
@@ -109,6 +110,7 @@ impl LabelMessageCode {
     pub(super) const EARLIER_CONSTRAINT: Self = Self(54);
     pub(super) const CONFORMANCE_CONSTRAINT: Self = Self(55);
     pub(super) const TRAIT_CONSTRAINT: Self = Self(56);
+    pub(super) const EARLIER_DOCUMENTATION: Self = Self(57);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -217,6 +219,7 @@ impl LabelMessageCode {
             Self::CONFORMANCE_CONSTRAINT => "CONFORMANCE_CONSTRAINT",
             Self::TRAIT_CONSTRAINT => "TRAIT_CONSTRAINT",
             Self::EARLIER_CONSTRAINT => "EARLIER_CONSTRAINT",
+            Self::EARLIER_DOCUMENTATION => "EARLIER_DOCUMENTATION",
             Self::CONSTRAINT_EVIDENCE => "CONSTRAINT_EVIDENCE",
             Self::CONSTRAINT_CALL_HOP => "CONSTRAINT_CALL_HOP",
             Self::CONFLICTS_WITH_EARLIER_HEAD_ITEM => "CONFLICTS_WITH_EARLIER_HEAD_ITEM",
@@ -405,6 +408,7 @@ pub(super) fn encode_label(
         LabelDraftMessage::ConformanceConstraint => plain(LabelMessageCode::CONFORMANCE_CONSTRAINT),
         LabelDraftMessage::TraitConstraint => plain(LabelMessageCode::TRAIT_CONSTRAINT),
         LabelDraftMessage::EarlierConstraint => plain(LabelMessageCode::EARLIER_CONSTRAINT),
+        LabelDraftMessage::EarlierDocumentation => plain(LabelMessageCode::EARLIER_DOCUMENTATION),
         LabelDraftMessage::ConstraintEvidence => plain(LabelMessageCode::CONSTRAINT_EVIDENCE),
         LabelDraftMessage::ConstraintCallHop => plain(LabelMessageCode::CONSTRAINT_CALL_HOP),
     })
@@ -588,6 +592,7 @@ impl LabelWord {
             LabelMessageCode::CONFORMANCE_CONSTRAINT => DurableLabelMessage::ConformanceConstraint,
             LabelMessageCode::TRAIT_CONSTRAINT => DurableLabelMessage::TraitConstraint,
             LabelMessageCode::EARLIER_CONSTRAINT => DurableLabelMessage::EarlierConstraint,
+            LabelMessageCode::EARLIER_DOCUMENTATION => DurableLabelMessage::EarlierDocumentation,
             LabelMessageCode::CONSTRAINT_EVIDENCE => DurableLabelMessage::ConstraintEvidence,
             LabelMessageCode::CONSTRAINT_CALL_HOP => DurableLabelMessage::ConstraintCallHop,
             LabelMessageCode::MISSING_EXPORT_DECLARATION => {
@@ -699,6 +704,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     ConformanceConstraint,
     TraitConstraint,
     EarlierConstraint,
+    EarlierDocumentation,
     ConstraintEvidence,
     ConstraintCallHop,
 }

@@ -9,12 +9,12 @@ fn supported_directives_for_diagnostic_uses_stable_registry_order() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::TemplateHead),
-        "'$note', '$raw', '$md', '$html', '$css', '$escape_html', '$code'"
+        "'$raw', '$md', '$html', '$css', '$escape_html', '$code'"
     );
 }
 
 #[test]
-fn structural_slot_forms_are_not_registered_directives() {
+fn removed_and_structural_forms_are_not_registered_directives() {
     let registry = StyleDirectiveRegistry::built_ins();
 
     // `from`, `in` and `if from` are template-head keywords; the retired `$slot`,
@@ -36,7 +36,7 @@ fn diagnostic_suggestions_are_limited_to_the_occurrence() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::Source),
-        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math'",
+        "'$export', '$config', '$region', '$runtime', '$fast_math'",
         "a source position must not suggest template-only directives"
     );
     assert!(
@@ -79,7 +79,7 @@ fn export_and_config_are_source_modifiers() {
         }
     ));
 
-    for template_directive in ["note", "raw", "md", "html", "css", "escape_html", "code"] {
+    for template_directive in ["raw", "md", "html", "css", "escape_html", "code"] {
         let directive = built_ins
             .find(template_directive)
             .unwrap_or_else(|| panic!("missing '${template_directive}' directive"));
@@ -106,25 +106,8 @@ fn fast_math_is_a_parameterless_source_modifier() {
 fn frontend_built_ins_have_expected_classification() {
     let built_ins = StyleDirectiveRegistry::built_ins();
 
-    for required in ["note", "raw"] {
-        let directive = built_ins
-            .find(required)
-            .unwrap_or_else(|| panic!("missing core built-in directive '{required}'"));
-        assert!(matches!(directive.kind, StyleDirectiveKind::Core(_)));
-    }
-
-    for source_directive in ["doc", "todo"] {
-        let directive = built_ins
-            .find(source_directive)
-            .unwrap_or_else(|| panic!("missing source directive '${source_directive}'"));
-        assert!(matches!(
-            directive.kind,
-            StyleDirectiveKind::SourceModifier {
-                operand: SourceModifierOperand::RequiredSingleString,
-                ..
-            }
-        ));
-    }
+    let raw = built_ins.find("raw").expect("missing '$raw' directive");
+    assert!(matches!(raw.kind, StyleDirectiveKind::Raw));
 
     for handler_directive in ["md", "html", "css", "escape_html", "code"] {
         let directive = built_ins
@@ -170,24 +153,6 @@ fn frontend_built_in_head_compatibility_profiles_match_contract() {
     assert_eq!(
         guard.conflict_reason,
         Some(TemplateHeadConflictReason::PresenceGuardMustBeExclusive)
-    );
-
-    let note = built_ins.find("note").expect("missing '$note' directive");
-    assert_eq!(
-        note.head_compatibility.presence_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM | TemplateHeadTag::COMMENT_DIRECTIVE
-    );
-    assert_eq!(
-        note.head_compatibility.required_absent_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM
-    );
-    assert_eq!(
-        note.head_compatibility.blocks_future_tags,
-        TemplateHeadTag::MEANINGFUL_ITEM
-    );
-    assert_eq!(
-        note.head_compatibility.conflict_reason,
-        Some(TemplateHeadConflictReason::DiscardedCommentDirectiveMustBeOnlyMeaningfulItem)
     );
 
     for formatter_directive in ["md", "raw", "html", "css", "escape_html", "code"] {

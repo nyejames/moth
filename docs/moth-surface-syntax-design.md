@@ -21,8 +21,8 @@ a value. In `[loop from rows [String] |row|:...]` the collection type is
 required. Project config supplies each setting with a direct named insert.
 
 The [constraint and comment design](constraint-and-structured-comments-design.md)
-is accepted but not implemented yet. The current grammar remains the
-reference until it lands.
+covers `must` constraints and `--[...]` documentation. Both are part of the
+current grammar.
 
 Use `String` for text in signatures and declarations. It is the predefined
 transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and

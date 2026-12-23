@@ -251,9 +251,13 @@ pub(super) fn collect_qualified_reference_ordering_hints(
             if occurrence.demand == HeaderExpressionDemand::Runtime {
                 continue;
             }
+            // Documentation folds after every declaration, so it needs no ordering edge.
+            let Some(header_index) = occurrence.owning_header_index else {
+                continue;
+            };
 
             let source = occurrence.dependency.dependency_shell_id.source;
-            let Some(header) = headers.get_mut(occurrence.owning_header_index) else {
+            let Some(header) = headers.get_mut(header_index) else {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::HeaderParsing,
                     "qualified-reference header index exceeded the aggregated header vector",
@@ -287,7 +291,7 @@ pub(super) fn collect_qualified_reference_ordering_hints(
                     .with_occurrence_span(resolved.selected_span);
                 let fields = if matches!(occurrence.demand, HeaderExpressionDemand::FieldDefault(_))
                 {
-                    let inventory = match field_inventories.entry(occurrence.owning_header_index) {
+                    let inventory = match field_inventories.entry(header_index) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => entry.insert(field_identity_inventory(header)?),
                     };

@@ -107,6 +107,14 @@
     ]
   },
   {
+    "name": "commented-documentation-heads", "language": "moth", "source": "--[-- a: [b] \"c\n:**Plain**]\nfirst = 1\n--[$html -- d\n:<b>Bold</b>]\nsecond = 2\n--[$raw:**Raw**]\nthird = 3\n--[title:**Titled** [:**Child**]]\nfourth = 4\n", "error": false,
+    "units": [
+      {"language":"moth-markdown","included":[[17,26]],"content":[[17,26]]},
+      {"language":"html","included":[[53,64]],"content":[[53,64]]},
+      {"language":"moth-markdown","included":[[113,124],[124,125]],"content":[[113,124]]}
+    ]
+  },
+  {
     "name": "not-a-documentation-operand", "language": "moth", "source": "plain = ((([:**Not documentation**])))\nhealthy = true\n", "error": false,
     "units": [
 

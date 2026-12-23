@@ -400,6 +400,7 @@ pub(crate) fn compact_label_message_text(
         }
         DurableLabelMessage::TraitConstraint => "the trait requires the guarantee here".to_owned(),
         DurableLabelMessage::EarlierConstraint => "earlier constraint here".to_owned(),
+        DurableLabelMessage::EarlierDocumentation => "earlier documentation here".to_owned(),
         DurableLabelMessage::ConstraintEvidence => {
             "evidence against the guarantee is here".to_owned()
         }

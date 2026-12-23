@@ -75,13 +75,12 @@
 ; Include comment trivia without letting recovery stand in for the opening bracket.
 (construction
   open: "[" . (comment)* .
-  head: (construction_head . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
+  head: (construction_head . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
 (construction
   open: "[" . (comment)* .
-  head: (construction_head "," @_head_separator . [(comment) (head_comment)]* . (identifier) @variable) . (comment)* .
+  head: (construction_head "," @_head_separator . (comment)* . (identifier) @variable) . (comment)* .
   [separator: ":" close: "]"])
-(head_comment) @comment
 (spread_expression ".." @operator)
 (spread_expression operand: (identifier) @variable)
 (formatter_directive ["$html" "$css" "$md" "$raw" "$escape_html"] @keyword.directive)
@@ -238,8 +237,8 @@
 ]
 [(invalid_dependency_name) (invalid_configuration_name)] @error
 
-(documentation_comment "--[" @comment.documentation close: "]" @comment.documentation)
-(documentation_comment separator: ":" @punctuation.delimiter)
+(documentation_comment "--" @comment.documentation)
+(invalid_documentation_comment) @error
 
 [
   (export_directive "$export" @keyword.directive)

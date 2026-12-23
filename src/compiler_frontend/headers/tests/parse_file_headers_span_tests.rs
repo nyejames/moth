@@ -1,12 +1,14 @@
 use super::*;
 use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
+use crate::compiler_frontend::style_directives::{PrefixAnnotationKind, SourceDirectiveOperand};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
 fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
-    let source = "$export @tables/layout\n$doc [: Description]\nButton = ( label String )\n$export @forms\n@button Button, render as render_button\n";
+    let source = "$export @tables/layout\n--[: Description]\nButton = ( label String )\n$export @forms\n@button Button, render as render_button\n";
     let canonical = PathBuf::from("src/@mod.moth");
     let mut strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -57,13 +59,7 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
         .iter()
         .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration should parse");
-    assert_eq!(declaration.source_directives.len(), 1);
-    assert!(
-        declaration.source_directives[0]
-            .operand
-            .expression_range()
-            .is_some()
-    );
+    assert_eq!(prepared.documents.len(), 1);
     let declaration_route = declaration
         .export_mode
         .route()
@@ -154,12 +150,14 @@ fn export_routes_survive_non_identity_path_remapping_and_source_rebinding() {
         .iter()
         .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the routed declaration survives rebinding");
-    assert_eq!(declaration.source_directives.len(), 1);
-    let doc_range = declaration.source_directives[0]
-        .operand
-        .expression_range()
-        .expect("the documentation operand survives rebinding");
-    assert_eq!(doc_range.source(), final_id);
+    let [document] = prepared.documents.as_slice() else {
+        panic!("the declaration keeps one document")
+    };
+    assert_eq!(document.template.source(), final_id);
+    assert_eq!(
+        document.target,
+        DocumentationTarget::Declaration(declaration.declaration_path)
+    );
     let declaration_route = declaration
         .export_mode
         .route()
@@ -198,7 +196,7 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
     let long_name = "é".repeat(700);
     let path_text = format!("@vendor/\"{long_name}.js\"");
     let source = format!(
-        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n$todo \"note\" $runtime\n[:[3]]\n[:static]\n$region scratch\n{{ local = 1 }}\n"
+        "-- 🦋\n{path_text} render as render_other, Button as UiButton\n@core/math as maths\nlogo #= @images/logo.svg\n--[:note]\n$fast_math\ncounter = 3\n[:static]\n$region scratch\n{{ local = 1 }}\n"
     );
     let canonical = PathBuf::from("dependency-spans.moth");
     let mut strings = StringTable::new();
@@ -327,24 +325,23 @@ fn dependency_ranges_survive_string_remapping_and_source_rebinding() {
         .expect("selected entry retains its statement annotations");
     assert_eq!(runs.len(), 2);
     assert!(runs.iter().all(|run| run.range.source() == final_id));
-    assert_eq!(
-        runs[0].annotations[0]
-            .operand
-            .expression_range()
-            .unwrap()
-            .source(),
-        final_id
-    );
-    assert_eq!(merged.resolve(runs[0].annotations[1].name_id), "runtime");
-    let region = &runs[1].annotations[0];
-    assert_eq!(merged.resolve(region.name_id), "region");
-    let crate::compiler_frontend::style_directives::SourceDirectiveOperand::RegionLabel {
-        name,
-        span,
-    } = region.operand
-    else {
-        panic!("the label must not become an expression")
+    let PrefixAnnotationKind::Documentation { template } = runs[0].annotations[0].kind else {
+        panic!("the run starts with documentation")
     };
+    assert_eq!(template.source(), final_id);
+    let PrefixAnnotationKind::Directive { name, .. } = runs[0].annotations[1].kind else {
+        panic!("a directive follows the documentation")
+    };
+    assert_eq!(merged.resolve(name), "fast_math");
+    let PrefixAnnotationKind::Directive {
+        name: directive_name,
+        operand: SourceDirectiveOperand::RegionLabel { name, span },
+        ..
+    } = runs[1].annotations[0].kind
+    else {
+        panic!("the region keeps its label")
+    };
+    assert_eq!(merged.resolve(directive_name), "region");
     assert_eq!(span.source(), final_id);
     assert_eq!(resolve(span), "scratch");
     assert_eq!(merged.resolve(name), "scratch");
@@ -1373,8 +1370,8 @@ fn callable_can_close_after_a_multiline_string() {
 }
 
 #[test]
-fn discarded_template_line_break_does_not_change_callable_boundary() {
-    let source = "run {: value = 1 [$note: first\nsecond]}\nnext {:}\n";
+fn template_comment_line_break_does_not_change_callable_boundary() {
+    let source = "run {: value = [:one[-- first }\n-- second } ]]}\nnext {:}\n";
     let (headers, strings) = parse_single_file_headers_with_table(source);
     assert_eq!(declared_header_names(&headers, &strings), ["next", "run"]);
 }

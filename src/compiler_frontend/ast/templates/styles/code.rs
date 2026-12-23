@@ -593,13 +593,18 @@ impl<'source> CodeScanner<'source> {
 
     fn scan_line_comment(&mut self, output: &mut String) {
         let run_start = self.index;
-        let mut end = self.index;
 
         // The comment run stops before the newline; the newline stays in the
         // plain run so whitespace is preserved exactly.
-        while end < self.bytes.len() && self.bytes[end] != b'\n' {
-            end += 1;
-        }
+        let end = match self.language {
+            // The template of a documentation comment highlights as code.
+            CodeLanguage::Moth if self.moth_documentation_starts_here() => run_start + 2,
+            CodeLanguage::Moth => self.moth_line_comment_end(),
+            _ => self.bytes[run_start..]
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .map_or(self.bytes.len(), |offset| run_start + offset),
+        };
 
         self.expected_word_role = None;
         self.emit_highlighted_range(output, run_start, end, CodeHighlightRole::Comment);

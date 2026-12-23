@@ -117,19 +117,16 @@ impl TemplatePreparation {
 
 /// Refreshes a parser-owned generic template kind from complete preparation facts.
 ///
-/// Structural helper kinds (`in`, `from`, `if from`) and a discarded `$note` keep their
-/// parser-assigned identity: an enclosing body owns their resolution, and finalization rejects a
-/// surviving `in` helper before HIR.
+/// Structural helper kinds (`in`, `from`, `if from`) keep their parser-assigned identity: an
+/// enclosing body owns their resolution, and finalization rejects a surviving `in` helper before
+/// HIR.
 pub(crate) fn refresh_kind_from_preparation(
     kind: &mut TemplateType,
     facts: &TemplatePreparationFacts,
 ) {
     if matches!(
         *kind,
-        TemplateType::SlotInsert(_)
-            | TemplateType::SlotDefinition(_)
-            | TemplateType::Supplied(_)
-            | TemplateType::Comment
+        TemplateType::SlotInsert(_) | TemplateType::SlotDefinition(_) | TemplateType::Supplied(_)
     ) {
         return;
     }

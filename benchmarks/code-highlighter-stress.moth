@@ -1035,9 +1035,8 @@ local_io = io
 [$css]
 [$raw]
 [$escape_html]
-[$note]
-[$todo]
-[$doc]
+[-- note]
+--[: Documented like a declaration]
 
 -- long plain text paragraphs inside comments
 -- The quick brown fox jumps over the lazy dog while the compiler scans every word boundary.

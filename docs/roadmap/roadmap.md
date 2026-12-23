@@ -33,9 +33,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued next.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
-
-- [Extend slot loops beyond direct placement](./plans/slot-loop-expansion-plan.md) - **Queued after structured comments.** Prove portable field reads and conditions first, then qualify constant signed steps and character sources. Decide computed expressions, private calls, per-item iteration and dynamic steps individually. Preserve caller order, donor diagnostics, fixed bounds and target limits.
+- [Extend slot loops beyond direct placement](./plans/slot-loop-expansion-plan.md) - **Queued next.** Prove portable field reads and conditions first, then qualify constant signed steps and character sources. Decide computed expressions, private calls, per-item iteration and dynamic steps individually. Preserve caller order, donor diagnostics, fixed bounds and target limits.
 
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 

@@ -14,9 +14,8 @@
     }
   ],
   "injections": {
-    "L:meta.template.body.moth - (meta.template.code | meta.template.comment.head | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
+    "L:meta.template.body.moth - (meta.template.code | string.quoted.double.moth | string.quoted.single.char.moth | comment.line.double-dash.moth)": {
       "patterns": [
-        { "include": "source.moth#template-head-comment" },
         { "include": "source.moth#template-slot" },
         { "include": "#mtf-template" }
       ]
@@ -34,8 +33,9 @@
         "0": { "name": "punctuation.section.template.end.moth" }
       },
       "patterns": [
+        { "include": "source.moth#template-head-comment" },
         { "include": "source.moth#template-head-until-formatter" },
-        { "include": "source.moth#template-formatter-fallbacks" },
+        { "include": "source.moth#template-formatters" },
         { "include": "source.moth#template-body-markdown" }
       ]
     }

@@ -5,7 +5,7 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0016", "MOTH-RULE-0052"]
 
-# Text runs around a note build one bounded value. A guard beside them is a second supply.
+# Text around a comment builds one bounded value. A guard beside them is a second supply.
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0016"

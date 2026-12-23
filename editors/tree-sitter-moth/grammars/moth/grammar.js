@@ -1,6 +1,6 @@
 const { codeExtras, malformedUnicodeIdentifier, mothExternals } = require("../../common/lexical");
 const { binaryExpression, catchRules, exportRoute, expressionConflicts, expressionList } = require("../../common/expressions");
-const { mothRules, statementLines } = require("../../common/moth");
+const { blockLines, mothRules, statementLines } = require("../../common/moth");
 const { typeComma, typeRules } = require("../../common/types");
 const { annotationRules } = require("./annotations");
 const { branchingRules } = require("./branching");
@@ -23,13 +23,15 @@ const configurationBinding = ($, name) => seq(
 
 module.exports = grammar({
     name: "moth",
-    extras: codeExtras,
+    // `--[` that starts a code line between statements opens documentation. Anywhere
+    // else in code the compiler rejects it, so the scanner takes the whole template.
+    extras: $ => [...codeExtras($), $.invalid_documentation_comment],
     externals: $ => [
         ...mothExternals($),
         $._const_type_marker, $._mutable_type_marker,
         $._const_binding, $._mutable_binding,
         $._binding_type_gap, $._binding_optional,
-        $._type_comma, $._return_arrow, $._doc_comment_open,
+        $._type_comma, $._return_arrow, $._opener_line, $._doc_comment_open, $.invalid_documentation_comment,
         $.assignment_operator, $._comparison_break, $._sum_break, $._continued_sum_operator,
         $._inline_branch_gap, $._arm_colon,
         $._case_pattern_start, $._required_arm_colon,
@@ -81,7 +83,7 @@ module.exports = grammar({
             $._statement, $.statement_block, bodyExpression($),
             $.return_statement, $.break_statement, $.continue_statement, $.then_statement,
         ),
-        statement_block: $ => seq(blockOpen($), statementLines($, $._body_statement), "}"),
+        statement_block: $ => seq(blockOpen($), blockLines($), "}"),
         loop_statement: $ => seq(field("header", $.loop_header), field("body", $.statement_block)),
         break_statement: _ => "break",
         continue_statement: _ => "continue",
@@ -105,14 +107,14 @@ module.exports = grammar({
             field("open", blockOpen($)),
             optional(field("signature", $.callable_head)),
             field("separator", ":"),
-            field("body", optional(statementLines($, $._body_statement))),
+            field("body", blockLines($)),
             field("close", "}"),
         ),
         closure_expression: $ => seq(
             field("open", blockOpen($)),
             optional(field("head", $.closure_head)),
             field("separator", ":"),
-            optional(statementLines($, $._body_statement)),
+            blockLines($),
             field("close", "}"),
         ),
         closure_head: $ => prec.right(seq(
@@ -179,7 +181,7 @@ module.exports = grammar({
         ...annotationRules,
         ...dependencyRules,
         export_route: _ => token(exportRoute),
-        catch_body: $ => seq(blockOpen($), statementLines($, $._body_statement), "}"),
+        catch_body: $ => seq(blockOpen($), blockLines($), "}"),
         ...mothRules,
         // Override arguments/named_argument after mothRules so closures are accepted in calls
         // while still rejecting positional arguments after named arguments.

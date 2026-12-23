@@ -4763,7 +4763,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
 fn materialised_generic_body_does_not_republish_local_docs() {
     let (build_result, path_fork, mut strings) = parse_single_file_ast_build_result(concat!(
         "draw type T {value T  -> String:\n",
-        "    $doc [:Authored local docs.]\n",
+        "    --[:Authored local docs.]\n",
         "    text #String = \"x\"\n",
         "    return text\n",
         "}\n",
@@ -4781,6 +4781,6 @@ fn materialised_generic_body_does_not_republish_local_docs() {
     );
     assert!(
         materialised.build_result.ast.doc_fragments.is_empty(),
-        "generated bodies must validate directive operands without republishing authored docs"
+        "generated bodies must validate documentation without republishing it"
     );
 }

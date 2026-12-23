@@ -50,12 +50,12 @@ codeblock #= [$html:
 $export
 table #String = [$html:
     <table style="[from style]">
-        [$note: The first row can be styled differently to the rest of the table rows.]
+        [-- The first row can be styled differently to the rest of the table rows.]
         <tr style="[from header_style]">
             [from 1]
         </tr>
 
-        [$note: Each remaining row can be styled differently.]
+        [-- Each remaining row can be styled differently.]
         [loop from [String] |row|:<tr style="[from row_style]">[row]</tr>]
     </table>
 ]

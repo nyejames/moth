@@ -11,8 +11,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::declaration_syntax::signature_members::PendingSignatureDefault;
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareError, FileFrontendPrepareOutput, FileRole, Header,
-    HeaderKind, PreparedFilePathSyntax, RetainedDependencyClause, SourceTokenOwner,
-    TopLevelConstFragment,
+    HeaderKind, PreparedFilePathSyntax, RetainedDependencyClause, RetainedDocument,
+    SourceTokenOwner, TopLevelConstFragment,
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::SourceSpan;
@@ -51,6 +51,10 @@ pub(super) struct HeaderFileParseState {
     /// Source-local token runs retained for the active root's implicit `start` body.
     pub(super) start_body_ranges: Vec<TokenRange>,
     pub(super) entry_runs: Vec<PreparedEntryRun>,
+    /// Documentation of this file and its declarations, in source order.
+    pub(super) documents: Vec<RetainedDocument>,
+    /// The `--` of the documentation that describes this file, for a repeat to cite.
+    pub(super) file_documentation_marker: Option<SourceSpan>,
     has_non_trivial_start_body: bool,
     first_executable_start_body_span: Option<SourceSpan>,
     pub(super) file_dependency_clauses: Vec<RetainedDependencyClause>,
@@ -78,6 +82,8 @@ impl HeaderFileParseState {
             start_body_binding_spans: FxHashMap::default(),
             start_body_ranges: Vec::new(),
             entry_runs: Vec::new(),
+            documents: Vec::new(),
+            file_documentation_marker: None,
             has_non_trivial_start_body: false,
             first_executable_start_body_span: None,
             file_dependency_clauses: Vec::new(),
@@ -223,6 +229,7 @@ impl HeaderFileParseState {
             dependency_selections: self.dependency_selections,
             headers: self.headers,
             top_level_const_fragments: self.top_level_const_fragments,
+            documents: self.documents,
             source_token_stream: Some(source_token_stream),
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
@@ -281,6 +288,7 @@ impl HeaderFileParseState {
             dependency_selections: self.dependency_selections,
             headers: self.headers,
             top_level_const_fragments: self.top_level_const_fragments,
+            documents: self.documents,
             const_template_count: self.const_template_count,
             runtime_fragment_count: self.runtime_fragment_count,
             start_body_binding_spans: self.start_body_binding_spans,

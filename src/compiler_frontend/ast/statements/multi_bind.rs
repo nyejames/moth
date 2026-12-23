@@ -52,7 +52,8 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    calls_data, choices_control_flow, names_declarations, token_lexical, types_borrows_targets,
+    calls_data, choices_control_flow, documentation, names_declarations, token_lexical,
+    types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
@@ -480,6 +481,10 @@ fn parse_target_list(
                 .into());
             }
             tag => {
+                let span = Some(token_stream.current_span());
+                if let Some(misplaced) = documentation::misplaced_documentation(tag, span) {
+                    return Err(misplaced.into());
+                }
                 if let Some(diagnostic) =
                     reject_reserved_word_token(tag, Some(token_stream.current_span()), string_table)
                 {

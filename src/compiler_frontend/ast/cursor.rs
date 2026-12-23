@@ -22,6 +22,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
     TokenRef, TokenSequenceId, TokenTag, TokenViewError,
 };
+use crate::compiler_frontend::utilities::token_scan::skip_prefixes;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -49,6 +50,44 @@ pub(crate) struct AstCursor<'a> {
     head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
     /// Settled wrapper-application facts by bracket opening, so each is decided once.
     head_applications: RefCell<FxHashMap<usize, bool>>,
+}
+
+fn move_token_cursor(
+    cursor: &mut TokenCursor<'_>,
+    position: usize,
+) -> Result<(), InfrastructureFailure> {
+    if position < cursor.parser_window_start() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "AST cursor position precedes its active parser window",
+        ));
+    }
+    if position > cursor.parser_length() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "AST cursor position exceeds its active parser limit",
+        ));
+    }
+    if cursor.is_segmented() {
+        return cursor.set_parser_position(position).map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("AST segmented cursor reposition failed: {error:?}"),
+            )
+        });
+    }
+    let position = TokenIndex::try_from_index(position).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "AST cursor position exceeds the checked index domain",
+        )
+    })?;
+    cursor.set_position(position).map_err(|error| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!("AST cursor reposition failed: {error:?}"),
+        )
+    })
 }
 
 impl<'a> AstCursor<'a> {
@@ -490,41 +529,30 @@ impl<'a> AstCursor<'a> {
         )
     }
 
+    /// Copy the token cursor at another parser position, for lookahead that leaves this one alone.
+    pub(crate) fn token_cursor_at(
+        &self,
+        position: usize,
+    ) -> Result<TokenCursor<'a>, InfrastructureFailure> {
+        let mut cursor = self.cursor;
+        move_token_cursor(&mut cursor, position)?;
+        Ok(cursor)
+    }
+
+    /// Returns the position of the first token after any newlines and leading prefixes.
+    pub(crate) fn after_prefixes(&self, position: usize) -> Result<usize, InfrastructureFailure> {
+        let mut cursor = self.token_cursor_at(position)?;
+        skip_prefixes(&mut cursor).map_err(|error| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!("AST prefix lookahead left its token view: {error:?}"),
+            )
+        })?;
+        Ok(cursor.parser_position())
+    }
+
     pub(crate) fn set_position(&mut self, position: usize) -> Result<(), InfrastructureFailure> {
-        if position < self.active_start() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "AST cursor position precedes its active parser window",
-            ));
-        }
-        if position > self.active_end() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "AST cursor position exceeds its active parser limit",
-            ));
-        }
-        if self.cursor.is_segmented() {
-            self.cursor.set_parser_position(position).map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("AST segmented cursor reposition failed: {error:?}"),
-                )
-            })?;
-        } else {
-            let position = TokenIndex::try_from_index(position).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "AST cursor position exceeds the checked index domain",
-                )
-            })?;
-            self.cursor.set_position(position).map_err(|error| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    format!("AST cursor reposition failed: {error:?}"),
-                )
-            })?;
-        }
-        Ok(())
+        move_token_cursor(&mut self.cursor, position)
     }
 
     /// Narrow the active parser view's end and return the replaced end for restoration.

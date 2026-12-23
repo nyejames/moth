@@ -372,6 +372,8 @@ const TOKEN_DOUBLE_COLON_ADJACENCY_FLAGS: u16 =
 token_schema! {
     (ModuleStart, MODULE_START, 1, "module start", Static, 0, 0, None),
     (Eof, EOF, 2, "end of file", Static, 0, TOKEN_CLASS_DELIMITER, None),
+    // The `--` that opens a `--[...]` documentation comment. Its `[` is an ordinary template head.
+    (DocComment, DOC_COMMENT, 3, "`--[`", Static, 0, 0, None),
     (Hash, HASH, 4, "`#`", Static, TOKEN_RIGHT_ATTACHED, 0, None),
     (Arrow, ARROW, 6, "`->`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, None),
     (

@@ -56,7 +56,7 @@ function rangeOf(document: TextDocument, node: Node): Range {
 }
 
 // The node types and their own delimiter children come from the pinned CST.
-// In particular, listing/note bracket-balancing nodes are not guest folds.
+// In particular, listing bracket-balancing nodes are not guest folds.
 const foldDelimiters: Partial<Record<string, readonly [string, string]>> = {
     function_definition: ["{", "}"],
     closure_expression: ["{", "}"],
@@ -68,7 +68,6 @@ const foldDelimiters: Partial<Record<string, readonly [string, string]>> = {
     trait_declaration: ["{", "}"],
     type_body: ["(", ")"],
     construction: ["[", "]"],
-    documentation_comment: ["--[", "]"],
     map: ["[", "]"],
     sequence: ["[", "]"],
     record: ["(", ")"],
@@ -77,17 +76,15 @@ const foldDelimiters: Partial<Record<string, readonly [string, string]>> = {
 };
 
 function delimiterPair(node: Node, [openType, closeType]: readonly [string, string]): [Node, Node] | undefined {
-    const hasFields = node.type === "construction" || node.type === "documentation_comment"
-        || node.type === "function_definition" || node.type === "closure_expression";
+    const hasFields = node.type === "construction" || node.type === "function_definition"
+        || node.type === "closure_expression";
     let close = hasFields ? node.childForFieldName("close") : node.lastChild;
     while (close?.isExtra) close = close.previousSibling;
     if (close?.type !== closeType || !authored(close)) return undefined;
 
     // Some rules own a header before the opener, but it must still be a
     // direct child. A recovered child cannot lend its delimiter to a parent.
-    let open = hasFields
-        ? (node.childForFieldName("open") ?? node.firstChild)
-        : node.firstChild;
+    let open = hasFields ? node.childForFieldName("open") : node.firstChild;
     while (open && open.startIndex < close.startIndex) {
         if (open.type === openType && authored(open) && open.endIndex <= close.startIndex) return [open, close];
         open = open.nextSibling;
@@ -173,7 +170,8 @@ function symbolOf(document: TextDocument, node: Node): DocumentSymbol | undefine
                 name = item.childForFieldName("target") ?? item.firstChild;
                 kind = SymbolKind.Property;
                 detail = "template slot";
-            } else if (formatter && authored(node.childForFieldName("separator"))) {
+            } else if (formatter && authored(node.childForFieldName("separator"))
+                && node.parent?.type !== "documentation_comment") {
                 name = formatter.firstChild;
                 kind = SymbolKind.Object;
                 detail = "template";

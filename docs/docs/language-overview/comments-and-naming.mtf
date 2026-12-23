@@ -16,7 +16,9 @@ start a line with two dashes immediately followed by a template.
 The blank line after the first template makes it file documentation.
 The second template documents `attempts`. The TODO is an ordinary comment.
 Leave a space after the dashes when commenting out a line that starts
-with a bracket. A trailing comment after code always ends at the newline.
+with a bracket. A trailing comment after code ends at the newline. Inside
+square brackets, including collections, maps and bracketed types, it can
+also end before the bracket that closes them.
 
 ### Attaching documentation
 
@@ -55,7 +57,11 @@ that head to leave it out of the output.
     message = [:Ready[-- Previously [old_message].]!]
 ]
 
-This produces `Ready!`. See @../template-directives/#directive-heads
+This produces `Ready!`. The text around the comment stays exactly as written,
+so a comment on a line of its own leaves a blank line. In Markdown that
+starts a new paragraph.
+
+See @../template-directives/#directive-heads
 (Head syntax and comments) for the balancing rules. Quoted data, code
 listings and embedded languages keep their own text rules.
 

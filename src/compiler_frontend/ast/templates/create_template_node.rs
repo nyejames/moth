@@ -1017,10 +1017,7 @@ impl Template {
             }
 
             if construction_context.output().is_none()
-                && matches!(
-                    build_state.kind,
-                    TemplateType::Comment | TemplateType::SlotDefinition(_)
-                )
+                && matches!(build_state.kind, TemplateType::SlotDefinition(_))
             {
                 // A marker has no construction of its own. Its helper root supplies
                 // neither a value nor type evidence to the surrounding body.

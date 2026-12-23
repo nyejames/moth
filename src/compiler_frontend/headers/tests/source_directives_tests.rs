@@ -16,7 +16,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 };
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
-use crate::compiler_frontend::style_directives::{PrefixAnnotationKind, SourceDirectiveKind};
+use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::tests::parse_support::{
     LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
     ast_first_error_rendered_message, parse_single_file_ast_diagnostic,
@@ -556,36 +556,34 @@ fn facade_export_does_not_permit_runtime_fragment() {
 }
 
 #[test]
-fn statement_non_export_operands_keep_their_file_references() {
+fn statement_documentation_keeps_its_file_references() {
     // Only `$export` is impossible inside a retained body, so its operand row is consumed while
-    // the AST owns that rejection. A `$doc` or `$todo` operand stays an ordinary expression and
-    // its content path remains graph-active.
-    for directive in ["$doc", "$todo"] {
-        let source =
-            format!("load {{  -> Bool:\n    {directive} [@docs/intro.mtf]\n    return true\n}}\n");
-        let mut string_table = StringTable::new();
-        let (output, _span_builder) = prepare_api_root_with_fork(
-            &source,
-            std::path::Path::new("src/@mod.moth"),
-            &mut string_table,
-            &mut PathInternerFork::empty(),
-        );
+    // the AST owns that rejection. Documentation stays an ordinary expression and its content
+    // path remains graph-active.
+    let source =
+        "load {  -> Bool:\n    --[:[@docs/intro.mtf]]\n    value = true\n    return value\n}\n";
+    let mut string_table = StringTable::new();
+    let (output, _span_builder) = prepare_api_root_with_fork(
+        source,
+        std::path::Path::new("src/@mod.moth"),
+        &mut string_table,
+        &mut PathInternerFork::empty(),
+    );
 
-        let references = output.structural_file_references.references();
-        assert_eq!(
-            references.len(),
-            1,
-            "a {directive} operand must stay an ordinary file reference"
-        );
-        assert_eq!(
-            references[0].class,
-            crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass::ContentSource
-        );
-        assert_eq!(
-            references[0].span,
-            source_span_for(&source, "@docs/intro.mtf", 0)
-        );
-    }
+    let references = output.structural_file_references.references();
+    assert_eq!(
+        references.len(),
+        1,
+        "a documentation path must stay an ordinary file reference"
+    );
+    assert_eq!(
+        references[0].class,
+        crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass::ContentSource
+    );
+    assert_eq!(
+        references[0].span,
+        source_span_for(source, "@docs/intro.mtf", 0)
+    );
 }
 
 #[test]
@@ -636,7 +634,7 @@ fn export_operands_inside_retained_ranges_are_consumed() {
         "render {flag Bool  -> String:\n    if flag { return \"yes\"\n    else: $export @forms\n    }\n    return \"no\"\n}\n",
         "render {  -> String:\n    $export @forms\n    $export @forms\n    return \"x\"\n}\n",
         "render {  -> String:\n    $export\n    return \"x\"\n}\n",
-        "load {  -> Bool:\n    $doc \"first\"$export @forms\n    return true\n}\n",
+        "load {  -> Bool:\n    $fast_math$export @forms\n    return true\n}\n",
         "render {  -> String:\n    return [: [$export @missing symbol: body] ]\n}\n",
     ];
     for source in sources {
@@ -1187,8 +1185,8 @@ fn export_route_survives_crlf_and_a_comment_only_line() {
 }
 
 #[test]
-fn doc_and_route_stack_on_one_target() {
-    let source = "$doc [: Public docs.] $export @forms\nButton = ( label String )\n";
+fn documentation_and_route_stack_on_one_target() {
+    let source = "--[: Public docs.]\n$export @forms\nButton = ( label String )\n";
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let (output, _span_builder) = prepare_api_root_with_fork(
@@ -1203,15 +1201,11 @@ fn doc_and_route_stack_on_one_target() {
         .iter()
         .find(|header| matches!(header.kind, HeaderKind::Custom { ref members, .. } if members.variants.is_empty()))
         .expect("the documented exported struct should parse");
-    assert_eq!(
-        header
-            .source_directives
-            .iter()
-            .map(|directive| directive.kind)
-            .collect::<Vec<_>>(),
-        [PrefixAnnotationKind::Directive(SourceDirectiveKind::Doc)],
-        "`$export` retains one route fact on `export_mode`, not a second annotation copy"
+    assert!(
+        header.source_directives.is_empty(),
+        "`export_mode` owns the route and `documents` owns the text"
     );
+    assert_eq!(output.documents.len(), 1);
     assert_eq!(
         rendered_public_route(&output, &path_fork, &string_table),
         "forms"
@@ -1685,8 +1679,9 @@ fn template_head_rejects_export_source_modifier() {
 }
 
 #[test]
-fn doc_and_todo_stack_on_one_line_before_a_declaration() {
-    let source = "$doc [: Public docs.] $todo [: Follow up.]\ncalculate {value I32  -> I32:\n    return value\n}\n";
+fn documentation_and_fast_math_stack_before_a_declaration() {
+    let source =
+        "$fast_math\n--[: Public docs.]\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "stacked source directives should attach to one declaration",
@@ -1696,59 +1691,19 @@ fn doc_and_todo_stack_on_one_line_before_a_declaration() {
         .iter()
         .find(|header| !header.source_directives.is_empty())
         .expect("the declaration should retain its source directive run");
+    assert!(header.selects_fast_math());
+    let [document] = headers.documents.as_slice() else {
+        panic!("the declaration keeps one document")
+    };
     assert_eq!(
-        header
-            .source_directives
-            .iter()
-            .map(|directive| directive.kind)
-            .collect::<Vec<_>>(),
-        [
-            PrefixAnnotationKind::Directive(SourceDirectiveKind::Doc),
-            PrefixAnnotationKind::Directive(SourceDirectiveKind::Todo),
-        ]
+        document.target,
+        DocumentationTarget::Declaration(header.declaration_path)
     );
-}
-
-#[test]
-fn parenthesized_doc_call_is_rejected() {
-    let source = "$doc(\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
-    let errors = expect_header_error(
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "the documented call spelling must not be accepted as a directive operand",
-    );
-
-    assert_directive_reason(&errors, InvalidTemplateDirectiveCode::UnexpectedArguments);
-}
-
-#[test]
-fn parenthesized_todo_call_is_rejected() {
-    let source = "$todo(\"Follow up\")\ncalculate {  -> I32:\n    return 1\n}\n";
-    let errors = expect_header_error(
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "the documented call spelling must not be accepted as a directive operand",
-    );
-
-    assert_directive_reason(&errors, InvalidTemplateDirectiveCode::UnexpectedArguments);
-}
-
-#[test]
-fn whitespace_separated_grouped_doc_operand_is_accepted() {
-    let source = "$doc (\"Description\")\ncalculate {  -> I32:\n    return 1\n}\n";
-    let headers = expect_header_success(
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "whitespace keeps a grouped expression distinct from a directive call",
-    );
-    let header = headers
-        .headers
-        .iter()
-        .find(|header| !header.source_directives.is_empty())
-        .expect("the declaration should retain its source directive run");
-    assert!(header.source_directives[0].is_directive(SourceDirectiveKind::Doc));
 }
 
 #[test]
 fn adjacent_same_line_directives_require_whitespace() {
-    let source = "$doc \"first\"$todo \"second\"\ncalculate {  -> I32:\n    return 1\n}\n";
+    let source = "$config$fast_math\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "two directives on one line must be separated by whitespace",
@@ -1759,7 +1714,7 @@ fn adjacent_same_line_directives_require_whitespace() {
 
 #[test]
 fn adjacent_directives_after_an_earlier_line_break_require_whitespace() {
-    let source = "$config\n$doc \"first\"$todo \"second\"\ngreeting #= \"hello\"\n";
+    let source = "$config\n$runtime$fast_math\ngreeting #= \"hello\"\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "an earlier newline must not hide adjacency between later directives",
@@ -1771,7 +1726,7 @@ fn adjacent_directives_after_an_earlier_line_break_require_whitespace() {
 #[test]
 fn adjacent_statement_directives_require_whitespace() {
     let failure = parse_single_file_ast_diagnostic(
-        "greeting {  -> String:\n    $doc \"first\"$todo \"second\"\n    name #String = \"hello\"\n    return name\n}\n",
+        "greeting {  -> String:\n    $runtime$fast_math\n    name #String = \"hello\"\n    return name\n}\n",
     );
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1785,9 +1740,8 @@ fn adjacent_statement_directives_require_whitespace() {
 }
 
 #[test]
-fn duplicate_doc_on_one_line_cites_the_first_directive() {
-    let source =
-        "$doc \"first\" $doc \"second\"\ncalculate {value I32  -> I32:\n    return value\n}\n";
+fn duplicate_directive_on_one_line_cites_the_first_directive() {
+    let source = "$fast_math $fast_math\ncalculate {value I32  -> I32:\n    return value\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
         "a repeated directive name must fail even on one line",
@@ -1808,16 +1762,6 @@ fn target_on_the_directive_line_is_rejected() {
         "the target must start on a later source line",
     );
     assert_directive_reason(&errors, InvalidTemplateDirectiveCode::UnexpectedArguments);
-}
-
-#[test]
-fn todo_before_a_direct_const_template_is_wrong_target() {
-    let source = "$todo [: fragment note]\n[:body]\n";
-    let errors = expect_header_error(
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "a source directive cannot attach to const fragment metadata",
-    );
-    assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Design and baseline | Migrated callable constraints and settled head comments | Compare the portable representation with ordinary loop semantics |
+| Queued | Design and baseline | None | Compare the portable representation with ordinary loop semantics |
 
 A package author should be able to render a product's price and conditionally
 include a row without first building an array of strings. Keep the same

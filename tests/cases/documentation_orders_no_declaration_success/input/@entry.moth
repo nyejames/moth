@@ -1,0 +1,5 @@
+@x a
+@y b
+
+$runtime
+[:[a] [b]]

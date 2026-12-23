@@ -15,16 +15,15 @@ impl TemplateHeadTag {
     pub const MEANINGFUL_ITEM: Self = Self(1 << 0);
     pub const SLOT_DECLARATION: Self = Self(1 << 1);
     pub const INSERT_DIRECTIVE: Self = Self(1 << 2);
-    pub const COMMENT_DIRECTIVE: Self = Self(1 << 3);
-    pub const FORMATTER_DIRECTIVE: Self = Self(1 << 4);
+    pub const FORMATTER_DIRECTIVE: Self = Self(1 << 3);
     /// A non-directive meaningful item: a value, literal, path, `this` or inlined template.
-    pub const EXPRESSION: Self = Self(1 << 5);
-    pub const PRESENCE_GUARD: Self = Self(1 << 6);
+    pub const EXPRESSION: Self = Self(1 << 4);
+    pub const PRESENCE_GUARD: Self = Self(1 << 5);
     /// A trailing `if`/`loop` template control-flow suffix.
-    pub const CONTROL_FLOW: Self = Self(1 << 7);
+    pub const CONTROL_FLOW: Self = Self(1 << 6);
 
     /// How many one-bit tag slots exist. Every declared tag constant uses one index below this.
-    pub const SLOT_COUNT: usize = 8;
+    pub const SLOT_COUNT: usize = 7;
 
     pub const fn empty() -> Self {
         Self(0)
@@ -47,7 +46,6 @@ const _: () = assert!(
         (TemplateHeadTag::MEANINGFUL_ITEM.0
             | TemplateHeadTag::SLOT_DECLARATION.0
             | TemplateHeadTag::INSERT_DIRECTIVE.0
-            | TemplateHeadTag::COMMENT_DIRECTIVE.0
             | TemplateHeadTag::FORMATTER_DIRECTIVE.0
             | TemplateHeadTag::EXPRESSION.0
             | TemplateHeadTag::PRESENCE_GUARD.0
@@ -159,7 +157,6 @@ impl TemplateHeadCompatibility {
             required_absent_tags: TemplateHeadTag::EXPRESSION
                 | TemplateHeadTag::SLOT_DECLARATION
                 | TemplateHeadTag::INSERT_DIRECTIVE
-                | TemplateHeadTag::COMMENT_DIRECTIVE
                 | TemplateHeadTag::PRESENCE_GUARD
                 | TemplateHeadTag::CONTROL_FLOW,
             // Everything after the guard is rejected, including a formatter.

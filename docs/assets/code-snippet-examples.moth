@@ -6,7 +6,7 @@ content #String = [$md:
     Moth includes its own *compact*, *template-aware* flavour of Markdown
     through the built-in `$md` formatter.
 
-    [$note: this is how you write comments!]
+    [-- this is how you write comments!]
 ]
 
 

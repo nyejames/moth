@@ -359,5 +359,8 @@ next = 3
 
 (source_file
   (binding (identifier)
-    (call (identifier) (arguments (call (identifier) (arguments)) (ERROR (identifier) (number)))))
+    (catch_expression
+      (call (identifier) (arguments (call (identifier) (arguments)) (MISSING ")")))
+      (number)))
+  (ERROR)
   (binding (identifier) (number)))

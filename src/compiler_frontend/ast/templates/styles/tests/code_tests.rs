@@ -649,11 +649,8 @@ fn moth_highlighter_keeps_value_names_non_contract() {
 
 #[test]
 fn moth_highlighter_marks_directives_and_import_paths() {
-    let directives = highlight_code_html(
-        "$md $code from in $note $raw $html $css",
-        CodeLanguage::Moth,
-    );
-    for directive in ["$md", "$code", "$note", "$raw", "$html", "$css"] {
+    let directives = highlight_code_html("$md $code from in $raw $html $css", CodeLanguage::Moth);
+    for directive in ["$md", "$code", "$raw", "$html", "$css"] {
         assert!(
             directives.contains(&format!(
                 "<span class='moth-code-directive'>{directive}</span>"

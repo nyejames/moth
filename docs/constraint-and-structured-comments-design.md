@@ -1,6 +1,6 @@
 # Constraint contracts and structured comments
 
-Status: the constraint sections are delivered for callable heads, statements, traits and public contracts. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own those current rules, and the progress matrix records actual support. Three parts are still to come: callback compatibility with [closures](roadmap/plans/constrained-closures.md), the `must NOT_SUSPEND` proof and matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md). Section 6 is accepted and queued. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
+Status: structured comments (section 6) are delivered, and so are the constraint sections for callable heads, statements, traits and public contracts. [Comments and naming](docs/language-overview/comments-and-naming.mtf) and [template directives](docs/template-directives/template-directives.mtf) own the current comment rules. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own the constraint rules, and the progress matrix records actual support. Three constraint parts are still to come: callback compatibility with [closures](roadmap/plans/constrained-closures.md), the `must NOT_SUSPEND` proof and matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md). Section 7 points to pending research, not accepted proof syntax or a prerequisite.
 
 This design separates three roles: directives configure a construct, constraints require proof of a property and comments document source. Preserve existing semantics unless this document explicitly changes them. There is no compatibility dialect.
 
@@ -163,7 +163,7 @@ add {
 }
 ```
 
-Replace `$doc value` with a documentation template in code comment syntax. Exactly `--[` with no whitespace between dashes and bracket starts the structured form at the start of a logical code line after optional indentation, outside a template head. Ordinary `--`, `-- [` and a trailing comment after executable code retain single-line comment behaviour. In raw template text, .mtf text, quoted data and embedded languages, the sequence retains its host meaning. A structured comment ends at its matching template closer, which may span lines. The inner template uses ordinary nested delimiter, text and formatter semantics. A missing or malformed closer receives the ordinary source diagnostic with the opening site. Only whitespace or an ordinary trailing comment follows the closer on that logical line.
+A documentation template in code comment syntax replaced `$doc value`. Exactly `--[` with no whitespace between dashes and bracket starts the structured form at the start of a logical code line after optional indentation, outside a template head. Ordinary `--`, `-- [` and a trailing comment after executable code are line comments. In raw template text, .mtf text, quoted data and embedded languages, the sequence retains its host meaning. A structured comment ends at its matching template closer, which may span lines. The inner template uses ordinary nested delimiter, text and formatter semantics. A missing or malformed closer receives the ordinary source diagnostic with the opening site. Only whitespace or an ordinary trailing comment follows the closer on that logical line.
 
 A documentation template receives `String` and uses ordinary compile-time construction and folding. It may use constants, expressions, completed wrappers, nested templates and explicit `$md`. It must fully resolve to eligible documentation text and cannot require runtime evaluation, expose an unresolved slot/helper, publish a builder slot or create an executable fragment. Preserve the old documentation operand's text/resource restrictions. No implicit Markdown mode is introduced in .moth. Use the existing declaring environment and visibility/ordering rules, not the target's parameter or body scope. File documentation uses the owning file's top-level environment and existing compile-time dependency rules. Structural dependencies needed for evaluated documentation follow the normal graph, visibility and invalidation rules. Documentation and its dependencies do not create runtime calls, assets or entry fragments merely by being documented.
 
@@ -184,7 +184,7 @@ reset {:
 
 ### Comments in template heads
 
-Use ordinary line comments for notes and tasks. Remove source `$todo` and template `$note`. There is no template `$todo`. The word `TODO` is ordinary text that an editor can highlight. It has no attachment, type, evaluation or metadata.
+Use ordinary line comments for notes and tasks. Source `$todo` and template `$note` are gone. There is no template `$todo`. The word `TODO` is ordinary text that an editor can highlight. It has no attachment, type, evaluation or metadata.
 
 ```moth
 message = [:Ready[-- Old wording used [old_name].]!]
@@ -192,17 +192,17 @@ label = [$md, -- Keep this condition last.
     if visible:Ready]
 ```
 
-In a template head, `--` starts a line comment even before an adjacent `[`. It ends at the physical newline or just before the head's closing `]`, whichever comes first. Balance square brackets within the comment on that line. An inner `]` closes a commented `[`. The first unmatched `]` belongs to the enclosing head. Leave it for the normal delimiter owner. Reset comment depth at the newline. Comment text is opaque, including colons, commas, quotes and unknown names. Outside comments, quoted data keeps its normal lexical rules.
+In a template head, `--` starts a line comment even before an adjacent `[`. The same rule covers every square bracket in code, including collections, maps and bracketed types. It ends at the physical newline or just before the head's closing `]`, whichever comes first. Balance square brackets within the comment on that line. An inner `]` closes a commented `[`. The first unmatched `]` belongs to the enclosing head. Leave it for the normal delimiter owner. Reset comment depth at the newline. Comment text is opaque, including colons, commas, quotes and unknown names. Outside comments, quoted data keeps its normal lexical rules.
 
 The first example produces `Ready!`. A nested head containing only comments and layout disappears before contribution routing. It supplies no slot, output, type evidence or dependency. Preserve surrounding text. Do not turn an ordinary empty collection `[]` into a comment or allow a comment to satisfy a missing operand. A comment by itself cannot serve as a value or entry fragment. In a nonempty head, resume ordinary parsing after the comment. Use one comment per line for longer notes.
 
 Keep `--` literal in template body text, including the implicit body of a `.mtf` file. With `--[`, the dashes stay text and the bracket follows existing body rules. Never recognise documentation there. Literal code listings and embedded languages keep their own rules.
 
-### Migration and ownership
+### Ownership
 
-An editor commenting out bracket-led source must insert `-- ` with a space. Check earlier `--[` lines by intent. Rewrite tasks as ordinary comments and migrate multiline notes without exposing old content as executable code or body text. Remove the previous validation of source TODO operands. Reject retired directives without a compatibility grammar.
+An editor that comments out a line starting with a bracket must insert `-- ` with a space. Retired directives are ordinary unknown directives with no compatibility grammar.
 
-Reuse the lexer and ordinary template construction for documentation. Keep source-owned ranges and exact spans. Header and statement owners attach each document once. Reuse the existing folded documentation metadata and fingerprint owners, adding file ownership where needed. Skip line comments lexically. Neither form creates a HIR node or runtime fragment. Update the Moth highlighter and editor comment command. Preserve other language profiles and MON comment semantics.
+Documentation reuses the lexer, ordinary template construction and the existing documentation metadata. File and top-level documents fold after every declaration and add no ordering edge, so a document can name something that depends on its own target. A local document folds where it is written. No comment creates a HIR node or runtime fragment. Other language profiles and MON comments keep their own rules.
 
 ## 7. Future whole-proof constraints (pending design)
 
@@ -228,6 +228,6 @@ not source semantics, and is not a constraint of its own.
 
 ## 8. Delivery and authority handoff
 
-Constraint contracts are delivered. The independent structured-comment migration follows, before closure execution, fast Core Math, foreign trust and Channels. The roadmap owns their serial position.
+Constraint contracts and structured comments are delivered. The roadmap owns the order of the remaining work.
 
 The implementation plans own code changes, migration evidence and deletion. The canonical references and architecture owners hold each delivered rule. Change supported examples and progress only with actual delivery. This document owns the undelivered parts until their own work lands. The separate proof draft owns the pending research. Do not maintain a second permanent grammar or promote the research syntax into accepted source examples.

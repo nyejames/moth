@@ -1,0 +1,9 @@
+--[: A support package.]
+
+$export
+--[: Names [subject].]
+kit_name {must NOT_USE_FAST_MATH -> String:
+    return "kit"
+}
+
+subject #= "the kit"

@@ -14,7 +14,7 @@
 
 ### Assign the directory before interpreting its files
 
-An exact, case-sensitive regular file called `@resources.moth` marks its containing directory. Accept whitespace and ordinary single-line `--` comments only. Structured documentation and TODO comments are not marker content, since the marker creates no semantic source unit. `-- [` remains ordinary comment text. Validate the marker even when nobody uses the directory. Reject every other token. A marker cannot be executed, imported, selected directly or downloaded. The marker creates no semantic module, declarations, compiler job, entry, page, package assembly or provider registration.
+An exact, case-sensitive regular file called `@resources.moth` marks its containing directory. Accept whitespace and ordinary single-line `--` comments only. Structured documentation is not marker content, since the marker creates no semantic source unit. `-- [` remains ordinary comment text. Validate the marker even when nobody uses the directory. Reject every other token. A marker cannot be executed, imported, selected directly or downloaded. The marker creates no semantic module, declarations, compiler job, entry, page, package assembly or provider registration.
 
 The directory name supplies the scoped root. There is no special `@resources` import. A consumer can write `@examples/hello.moth` for `site/examples/hello.moth` when `site/examples/@resources.moth` exists. A marker at the selected build root affects ownership but publishes no name. Selecting a different build root establishes its own boundary. Neither `@/` nor a checked site link grants file access. Keep rejecting `@/examples/hello.moth`, absolute paths and parent traversal.
 

@@ -36,6 +36,6 @@ mod trait_headers;
 mod types;
 pub(crate) use types::SyntheticContentPayload;
 pub(crate) use types::{
-    ExternalPackageDeclaration, HeaderParseFailure, RequiredDependency, SourceTokenOwner,
-    SourceTokenOwners,
+    ExternalPackageDeclaration, HeaderParseFailure, RequiredDependency, RetainedDocument,
+    SourceTokenOwner, SourceTokenOwners,
 };

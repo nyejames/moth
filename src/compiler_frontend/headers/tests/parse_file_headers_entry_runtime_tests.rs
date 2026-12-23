@@ -259,7 +259,7 @@ fn runtime_directive_attaches_across_comments_but_not_blank_lines() {
     let headers = parse_single_file_headers("$runtime\n-- selected\n[3]\n");
     assert_eq!(headers.entry_runtime_fragment_count, 1);
     assert_eq!(headers.const_fragment_count, 0);
-    let headers = parse_single_file_headers("$todo \"note\"\n$runtime\n[3]\n");
+    let headers = parse_single_file_headers("$fast_math\n$runtime\n[3]\n");
     assert_eq!(headers.entry_runtime_fragment_count, 1);
     assert_eq!(headers.const_fragment_count, 0);
     for source in [

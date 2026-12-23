@@ -231,14 +231,14 @@ pub(crate) struct AstImportedStructDefinition {
     pub(crate) nominal_path: PathId,
 }
 
-/// One compile-time documentation record attached to its declaration.
+/// One compile-time documentation record attached to its target.
 ///
-/// WHAT: carries the target declaration path, the folded text and the directive operand span.
-/// WHY: documentation is declaration metadata, not an unattached page fragment. The declaration
+/// WHAT: carries the declaration or file it describes, the folded text and its template's span.
+/// WHY: documentation is metadata about its target, not an unattached page fragment. The target
 /// path is the stable module-local identity later consumers join on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AstDocFragment {
-    pub target: PathId,
+    pub target: crate::compiler_frontend::module_metadata::DocumentationTarget,
     pub value: StringId,
     pub span: Option<SourceSpan>,
 }
@@ -527,6 +527,8 @@ pub(in crate::compiler_frontend) struct AstBuildInput {
     pub module_symbols: ModuleSymbols,
     pub binding_environment: HeaderBindingEnvironment,
     pub top_level_const_fragments: Vec<TopLevelConstFragment>,
+    /// Documentation of every file and top-level declaration.
+    pub(crate) documents: Vec<crate::compiler_frontend::headers::RetainedDocument>,
     /// Recovery budgets for ordinary body diagnostics in this module.
     ///
     /// The project configuration owns the error count; the compiler owns the additional-body token
@@ -566,6 +568,7 @@ impl Ast {
             module_symbols,
             binding_environment,
             top_level_const_fragments,
+            documents,
             recovery_policy,
             source_build_config_contract_names,
         } = input;
@@ -612,7 +615,7 @@ impl Ast {
                 path_fork,
                 source_token_owners,
             )
-            .emit(headers, string_table)?
+            .emit(headers, documents, string_table)?
         };
         let generic_instance_count = emitted.generic_instance_count;
         let build_result = {

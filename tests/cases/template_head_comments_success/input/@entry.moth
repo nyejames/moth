@@ -1,0 +1,26 @@
+greet #{name String -> String: return [:([name])]}
+join #{values [String] -> String: return [loop values |value|:[value]]}
+
+-- A comment ends at its line break or its head's own closing bracket.
+label #= [:Label]
+continued #= [$html, -- Only show it when [enabled], "quoted": later (
+    if true:<b>[label]</b>]
+trailing #= [:[label -- The [old] label, "unclosed: ( é ]!]
+adjacent #= [:[label--[ignored]]!]
+line_open #= [:[label -- [never closed [here
+]!]
+
+-- Comments also sit in grouped arguments, collections, maps and type brackets.
+grouped #= [:[greet(-- Who [to] greet?
+    "Ada" -- the name
+)]]
+words #[String -- the [element] type] = [ -- first [word]
+    "a", -- second, "word"
+    "b" -- last]
+total #= [:[join(words)]]
+scores #= ["x" -- key
+    = 1, -- only entry
+]
+
+$runtime
+[:[continued]|[trailing]|[adjacent]|[line_open]|[grouped]|[total]|[scores.length]]

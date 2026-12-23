@@ -48,7 +48,7 @@ function expressionClose(construction, open) {
 
         let hasExpression = false;
         for (const child of head.namedChildren) {
-            if (child.isExtra || child.type === "head_comment") continue;
+            if (child.isExtra) continue;
             const type = child.type;
             if (type.endsWith("_directive") || type.startsWith("slot_") || type === "if_header" || type === "loop_header") return null;
 
@@ -67,16 +67,6 @@ function expressionClose(construction, open) {
 
 function bodyLanguage(body, implicitMarkdown) {
     const construction = body.parent;
-    if (construction?.type === "documentation_comment" && construction.childForFieldName("body")?.equals(body)) {
-        const formatter = construction.childForFieldName("head")?.childForFieldName("formatter");
-        if (!formatter) return "moth-markdown";
-        switch (formatter.firstChild?.type) {
-            case "$html": return "html";
-            case "$css": return "css";
-            case "$md": return "moth-markdown";
-            default: return;
-        }
-    }
     if (construction?.type !== "construction" || !construction.childForFieldName("body")?.equals(body)) return;
     const open = construction.childForFieldName("open");
     const separator = construction.childForFieldName("separator");
@@ -102,7 +92,7 @@ function bodyLanguage(body, implicitMarkdown) {
     }
     // A presence guard changes composition, not formatting. An insert does not inherit the default.
     if (head?.namedChildren.some(child => child.type.endsWith("_directive") || child.type === "slot_insert")) return;
-    if (implicitMarkdown) return "moth-markdown";
+    if (implicitMarkdown || construction.parent?.type === "documentation_comment") return "moth-markdown";
 }
 
 // Project only the original delimiters: [] for a dynamic expression anchor,

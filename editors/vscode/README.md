@@ -55,6 +55,8 @@ Semantic highlighting doesn't change the TextMate scopes that native editing com
 - Markdown list, blockquote or indented continuations, or a fence whose closing backticks touch `]`.
 - Unclosed TOML triple strings, or TOML `#` and JavaScript `//` comments before the closing `]`.
 
+The compiler rejects documentation inside call arguments, a type body or a callable head. TextMate colours it as documentation and semantic highlighting marks it as an error.
+
 ## Provenance
 
 The TextMate fallback comes from [moth-vscode-highlighting](https://github.com/nyejames/moth-vscode-highlighting/tree/392641f3476a05bd73951832e3ce45536775ae4c) at `392641f3476a05bd73951832e3ce45536775ae4c`. This extension retains its Apache-2.0 licence, language IDs and publisher/name `Nye.moth-highligher`. The original repository is unchanged. Version `0.0.0` is local package metadata, not an ObVer release. Don't publish it.

@@ -344,6 +344,7 @@ pub fn prepare_header_syntax(
     let mut source_token_owners: crate::compiler_frontend::headers::SourceTokenOwners =
         FxHashMap::default();
     let mut top_level_const_fragments = Vec::new();
+    let mut documents = Vec::new();
     let mut runtime_fragment_count = 0usize;
     let mut token_stats = TokenStats::default();
 
@@ -363,6 +364,7 @@ pub fn prepare_header_syntax(
         }
         headers.extend(mem::take(&mut output.headers));
         top_level_const_fragments.extend(mem::take(&mut output.top_level_const_fragments));
+        documents.append(&mut output.documents);
         runtime_fragment_count = runtime_fragment_count
             .checked_add(output.runtime_fragment_count)
             .ok_or_else(|| {
@@ -384,6 +386,7 @@ pub fn prepare_header_syntax(
         source_token_owners,
         source_build_config_contracts,
         top_level_const_fragments,
+        documents,
         entry_runtime_fragment_count: runtime_fragment_count,
         const_fragment_count,
         token_stats,
@@ -556,6 +559,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         source_token_owners,
         source_build_config_contracts,
         top_level_const_fragments,
+        documents,
         entry_runtime_fragment_count,
         const_fragment_count,
         token_stats,
@@ -628,6 +632,7 @@ pub(in crate::compiler_frontend) fn bind_module_headers(
         source_token_owners,
         source_build_config_contracts,
         top_level_const_fragments,
+        documents,
         entry_runtime_fragment_count,
         const_fragment_count,
         token_stats,

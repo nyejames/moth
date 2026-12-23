@@ -218,10 +218,9 @@ after_force = true
 (source_file
   (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
   (MISSING _statement_break)
-  (ERROR
-    (grouped_expression value: (number))
-    (binding_target name: (identifier) type: (type_annotation (type_name (identifier))))
-    (number))
+  (catch_expression
+    protected: (grouped_expression value: (number))
+    fallback: (number))
   (binding name: (identifier) value: (boolean))
   (dependency_clause provider: (provider_path) (dependency_selection name: (identifier)))
   (MISSING _statement_break)

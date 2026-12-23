@@ -76,16 +76,15 @@ pub enum TemplateBodyMode {
     #[default]
     Normal,
     Balanced,
-    DiscardBalanced,
 }
 
-impl TemplateBodyMode {
-    pub fn is_balanced_mode(self) -> bool {
-        matches!(
-            self,
-            TemplateBodyMode::Balanced | TemplateBodyMode::DiscardBalanced
-        )
-    }
+/// A saved source position for bounded lookahead.
+///
+/// Rewinding restores only characters, so no token or template frame may change in between.
+pub(crate) struct SourcePosition<'a> {
+    chars: Peekable<Chars<'a>>,
+    byte_offset: u32,
+    last_char_start: u32,
 }
 
 pub struct TokenStream<'a> {
@@ -210,6 +209,21 @@ impl<'a> TokenStream<'a> {
     pub fn peek(&mut self) -> Option<&char> {
         self.chars.peek()
     }
+
+    pub(crate) fn source_position(&self) -> SourcePosition<'a> {
+        SourcePosition {
+            chars: self.chars.clone(),
+            byte_offset: self.byte_offset,
+            last_char_start: self.last_char_start,
+        }
+    }
+
+    pub(crate) fn rewind(&mut self, position: SourcePosition<'a>) {
+        self.chars = position.chars;
+        self.byte_offset = position.byte_offset;
+        self.last_char_start = position.last_char_start;
+    }
+
     /// WHAT: advance the stream after a successful `peek`, panicking only on an internal
     /// invariant failure.
     ///
@@ -411,9 +425,9 @@ impl<'a> TokenStream<'a> {
     /// Anchor the token's byte range at the character already consumed.
     ///
     /// WHY: the lexer reads a token's first character before it can classify the token, and it
-    /// skips leading whitespace, comments and discarded template bodies the same way. The
-    /// authored token begins at that character's own offset, never at the cursor sitting after
-    /// it or at the start of the trivia that preceded it.
+    /// skips leading whitespace and comments the same way. The authored token begins at that
+    /// character's own offset, never at the cursor sitting after it or at the start of the
+    /// trivia that preceded it.
     pub fn begin_token_bytes_at_consumed_char(&mut self) {
         self.start_byte_offset = self.last_char_start;
     }
@@ -470,7 +484,7 @@ impl<'a> TokenStream<'a> {
             return false;
         };
         frame.mode = TokenizeMode::TemplateBody;
-        if frame.body_mode.is_balanced_mode() {
+        if frame.body_mode == TemplateBodyMode::Balanced {
             // Balanced bodies count their own opening `[` as one open.
             frame.body_open_square_brackets = 1;
         }
@@ -527,7 +541,7 @@ impl<'a> TokenStream<'a> {
 
     pub fn register_template_body_open_square_bracket(&mut self) {
         if let Some(current_mode) = self.template_mode_stack.last_mut()
-            && current_mode.body_mode.is_balanced_mode()
+            && current_mode.body_mode == TemplateBodyMode::Balanced
         {
             current_mode.body_open_square_brackets =
                 current_mode.body_open_square_brackets.saturating_add(1);
@@ -536,7 +550,7 @@ impl<'a> TokenStream<'a> {
 
     pub fn register_template_body_close_square_bracket(&mut self) {
         if let Some(current_mode) = self.template_mode_stack.last_mut()
-            && current_mode.body_mode.is_balanced_mode()
+            && current_mode.body_mode == TemplateBodyMode::Balanced
         {
             current_mode.body_closed_square_brackets =
                 current_mode.body_closed_square_brackets.saturating_add(1);
@@ -549,7 +563,7 @@ impl<'a> TokenStream<'a> {
         };
 
         if current_mode.mode != TokenizeMode::TemplateBody
-            || !current_mode.body_mode.is_balanced_mode()
+            || current_mode.body_mode != TemplateBodyMode::Balanced
         {
             return false;
         }

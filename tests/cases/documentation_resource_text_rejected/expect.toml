@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0094"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0094"
+reason = "invalid_documentation.not_final_text"
+path = "input/@entry.moth"
+line = 1
+column = 3

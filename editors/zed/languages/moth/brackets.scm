@@ -1,5 +1,4 @@
 (construction open: "[" @open close: "]" @close)
-(documentation_comment "--[" @open close: "]" @close)
 (listing_brackets "[" @open "]" @close)
 (arguments "(" @open ")" @close)
 (grouped_expression "(" @open ")" @close)

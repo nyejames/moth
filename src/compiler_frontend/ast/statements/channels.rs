@@ -16,6 +16,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::style_directives::reject_prefixed_arm;
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
@@ -166,6 +167,7 @@ fn parse_offer(
 
 fn retain_selection(
     cursor: &mut AstCursor,
+    context: &ScopeContext,
     strings: &mut StringTable,
     opening: SourceSpan,
 ) -> Parse<Vec<Arm>> {
@@ -185,6 +187,12 @@ fn retain_selection(
                 None,
             )
             .into());
+        }
+        if matches!(
+            tag,
+            TokenTag::DOC_COMMENT | TokenTag::STYLE_DIRECTIVE | TokenTag::MUST
+        ) {
+            return Err(reject_prefixed_arm(cursor, context, strings));
         }
         require_line_initial_arm(cursor)?;
         if arms.last().is_some_and(|arm| arm.offer.is_none()) {
@@ -220,7 +228,7 @@ pub(crate) fn parse_readiness_selection(
     opening: SourceSpan,
 ) -> Parse<()> {
     let first = cursor.current_span();
-    let arms = retain_selection(cursor, strings, opening)?;
+    let arms = retain_selection(cursor, context, strings, opening)?;
     let mut names = Vec::new();
     for arm in &arms {
         if let Some(Offer {

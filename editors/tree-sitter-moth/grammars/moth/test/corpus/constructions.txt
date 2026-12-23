@@ -669,7 +669,7 @@ value = [:Run [-- old_command] tests [name]]
   (binding name: (identifier)
     value: (construction body: (template_body
       (template_text)
-      (construction head: (construction_head (head_comment)))
+      (construction (comment))
       (template_text)
       (construction head: (construction_head (identifier)))))))
 
@@ -691,14 +691,90 @@ other #= "bye"
 
 (source_file
   (annotated_declaration
-    (documentation_comment body: (template_body (template_text)
-      (construction head: (construction_head (identifier)))))
+    (documentation_comment (construction body: (template_body (template_text)
+      (construction head: (construction_head (identifier))))))
     target: (binding name: (identifier) value: (string)))
   (annotated_declaration
-    (documentation_comment
+    (documentation_comment (construction
       head: (construction_head formatter: (formatter_directive))
-      body: (template_body (template_text)))
+      body: (template_body (template_text))))
     target: (binding name: (identifier) value: (string))))
+
+==================
+Construction documentation holds listings, controls and commented heads
+==================
+--[$code "moth": x = [name]]
+listed #= 1
+--[if ready -- why: [see] "x
+    :Ready [-- TODO [later] ] done]
+held #= 2
+--[-- only a note]
+noted #= 3
+--[] -- trailing
+empty #= 4
+---
+
+(source_file
+  (annotated_declaration
+    (documentation_comment (construction
+      head: (construction_head formatter: (code_directive operand: (string)))
+      body: (listing_body (listing_text) (listing_brackets (listing_body (listing_text))))))
+    target: (binding name: (identifier) value: (number)))
+  (annotated_declaration
+    (documentation_comment (construction
+      head: (construction_head (if_header condition: (identifier)))
+      (comment)
+      body: (template_body (template_text) (construction (comment)) (template_text))))
+    target: (binding name: (identifier) value: (number)))
+  (annotated_declaration
+    (documentation_comment (construction (comment)))
+    target: (binding name: (identifier) value: (number)))
+  (annotated_declaration
+    (documentation_comment (construction))
+    (comment)
+    target: (binding name: (identifier) value: (number))))
+
+==================
+Construction head comments end at the line or before the head closer
+==================
+wrapped = [a -- one: "two", [three]
+    + b]
+map = ["a" = 1 -- count: "x]
+empty = [= -- typed [map]]
+note = [card, -- title
+    [in label, "x" -- y],
+    -- last
+]
+ready = [if ready -- when: shown
+    :Ready]
+plain = 1 -- ends ] at the line
+---
+
+(source_file
+  (binding name: (identifier)
+    value: (construction head: (construction_head
+      (binary_expression left: (identifier) (comment) operator: (symbolic_operator) right: (identifier)))))
+  (binding name: (identifier)
+    value: (construction
+      head: (map_entries (map_entry key: (string) operator: (map_separator) value: (number)))
+      (comment)))
+  (binding name: (identifier)
+    value: (construction (comment)))
+  (binding name: (identifier)
+    value: (construction head: (construction_head
+      (identifier)
+      (comment)
+      (construction
+        head: (construction_head (slot_insert target: (identifier)) value: (string))
+        (comment)))
+      (comment)))
+  (binding name: (identifier)
+    value: (construction
+      head: (construction_head (if_header condition: (identifier)))
+      (comment)
+      body: (template_body (template_text))))
+  (binding name: (identifier) value: (number))
+  (comment))
 
 ==================
 Construction slot reads take one type after a key or an empty-key comma
@@ -867,7 +943,8 @@ body = [rows:[in cells, "a", "b":x][in cells, "a":x][in cells, if ready:x]]
       head: (construction_head
         (identifier)
         (construction
-          head: (construction_head (slot_insert target: (identifier)) value: (string) (head_comment))))))
+          head: (construction_head (slot_insert target: (identifier)) value: (string))
+          (comment)))))
   (binding
     name: (identifier)
     value: (construction

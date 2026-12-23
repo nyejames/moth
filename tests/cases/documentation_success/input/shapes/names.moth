@@ -1,0 +1,4 @@
+--[: A file with one constant.]
+-- An ordinary comment may sit before the blank line.
+
+unit #= "pixel"

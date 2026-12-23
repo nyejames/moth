@@ -1,4 +1,41 @@
 ==================
+A comment in a bracketed type leaves its closer
+==================
+listed #[I32 -- [c]] = [1]
+mapped #[String = I32 -- c] = ["a" = 1]
+fixed #[2 I32 -- c] = [1, 2]
+optional {items [I32 -- c]? -> I32:
+    return 1
+}
+card #= [:[from title [String -- c]]]
+---
+
+(source_file
+  (binding name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type)) (comment)))
+    value: (construction head: (construction_head (number))))
+  (binding name: (identifier)
+    type: (type_annotation (map_type
+      key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type)) (comment)))
+    value: (construction head: (map_entries
+      (map_entry key: (string) operator: (map_separator) value: (number)))))
+  (binding name: (identifier)
+    type: (type_annotation (fixed_collection_type
+      capacity: (number) element: (type_name (builtin_type)) (comment)))
+    value: (construction head: (construction_head (number) (number))))
+  (function_definition name: (identifier)
+    signature: (callable_head
+      (parameter name: (identifier)
+        type: (optional_type type: (collection_type element: (type_name (builtin_type)) (comment))))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (return_statement value: (number)))
+  (binding name: (identifier)
+    value: (construction body: (template_body
+      (construction head: (construction_head
+        (slot_read target: (identifier)
+          type: (collection_type element: (type_name (builtin_type)) (comment)))))))))
+
+==================
 Annotations do not turn bracket values into types
 ==================
 text String = [42]

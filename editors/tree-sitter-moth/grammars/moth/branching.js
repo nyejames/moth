@@ -1,4 +1,4 @@
-const { statementLines } = require("../../common/moth");
+const { blockLines, openerLine } = require("../../common/moth");
 const { expressionList, qualifiedVariant } = require("../../common/expressions");
 const { commaList } = require("../../common/records");
 const { typeComma } = require("../../common/types");
@@ -13,7 +13,7 @@ function ifBlock($) {
     const alternative = field("alternative", $.else_clause);
     const tail = seq(separator, repeat(choice(separator, seq(line, separator))));
     // An else can start only after a physical line break.
-    return seq(blockOpen($), optional(line),
+    return seq(blockOpen($), openerLine($), optional(line),
         optional(seq(tail, optional(choice(line, alternative)))), "}");
 }
 
@@ -55,7 +55,7 @@ const branchingRules = {
     ))),
     if_statement: $ => seq(field("header", $.if_header), field("body", alias($._if_block, $.statement_block))),
     _if_block: $ => ifBlock($),
-    else_clause: $ => seq("else", ":", optional(statementLines($, $._body_statement))),
+    else_clause: $ => seq("else", ":", blockLines($)),
     if_expression: $ => seq(field("header", alias($._producer_header, $.if_header)), choice(
         field("body", alias($._if_block, $.statement_block)),
         seq(
@@ -87,7 +87,7 @@ const branchingRules = {
         alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
     match_else_arm: $ => seq("else", alias($._arm_colon, ":"), optional(field("body", $.match_arm_body))),
     _producing_match_else: $ => seq("else", alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
-    match_arm_body: $ => seq(repeat($._statement_break), $._body_statement,
+    match_arm_body: $ => seq(openerLine($), repeat($._statement_break), $._body_statement,
         repeat(seq(repeat1($._statement_break), $._body_statement))),
     _match_pattern: $ => choice(
         $._literal, $.option_pattern, $.relational_pattern, $.variant_pattern,

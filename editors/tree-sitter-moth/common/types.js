@@ -2,6 +2,8 @@
 // _type directly so a binding qualifier never becomes part of a type.
 // Callable signatures field return_contract (including `->`) as `returns`.
 
+const { headEnd } = require("./lexical");
+
 // Distinguish exact declaration words and builtins without cutting off longer
 // names. The ordinary source word token still owns expression keywords.
 const typeWord = spelling => token(prec(-1, spelling));
@@ -74,7 +76,7 @@ function nestedTypes(binding) {
         [key("_adjacent_collection_type")]: $ => seq(token.immediate("["), $[key("_collection_type_tail")]),
         [key("_adjacent_fixed_collection_type")]: $ => seq(token.immediate("["), $[key("_fixed_collection_type_tail")]),
         [key("_adjacent_map_type")]: $ => seq(token.immediate("["), $[key("_map_type_tail")]),
-        [key("_collection_type_tail")]: $ => seq(field("element", $[key("_type")]), "]"),
+        [key("_collection_type_tail")]: $ => seq(field("element", $[key("_type")]), headEnd($), "]"),
         [key("_fixed_collection_type_tail")]: $ => seq(
             choice(
                 // Do not split an exponent or malformed whole spelling into a
@@ -86,10 +88,11 @@ function nestedTypes(binding) {
                 seq(field("capacity", $._nonreceiver_name), ...nameGap($)),
             ),
             field("element", $[key("_type")]),
+            headEnd($),
             "]",
         ),
         [key("_map_type_tail")]: $ => seq(
-            field("key", $[key("_type")]), field("operator", $.map_separator), field("value", $[key("_type")]), "]",
+            field("key", $[key("_type")]), field("operator", $.map_separator), field("value", $[key("_type")]), headEnd($), "]",
         ),
         [key("optional_type")]: $ => seq(field("type", choice($[key("_base_type")], node($, "generic_type"))), field("operator", binding ? alias($._binding_optional, "?") : "?")),
         // A comma followed by `name Type` belongs to the enclosing member list.

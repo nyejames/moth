@@ -286,7 +286,7 @@ guard_runtime_replay {-> String:
 
 raw_left #= [:[$raw, if from mode:[1]]]
 raw_right #= [:[$raw, if from mode:[2]]]
-note_guard #= [:[if from key:[$note:ignored]][if from other:z]]
+note_guard #= [:[if from key:[-- ignored]][if from other:z]]
 text_guards #String = [:[raw_left:[in mode:]][raw_right:[in mode:]][note_guard:[in key:]]]
 
 loop_words #[String] = [:[from word][from empty = ["fallback"]][from tail]]
@@ -296,8 +296,8 @@ stored_loop_words {tail String -> [String]:
     return [loop_words, loop_parts.head, loop_parts.empty:[stored_loop][in tail:[tail]]]
 }
 
-note_numbers #[I32] = [:[1][$note:ignored]]
-note_only #[I32] = [:[2][if from active:[$note:ignored]]]
+note_numbers #[I32] = [:[1][-- ignored]]
+note_only #[I32] = [:[2][if from active:[-- ignored]]]
 selected_note #[I32] = [note_only:[in active:]]
 
 -- Each sibling addresses the same receiver, including an empty first fill.
@@ -344,7 +344,7 @@ inner_number_run {n I32 -> [I32]:
 }
 
 quiet_target #[I32] = [:[from parent = [5]][if from parent:[9]]]
-notes #= [in parent:[$note:discarded]]
+notes #= [in parent:[-- discarded]]
 layouts #= (outer = (part = [in parent:
     ]))
 quiet_note #[I32] = [quiet_target:[notes]]
@@ -430,9 +430,9 @@ fixed_control_record #= (part = fixed_control_piece)
 fixed_control_saved #[2 I32] = [fixed_control_wrap:[fixed_control_piece]]
 fixed_control_projected #[2 I32] = [fixed_control_wrap:[fixed_control_record.part]]
 
--- Notes do not turn an insert-only operand into an ordinary text value.
-note_before_head #[U64] = [wide_wrap, [:[$note:ignored][in key, 4294967296:]]:]
-note_after_head #[U64] = [wide_wrap, [:[([:[in key, 4294967296:][$note:ignored]])]]:]
+-- Comments do not turn an insert-only operand into an ordinary text value.
+note_before_head #[U64] = [wide_wrap, [:[-- ignored][in key, 4294967296:]]:]
+note_after_head #[U64] = [wide_wrap, [:[([:[in key, 4294967296:][-- ignored]])]]:]
 
 -- Text storage retains typed operands through guards, loops, and value selections.
 wide_by_if #{enabled Bool -> U64:
@@ -499,7 +499,7 @@ $runtime
 [:[formatted_card]|[render_formatted(true)]|[render_formatted(false)]]
 $runtime
 [:[loop inner_number_fold |item|:([item])]|[loop inner_number_run(2) |item|:([item])]]
--- Loop, note and sibling contributions.
+-- Loop, comment and sibling contributions.
 $runtime
 [:[loop stored_loop_words("tail") |word|:([word])]|[loop note_numbers |n|:([n])][loop selected_note |n|:([n])]]
 $runtime

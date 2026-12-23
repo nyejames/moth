@@ -2,7 +2,7 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0021"]
-message_contains = ["`$doc` must attach to an eligible declaration."]
+message_contains = ["`$fast_math` must attach to a runtime function declaration"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"

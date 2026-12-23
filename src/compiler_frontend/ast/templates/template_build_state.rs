@@ -23,8 +23,8 @@ pub(crate) struct TemplateBuildState {
     pub(crate) kind: TemplateType,
     pub(super) retained_slot_default: Option<Box<RetainedTemplateOperand>>,
     pub(crate) style: Style,
-    /// The parser records the `$note`, `if from` or `from` site here until
-    /// `Template` takes it. Only notes and guards need the child placement check.
+    /// The parser records the `if from` or `from` site here until `Template` takes
+    /// it. Only guards need the child placement check.
     pub(crate) body_only_directive_span: Option<SourceSpanCover>,
     /// Authored `in` token span when the head declares a slot insert helper.
     ///

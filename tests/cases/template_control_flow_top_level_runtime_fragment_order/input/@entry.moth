@@ -20,7 +20,7 @@ note #= "identifier-value"
 $runtime
 [:[note]]
 $runtime
-[:ORDER_RUNTIME_NESTED_BEFORE[$note: hidden]ORDER_RUNTIME_NESTED_AFTER]
+[:ORDER_RUNTIME_NESTED_BEFORE[-- hidden]ORDER_RUNTIME_NESTED_AFTER]
 
 [:
     ORDER_CONST_AFTER

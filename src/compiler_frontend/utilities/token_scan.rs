@@ -706,7 +706,7 @@ impl<'a> TokenFactView<'a> {
     ///       read one local binding target without materialising a separate token window.
     /// WHY: const-body dependency filtering must reuse the binding grammar instead of inventing a
     ///      second declaration recognizer.
-    fn cursor_at(self, offset: usize) -> Result<TokenCursor<'a>, InfrastructureFailure> {
+    pub(crate) fn cursor_at(self, offset: usize) -> Result<TokenCursor<'a>, InfrastructureFailure> {
         let end = self.end;
         let absolute = self.start.checked_add(offset).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -894,7 +894,6 @@ pub(crate) enum BodyChildViolation {
 pub(crate) enum TemplateBodyChildForm {
     #[default]
     Operand,
-    Note,
     Control,
     Supplied,
 }
@@ -903,21 +902,6 @@ impl TemplateBodyChildForm {
     /// These bodies share typed operands, but remain placement boundaries for inserts.
     pub(crate) fn traverses_body(self) -> bool {
         matches!(self, Self::Control | Self::Supplied)
-    }
-}
-
-pub(crate) fn template_body_directive_form(
-    cursor: &AstCursor<'_>,
-    token: TokenRef<'_>,
-    strings: &StringTable,
-) -> Option<TemplateBodyChildForm> {
-    let id = token.string_id()?;
-    let name = cursor
-        .payload_strings()
-        .map_or_else(|| strings.try_resolve(id), |source| source.try_resolve(id))?;
-    match name {
-        "note" => Some(TemplateBodyChildForm::Note),
-        _ => None,
     }
 }
 
@@ -970,7 +954,6 @@ fn scan_bracket_head<'a>(
     closing: Option<TokenIndex>,
     mut index: usize,
     token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
-    body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
 ) -> BracketHead {
     // The authored bracket ends here even if an inner parenthesis is unclosed.
     // Bound lookahead too: an operator on the next statement is not head evidence.
@@ -1043,11 +1026,6 @@ fn scan_bracket_head<'a>(
                 head.body_child_violation.get_or_insert_with(|| {
                     BodyChildViolation::SeparatorOrSpread(token.source_span())
                 });
-            }
-            if tag == TokenTag::STYLE_DIRECTIVE
-                && let Some(form) = body_directive(token)
-            {
-                head.body_child_form = form;
             }
             if item_start {
                 if seen_wrapper_candidate {
@@ -1157,23 +1135,6 @@ pub(crate) fn classify_ast_bracket_at(
     token_stream: &AstCursor<'_>,
     position: usize,
 ) -> BracketHead {
-    classify_ast_head(token_stream, position, |_| None)
-}
-
-pub(crate) fn classify_template_body_bracket(
-    token_stream: &AstCursor<'_>,
-    strings: &StringTable,
-) -> BracketHead {
-    classify_ast_head(token_stream, token_stream.position(), |token| {
-        template_body_directive_form(token_stream, token, strings)
-    })
-}
-
-fn classify_ast_head<'a>(
-    token_stream: &AstCursor<'a>,
-    position: usize,
-    body_directive: impl Fn(TokenRef<'a>) -> Option<TemplateBodyChildForm>,
-) -> BracketHead {
     let source = token_stream.source_tokens();
     let closer = token_stream.bracket_closer_at(position);
     let mut head = scan_bracket_head(
@@ -1181,7 +1142,6 @@ fn classify_ast_head<'a>(
         closer.map(|(index, _)| index),
         position + 1,
         |index| token_stream.token_ref_at(index),
-        body_directive,
     );
     head.closing_position = closer.and_then(|(_, position)| position);
     head.is_empty &= head.closing_position.is_some();
@@ -1487,6 +1447,56 @@ pub(crate) fn skip_balanced_bracket(
     }
     cursor.set_position(end)?;
     Ok(true)
+}
+
+/// Skips documentation's `--` and its bracket pair, leaving the cursor on what follows.
+///
+/// Returns false without moving when the cursor isn't on a complete `--[...]`.
+pub(crate) fn skip_documentation(cursor: &mut TokenCursor<'_>) -> Result<bool, TokenRangeError> {
+    if cursor.current().map(TokenRef::tag) != Some(TokenTag::DOC_COMMENT) {
+        return Ok(false);
+    }
+    let mut after_marker = *cursor;
+    after_marker.advance();
+    let Some(opening) = after_marker.current() else {
+        return Ok(false);
+    };
+    if !skip_balanced_bracket(&mut after_marker, opening)? {
+        return Ok(false);
+    }
+    *cursor = after_marker;
+    Ok(true)
+}
+
+/// Skips newlines and leading prefixes to reach the item they are written above.
+///
+/// WHAT: passes complete documentation, `$` directives and `must NAME`.
+/// WHY: a prefix never decides which construct a body holds, so lookahead must classify the
+///      item after it. Attachment still owns whether that item accepts the prefix.
+pub(crate) fn skip_prefixes(cursor: &mut TokenCursor<'_>) -> Result<(), TokenRangeError> {
+    while let Some(tag) = cursor.current().map(TokenRef::tag) {
+        match tag {
+            TokenTag::NEWLINE => {
+                cursor.advance();
+            }
+            TokenTag::STYLE_DIRECTIVE | TokenTag::MUST => {
+                cursor.advance();
+                // A constraint name, region label or route is the only operand.
+                if matches!(
+                    cursor.current().map(TokenRef::tag),
+                    Some(TokenTag::SYMBOL | TokenTag::PATH)
+                ) {
+                    cursor.advance();
+                }
+            }
+            _ => {
+                if !skip_documentation(cursor)? {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1823,7 +1833,7 @@ pub(crate) fn innermost_unclosed_delimiter(
 /// Header preparation records it as syntax. It doesn't know what the key addresses.
 pub(crate) fn head_insert_key(source: &SourceTokens, opening: TokenIndex) -> Option<TokenRef<'_>> {
     let token_at = |index| source.token(TokenIndex::try_from_index(index)?).ok();
-    let head = scan_bracket_head(source, None, opening.index() + 1, token_at, |_| None);
+    let head = scan_bracket_head(source, None, opening.index() + 1, token_at);
     token_at(head.insert_key(token_at)?)
 }
 
@@ -1851,10 +1861,7 @@ fn delimiter_at_opener<'a>(
         TokenTag::OPEN_PARENTHESIS => UnclosedDelimiter::Parenthesis(span),
         TokenTag::OPEN_CURLY => UnclosedDelimiter::Brace(span),
         _ => {
-            let head =
-                scan_bracket_head(source, None, opening.index().index() + 1, token_at, |_| {
-                    None
-                });
+            let head = scan_bracket_head(source, None, opening.index().index() + 1, token_at);
             if head.uses_template_construction() {
                 UnclosedDelimiter::StructuralBracket(span)
             } else {

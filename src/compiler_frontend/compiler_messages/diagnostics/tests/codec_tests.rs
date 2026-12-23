@@ -357,15 +357,14 @@ fn template_head_conflict_codec_round_trips_every_reason_and_kind() {
 
     use TemplateHeadConflictOwner::{EarlierItem, IncomingItem};
     use TemplateHeadConflictReason::{
-        DiscardedCommentDirectiveMustBeOnlyMeaningfulItem, DuplicateExclusiveDirective,
-        MultipleFormatters, PresenceGuardMustBeExclusive, SlotDeclarationMustBeExclusive,
+        DuplicateExclusiveDirective, MultipleFormatters, PresenceGuardMustBeExclusive,
+        SlotDeclarationMustBeExclusive,
     };
     use TemplateHeadItemKind::{ControlFlow, Directive, Expression, Keyword};
 
     let reasons = [
         MultipleFormatters,
         DuplicateExclusiveDirective,
-        DiscardedCommentDirectiveMustBeOnlyMeaningfulItem,
         PresenceGuardMustBeExclusive,
         SlotDeclarationMustBeExclusive,
     ];
