@@ -1,0 +1,41 @@
+entry = "."
+
+# Predicates, an optional attribute, one tracked resource and several collecting style
+# contributions, re-exported through a second module and renamed on import. The static page
+# is exact on both HTML lanes.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    """
+<button disabled>Save</button>
+<button>Save</button>
+<button>Plain</button>
+<a href="/docs" title="Read the guide">Docs</a>
+<a href="/docs">Docs</a>
+<a href="/docs" title="">Docs</a>
+<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="Moth logo">""",
+]
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    """
+<button disabled>Save</button>
+<button>Save</button>
+<button>Plain</button>
+<a href="/docs" title="Read the guide">Docs</a>
+<a href="/docs">Docs</a>
+<a href="/docs" title="">Docs</a>
+<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="Moth logo">""",
+]

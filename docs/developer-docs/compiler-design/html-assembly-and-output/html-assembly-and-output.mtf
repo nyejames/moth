@@ -22,7 +22,7 @@ The builder consumes explicit inputs such as:
 - runtime helpers and shared runtime modules
 - external glue and import maps
 - reachable resource uses and the stable origins behind them
-- the compiler-validated builder destination schema and grouped `html` settings
+- the compiler-validated builder destination schema and `html` builder settings
 
 If a fact is missing, an upstream owner failed. The builder should not open `greeting.moth` to peek at source again.
 

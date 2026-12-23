@@ -1,3 +1,1 @@
-project #= (
-    name = "namespace")
-html #= ()
+[in project_name:namespace]

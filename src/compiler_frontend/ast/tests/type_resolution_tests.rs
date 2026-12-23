@@ -1073,11 +1073,13 @@ fn slot_field_default_template() -> StoredConstTemplate {
                 output: TemplateOutput::Text,
                 consumes_value: true,
                 replay_condition: None,
+                value: None,
             }],
             pieces: vec![TemplatePiece::Slot(TemplateSlot {
                 key: SlotKey::Default,
                 default: None,
             })],
+            formatted_insert: false,
             folded_provenance: Default::default(),
         }),
         authored_insert: None,

@@ -180,19 +180,77 @@ pub(crate) fn collect_cursor_symbol_references(
     )
 }
 
-/// Position inside a slot-loop source `loop from key [T]`.
+/// Position inside a typed slot source: `from key T`, `from, T` or `loop from key [T]`.
 ///
-/// The `from` keyword, its slot key and its collection type name a slot and a type, never a
-/// value, so none of them is a dependency of the enclosing constant. A capacity constant inside
-/// the type stays a dependency. As in the template and type parsers, newlines are skipped and a
-/// symbol opening a collection type is a capacity only before a type. A non-positive position is
-/// not checked here because the parser rejects that loop whichever way `from` is read.
+/// The `from` keyword, its slot key and its type name a slot and a type, never a value, so none
+/// of them is a dependency of the enclosing constant. A capacity constant inside the type stays
+/// a dependency. As in the template and type parsers, newlines are skipped and a symbol opening
+/// a collection type is a capacity only before a type. A non-positive position is not checked
+/// here because the parser rejects that slot whichever way `from` is read.
 #[derive(Clone, Copy)]
-enum SlotLoopSourceScan {
+enum SlotTypeScan {
     Outside,
-    AwaitingKey,
-    AfterKey,
-    InType { depth: usize },
+    AwaitingKey { form: TypedSlotForm },
+    AfterKey { form: TypedSlotForm },
+    InType { form: TypedSlotForm, depth: usize },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypedSlotForm {
+    /// The type ends at the declaration's default or its closing bracket.
+    Declaration,
+    /// The bracketed collection type is the whole source. Its bindings follow.
+    Loop,
+}
+
+impl SlotTypeScan {
+    fn after(self, before: Option<TokenTag>, tag: TokenTag) -> Self {
+        match self {
+            Self::Outside => match (tag, before) {
+                (TokenTag::FROM, Some(TokenTag::LOOP)) => Self::AwaitingKey {
+                    form: TypedSlotForm::Loop,
+                },
+                (TokenTag::FROM, Some(TokenTag::TEMPLATE_HEAD | TokenTag::IF)) => {
+                    Self::AwaitingKey {
+                        form: TypedSlotForm::Declaration,
+                    }
+                }
+                _ => Self::Outside,
+            },
+            Self::AwaitingKey { form } => match tag {
+                TokenTag::SYMBOL | TokenTag::NUMERIC_LITERAL => Self::AfterKey { form },
+                TokenTag::COMMA if form == TypedSlotForm::Declaration => Self::AfterKey { form },
+                TokenTag::TEMPLATE_HEAD if form == TypedSlotForm::Loop => {
+                    Self::InType { form, depth: 1 }
+                }
+                _ => Self::Outside,
+            },
+            Self::AfterKey { form } => match tag {
+                TokenTag::TEMPLATE_HEAD => Self::InType { form, depth: 1 },
+                TokenTag::ASSIGN | TokenTag::TEMPLATE_CLOSE | TokenTag::START_TEMPLATE_BODY => {
+                    Self::Outside
+                }
+                _ if form == TypedSlotForm::Declaration => Self::InType { form, depth: 0 },
+                _ => Self::Outside,
+            },
+            Self::InType { form, depth } => match (tag, depth) {
+                (TokenTag::TEMPLATE_HEAD, _) => Self::InType {
+                    form,
+                    depth: depth + 1,
+                },
+                (TokenTag::TEMPLATE_CLOSE, 0) => Self::Outside,
+                (TokenTag::TEMPLATE_CLOSE, 1) if form == TypedSlotForm::Loop => Self::Outside,
+                (TokenTag::TEMPLATE_CLOSE, _) => Self::InType {
+                    form,
+                    depth: depth - 1,
+                },
+                (TokenTag::ASSIGN | TokenTag::COMMA | TokenTag::START_TEMPLATE_BODY, 0) => {
+                    Self::Outside
+                }
+                _ => self,
+            },
+        }
+    }
 }
 
 fn collect_symbol_references(
@@ -206,7 +264,7 @@ fn collect_symbol_references(
     let mut next = tokens.next();
     let mut previous = None;
     let mut static_slot_target = false;
-    let mut slot_loop_source = SlotLoopSourceScan::Outside;
+    let mut slot_type = SlotTypeScan::Outside;
     let mut pending_capacity = None;
     let mut last_meaningful = None;
     let mut directive_registry = None;
@@ -236,30 +294,7 @@ fn collect_symbol_references(
             {
                 references.push(capacity);
             }
-            slot_loop_source = match slot_loop_source {
-                SlotLoopSourceScan::Outside => {
-                    if before == Some(TokenTag::LOOP) && token.tag == TokenTag::FROM {
-                        SlotLoopSourceScan::AwaitingKey
-                    } else {
-                        SlotLoopSourceScan::Outside
-                    }
-                }
-                SlotLoopSourceScan::AwaitingKey => match token.tag {
-                    TokenTag::TEMPLATE_HEAD => SlotLoopSourceScan::InType { depth: 1 },
-                    TokenTag::SYMBOL | TokenTag::NUMERIC_LITERAL => SlotLoopSourceScan::AfterKey,
-                    _ => SlotLoopSourceScan::Outside,
-                },
-                SlotLoopSourceScan::AfterKey if token.tag == TokenTag::TEMPLATE_HEAD => {
-                    SlotLoopSourceScan::InType { depth: 1 }
-                }
-                SlotLoopSourceScan::AfterKey => SlotLoopSourceScan::Outside,
-                SlotLoopSourceScan::InType { depth } => match token.tag {
-                    TokenTag::TEMPLATE_HEAD => SlotLoopSourceScan::InType { depth: depth + 1 },
-                    TokenTag::TEMPLATE_CLOSE if depth == 1 => SlotLoopSourceScan::Outside,
-                    TokenTag::TEMPLATE_CLOSE => SlotLoopSourceScan::InType { depth: depth - 1 },
-                    _ => slot_loop_source,
-                },
-            };
+            slot_type = slot_type.after(before, token.tag);
             // The `from` and `in` keywords introduce one static slot key when they are not
             // the slot-loop marker. Authored newlines between the keyword and key keep the
             // pending target, matching the head parsers.
@@ -268,10 +303,10 @@ fn collect_symbol_references(
                 TokenTag::IN => true,
                 _ => false,
             };
-            holds_capacity = matches!(slot_loop_source, SlotLoopSourceScan::InType { .. })
+            holds_capacity = matches!(slot_type, SlotTypeScan::InType { .. })
                 && token.tag == TokenTag::SYMBOL
                 && before == Some(TokenTag::TEMPLATE_HEAD);
-            if !holds_capacity && !matches!(slot_loop_source, SlotLoopSourceScan::Outside) {
+            if !holds_capacity && !matches!(slot_type, SlotTypeScan::Outside) {
                 continue;
             }
         }
@@ -904,6 +939,14 @@ pub(crate) struct BracketHead {
     pub(crate) body_child_form: TemplateBodyChildForm,
     pub(crate) control_body: Option<BracketControlBody>,
     structural_item: bool,
+    /// Start of the last item that follows one which could name a wrapper. Only
+    /// such a head can apply one without a body, so only it needs a lookup.
+    pub(crate) argument_start: Option<usize>,
+    /// This bodyless head applies an open wrapper to the items after it. The
+    /// grammar can't know that: `resolve_wrapper_application` decides it.
+    pub(crate) applies_wrapper: bool,
+    /// Position of the head's `in` item. [`Self::insert_key`] reads its key without another walk.
+    insert_keyword: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -914,7 +957,7 @@ pub(crate) struct BracketControlBody {
 
 impl BracketHead {
     pub(crate) fn is_structural(&self) -> bool {
-        self.structural_item || self.body_colon.is_some()
+        self.structural_item || self.body_colon.is_some() || self.applies_wrapper
     }
 
     pub(crate) fn uses_template_construction(&self) -> bool {
@@ -939,9 +982,12 @@ fn scan_bracket_head<'a>(
     let mut ordinary_item = true;
     let mut item_has_assignment = false;
     let mut seen_unkeyed_item = false;
+    let mut seen_wrapper_candidate = false;
     let mut first_non_newline = None;
     let mut has_multiple_tokens = false;
     let mut first_control = None;
+    // Position of the `if` whose `from` still reads as a bare presence guard.
+    let mut presence_guard = None;
     while let Some(token) = token_at(index) {
         let tag = token.tag();
         index += 1;
@@ -971,7 +1017,14 @@ fn scan_bracket_head<'a>(
                     seen_unkeyed_item |= !item_start && ordinary_item && !item_has_assignment;
                     item_has_assignment = false;
                     item_start = true;
+                    presence_guard = None;
                     continue;
+                }
+                // A tested value makes the guard an ordinary condition.
+                TokenTag::IS => {
+                    if let Some(position) = presence_guard.take() {
+                        first_control.get_or_insert(position);
+                    }
                 }
                 _ => {}
             }
@@ -997,6 +1050,16 @@ fn scan_bracket_head<'a>(
                 head.body_child_form = form;
             }
             if item_start {
+                if seen_wrapper_candidate {
+                    head.argument_start = Some(index - 1);
+                }
+                seen_wrapper_candidate |= matches!(
+                    tag,
+                    TokenTag::SYMBOL
+                        | TokenTag::PATH
+                        | TokenTag::OPEN_PARENTHESIS
+                        | TokenTag::TEMPLATE_HEAD
+                );
                 let starts_from_guard = tag == TokenTag::IF && {
                     let mut lookahead = index;
                     loop {
@@ -1009,6 +1072,7 @@ fn scan_bracket_head<'a>(
                 };
                 if starts_from_guard {
                     head.body_child_form = TemplateBodyChildForm::Supplied;
+                    presence_guard = Some(index - 1);
                     ordinary_item = false;
                     head.structural_item = true;
                     item_start = false;
@@ -1016,6 +1080,9 @@ fn scan_bracket_head<'a>(
                     let control = matches!(tag, TokenTag::IF | TokenTag::LOOP);
                     if control {
                         first_control.get_or_insert(index - 1);
+                    }
+                    if tag == TokenTag::IN {
+                        head.insert_keyword.get_or_insert(index - 1);
                     }
                     let structural_keyword = matches!(tag, TokenTag::FROM | TokenTag::IN);
                     ordinary_item =
@@ -1072,6 +1139,10 @@ fn scan_bracket_head<'a>(
     }
     if first_control.is_some() {
         head.body_child_form = TemplateBodyChildForm::Control;
+    }
+    // A map entry is never a wrapper argument.
+    if head.direct_assignment.is_some() {
+        head.argument_start = None;
     }
     head.is_empty =
         !has_multiple_tokens && matches!(first_non_newline, None | Some(TokenTag::ASSIGN));
@@ -1745,6 +1816,29 @@ pub(crate) fn innermost_unclosed_delimiter(
     let opening =
         innermost_unclosed_opener(start.index()..end, DelimiterBoundary::EndOfFile, token_at)?;
     Some(delimiter_at_opener(source, opening, token_at))
+}
+
+/// The key named by the `in` item of the template head at `opening`, if it has one.
+///
+/// Header preparation records it as syntax. It doesn't know what the key addresses.
+pub(crate) fn head_insert_key(source: &SourceTokens, opening: TokenIndex) -> Option<TokenRef<'_>> {
+    let token_at = |index| source.token(TokenIndex::try_from_index(index)?).ok();
+    let head = scan_bracket_head(source, None, opening.index() + 1, token_at, |_| None);
+    token_at(head.insert_key(token_at)?)
+}
+
+impl BracketHead {
+    /// Position of the symbol which the head's `in` item names, if it names one.
+    pub(crate) fn insert_key<'a>(
+        &self,
+        token_at: impl Fn(usize) -> Option<TokenRef<'a>>,
+    ) -> Option<usize> {
+        let mut index = self.insert_keyword? + 1;
+        while token_at(index)?.tag() == TokenTag::NEWLINE {
+            index += 1;
+        }
+        (token_at(index)?.tag() == TokenTag::SYMBOL).then_some(index)
+    }
 }
 
 fn delimiter_at_opener<'a>(

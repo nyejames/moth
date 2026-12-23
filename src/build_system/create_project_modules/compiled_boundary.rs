@@ -1854,8 +1854,10 @@ impl ProjectFrontendCompilation {
 
         let project_domain = project.structure.stable_package_identity().cloned();
         let project_source = project_source.or(project_source_database);
-        let trailing_facade_failure = trailing_facade_failure
-            .map(|failure| failure.into_prepared_failure(warning_owner.string_table()));
+        let trailing_facade_failure = trailing_facade_failure.map(|failure| {
+            failure
+                .into_prepared_failure(warning_owner.string_table_mut(), project_source.as_deref())
+        });
         warning_owner.discard_successful_warnings();
         let mut accumulator = std::mem::replace(warning_owner, BoundaryAccumulator::new());
         if let Some(source) = project_source.as_ref() {

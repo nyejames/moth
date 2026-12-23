@@ -417,11 +417,7 @@ fn provider_created_package_registry_survives_into_module() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw\nvalue = draw()\n",
@@ -480,7 +476,7 @@ fn reexported_js_final_calls_retain_provider_runtime_candidate() {
     fs::create_dir(dir.join("components")).expect("should create components directory");
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"js_reexport_probe\",\n)\nhtml #= ()\n",
+        "[in project_name:js_reexport_probe]\n",
     )
     .expect("should write config");
     fs::write(
@@ -607,11 +603,7 @@ fn provider_runtime_assets_deduped_for_repeated_imports() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw\n@other run\nvalue = draw()\nother_value = run()\n",
@@ -668,11 +660,7 @@ fn entry_runtime_metadata_ignores_unreachable_external_calls() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "@other run\nvalue = 1\n").expect("should write entry");
     fs::write(
         dir.join("other.moth"),
@@ -753,11 +741,7 @@ fn entry_runtime_metadata_ignores_unused_web_canvas_binding() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@core/html canvas\ncanvas_markup #= canvas\nvalue = 1\n",
@@ -825,11 +809,7 @@ fn provider_backed_import_with_js_lowering_passes_html_build() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw\nvalue = draw()\n",
@@ -880,11 +860,7 @@ fn linked_module_js_lowering_is_observed_separately() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let package_root = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@builder/test/phase6helper helper\nvalue = helper()\n",
@@ -954,11 +930,7 @@ fn provider_backed_direct_selection_compiles_and_reuses_cache() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw as render\n@other run\nvalue = render()\nother_value = run()\n",
@@ -1004,11 +976,7 @@ fn provider_backed_namespace_binding_exposes_function_and_type_members() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js as drawing\nwidget drawing.Widget = drawing.make_widget()\nvalue = drawing.draw()\n",
@@ -1050,11 +1018,7 @@ fn provider_backed_same_bare_name_from_different_directories_gets_distinct_packa
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("a")).expect("should create a dir");
     fs::create_dir_all(dir.join("b")).expect("should create b dir");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@a/use run_a\n@b/use run_b\nvalue_a = run_a()\nvalue_b = run_b()\n",
@@ -1106,11 +1070,7 @@ fn provider_backed_opaque_type_passes_to_same_package_function() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js make_widget, use_widget\nwidget = make_widget()\nvalue = use_widget(widget)\n",
@@ -1147,11 +1107,7 @@ fn provider_backed_opaque_type_from_different_package_is_rejected() {
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("a")).expect("should create a dir");
     fs::create_dir_all(dir.join("b")).expect("should create b dir");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@a/drawing.js make_widget\n@b/drawing.js use_widget\nwidget = make_widget()\nvalue = use_widget(widget)\n",
@@ -1192,7 +1148,7 @@ fn directory_project_rejects_retired_entry_root() {
     // with a migration diagnostic instead of selecting a second root.
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n    entry_root = \"nonexistent\",\n)\n",
+        "[in project_name:docs]\n[in entry_root:nonexistent]\n",
     )
     .expect("should write config");
 
@@ -1261,11 +1217,8 @@ fn package_local_provider_asset_carries_boundary_membership() {
         let dir = project.path().to_path_buf();
         let package_root = package.path().to_path_buf();
 
-        fs::write(
-            dir.join("@config.moth"),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-        )
-        .expect("should write config");
+        fs::write(dir.join("@config.moth"), "[in project_name:docs]\n")
+            .expect("should write config");
         fs::write(
             dir.join("@entry.moth"),
             format!("@{prefix} helper\nvalue = helper()\n"),
@@ -1335,7 +1288,7 @@ fn external_import_candidates_stay_with_their_project_or_registered_package() {
 
     fs::write(
         project.path().join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1419,11 +1372,7 @@ fn html_js_provider_namespace_binding_resolves() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js as drawing\nvalue = drawing.draw()\n",
@@ -1467,7 +1416,7 @@ fn directory_module_external_import_candidates_are_scoped_to_owned_sources() {
 
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n    entry_root = \"src\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in entry_root:src]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1592,7 +1541,7 @@ fn directory_module_external_import_candidates_are_scoped_to_owned_sources_when_
 
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n    entry_root = \"src\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in entry_root:src]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1711,11 +1660,7 @@ fn html_js_provider_direct_selection_resolves() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw as render\nvalue = render()\n",
@@ -1754,11 +1699,7 @@ fn html_js_provider_direct_alias_for_function_and_opaque_type_resolves() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js Widget as Canvas, draw as render\nvalue = render(1, 2)\n",
@@ -1797,11 +1738,7 @@ fn html_js_provider_receiver_method_in_project_local_js_rejected() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js make_canvas, fill_rect\ncanvas ~= make_canvas()\n~canvas.fill_rect(0.0, 0.0, 1.0, 1.0)\n",
@@ -1895,11 +1832,8 @@ fn html_js_provider_rejects_invalid_authored_names_before_import_binding() {
         for namespace in [false, true] {
             let temp = tempfile::tempdir().expect("should create temp dir");
             let dir = temp.path();
-            fs::write(
-                dir.join("@config.moth"),
-                "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-            )
-            .expect("should write config");
+            fs::write(dir.join("@config.moth"), "[in project_name:docs]\n")
+                .expect("should write config");
             let import = if namespace {
                 "@drawing.js as api\n".to_owned()
             } else {
@@ -1981,11 +1915,7 @@ fn html_js_provider_missing_export_keyword_points_into_the_js_source() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js add\nvalue = add(1, 2)\n",
@@ -2080,11 +2010,7 @@ fn html_js_provider_repeated_imports_reuse_cache() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js draw\n@other run\nvalue = draw()\nother_value = run()\n",
@@ -2132,11 +2058,7 @@ fn html_js_provider_fallible_function_with_error_return_compiles() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         "@drawing.js Canvas, get_canvas\nrun {  -> Canvas, Error!:\n    return get_canvas(\"game\")!\n}\n",

@@ -1,0 +1,9 @@
+-- A predicate body can't decide whether a value slot receives its one value.
+text_slot #String = [:<[from 1 String]>]
+number_slot #String = [:<[from 1 I32]>]
+text {:
+    w #String = [:[text_slot:[if from q String? is |x|:[x]]]]
+}
+number {:
+    w #String = [:[number_slot:[if from q I32? is |x|:[x]]]]
+}

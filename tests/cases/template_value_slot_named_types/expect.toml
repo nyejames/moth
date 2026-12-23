@@ -1,0 +1,17 @@
+entry = "."
+
+# Donor-owned record and choice types keep their identity through wrappers and stored inserts.
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+records <1,2><3,4><1,2>|<5,2><7,2><1,2>
+maybe <1,2><1,2><none>|<7,2><none>
+choices <B1><A><B2>|<A><B2><B9>
+aliases <5><5>|<6>|<7>
+rows <1><2>
+chars <c><c><d>|<c><c><d>
+optional <><ab c>N
+default 4
+forward <8,2><3>N
+generic <6,2>"""

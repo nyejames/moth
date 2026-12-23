@@ -708,7 +708,7 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
     fs::create_dir(root.join("packages")).expect("create default library");
     fs::write(&source, "message #String = 42\n").expect("write broken source in library");
     fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write root page");
-    fs::write(&config, "project #= (name = \"docs\")\n").expect("write default config");
+    fs::write(&config, "[in project_name:docs]\n").expect("write default config");
 
     let state = Arc::new(DevServerState::new(root.join("_dev")));
     let executor = ProjectBuildExecutor::new(
@@ -723,8 +723,10 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
 
     fs::write(
         &config,
-        "roots #[String] = []\nproject #= (name = \"docs\", package_libraries = roots)\n\
-         html #= (dev_output = \"_next\")\n",
+        "roots #[String] = []\n\n\
+         [in project_name:docs]\n\
+         [in package_libraries, roots]\n\
+         [in dev_output:_next]\n",
     )
     .expect("expose the library as ordinary source and change output settings");
 
@@ -770,6 +772,42 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
 }
 
 #[test]
+fn a_rebuild_applies_only_the_current_config() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("canonicalize dev project");
+    let config = root.join("@config.moth");
+    let page = root.join("_dev/index.html");
+    fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write root page");
+    let state = Arc::new(DevServerState::new(root.join("_dev")));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    let rebuild = |source: &str| {
+        fs::write(&config, source).expect("write config");
+        run_single_build_cycle(&state, &executor, &root, &[]).build_ok
+    };
+    let language = |tag: &str| {
+        fs::read_to_string(&page)
+            .expect("the last good page")
+            .contains(&format!("lang=\"{tag}\""))
+    };
+
+    assert!(rebuild("[in project_name:docs]\n[in html_lang:cy]\n"));
+    assert!(language("cy"));
+    assert!(!rebuild(
+        "[in project_name:docs]\n[in html_lang:fr]\n[in redirect_index_html, 3]\n"
+    ));
+    assert!(language("cy"), "a failed build keeps the last good output");
+    assert!(rebuild("[in project_name:docs]\n"));
+    assert!(language("en"), "an omitted setting returns to its default");
+}
+
+#[test]
 fn exact_selection_diagnostic_keeps_installs_out_of_ordinary_watch_dispatch() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let temp = tempfile::tempdir().expect("create dev project");
@@ -777,7 +815,7 @@ fn exact_selection_diagnostic_keeps_installs_out_of_ordinary_watch_dispatch() {
     let config = root.join("@config.moth");
     fs::write(
         &config,
-        "@renderer::2027.2-debug\nproject #= (name = \"docs\", package_libraries = [\"vendor\"])\n",
+        "@renderer::2027.2-debug\n\n[in project_name:docs]\n[in package_libraries, [\"vendor\"]]\n",
     )
     .expect("configure a missing exact dependency");
     fs::write(root.join("@entry.moth"), "[: Home page]\n").expect("write app page");
@@ -866,7 +904,7 @@ fn config_entry_alias_can_disable_the_previous_default_library() {
 
     fs::write(
         staged.join("settings.moth"),
-        "roots #[String] = []\nproject #= (name = \"docs\", package_libraries = roots)\n",
+        "roots #[String] = []\n\n[in project_name:docs]\n[in package_libraries, roots]\n",
     )
     .expect("stage valid config under an unrelated library path");
     let installed = root.join("packages/live");
@@ -1264,11 +1302,7 @@ fn dev_cycle_warning_context_is_released_with_its_cycle_report() {
     let root = _tmp_root.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         source_root.join("@entry.moth"),
         "value ~= \"hello\"\nresult ~= \"unset\"\n\nif value {\n    case \"one\": ~result = \"one\"\n    case \"one\": ~result = \"one\"\n    else: ~result = \"other\"\n}\n",
@@ -1488,7 +1522,7 @@ fn project_build_executor_writes_the_validated_directory_plan() {
     fs::create_dir_all(&source_root).expect("should create source root");
     fs::write(
         root.join("@config.moth"),
-        "$config\nversion #String = \"authored\"\nproject #= (\n    name = \"docs\",\n    version = version,\n)\nhtml #= (\n    dev_output = \"preview\",\n    release_output = \"release\",\n)\n",
+        "$config\nversion #String = \"authored\"\n\n[in project_name:docs]\n[in version, version]\n[in dev_output:preview]\n[in release_output:release]\n",
     )
     .expect("should write project config");
     fs::write(
@@ -1573,11 +1607,7 @@ fn dev_cycle_records_build_and_write_and_drains_one_collection_per_build() {
     let root = _tmp_root.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(source_root.join("@entry.moth"), "[:<h1>Dev Cycle</h1>]\n")
         .expect("should write page source");
 
@@ -2357,7 +2387,7 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
     fs::create_dir_all(source.join("other")).expect("create other page");
     fs::write(
         root.join("@config.moth"),
-        "project #= (name = \"rebuild_contract\")\nhtml #= ()\n",
+        "[in project_name:rebuild_contract]\n",
     )
     .expect("write config");
     fs::write(
@@ -2522,7 +2552,7 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
 
 /// Dev project config that retains one module error before discovery stops.
 const MODULE_LIMIT_CONFIG_SOURCE: &str =
-    "project #= (name = \"diagnostic_stop\", max_errors_per_module = 1)\nhtml #= ()\n";
+    "[in project_name:diagnostic_stop]\n[in max_errors_per_module, 1]\n";
 
 /// Two independent ordinary bodies whose unknown names end discovery after the first error.
 const TWO_FAILING_BODIES_SOURCE: &str = "\

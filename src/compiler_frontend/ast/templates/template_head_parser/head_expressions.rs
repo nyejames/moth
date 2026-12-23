@@ -10,6 +10,7 @@
 //!   loop remains readable and consistent.
 
 use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content;
 use crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call;
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -24,6 +25,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::field_access::{RetainedOperandResult, retained_operand_result};
 use crate::compiler_frontend::ast::file_value_resolution::resolve_file_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
+use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShape;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
@@ -31,8 +33,8 @@ use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateSegmentOrigin, TemplateType};
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver, SiteLabel,
-    SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TemplateSite,
+    ConstructionOutput, ContributionEvidence, ContributionPosition, HeadReceiver, MemberEvidence,
+    SiteLabel, SlotContributionPart, TemplateConstructionContext, TemplateIrNodeId, TemplateSite,
     TirSlotSchema, collect_tir_slot_schema, open_receiver_schema, spread_operand_error,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -60,7 +62,7 @@ use std::rc::Rc;
 pub(super) struct TemplateHeadExpressionContext<'a> {
     pub(super) context: &'a ScopeContext,
     pub(super) type_environment: &'a mut TypeEnvironment,
-    pub(super) expression_builder: &'a AstExpressionBuilder,
+    pub(super) expression_builder: &'a mut AstExpressionBuilder,
     pub(super) const_values: &'a ConstValueStore,
     pub(super) construction_context: &'a mut TemplateConstructionContext,
     pub(super) path_fork: &'a PathInternerFork,
@@ -271,7 +273,7 @@ fn check_receiver_site(
 ) -> HeadExpressionResult<()> {
     if construction_context.single_expression_child {
         return Err(templates::invalid_template_structure(
-            InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody,
+            InvalidTemplateStructureReason::OpenHeadWrapperNotApplied,
             site.anchor,
         )
         .into());
@@ -516,6 +518,79 @@ fn retain_template_head_numeric_deferral(
     Ok(())
 }
 
+/// Completes a stored `[in key, value]` operand at its definition.
+///
+/// WHAT: folds the operand to one constant of its own type and records only that constant.
+/// WHY: each later use, local or imported, replays the checked value. No receiver exists yet
+///      to give the operand another type.
+pub(super) fn record_stored_insert_operand(
+    expression: OwnedExpr,
+    construction_context: &mut TemplateConstructionContext,
+    services: DeferredExpressionServices<'_, '_>,
+    site: SourceSpanCover,
+) -> HeadExpressionResult<()> {
+    let DeferredExpressionServices {
+        context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        ..
+    } = services;
+    let expression = expression.id();
+    let type_id = expression_builder
+        .view(expression)?
+        .require_single(ValueReceiverContext::TemplateInterpolation)?;
+    // An annotated insert declares its operand's type, as it does for a body.
+    let role = match construction_context.output() {
+        Some(output) if output.is_ordered() => Some(output.contribution_role(
+            type_id,
+            MemberEvidence::Value,
+            ContributionPosition::Body,
+            type_interner.environment(),
+            context,
+            site.anchor,
+        )?),
+        Some(_) => {
+            validate_text_body_value(type_id, site.anchor, type_interner.environment())?;
+            None
+        }
+        None => None,
+    };
+    validate_constant_head_value(
+        expression_builder.view(expression)?,
+        site.anchor,
+        context,
+        expression_builder,
+        const_values,
+    )?;
+    let value = resolve_const_expression_content(
+        expression,
+        expression_builder,
+        const_values,
+        type_interner.environment(),
+        context,
+        string_table,
+    )?;
+    if let Some(reason) = const_values.stored_template_escape(value, true) {
+        return Err(templates::invalid_template_structure(reason, site.anchor)
+            .with_local_primary_span_end(site.end)
+            .into());
+    }
+    let value =
+        const_values.with_occurrence_provenance(expression_builder.view(expression)?, value)?;
+    let operand =
+        expression_builder.constant(value, type_id, site.anchor, ValueMode::ImmutableOwned)?;
+    construction_context.record_dynamic_expression(
+        operand.id(),
+        TemplateSegmentOrigin::Head,
+        role,
+        site.anchor,
+        false,
+    );
+    Ok(())
+}
+
 /// Pushes a non-template expression into the head content after validation.
 pub(super) fn push_template_head_expression(
     expression: OwnedExpr,
@@ -583,12 +658,26 @@ pub(super) fn push_template_head_expression(
     } else {
         None
     };
+    // The one expression of a direct body child contributes its present payload to text.
+    let present_payload = match (
+        target.construction_context.interpolation_binding,
+        output.filter(|output| output.is_text()),
+        expression.success_types(),
+    ) {
+        (Some(_), Some(output), [type_id]) => {
+            output.present_payload(*type_id, target.type_environment)
+        }
+        _ => None,
+    };
     if spread_span.is_none()
         && output.is_some_and(ConstructionOutput::is_text)
         && !routed_argument
         && !unresolved_constant
     {
-        let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+        let type_id = present_payload.map_or_else(
+            || expression.require_single(ValueReceiverContext::TemplateInterpolation),
+            Ok,
+        )?;
         if text_body_value {
             validate_text_body_value(type_id, span, target.type_environment)?;
         } else if type_id != target.type_environment.builtins().char {
@@ -613,11 +702,17 @@ pub(super) fn push_template_head_expression(
         )?;
     }
 
+    // A value slot keeps its operand as a value, even when the caller builds text.
+    let ordered_argument = target
+        .construction_context
+        .slot_argument(SlotContributionPart::Separate)
+        .is_some_and(|argument| argument.output().is_ordered());
     let head_text = spread_span.is_none()
         && text_body_value
+        && !ordered_argument
         && output.is_some_and(ConstructionOutput::is_text)
         && matches!(expression.success_types(), [ty]
-            if target.is_text_splice(RetainedOperandResult::Type(*ty)))
+            if target.is_text_splice(RetainedOperandResult::Type(present_payload.unwrap_or(*ty))))
         && !target
             .construction_context
             .store()
@@ -661,7 +756,11 @@ pub(super) fn push_template_head_expression(
         if head_text {
             target.construction_context.mark_head_text_operand(node)?;
         }
-        if output.is_none() && !unresolved_constant {
+        // A whole operand belongs to its key's slot, so it can't choose this insert's output.
+        if output.is_none()
+            && !unresolved_constant
+            && !target.construction_context.insert_whole_operand
+        {
             let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
             if let Some(spread) = spread_span {
                 target.construction_context.note_spread(
@@ -681,6 +780,16 @@ pub(super) fn push_template_head_expression(
                 ContributionEvidence::Ready(type_id),
             );
         }
+        // A retained operand has no receiver yet, so routing decides for it.
+        if let Some(payload) = present_payload
+            && !target.construction_context.retain_body_operand
+        {
+            target
+                .construction_context
+                .store_handle()
+                .borrow_mut()
+                .contribute_present_payload(node, payload, target.expression_builder)?;
+        }
     }
 
     Ok(())
@@ -698,6 +807,7 @@ pub(crate) fn validate_ordered_head_item(
     output
         .contribution_role(
             type_id,
+            MemberEvidence::Value,
             ContributionPosition::Head,
             environment,
             context,
@@ -738,6 +848,7 @@ pub(crate) fn validate_head_spread(
         ConstructionOutput::Ordered { .. } => output
             .contribution_role(
                 type_id,
+                MemberEvidence::Value,
                 ContributionPosition::Spread,
                 environment,
                 context,

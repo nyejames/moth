@@ -763,7 +763,7 @@ impl Borrow<str> for BuildInputName {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BuildConfigValueLocation {
     /// A retained compiler source span: a contract declaration, its default literal or a
-    /// grouped-project field initializer.
+    /// project setting insert.
     Source(SourceSpan),
 
     /// An explicit command or programmatic input at one argument position.
@@ -794,10 +794,10 @@ impl BuildCommandLocation {
 /// How a resolved build-config value was produced.
 ///
 /// WHAT: the resolution-origin provenance later `$config` resolution records next to a typed
-///       value and its location, covering both accepted resolution orders: fixed grouped-project
-///       fields and project-wide source contracts.
+///       value and its location, covering both accepted resolution orders: fixed project
+///       settings and project-wide source contracts.
 /// WHY: resolved values retain their origin so diagnostics can explain explicit inputs, builder
-///       globals, authoritative fixed fields and folded defaults. Origin is provenance only;
+///       globals, authoritative fixed settings and folded defaults. Origin is provenance only;
 ///       semantic fingerprints deliberately exclude it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BuildConfigValueOrigin {
@@ -807,7 +807,7 @@ pub(crate) enum BuildConfigValueOrigin {
     /// A compatible builder-provided primitive global.
     BuilderGlobal,
 
-    /// A fixed grouped-project field, which is authoritative for its name and blocks overrides.
+    /// A fixed project setting, which is authoritative for its name and blocks overrides.
     FixedProjectField,
     /// The folded default of the declaration itself.
     DeclarationDefault,
@@ -1028,7 +1028,7 @@ impl ConfigResolutionServices {
 
 /// One normalized contract fact supplied to the project-wide build-config barrier.
 ///
-/// Source shells, grouped-project fields and declaration-owned input contracts enter the barrier
+/// Source shells, fixed project settings and declaration-owned input contracts enter the barrier
 /// through this one shape. The caller chooses whether a fact is a source contract, a fixed
 /// project field or a declaration-owned input contract by placing it in the corresponding
 /// resolver input slice; the fact itself never carries build-system or source-graph identity.

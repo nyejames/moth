@@ -5,7 +5,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0022"]
 message_contains = [
   "resolve during compilation",
   "Place the insert in the receiving template application",
-  "use a direct `[in name: ...]` for a named slot",
+  "use a direct `[in name: ...]` or `[in name, value]` for a named slot",
   "Loose body content fills positional slots in order, then the default slot",
   "For a function return, return ordinary `String` content",
 ]

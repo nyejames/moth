@@ -7,7 +7,9 @@
 //!      activation is a Stage 0 scheduling decision made from the source set that was actually
 //!      prepared, so it stays build-owned and never enters the compiler input.
 
+use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotSchema, PackageTypeExport};
 use crate::compiler_frontend::module_compilation::PreparedModuleInput;
+use crate::compiler_frontend::source::SourceSpan;
 
 /// One prepared module as Stage 0 holds it before scheduling its compile job.
 pub(crate) struct PreparedModule {
@@ -19,4 +21,22 @@ pub(crate) struct PreparedModule {
     /// preserve every owned source used for module-local provider resolution, while implicit
     /// builder providers may be enabled only by sources Stage 0 actually prepared and reached.
     pub(crate) contains_moth_template: bool,
+}
+
+impl PreparedModule {
+    /// The package exports this module's direct root inserts receive.
+    ///
+    /// Like the template prelude, each is a provider dependency which no source clause names.
+    pub(crate) fn demanded_exports<'slots>(
+        &self,
+        root_slots: &'slots BuilderRootSlotSchema,
+    ) -> Vec<(&'slots PackageTypeExport, SourceSpan)> {
+        root_slots.demanded_exports(
+            &self
+                .semantic
+                .prepared_header_syntax
+                .top_level_const_fragments,
+            &self.semantic.string_table,
+        )
+    }
 }

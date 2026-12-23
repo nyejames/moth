@@ -261,7 +261,7 @@ impl StoredTemplateUse {
     ) -> Result<(), ExpressionParseError> {
         if let Some(reason) = reason {
             let reason = match (self, reason) {
-                (Self::SPREAD, InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody) => {
+                (Self::SPREAD, InvalidTemplateStructureReason::OpenHeadWrapperNotApplied) => {
                     InvalidTemplateStructureReason::SpreadRequiresCompletedValue
                 }
                 (Self::ORDINARY | Self::PROJECTION_BASE | Self::SPREAD, reason) => reason,

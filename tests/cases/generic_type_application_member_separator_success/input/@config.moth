@@ -1,3 +1,1 @@
-project #= (
-    name = "generic_type_application_member_separator_success")
-html #= ()
+[in project_name:generic_type_application_member_separator_success]

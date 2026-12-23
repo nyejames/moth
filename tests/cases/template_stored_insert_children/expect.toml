@@ -1,0 +1,32 @@
+entry = "."
+
+# Each use runs imported and as a local twin of the same declaration, folded and at runtime:
+# stored body inserts keep their authored children, captures compare with constants and a
+# captured or looped value forwards into another wrapper's value slot.
+# A stored insert may hold a slot loop, predicate or optional read, and a receiver applied
+# over a stored loop keeps its members.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+imported const <{5}{5}><12><5><{a}{a}><{5}><{5}{5}>
+imported runtime <{5}{5}><12><5><{a}{a}><{5}><{5}{5}>
+imported const <Anb><Anb><><><Tt><Fnt><A><BC><A>
+imported runtime <Anb><Anb><><><Tt><Fnt><A><BC><A>
+imported const <3><3><T><F><s>{<1>}{<1>}
+imported runtime <3><3><T><F><s>{<1>}{<1>}
+local const <{5}{5}><12><5><{a}{a}><{5}><{5}{5}>
+local runtime <{5}{5}><12><5><{a}{a}><{5}><{5}{5}>
+local const <Anb><Anb><><><Tt><Fnt><A><BC><A>
+local runtime <Anb><Anb><><><Tt><Fnt><A><BC><A>
+local const <3><3><T><F><s>{<1>}{<1>}
+local runtime <3><3><T><F><s>{<1>}{<1>}
+imported const {<az>}{<aB>}{<az>}{1}{2}{0}{1}{2}<{1}{2}>
+imported runtime {<az>}{<aB>}{<az>}{1}{2}{0}{1}{2}<{1}{2}>
+local const {<az>}{<aB>}{<az>}{1}{2}{0}{1}{2}<{1}{2}>
+local runtime {<az>}{<aB>}{<az>}{1}{2}{0}{1}{2}<{1}{2}>
+imported const <{1}>
+imported runtime <{1}>
+local const <{1}>
+local runtime <{1}>"""

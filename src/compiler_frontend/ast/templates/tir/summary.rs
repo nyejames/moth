@@ -46,6 +46,8 @@ pub(crate) struct TemplateIrSummary {
     pub(crate) slot_count: u32,
     pub(crate) closed_slot_count: u32,
     pub(crate) has_nested_slots_or_guards: bool,
+    /// A lone predicate somewhere below implied `Bool?` for its key.
+    pub(crate) has_implied_predicates: bool,
 
     /// Converted runtime slot sites. Separate from `slot_count`.
     pub(crate) runtime_slot_site_count: u32,
@@ -69,6 +71,7 @@ impl TemplateIrSummary {
             slot_count: 0,
             closed_slot_count: 0,
             has_nested_slots_or_guards: false,
+            has_implied_predicates: false,
             runtime_slot_site_count: 0,
             runtime_slot_contribution_source_count: 0,
             insert_contribution_count: 0,
@@ -259,6 +262,7 @@ fn accumulate_nodes(
                 if let Some(child) = store.get_template(reference.root) {
                     summary.has_nested_slots_or_guards |= child.summary.has_open_slots_or_guards()
                         || child.summary.insert_contribution_count != 0;
+                    summary.has_implied_predicates |= child.summary.has_implied_predicates;
                 }
             }
 
@@ -286,6 +290,13 @@ fn accumulate_nodes(
             TemplateIrNodeKind::Conditional { .. }
             | TemplateIrNodeKind::Loop { .. }
             | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+                if let TemplateIrNodeKind::Loop {
+                    slot_source: Some(source),
+                    ..
+                } = &node.kind
+                {
+                    summary.has_implied_predicates |= store.implies_predicate_type(source);
+                }
                 if let Some((body, wrapper)) = node.kind.control_roots() {
                     let depth = child_depth(depth)?;
                     let source = node.kind.slot_source_root();

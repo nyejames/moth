@@ -1,4 +1,3 @@
 helper #= "src"
-project #= (
-    name = "test_project")
-html #= ()
+
+[in project_name:test_project]

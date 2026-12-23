@@ -300,11 +300,33 @@ to a slot. The slot composes it just as a body would.
 [codeblock, $code "moth":
     img #= [$html:<img src="[from 1]" alt="[from]">]
     [img, @assets/logo.svg:Moth logo]
+    [img, @assets/logo.svg, "Moth logo"]    -- the same image
 
     card #= [$html:<h2>[from title = "Draft"]</h2>[from = "Body"]]
     [card:]                      -- both defaults
     [card:[in title:]]          -- empty title, default body
     [card:[""]]                  -- default title, empty body text
+]
+
+A type after the key makes the slot take exactly one value instead of
+collecting content. `["[from, T]"]` types the default slot. Give it `= value`
+for a default. An optional type without one is `none`. See
+@../templates/#typed-values (Typed values).
+
+[codeblock, $code "moth":
+    size #[I32] = [:[from width I32 = 800]]
+    [size:]                      -- [800]
+    [size:[in width, 640]]       -- [640], one whole argument
+]
+
+`["[if from key: ...]"]` asks whether the key was supplied. Add `is true`,
+`is false`, `is none` or `is |name|` to test a value slot's value. A body
+contributes a present `T?` once and nothing for `none`. See
+@../templates/#predicates (Predicates).
+
+[codeblock, $code "moth":
+    link #String = [$html:<a href="[from 1 String]"[if from title String? is |text|: title="[text]"]>[from]</a>]
+    [link, "/docs":[in title, none]Docs]      -- no title attribute
 ]
 
 The image path fills one position. To assemble a path from two texts, write

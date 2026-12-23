@@ -1,0 +1,70 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0021", "MOTH-SYNTAX-0022", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+# One key has one mode, one type and at most one authored default.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+reason = "invalid_template_directive.missing_slot_type"
+path = "input/@entry.moth"
+line = 2
+column = 29
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.incompatible_head_item"
+path = "input/@entry.moth"
+line = 5
+column = 42
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 5
+column = 25
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.conflicting_receiving_types"
+path = "input/@entry.moth"
+line = 8
+column = 42
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+column = 25
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.conflicting_slot_modes"
+path = "input/@entry.moth"
+line = 11
+column = 39
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 11
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.duplicate_value_default"
+path = "input/@entry.moth"
+line = 14
+column = 45
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 14
+column = 24

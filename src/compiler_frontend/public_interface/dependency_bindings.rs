@@ -13,10 +13,12 @@
 
 use super::interface_view::ProviderBindingView;
 use super::model::PublicSemanticInterface;
+use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::semantic_identity::{PublicExportRoute, StableModuleOriginIdentity};
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
 
 use rustc_hash::FxHashMap;
@@ -67,6 +69,20 @@ pub(crate) enum ProviderDependencyKind {
     TemplatePrelude {
         package_prefix: &'static str,
     },
+    /// The package whose export a direct root insert receives. No clause names it.
+    RootReceiver {
+        export: PackageTypeExport,
+        /// The insert key which demanded the export.
+        span: SourceSpan,
+    },
+}
+
+/// One exported type which a direct root insert receives, with its completed provider.
+#[derive(Debug)]
+pub(crate) struct RootReceiverProvider {
+    pub(crate) export: PackageTypeExport,
+    pub(crate) provider: ProviderInterfaceId,
+    pub(crate) span: SourceSpan,
 }
 
 /// One official Core source package supplying the fixed `.mtf` constant prelude.
@@ -100,6 +116,7 @@ pub(crate) struct SourceProviderDependencySet<'a> {
     binding_views: Vec<ProviderBindingView<'a>>,
     by_shell: FxHashMap<DependencyShellId, (ProviderInterfaceId, PublicExportRoute)>,
     template_prelude: Vec<TemplatePreludeProvider>,
+    root_receivers: Vec<RootReceiverProvider>,
     by_origin: FxHashMap<StableModuleOriginIdentity, ProviderInterfaceId>,
 }
 
@@ -112,6 +129,7 @@ impl<'a> SourceProviderDependencySet<'a> {
             binding_views: Vec::with_capacity(dependencies.len()),
             by_shell: FxHashMap::default(),
             template_prelude: Vec::new(),
+            root_receivers: Vec::new(),
             by_origin: FxHashMap::default(),
         };
 
@@ -132,6 +150,14 @@ impl<'a> SourceProviderDependencySet<'a> {
                 }
                 ProviderDependencyKind::TemplatePrelude { package_prefix } => {
                     set.register_template_prelude(package_prefix, dependency.interface)?;
+                }
+                ProviderDependencyKind::RootReceiver { export, span } => {
+                    let provider = set.register(dependency.interface)?;
+                    set.root_receivers.push(RootReceiverProvider {
+                        export,
+                        provider,
+                        span,
+                    });
                 }
             }
         }
@@ -310,6 +336,11 @@ impl<'a> SourceProviderDependencySet<'a> {
                 ),
             )
         })
+    }
+
+    /// The exported types which direct root inserts receive, in demand order.
+    pub(crate) fn root_receivers(&self) -> &[RootReceiverProvider] {
+        &self.root_receivers
     }
 
     /// The fixed compiler-standard template prelude providers, in canonical input order.

@@ -465,6 +465,10 @@ fn every_label_message_maps_to_its_code() {
             LabelMessageCode::RECEIVER_METHOD_SITE,
         ),
         (
+            LabelDraftMessage::EarlierSlotValue,
+            LabelMessageCode::EARLIER_SLOT_VALUE,
+        ),
+        (
             LabelDraftMessage::EarlierTemplateHeadItem,
             LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
         ),

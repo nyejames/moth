@@ -27,9 +27,8 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, PublicLeaves, PublicTemplateSites, SlotDefault,
-    SlotReceiver, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
-    TemplateSlot,
+    ConstTemplatePattern, LocalLeaves, PublicLeaves, PublicTemplateSites, SlotReceiver, SlotValue,
+    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -324,6 +323,7 @@ impl PublicFoldedValue {
 
 /// An open const template in the owned public domain.
 pub(crate) type PublicConstTemplate = ConstTemplatePattern<PublicLeaves>;
+#[cfg(test)]
 pub(crate) type PublicConstTemplateKind = TemplatePatternKind<PublicTemplateSlotKey>;
 pub(crate) type PublicConstTemplatePiece = TemplatePiece<PublicLeaves>;
 pub(crate) type PublicConstTemplateSlot = TemplateSlot<PublicLeaves>;
@@ -831,6 +831,11 @@ impl TemplateExport<'_, '_> {
                             .output
                             .try_map(|type_id| self.type_identity(*type_id))?,
                         consumes_value: receiver.consumes_value,
+                        value: receiver
+                            .value
+                            .as_ref()
+                            .map(|value| value.try_map(|type_id| self.type_identity(*type_id)))
+                            .transpose()?,
                         replay_condition: receiver.replay_condition.as_ref().map(|chains| {
                             chains
                                 .iter()
@@ -841,6 +846,7 @@ impl TemplateExport<'_, '_> {
                 })
                 .collect::<Result<_, InfrastructureFailure>>()?,
             pieces: self.pieces(&pattern.pieces)?,
+            formatted_insert: pattern.formatted_insert,
             folded_provenance: pattern.folded_provenance.clone(),
         })
     }
@@ -871,7 +877,7 @@ impl TemplateExport<'_, '_> {
                     .default
                     .as_ref()
                     .map(|default| {
-                        Ok::<_, InfrastructureFailure>(SlotDefault {
+                        Ok::<_, InfrastructureFailure>(SlotValue {
                             type_id: self.type_identity(default.type_id)?,
                             value: self.value(default.value)?,
                             provenance: default.provenance.clone(),
@@ -879,7 +885,18 @@ impl TemplateExport<'_, '_> {
                     })
                     .transpose()?,
             }),
+            TemplatePiece::InsertValue { whole, value } => TemplatePiece::InsertValue {
+                whole: *whole,
+                value: SlotValue {
+                    type_id: self.type_identity(value.type_id)?,
+                    value: self.value(value.value)?,
+                    provenance: value.provenance.clone(),
+                },
+            },
             TemplatePiece::InsertChild { body } => TemplatePiece::InsertChild {
+                body: self.pieces(body)?,
+            },
+            TemplatePiece::InsertControl { body } => TemplatePiece::InsertControl {
                 body: self.pieces(body)?,
             },
             TemplatePiece::SuppliedGuard { key, body } => TemplatePiece::SuppliedGuard {
@@ -905,21 +922,59 @@ impl TemplateExport<'_, '_> {
                 output,
                 source,
                 bindings,
+                value_lane,
                 body,
             } => TemplatePiece::SlotLoop {
                 key: self.key(key),
                 output: output.try_map(|type_id| self.type_identity(*type_id))?,
                 source: self.pieces(source)?,
                 bindings: *bindings,
+                value_lane: *value_lane,
                 body: self.pieces(body)?,
             },
-            TemplatePiece::LoopItem { role, level } => TemplatePiece::LoopItem {
-                role: *role,
+            TemplatePiece::BindingTest {
+                level,
+                coerced,
+                test,
+                body,
+            } => TemplatePiece::BindingTest {
                 level: *level,
+                coerced: coerced
+                    .map(|type_id| self.type_identity(type_id))
+                    .transpose()?,
+                test: test.try_map(
+                    |type_id| self.type_identity(*type_id),
+                    |constant| {
+                        Ok(SlotValue {
+                            type_id: self.type_identity(constant.type_id)?,
+                            value: self.value(constant.value)?,
+                            provenance: constant.provenance.clone(),
+                        })
+                    },
+                )?,
+                body: self.pieces(body)?,
             },
-            TemplatePiece::LoopIndex { role, level } => TemplatePiece::LoopIndex {
+            TemplatePiece::LoopItem {
+                role,
+                level,
+                coerced,
+            } => TemplatePiece::LoopItem {
                 role: *role,
                 level: *level,
+                coerced: coerced
+                    .map(|type_id| self.type_identity(type_id))
+                    .transpose()?,
+            },
+            TemplatePiece::LoopIndex {
+                role,
+                level,
+                coerced,
+            } => TemplatePiece::LoopIndex {
+                role: *role,
+                level: *level,
+                coerced: coerced
+                    .map(|type_id| self.type_identity(type_id))
+                    .transpose()?,
             },
         })
     }

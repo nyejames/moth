@@ -5,10 +5,10 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0052"]
 
-# An imported text insert cannot supply a collection-source slot.
+# A stored insert is checked against the receiving slot's type, imported or local.
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0052"
-reason = "invalid_template_slot.imported_insert_non_text_operand"
+reason = "invalid_template_slot.argument_type_mismatch"
 path = "input/@entry.moth"
 line = 4
 column = 23

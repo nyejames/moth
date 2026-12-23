@@ -399,7 +399,8 @@ value = [:[if from true:body]]
   (binding name: (identifier)
     value: (construction body: (template_body
       (construction
-        head: (construction_head (if_header (ERROR) condition: (boolean)))
+        head: (construction_head (slot_guard))
+        (ERROR (identifier))
         body: (template_body (template_text)))))))
 
 ==================
@@ -710,3 +711,234 @@ literal #= "text"
   (annotated_declaration
     (documentation operand: (string))
     target: (binding name: (identifier) value: (string))))
+
+==================
+Construction slot reads take one type after a key or an empty-key comma
+==================
+link #String = [:<a href="[from 1 String]"[from title String?]>[from Title][from, Title]</a>]
+rows #[I32] = [:[from rows [I32]][from pair [2 I32]][from table [String = I32]]]
+sized #String = [:[from width U32 = 800][from, U32 = 0,][from node html.Node][from
+  box
+  Boxed of I32
+  = fallback]]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction
+      body: (template_body
+        (template_text)
+        (construction
+          head: (construction_head (slot_read target: (number) type: (type_name (builtin_type)))))
+        (template_text)
+        (construction
+          head: (construction_head
+            (slot_read target: (identifier) type: (optional_type type: (type_name (builtin_type))))))
+        (template_text)
+        (construction head: (construction_head (slot_read target: (identifier))))
+        (construction head: (construction_head (slot_read type: (type_name (identifier)))))
+        (template_text))))
+  (binding
+    name: (identifier)
+    type: (type_annotation (collection_type element: (type_name (builtin_type))))
+    value: (construction
+      body: (template_body
+        (construction
+          head: (construction_head
+            (slot_read target: (identifier) type: (collection_type element: (type_name (builtin_type))))))
+        (construction
+          head: (construction_head
+            (slot_read
+              target: (identifier)
+              type: (fixed_collection_type capacity: (number) element: (type_name (builtin_type))))))
+        (construction
+          head: (construction_head
+            (slot_read
+              target: (identifier)
+              type: (map_type
+                key: (type_name (builtin_type))
+                operator: (map_separator)
+                value: (type_name (builtin_type)))))))))
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction
+      body: (template_body
+        (construction
+          head: (construction_head
+            (slot_read target: (identifier) type: (type_name (builtin_type)) default: (number))))
+        (construction
+          head: (construction_head (slot_read type: (type_name (builtin_type)) default: (number))))
+        (construction
+          head: (construction_head
+            (slot_read target: (identifier) type: (qualified_type (identifier) (identifier)))))
+        (construction
+          head: (construction_head
+            (slot_read
+              target: (identifier)
+              type: (generic_type
+                constructor: (type_name (identifier))
+                argument: (type_name (builtin_type)))
+              default: (identifier))))))))
+
+==================
+Construction slot predicates own their key, type, test and capture
+==================
+table #String = [:<[if from on Bool? is true: T][if from is false:F][if from on is none: N][if from on is |v|:(v=[v])]>]
+titled #String = [:<[$md, if from title String? is |text|:[text]][if from, Flag is true:[from]][if from
+  shade
+  html.Shade?
+  is
+  |s|:x]>]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction
+      body: (template_body
+        (template_text)
+        (construction
+          head: (construction_head
+            (slot_guard
+              target: (identifier)
+              type: (optional_type type: (type_name (builtin_type)))
+              test: (boolean)))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_guard test: (boolean)))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_guard target: (identifier) test: (none)))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_guard target: (identifier) name: (identifier)))
+          body: (template_body
+            (template_text)
+            (construction head: (construction_head (identifier)))
+            (template_text)))
+        (template_text))))
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (builtin_type)))
+    value: (construction
+      body: (template_body
+        (template_text)
+        (construction
+          head: (construction_head
+            formatter: (formatter_directive)
+            (slot_guard
+              target: (identifier)
+              type: (optional_type type: (type_name (builtin_type)))
+              name: (identifier)))
+          body: (template_body (construction head: (construction_head (identifier)))))
+        (construction
+          head: (construction_head (slot_guard type: (type_name (identifier)) test: (boolean)))
+          body: (template_body (construction head: (construction_head (slot_read)))))
+        (construction
+          head: (construction_head
+            (slot_guard
+              target: (identifier)
+              type: (optional_type type: (qualified_type (identifier) (identifier)))
+              name: (identifier)))
+          body: (template_body (template_text)))
+        (template_text)))))
+
+==================
+Construction insert without a body owns one whole argument
+==================
+single = [named, [in r, 4], [in r, [named, [in r, 4]]]:[in r, title,]]
+layout = [card, [in t,
+    "spaced", -- trailing comment
+]]
+body = [rows:[in cells, "a", "b":x][in cells, "a":x][in cells, if ready:x]]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (identifier)
+        (construction head: (construction_head (slot_insert target: (identifier)) value: (number)))
+        (construction
+          head: (construction_head
+            (slot_insert target: (identifier))
+            value: (construction
+              head: (construction_head
+                (identifier)
+                (construction head: (construction_head (slot_insert target: (identifier)) value: (number))))))))
+      body: (template_body
+        (construction head: (construction_head (slot_insert target: (identifier)) value: (identifier))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (identifier)
+        (construction
+          head: (construction_head (slot_insert target: (identifier)) value: (string))
+          (comment)))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head (identifier))
+      body: (template_body
+        (construction
+          head: (construction_head (slot_insert target: (identifier)) (string) (string))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_insert target: (identifier)) (string))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_insert target: (identifier)) (if_header condition: (identifier)))
+          body: (template_body (template_text)))))))
+
+==================
+Construction insert followed by several items without a body has no whole argument
+==================
+extra = [in r, 1, 2]
+formatted = [in r, "x", $md]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction head: (construction_head (slot_insert target: (identifier)) (number) (number))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head (slot_insert target: (identifier)) (string) formatter: (formatter_directive)))))
+
+==================
+Construction slot reads and predicates recover locally around invalid items
+==================
+value = [:[from title String "x"][from,][from title, String][if from t String?:x][if from t is |~v|:x]]
+next = [:[from title String]]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction
+      body: (template_body
+        (construction
+          (ERROR (slot_read target: (identifier) type: (type_name (builtin_type))))
+          head: (construction_head (string)))
+        (construction head: (construction_head (slot_read)) (ERROR))
+        (construction head: (construction_head (slot_read target: (identifier))) (ERROR (identifier)))
+        (construction
+          head: (construction_head (slot_guard target: (identifier)))
+          (ERROR (optional_type type: (type_name (builtin_type))))
+          body: (template_body (template_text)))
+        (construction
+          head: (construction_head (slot_guard target: (identifier) (ERROR) name: (identifier)))
+          body: (template_body (template_text))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      body: (template_body
+        (construction
+          head: (construction_head (slot_read target: (identifier) type: (type_name (builtin_type)))))))))

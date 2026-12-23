@@ -1,8 +1,5 @@
 @renderer::2027.2.0-debug as graphics
 
-project #= (name = "game")
-
-html #= (
-    release_output = "_game_site",
-    html_lang = "en-GB",
-)
+[in project_name:game]
+[in release_output:_game_site]
+[in html_lang:en-GB]

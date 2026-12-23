@@ -420,7 +420,7 @@ impl BackendBuilder for FailingValidationBuilder {
         Err(ProjectConfigError::Diagnostic(
             project_config::invalid_config_reason(
                 Some(strings.intern("fake_config_error")),
-                InvalidConfigReason::UnsupportedScalarValue,
+                InvalidConfigReason::EmptyProjectSetting,
                 None,
             ),
         ))

@@ -1,3 +1,1 @@
-project #= (
-    name = "numeric_failure_static_overflow_in_error_fn_rejected")
-html #= ()
+[in project_name:numeric_failure_static_overflow_in_error_fn_rejected]

@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::module_ast::environment::declaration_table::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{StoredTemplateKind, Template};
+use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
 use crate::compiler_frontend::ast::templates::template_folding::TemplateWorkBudget;
 use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TirSlotSchema};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
@@ -1129,11 +1130,29 @@ fn const_payload_graph_height(
                         );
                     }
                 }
+                TemplatePiece::InsertValue { value, .. } => {
+                    height = height.max(
+                        depth
+                            .saturating_add(1)
+                            .saturating_add(child_height(value.value)),
+                    );
+                }
+                TemplatePiece::BindingTest { test, body, .. } => {
+                    if let Some(constant) = test.constant() {
+                        height = height.max(
+                            depth
+                                .saturating_add(1)
+                                .saturating_add(child_height(constant.value)),
+                        );
+                    }
+                    budget.push(&mut lists, (body.as_slice(), depth.saturating_add(1)))?;
+                }
                 TemplatePiece::Splice(child) => {
                     height =
                         height.max(depth.saturating_add(1).saturating_add(child_height(*child)));
                 }
                 TemplatePiece::InsertChild { body }
+                | TemplatePiece::InsertControl { body }
                 | TemplatePiece::SuppliedGuard { body, .. }
                 | TemplatePiece::Member { body, .. }
                 | TemplatePiece::Group { body, .. } => {
@@ -1173,7 +1192,7 @@ pub(crate) fn check_const_graph_height(
     Ok(())
 }
 
-pub(in crate::compiler_frontend::ast) fn try_visit_payload_children<E>(
+pub(crate) fn try_visit_payload_children<E>(
     payload: &ConstValuePayload,
     mut visitor: impl FnMut(ConstValueId) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -1247,8 +1266,16 @@ fn try_visit_template_values<E>(
                     visitor(default.value)?;
                 }
             }
+            TemplatePiece::InsertValue { value, .. } => visitor(value.value)?,
             TemplatePiece::Splice(value) => visitor(*value)?,
+            TemplatePiece::BindingTest { test, body, .. } => {
+                if let Some(constant) = test.constant() {
+                    visitor(constant.value)?;
+                }
+                try_visit_template_values(body, visitor)?;
+            }
             TemplatePiece::InsertChild { body }
+            | TemplatePiece::InsertControl { body }
             | TemplatePiece::SuppliedGuard { body, .. }
             | TemplatePiece::Member { body, .. }
             | TemplatePiece::Group { body, .. } => try_visit_template_values(body, visitor)?,
@@ -1273,8 +1300,16 @@ fn remap_template_values(
                     remap(&mut default.value);
                 }
             }
+            TemplatePiece::InsertValue { value, .. } => remap(&mut value.value),
             TemplatePiece::Splice(value) => remap(value),
+            TemplatePiece::BindingTest { test, body, .. } => {
+                if let BindingTest::Equals { value, .. } = test {
+                    remap(&mut value.value);
+                }
+                remap_template_values(body, remap);
+            }
             TemplatePiece::InsertChild { body }
+            | TemplatePiece::InsertControl { body }
             | TemplatePiece::SuppliedGuard { body, .. }
             | TemplatePiece::Member { body, .. }
             | TemplatePiece::Group { body, .. } => remap_template_values(body, remap),

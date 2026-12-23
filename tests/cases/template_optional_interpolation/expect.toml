@@ -1,0 +1,21 @@
+entry = "."
+
+# A direct `T?` interpolation contributes its payload once or nothing. Receivers which take the
+# option keep it, and empty text stays output where `none` is no output.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+text <><><false><7>|<><><false><7>
+const <ab><a7b><><false>
+numbers <1>|<7><1>|NN|<7><7>
+splices <9>|<2><3><9>||{<2>}|<1>|<5><1>|ab|abc
+looped <<{}>><<>><<>>
+effects <1><><3><4> abcde
+generic <5>|<2><3>|{<s><>}|<>|N<8>
+pending <1>
+routed <2><1>|<2>|N<2>|<2>|N<2>|<ab2c>
+bodies <>N(n)|<x><x>(n<4>)
+local <xy>|<ab>||N|<7>
+imported <ab>||N|<7>"""

@@ -16,10 +16,7 @@ pub fn config_template(project_name: &str) -> Result<String, String> {
         ));
     }
     Ok(format!(
-        r#"project #= (
-    name = "{project_name}",
-)
-html #= ()
+        r#"[in project_name:{project_name}]
 "#
     ))
 }

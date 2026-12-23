@@ -11,6 +11,9 @@ use super::slot_layout::TemplateSite;
 use super::{ConstructionOutput, FoldedConstTemplatePiece, collect_tir_slot_schema};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    BindingTest, LocalBindingTest,
+};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::rc::Rc;
 
@@ -36,18 +39,20 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, StoredTemplateKind, Style, Template, TemplateSegmentOrigin, TemplateType,
+    SlotKey, SlotParameter, StoredTemplateKind, Style, Template, TemplateSegmentOrigin,
+    TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
 use crate::compiler_frontend::ast::templates::tir::node::InsertRouteSource;
+use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotReceivingType;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, TemplateOutput,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, SlotReceiverDefault,
     TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
 use crate::compiler_frontend::source::SourceSpan;
@@ -63,6 +68,27 @@ use rustc_hash::FxHashSet;
 struct InertOccurrence {
     chain: Vec<SlotKey>,
     key: SlotKey,
+}
+
+/// The typed values a pattern's receivers declare, for the reads its pieces rebuild.
+fn slot_parameters(receivers: &[SlotReceiver<LocalLeaves>]) -> Vec<(SlotKey, SlotParameter)> {
+    receivers
+        .iter()
+        .filter_map(|receiver| {
+            let value = receiver.value.as_ref()?;
+            let parameter = SlotParameter {
+                type_id: value.type_id,
+                lane: ConstructionOutput::from_pattern_output(&receiver.output),
+                body: value
+                    .body
+                    .as_ref()
+                    .map(ConstructionOutput::from_pattern_output),
+                implied_default: value.default == SlotReceiverDefault::Implied,
+                implied_type: false,
+            };
+            Some((receiver.key, parameter))
+        })
+        .collect()
 }
 
 /// Finds receiver value occurrences whose authored TIR slot did not survive selection.
@@ -114,7 +140,9 @@ fn slot_occurrence_exists(
                 slot_occurrence_exists(source, &[], key) || slot_occurrence_exists(body, &[], key)
             }
             TemplatePiece::InsertChild { body, .. }
+            | TemplatePiece::InsertControl { body }
             | TemplatePiece::Member { body, .. }
+            | TemplatePiece::BindingTest { body, .. }
             | TemplatePiece::Group { body, .. } => slot_occurrence_exists(body, &[], key),
             _ => false,
         });
@@ -127,7 +155,9 @@ fn slot_occurrence_exists(
             slot_occurrence_exists(source, chain, key) || slot_occurrence_exists(body, chain, key)
         }
         TemplatePiece::InsertChild { body, .. }
+        | TemplatePiece::InsertControl { body }
         | TemplatePiece::Member { body, .. }
+        | TemplatePiece::BindingTest { body, .. }
         | TemplatePiece::Group { body, .. } => slot_occurrence_exists(body, chain, key),
         _ => false,
     })
@@ -190,6 +220,7 @@ fn local_slot_occurrence_exists(
             }
             FoldedConstTemplatePiece::Member { body, .. }
             | FoldedConstTemplatePiece::Group { body, .. }
+            | FoldedConstTemplatePiece::BindingTest { body, .. }
             | FoldedConstTemplatePiece::InsertChild { body, .. } => {
                 local_slot_occurrence_exists(store, body, &[], key)
             }
@@ -206,6 +237,7 @@ fn local_slot_occurrence_exists(
         }
         FoldedConstTemplatePiece::Member { body, .. }
         | FoldedConstTemplatePiece::Group { body, .. }
+        | FoldedConstTemplatePiece::BindingTest { body, .. }
         | FoldedConstTemplatePiece::InsertChild { body, .. } => {
             local_slot_occurrence_exists(store, body, chain, key)
         }
@@ -310,8 +342,11 @@ pub(crate) fn rebuild_const_template_reference(
                 path_fork: Some(path_fork),
                 published_insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
                     .then_some(value),
+                authored_body: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
+                    && !pattern.formatted_insert,
                 span,
                 inert_occurrences: Vec::new(),
+                parameters: Vec::new(),
                 guard_path: Vec::new(),
                 pending_local_extras: Vec::new(),
                 loop_bindings: Vec::new(),
@@ -360,8 +395,11 @@ struct Rebuild<'a> {
     string_table: &'a mut StringTable,
     path_fork: Option<&'a mut PathInternerFork>,
     published_insert: Option<ConstValueId>,
+    /// Set for an insert whose pieces are its authored body, so their text is body layout.
+    authored_body: bool,
     span: Option<SourceSpan>,
     inert_occurrences: Vec<InertOccurrence>,
+    parameters: Vec<(SlotKey, SlotParameter)>,
     guard_path: Vec<SlotKey>,
     pending_local_extras: Vec<TemplateIrNodeId>,
     loop_bindings: Vec<LoopBindingContext>,
@@ -409,8 +447,10 @@ pub(crate) fn rebuild_local_pattern(
         string_table,
         path_fork: None,
         published_insert: None,
+        authored_body: false,
         span: template.span,
         inert_occurrences,
+        parameters: slot_parameters(receivers),
         guard_path: Vec::new(),
         pending_local_extras: Vec::new(),
         loop_bindings: Vec::new(),
@@ -523,6 +563,7 @@ impl Rebuild<'_> {
                     source: source_pieces,
                     item_path,
                     index_path,
+                    value_lane,
                     body,
                     span,
                 } => {
@@ -555,16 +596,35 @@ impl Rebuild<'_> {
                         source,
                         item,
                         index,
+                        value_lane,
                         body,
                         span,
                     )?
                 }
-                Piece::LoopItem { role, level } => {
-                    self.loop_binding_read(false, level, output, role)?
+                Piece::BindingTest {
+                    level,
+                    coerced,
+                    test,
+                    body,
+                    span,
+                } => {
+                    let span = span.or(self.span);
+                    self.push_capture_binding(&test);
+                    let body_result = self.local_root(body, output, completed, published_runs);
+                    self.pop_capture_binding(&test);
+                    let body = body_result?;
+                    self.binding_test_node(level, coerced, test, body, span)?
                 }
-                Piece::LoopIndex { role, level } => {
-                    self.loop_binding_read(true, level, output, role)?
-                }
+                Piece::LoopItem {
+                    role,
+                    level,
+                    coerced,
+                } => self.loop_binding_read(false, level, coerced, output, role)?,
+                Piece::LoopIndex {
+                    role,
+                    level,
+                    coerced,
+                } => self.loop_binding_read(true, level, coerced, output, role)?,
                 Piece::SuppliedGuard { key, body, span } => {
                     self.guard_path.push(key);
                     let path = self.guard_path.clone();
@@ -611,7 +671,9 @@ impl Rebuild<'_> {
                         self.span,
                     ))
                 }
-                Piece::InsertChild { .. } => {
+                Piece::InsertChild { .. }
+                | Piece::InsertControl { .. }
+                | Piece::InsertValue { .. } => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         "Insert child in a local wrapper pattern.",
@@ -696,6 +758,8 @@ impl Rebuild<'_> {
         let previous_inert = std::mem::take(&mut self.inert_occurrences);
         let previous_path = std::mem::take(&mut self.guard_path);
         self.inert_occurrences = missing_inert_occurrences(pattern);
+        let previous_parameters =
+            std::mem::replace(&mut self.parameters, slot_parameters(&pattern.receivers));
         let root = self.pieces_root(&pattern.pieces, output)?;
         let mut root = self.append_root_inert_occurrences(root, output)?;
         let unmatched = std::mem::replace(&mut self.inert_occurrences, previous_inert);
@@ -707,6 +771,7 @@ impl Rebuild<'_> {
             let guard = self.inert_guarded_chain(&occurrence.chain, occurrence.key, output)?;
             root = self.append_sequence_children(root, vec![guard])?;
         }
+        self.parameters = previous_parameters;
         self.finish_template(root, pattern, sites)
     }
 
@@ -844,10 +909,18 @@ impl Rebuild<'_> {
         let summary = summarize_existing_root(self.store, root)?;
         let mut template_ir = TemplateIr::new(root, Style::default(), kind, summary, self.span);
         template_ir.output = ConstructionOutput::from_pattern_output(&pattern.output);
-        if matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
-            && matches!(pattern.output, TemplateOutput::Text)
-        {
-            template_ir.insert_route_source = InsertRouteSource::ImportedText;
+        if matches!(pattern.kind, TemplatePatternKind::SlotInsert(_)) {
+            // Published operands rebuild as constant nodes, so they route locally. A
+            // formatted body has only its folded text.
+            if pattern
+                .pieces
+                .iter()
+                .any(|piece| matches!(piece, TemplatePiece::InsertValue { whole: true, .. }))
+            {
+                template_ir.insert_route_source = InsertRouteSource::WholeOperand;
+            } else if pattern.formatted_insert {
+                template_ir.insert_route_source = InsertRouteSource::ImportedText;
+            }
         }
 
         let declaration_owner = sites
@@ -884,15 +957,22 @@ impl Rebuild<'_> {
             let owner = site
                 .and_then(|site| site.owner.as_ref())
                 .map(|owner| self.store.site_owners().register(owner));
-            schema.restore_receiver(
-                &receiver.key,
+            let mut restored = TirSlotReceivingType::new(
                 ConstructionOutput::from_pattern_output(&receiver.output),
-                receiver.consumes_value,
-                receiver.replay_condition.as_deref(),
                 TemplateSite {
                     span: site.and_then(|site| site.span),
                     owner,
                 },
+                receiver.consumes_value,
+            );
+            if let Some(value) = &receiver.value {
+                restored =
+                    restored.with_published_value(value, schema.fallback(&receiver.key, None));
+            }
+            schema.restore_receiver(
+                &receiver.key,
+                restored,
+                receiver.replay_condition.as_deref(),
             );
         }
         if schema.has_any_slots() || !pattern.receivers.is_empty() {
@@ -916,7 +996,13 @@ impl Rebuild<'_> {
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
         let mut children = Vec::with_capacity(pieces.len());
         for piece in pieces {
-            children.push(self.piece(piece, output)?);
+            children.push(match piece {
+                // An insert's text is its authored body, whose layout routing discards.
+                TemplatePiece::Text(ConstStringValue::Text(text)) if self.authored_body => {
+                    self.text_id_node(*text, TemplateSegmentOrigin::Body)
+                }
+                _ => self.piece(piece, output)?,
+            });
         }
         super::render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper(
             self.store,
@@ -947,7 +1033,36 @@ impl Rebuild<'_> {
                     self.span,
                 )))
             }
+            TemplatePiece::InsertValue { value, whole } => {
+                // A body's only child stays a direct interpolation for the importer's receiver.
+                let present_payload_binding = match self.path_fork.as_deref_mut() {
+                    Some(path_fork) if !*whole => Some(
+                        path_fork
+                            .try_intern_child(PathId::ROOT, self.string_table.intern("$present"))
+                            .ok_or_else(token_lexical::logical_path_capacity)?,
+                    ),
+                    _ => None,
+                };
+                // Routing stamps the store or splice role for the receiver.
+                let expression = self.expression_builder.constant(
+                    value.value,
+                    value.type_id,
+                    self.span,
+                    ValueMode::ImmutableOwned,
+                )?;
+                let mut node = TemplateIrNode::new(
+                    TemplateIrNodeKind::DynamicExpression {
+                        expression: expression.id(),
+                        origin: TemplateSegmentOrigin::Head,
+                        site_id: self.store.next_expression_site_id(),
+                    },
+                    self.span,
+                );
+                node.present_payload_binding = present_payload_binding;
+                Ok(self.store.push_node(node))
+            }
             TemplatePiece::InsertChild { body } => self.child(body, output),
+            TemplatePiece::InsertControl { body } => self.control(body, output),
             TemplatePiece::SuppliedGuard { key, body } => {
                 self.guard_path.push(*key);
                 let path = self.guard_path.clone();
@@ -1022,6 +1137,7 @@ impl Rebuild<'_> {
                 output: loop_output,
                 source,
                 bindings,
+                value_lane,
                 body,
             } => {
                 let ConstructionOutput::Ordered {
@@ -1066,16 +1182,41 @@ impl Rebuild<'_> {
                     source,
                     item,
                     index,
+                    *value_lane,
                     body,
                     self.span,
                 )
             }
-            TemplatePiece::LoopItem { role, level } => {
-                self.loop_binding_read(false, *level, output, *role)
+            TemplatePiece::BindingTest {
+                level,
+                coerced,
+                test,
+                body,
+            } => {
+                let test = test.try_map(
+                    |&type_id| {
+                        let occurrence = self.store.next_slot_occurrence_id();
+                        self.loop_binding_path("capture", occurrence)
+                            .map(|path| (path, type_id))
+                    },
+                    |constant| Ok(constant.clone()),
+                )?;
+                self.push_capture_binding(&test);
+                let body_result = self.pieces_root(body, output);
+                self.pop_capture_binding(&test);
+                let body = body_result?;
+                self.binding_test_node(*level, *coerced, test, body, self.span)
             }
-            TemplatePiece::LoopIndex { role, level } => {
-                self.loop_binding_read(true, *level, output, *role)
-            }
+            TemplatePiece::LoopItem {
+                role,
+                level,
+                coerced,
+            } => self.loop_binding_read(false, *level, *coerced, output, *role),
+            TemplatePiece::LoopIndex {
+                role,
+                level,
+                coerced,
+            } => self.loop_binding_read(true, *level, *coerced, output, *role),
         }
     }
 
@@ -1105,6 +1246,33 @@ impl Rebuild<'_> {
             },
             self.span,
         )))
+    }
+
+    /// Rebuilds what an insert's authored control selected as a control body again, so
+    /// routing treats it as it treats a local one.
+    fn control(
+        &mut self,
+        pieces: &[TemplatePiece<LocalLeaves>],
+        output: ConstructionOutput,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let body = self.pieces_root(pieces, output)?;
+        let selected = self.expression_builder.bool(
+            self.const_values,
+            true,
+            self.span,
+            ValueMode::ImmutableOwned,
+        )?;
+        let selector_site_id = self.store.next_expression_site_id();
+        let root = self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Conditional {
+                selector: Box::new(TemplateBranchSelector::Bool(selected.id())),
+                selector_site_id,
+                body,
+            },
+            self.span,
+        ));
+        let summary = summarize_existing_root(self.store, root)?;
+        Ok(self.child_edge(root, summary, output, self.span, LocalChild::Guard, None))
     }
 
     fn push_slot_source_child(
@@ -1162,6 +1330,7 @@ impl Rebuild<'_> {
         source: TemplateIrNodeId,
         item: Option<(PathId, TypeId)>,
         index: Option<(PathId, TypeId)>,
+        value_lane: bool,
         body: TemplateIrNodeId,
         span: Option<SourceSpan>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
@@ -1192,7 +1361,61 @@ impl Rebuild<'_> {
                     source,
                     collection_type,
                     element_type,
+                    value_lane,
                 }),
+            },
+            span,
+        )))
+    }
+
+    /// A present capture is the next lexical binding its body can read by level.
+    fn push_capture_binding(&mut self, test: &LocalBindingTest) {
+        if let BindingTest::Present(capture) = test {
+            self.loop_bindings.push(LoopBindingContext {
+                item: Some(*capture),
+                index: None,
+            });
+        }
+    }
+
+    fn pop_capture_binding(&mut self, test: &LocalBindingTest) {
+        if matches!(test, BindingTest::Present(_)) {
+            self.loop_bindings.pop();
+        }
+    }
+
+    fn binding_test_node(
+        &mut self,
+        level: u32,
+        coerced: Option<TypeId>,
+        test: LocalBindingTest,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let subject = self
+            .loop_bindings
+            .get(level as usize)
+            .and_then(|context| context.item)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Binding test reached rebuild without its lexical binding.",
+                )
+            })?;
+        let selector = TemplateBranchSelector::for_binding_test(
+            test,
+            subject,
+            coerced,
+            span,
+            self.expression_builder,
+            self.const_values,
+        )?;
+        let selector_site_id = self.store.next_expression_site_id();
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Conditional {
+                selector: Box::new(selector),
+                selector_site_id,
+                body,
             },
             span,
         )))
@@ -1202,6 +1425,7 @@ impl Rebuild<'_> {
         &mut self,
         index: bool,
         level: u32,
+        coerced: Option<TypeId>,
         output: ConstructionOutput,
         role: Option<OrderedContributionRole>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
@@ -1222,12 +1446,15 @@ impl Rebuild<'_> {
                     "Slot loop read reached rebuild without its declared binding.",
                 )
             })?;
-        let expression = self.expression_builder.reference_with_type_id(
+        let mut expression = self.expression_builder.reference_with_type_id(
             path,
             type_id,
             self.span,
             ValueMode::ImmutableOwned,
         )?;
+        if let Some(coerced) = coerced {
+            expression = self.expression_builder.coerced(expression, coerced)?;
+        }
         let mut node = TemplateIrNode::new(
             TemplateIrNodeKind::DynamicExpression {
                 expression: expression.id(),
@@ -1236,18 +1463,18 @@ impl Rebuild<'_> {
             },
             self.span,
         );
-        let ordered_role = role.or_else(|| {
-            output
-                .is_ordered()
-                .then_some(OrderedContributionRole::StoreOne)
-        });
-        node.ordered_role = ordered_role;
+        // A role only places a value in an ordered output.
+        node.ordered_role = output
+            .is_ordered()
+            .then(|| role.unwrap_or(OrderedContributionRole::StoreOne));
         Ok(self.store.push_node(node))
     }
 
     fn text(&mut self, value: &ConstStringValue) -> Result<TemplateIrNodeId, ExpressionParseError> {
         let pieces = match value {
-            ConstStringValue::Text(text) => return Ok(self.text_id_node(*text)),
+            ConstStringValue::Text(text) => {
+                return Ok(self.text_id_node(*text, TemplateSegmentOrigin::Head));
+            }
             ConstStringValue::Pieces(pieces) => pieces,
         };
         let expression = structural_string(
@@ -1270,16 +1497,16 @@ impl Rebuild<'_> {
 
     fn text_node(&mut self, text: &str) -> TemplateIrNodeId {
         let text_id = self.string_table.intern(text);
-        self.text_id_node(text_id)
+        self.text_id_node(text_id, TemplateSegmentOrigin::Head)
     }
 
-    fn text_id_node(&mut self, text: StringId) -> TemplateIrNodeId {
+    fn text_id_node(&mut self, text: StringId, origin: TemplateSegmentOrigin) -> TemplateIrNodeId {
         let byte_len = self.string_table.resolve(text).len();
         self.store.push_node(TemplateIrNode::new(
             TemplateIrNodeKind::Text {
                 text,
                 byte_len,
-                origin: TemplateSegmentOrigin::Head,
+                origin,
             },
             self.span,
         ))
@@ -1292,6 +1519,10 @@ impl Rebuild<'_> {
             slot.default.as_ref().map(|default| default.value),
         );
         placeholder.published_insert = self.published_insert;
+        placeholder.parameter = self
+            .parameters
+            .iter()
+            .find_map(|(key, parameter)| (*key == slot.key).then_some(*parameter));
         placeholder
     }
 }

@@ -95,7 +95,8 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [builder SDK fixture crate](crates/moth-builder-fixture/src/lib.rs): external-crate consumer of `moth::builder` and `moth::host` only. Its [workflow test](crates/moth-builder-fixture/tests/whole_workflow.rs) registers a source package, manual host descriptors and a configuration section, compiles the facade-only [project fixture](crates/moth-builder-fixture/moth/project/@package.moth), publishes one artefact and observes the native-Wasm capability error.
 - [builder surface](src/builder_surface/): core packages, external import providers and package metadata.
     - [package_metadata.rs](src/builder_surface/package_metadata.rs): the origin and backing axes, including the `HostBinding` backing that marks an SDK host package a native runtime implements.
-    - [definition.rs](src/builder_surface/definition.rs): the common surface, including the mandatory `@core/html` and `@core/css` Core/MothSource roots and the one compiler-shipped package directory resolution.
+    - [definition.rs](src/builder_surface/definition.rs): the common surface, including root destination registration, the mandatory `@core/html` and `@core/css` Core/MothSource roots and the one compiler-shipped package directory resolution.
+    - [config_schema.rs](src/builder_surface/config_schema.rs): the flat catalogue of compiler and builder settings, with their types, defaults, permissions and name collisions.
     - [source_file_kind_registry.rs](src/builder_surface/source_file_kind_registry.rs): compiler-owned `.moth`/`.mtf` classification plus optional builder registrations such as plain Markdown.
     - [core_packages/](src/builder_surface/core_packages/): prelude, io, math, collections, text, random and time.
     - [external_import_providers/](src/builder_surface/external_import_providers/): provider registry and resolution table.
@@ -136,7 +137,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [public_interface/](src/compiler_frontend/public_interface/): declaration-centric direct-interface model, export/type/receiver/trait/evidence projection and post-borrow local finalization. kw: `DirectExportSeed`, `CallableSeed`, `PublicInterfaceDraft`, `LocalPublicInterface`.
 - [folded_value.rs](src/compiler_frontend/folded_value.rs): one owned backend-neutral folded-value vocabulary and converter shared by exported constants and retained defaults.
 - [folded_template.rs](src/compiler_frontend/folded_template.rs): one constant template pattern generic over its leaf domain. Donors store local leaves and the public interface carries owned leaves. kw: `ConstTemplatePattern`, `LocalLeaves`, `PublicLeaves`, `TemplateOutput`, `SlotReceiver`.
-- [builder_root_slots.rs](src/compiler_frontend/builder_root_slots.rs): builder-registered root slot schema and folded contribution handoff.
+- [builder_root_slots.rs](src/compiler_frontend/builder_root_slots.rs): builder-registered root destinations with their types and supply modes, and the folded contribution handoff.
 - [module_metadata.rs](src/compiler_frontend/module_metadata.rs): named HIR-lowering result, resolved documentation metadata, structural resource handoff and non-HIR metadata validation.
 - [external_packages](src/compiler_frontend/external_packages/): virtual package registry, external IDs. kw: @core, @builder, opaque.
 - [builtins](src/compiler_frontend/builtins/): compiler-owned types/ops/casts/runtime error metadata.
@@ -213,7 +214,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [templates](src/compiler_frontend/ast/templates/): template parse/compose/fold/format/render plans/slots/control flow.
     - [template_head_parser](src/compiler_frontend/ast/templates/template_head_parser/): directives, expression heads, suffix control flow.
     - [template_control_flow](src/compiler_frontend/ast/templates/template_control_flow/): const eval/folding/validation/remap.
-    - [template_slots](src/compiler_frontend/ast/templates/template_slots/): slot schema, contributions, runtime plan construction.
+    - [template_slots](src/compiler_frontend/ast/templates/template_slots/): runtime slot source and site plans, with their TIR materialisation.
     - [styles](src/compiler_frontend/ast/templates/styles/): compiler-owned formatters (markdown, raw, whitespace, `$html`, `$css`, `$escape_html`, `$code`).
         - [code.rs](src/compiler_frontend/ast/templates/styles/code.rs): the `$code` scanner shell, role vocabulary and span emission, with [moth_scanner.rs](src/compiler_frontend/ast/templates/styles/moth_scanner.rs) owning the Moth contextual state machines and [language_profiles.rs](src/compiler_frontend/ast/templates/styles/language_profiles.rs) the profile registry and non-Moth word tables.
     - [template_types.rs](src/compiler_frontend/ast/templates/template.rs), [template_folding.rs](src/compiler_frontend/ast/templates/template_folding.rs).
@@ -224,6 +225,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [tir](src/compiler_frontend/ast/templates/tir/): Template IR — AST-local authoritative template representation. kw: TemplateIrStore.
         - [store.rs](src/compiler_frontend/ast/templates/tir/store.rs), [store/control_flow.rs](src/compiler_frontend/ast/templates/tir/store/control_flow.rs), [store/slot_plans.rs](src/compiler_frontend/ast/templates/tir/store/slot_plans.rs), [store/overlays.rs](src/compiler_frontend/ast/templates/tir/store/overlays.rs), [ids.rs](src/compiler_frontend/ast/templates/tir/ids.rs), [node.rs](src/compiler_frontend/ast/templates/tir/node.rs), [summary.rs](src/compiler_frontend/ast/templates/tir/summary.rs): central owned storage, direct conditional and loop nodes, checked mutation and shape metadata.
         - [construction_context.rs](src/compiler_frontend/ast/templates/tir/construction_context.rs): authored positions and contribution evidence. [construction_output.rs](src/compiler_frontend/ast/templates/tir/construction_output.rs) locates early receiving evidence and defines completed output contracts.
+        - [root_destinations.rs](src/compiler_frontend/ast/templates/tir/root_destinations.rs): entry and config destination checks for direct named inserts.
         - [numeric_intake.rs](src/compiler_frontend/ast/templates/tir/numeric_intake.rs), [numeric_body_completion.rs](src/compiler_frontend/ast/statements/numeric_body_completion.rs): retained template recipes and body-root completion.
         - [refs.rs](src/compiler_frontend/ast/templates/tir/refs.rs), [view.rs](src/compiler_frontend/ast/templates/tir/view.rs): durable module-local references plus exact view identity, effective reads and structural transitions.
         - [expression_sites.rs](src/compiler_frontend/ast/templates/tir/expression_sites.rs): exact-view and nested expression-payload traversal.

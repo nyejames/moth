@@ -20,6 +20,7 @@ use super::super::view::TemplateTirPhase;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
+use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotReceivingType;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -630,7 +631,11 @@ fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
     );
 
     let authored_condition = schema.receiver_replay_condition(&tone);
-    schema.restore_receiver(&tone, restored, true, authored_condition.as_deref(), site);
+    schema.restore_receiver(
+        &tone,
+        TirSlotReceivingType::new(restored, site, true),
+        authored_condition.as_deref(),
+    );
     let receiving = schema.receiving_type(&tone).unwrap();
     assert_eq!(receiving.output, restored);
     assert_eq!(receiving.site().span, Some(new_span));
@@ -648,39 +653,45 @@ fn restore_receiver_keeps_guard_ancestry_and_drops_guard_conflicts() {
 
     schema.restore_receiver(
         &fresh,
-        ConstructionOutput::Text,
-        true,
+        TirSlotReceivingType::new(
+            ConstructionOutput::Text,
+            TemplateSite {
+                span: None,
+                owner: None,
+            },
+            true,
+        ),
         None,
-        TemplateSite {
-            span: None,
-            owner: None,
-        },
     );
     assert!(schema.has_any_slots());
     assert!(schema.has_value_consumer(&fresh));
     assert!(schema.receiving_type(&fresh).is_some());
 
     let mut conflicted = TirSlotSchema::<ConstructionOutput>::default();
-    conflicted.record_key_at(
+    conflicted.record_receiver(
         &tone,
-        ConstructionOutput::Text,
-        TemplateSite {
-            span: Some(layout_test_span(1, 0, 4)),
-            owner: None,
-        },
-        false,
+        TirSlotReceivingType::new(
+            ConstructionOutput::Text,
+            TemplateSite {
+                span: Some(layout_test_span(1, 0, 4)),
+                owner: None,
+            },
+            false,
+        ),
     );
-    conflicted.record_key_at(
+    conflicted.record_receiver(
         &tone,
-        restored,
-        TemplateSite {
-            span: Some(layout_test_span(1, 10, 4)),
-            owner: None,
-        },
-        false,
+        TirSlotReceivingType::new(
+            restored,
+            TemplateSite {
+                span: Some(layout_test_span(1, 10, 4)),
+                owner: None,
+            },
+            false,
+        ),
     );
     assert!(conflicted.conflict().is_some());
-    conflicted.restore_receiver(&tone, restored, true, None, site);
+    conflicted.restore_receiver(&tone, TirSlotReceivingType::new(restored, site, true), None);
     assert!(
         conflicted.conflict().is_none(),
         "restoring a value consumer drops the guard conflict recorded for its key"

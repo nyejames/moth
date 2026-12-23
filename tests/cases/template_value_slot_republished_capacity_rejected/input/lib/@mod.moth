@@ -1,0 +1,8 @@
+@base framed, short, numbers
+
+$export
+labelled #String = [:[framed:[in label:[from]]]]
+$export
+shortened #String = [:[short:[from]]]
+$export
+listed #[I32] = [:[numbers:[in row:[from]]]]

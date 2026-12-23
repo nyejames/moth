@@ -12,6 +12,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::{
+    AuthoredBindingTest, BindingTest,
+};
+use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader, collect_pattern_capture_binding_paths,
     loop_body_const_evaluation_bindings,
 };
@@ -147,7 +150,7 @@ struct PreparationWalk<'scope> {
     prepared_sources: FxHashMap<TemplateIrNodeId, PreparationFacts>,
     // Only slot-loop captures must survive publication as direct reads. Ordinary
     // loop bindings can still participate in executable expressions.
-    slot_captures: Vec<(PathId, Option<SourceSpan>)>,
+    slot_captures: Vec<SlotCapture>,
     runtime_reason: Option<RuntimeTemplateReason>,
     has_retained_numeric_intakes: bool,
     needs_const_validation: bool,
@@ -158,6 +161,16 @@ struct PreparationWalk<'scope> {
     expressions: &'scope AstExpressionBuilder,
     const_values: &'scope ConstValueStore,
     prepared_const_executables: Option<&'scope FxHashMap<PathId, ConstFunctionExecutable>>,
+}
+
+/// A lexical binding which only a published slot pattern can supply.
+#[derive(Clone, Copy)]
+struct SlotCapture {
+    path: PathId,
+    header: Option<SourceSpan>,
+    /// A value predicate's item or present capture: a slot's captured value, which a direct
+    /// test may select on.
+    from_predicate: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -211,6 +224,11 @@ impl<'scope> PreparationWalk<'scope> {
                 .into_iter()
                 .flat_map(ScopeContext::template_loop_bindings)
                 .filter(|(_, slot_header)| slot_header.is_some())
+                .map(|(path, header)| SlotCapture {
+                    path,
+                    header,
+                    from_predicate: false,
+                })
                 .collect(),
             runtime_reason: None,
             has_retained_numeric_intakes: false,
@@ -720,11 +738,38 @@ impl PreparationWalk<'_> {
                     )?;
                     let effective_selector =
                         effective_selector_override.as_ref().unwrap_or(selector);
-                    self.validate_slot_operation(
-                        view,
-                        effective_selector.condition_expression(),
-                        Some(SlotLoopOperation::Condition),
-                    )?;
+                    let tested = if self.slot_captures.is_empty() {
+                        None
+                    } else {
+                        effective_selector
+                            .binding_test(
+                                effective_selector.condition_expression(),
+                                self.expressions,
+                                self.const_values,
+                            )?
+                            .filter(|(subject, _, _)| {
+                                self.slot_captures
+                                    .iter()
+                                    .rev()
+                                    .any(|capture| capture.path == *subject)
+                            })
+                    };
+                    let tested = match tested {
+                        Some((subject, coerced, test))
+                            if self.is_predicate_capture(subject)
+                                || self.selects_only_payload(view, *body, &test)? =>
+                        {
+                            Some((subject, coerced, test))
+                        }
+                        _ => None,
+                    };
+                    if tested.is_none() {
+                        self.validate_slot_operation(
+                            view,
+                            effective_selector.condition_expression(),
+                            Some(SlotLoopOperation::Condition),
+                        )?;
+                    }
                     let (body_binding_paths, selector_const, selector_facts) = self
                         .const_required_branch_selector(
                             view,
@@ -738,7 +783,16 @@ impl PreparationWalk<'_> {
                         facts.const_evaluable = false;
                         self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
                     }
+                    let inherited = self.slot_captures.len();
+                    if let Some((_, _, BindingTest::Present((path, _)))) = tested {
+                        self.slot_captures.push(SlotCapture {
+                            path,
+                            header: node.span,
+                            from_predicate: true,
+                        });
+                    }
                     let body_facts = self.walk_node(*body, view, &body_binding_paths, role)?;
+                    self.slot_captures.truncate(inherited);
                     if !body_facts.const_evaluable {
                         self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
                         if matches!(self.mode, TemplatePreparationMode::ConstRequired) {
@@ -785,11 +839,15 @@ impl PreparationWalk<'_> {
                     let body_binding_paths =
                         loop_body_const_evaluation_bindings(effective_header, loop_binding_paths);
                     let inherited = self.slot_captures.len();
-                    if slot_source.is_some() {
+                    if let Some(slot_source) = slot_source {
                         self.slot_captures.extend(
                             body_binding_paths[loop_binding_paths.len()..]
                                 .iter()
-                                .map(|&path| (path, node.span)),
+                                .map(|&path| SlotCapture {
+                                    path,
+                                    header: node.span,
+                                    from_predicate: slot_source.value_lane,
+                                }),
                         );
                     }
                     let body_facts = self.walk_node(*body, view, &body_binding_paths, role)?;
@@ -1076,8 +1134,11 @@ impl PreparationWalk<'_> {
                 _ => None,
             };
             if let Some(path) = reference
-                && let Some((_, header)) =
-                    self.slot_captures.iter().rev().find(|(id, _)| *id == path)
+                && let Some(capture) = self
+                    .slot_captures
+                    .iter()
+                    .rev()
+                    .find(|capture| capture.path == path)
             {
                 let site = match operation.operation() {
                     ExpressionOperationView::NumericUnary { facts, .. }
@@ -1086,13 +1147,26 @@ impl PreparationWalk<'_> {
                     | ExpressionOperationView::Range { facts, .. } => facts.span,
                     _ => None,
                 };
+                let (reason, label) = if capture.from_predicate {
+                    (
+                        InvalidTemplateStructureReason::SlotCaptureUnsupportedOperation {
+                            operation: usage,
+                        },
+                        LabelDraftMessage::SlotValueCapturedHere,
+                    )
+                } else {
+                    (
+                        InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
+                            operation: usage,
+                        },
+                        LabelDraftMessage::SlotLoopStartsHere,
+                    )
+                };
                 return Err(templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
-                        operation: usage,
-                    },
+                    reason,
                     site.or(operation.span()),
                 )
-                .with_label(*header, Some(LabelDraftMessage::SlotLoopStartsHere))
+                .with_label(capture.header, Some(label))
                 .into());
             }
             current.visit_children(|child| pending.push(child));
@@ -1311,6 +1385,44 @@ impl PreparationWalk<'_> {
             self.expressions,
             view.store(),
         )?)
+    }
+
+    /// Whether the innermost capture of `path` was introduced by a value predicate.
+    fn is_predicate_capture(&self, path: PathId) -> bool {
+        self.slot_captures
+            .iter()
+            .rev()
+            .find(|capture| capture.path == path)
+            .is_some_and(|capture| capture.from_predicate)
+    }
+
+    /// Whether this is what an optional interpolation builds: the body contributes the present
+    /// payload and nothing else. A receiver may decide that for any captured value.
+    fn selects_only_payload(
+        &mut self,
+        view: &TirView<'_>,
+        body: TemplateIrNodeId,
+        test: &AuthoredBindingTest,
+    ) -> Result<bool, TemplateError> {
+        let BindingTest::Present((payload, _)) = test else {
+            return Ok(false);
+        };
+        let mut node = view.effective_node(body)?;
+        while let TemplateIrNodeKind::Sequence { children } = &node.kind
+            && let [child] = children.as_slice()
+        {
+            node = view.effective_node(*child)?;
+        }
+        let TemplateIrNodeKind::DynamicExpression { expression, .. } = &node.kind else {
+            return Ok(false);
+        };
+        let mut value = self.expressions.view(*expression)?;
+        while let ExpressionOperationView::Coerce { value: inner, .. } = value.operation() {
+            value = inner;
+        }
+        Ok(
+            matches!(value.operation(), ExpressionOperationView::Reference(path) if path == *payload),
+        )
     }
 
     fn walk_loop_header(

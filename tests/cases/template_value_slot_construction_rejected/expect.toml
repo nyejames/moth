@@ -1,0 +1,71 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+# Value slots reject these constructions at the application or read.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.unsupported_type_in_template_head"
+path = "input/@entry.moth"
+line = 9
+column = 26
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 12
+column = 14
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 15
+column = 18
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.optional_body_reads_slot"
+path = "input/@entry.moth"
+line = 18
+column = 28
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 5
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.value_body_not_one_expression"
+path = "input/@entry.moth"
+line = 21
+column = 21
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 6
+column = 20

@@ -253,7 +253,7 @@ jobs:
           fi
           SITE="$RUNNER_TEMP/smoke-site"
           mkdir -p "$SITE"
-          printf 'project #= (\n    name = "smoke",\n)\nhtml #= ()\n' > "$SITE/@config.moth"
+          printf '[in project_name:smoke]\n' > "$SITE/@config.moth"
           cat > "$SITE/@entry.moth" <<'EOF'
           @core/html p
           @core/css right

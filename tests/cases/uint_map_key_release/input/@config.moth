@@ -1,3 +1,1 @@
-project #= (
-    name = "uint_map_key_release")
-html #= ()
+[in project_name:uint_map_key_release]

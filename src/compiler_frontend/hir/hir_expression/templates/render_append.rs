@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
@@ -44,7 +45,8 @@ use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget
 use crate::compiler_frontend::source::SourceSpan;
 
 use super::append_context::{
-    RuntimeSlotSourceCapture, RuntimeSlotSourceLocals, RuntimeTemplateAppendContext,
+    OrderedSlotOperand, RuntimeSlotSourceCapture, RuntimeSlotSourceLocals,
+    RuntimeTemplateAppendContext,
 };
 
 /// Classifies append construction; runtime output flags still track actual selected-path output.
@@ -866,15 +868,72 @@ impl<'a> HirBuilder<'a> {
             )
             .into());
         }
-        let Some(RuntimeSlotSourceCapture::Accumulator(source_locals)) =
-            append_context.source_capture(source_id)
-        else {
-            return Err(InfrastructureFailure::hir_transformation(
+        let missing_source = || {
+            HirConstructionFailure::from(InfrastructureFailure::hir_transformation(
                 "Runtime slot site referenced a missing contribution source.",
-            )
-            .into());
+            ))
         };
-        self.append_captured_runtime_template_source(source_locals, append_context, span_ref)
+        let accumulator = append_context.target_accumulator();
+        match append_context
+            .source_capture(source_id)
+            .ok_or_else(missing_source)?
+        {
+            RuntimeSlotSourceCapture::Accumulator(source_locals) => self
+                .append_captured_runtime_template_source(source_locals, append_context, span_ref),
+            // An ordered source in text output is one typed slot value.
+            RuntimeSlotSourceCapture::NoOutput => Ok(RuntimeTemplateEmission::NoOutput),
+            RuntimeSlotSourceCapture::OrderedOperand(Some(OrderedSlotOperand::Value(
+                value,
+                role,
+            ))) => {
+                match role {
+                    OrderedContributionRole::StoreOne => {
+                        self.append_template_chunk_to_accumulator(value, accumulator, span_ref)?
+                    }
+                    OrderedContributionRole::SpliceElements => {
+                        self.append_ordered_lane_as_text(value, accumulator, span_ref)?
+                    }
+                }
+                Ok(RuntimeTemplateEmission::Output)
+            }
+            RuntimeSlotSourceCapture::OrderedOperand(Some(OrderedSlotOperand::Members(
+                members,
+            ))) => {
+                for index in 0..members.len() {
+                    let value = self.module.expressions.values(members)[index];
+                    self.append_template_chunk_to_accumulator(value, accumulator, span_ref)?;
+                }
+                Ok(RuntimeTemplateEmission::Output)
+            }
+            RuntimeSlotSourceCapture::OrderedOperand(None)
+            | RuntimeSlotSourceCapture::InlineOrderedSource => Err(missing_source()),
+        }
+    }
+
+    fn append_ordered_lane_as_text(
+        &mut self,
+        lane: HirValueId,
+        accumulator: LocalId,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
+        let lane_type = self.module.expressions.expression(lane).ty;
+        let element_type = self
+            .type_environment
+            .collection_element_type(lane_type)
+            .ok_or_else(|| {
+                InfrastructureFailure::hir_transformation(
+                    "A typed slot value in text output lost its ordered lane.",
+                )
+            })?;
+        self.lower_collection_splice_with_element_emitter(
+            lane,
+            lane_type,
+            element_type,
+            span_ref,
+            |builder, element| {
+                builder.append_template_chunk_to_accumulator(element, accumulator, span_ref)
+            },
+        )
     }
 
     fn append_captured_runtime_template_source(
@@ -883,11 +942,27 @@ impl<'a> HirBuilder<'a> {
         append_context: RuntimeTemplateAppendContext<'_>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
-        self.append_aggregate_local_to_accumulator(
-            source_locals.accumulator,
-            append_context.target_accumulator(),
-            span_ref,
-        )?;
+        let source_type = self.local_type_id_or_error(source_locals.accumulator)?;
+        if self
+            .type_environment
+            .collection_element_type(source_type)
+            .is_some_and(|element| element != builtin_type_ids::CHAR)
+        {
+            let region = self.current_region_or_error()?;
+            let lane = self.make_local_load_expression(
+                source_locals.accumulator,
+                source_type,
+                span_ref,
+                region,
+            )?;
+            self.append_ordered_lane_as_text(lane, append_context.target_accumulator(), span_ref)?;
+        } else {
+            self.append_aggregate_local_to_accumulator(
+                source_locals.accumulator,
+                append_context.target_accumulator(),
+                span_ref,
+            )?;
+        }
 
         // Structural emission gates parent flags, not replay of the source buffer.
         let Some(parent_emitted_output) = append_context.emitted_output() else {

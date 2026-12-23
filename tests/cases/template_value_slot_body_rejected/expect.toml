@@ -1,0 +1,78 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+# Loops collect, so they can't share a typed key. Records and maps need a whole argument.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.conflicting_slot_modes"
+path = "input/@entry.moth"
+line = 7
+column = 49
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 7
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.conflicting_slot_modes"
+path = "input/@entry.moth"
+line = 10
+column = 46
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 10
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.value_needs_whole_argument"
+path = "input/@entry.moth"
+line = 13
+column = 24
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.value_needs_whole_argument"
+path = "input/@entry.moth"
+line = 16
+column = 18
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 5
+reason = "invalid_template_slot.value_needs_whole_argument"
+path = "input/@entry.moth"
+line = 19
+column = 24
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 26

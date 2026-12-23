@@ -22,9 +22,12 @@ pub(in crate::compiler_frontend::ast::templates) use head_receiver::{
     HeadReceiver, apply_head_receiver, open_receiver_schema, reject_direct_slot_spread,
 };
 pub(crate) use head_receiver::{SlotContributionPart, SlotIntakeCursor};
-pub(in crate::compiler_frontend::ast::templates) use helpers::WrapperApplicationInputs;
+pub(in crate::compiler_frontend::ast::templates) use helpers::{
+    WrapperApplicationInputs, unknown_slot_target_error,
+};
 
 pub(crate) use contributions::TirSlotContributions;
+pub(super) use contributions::route_root_insert;
 pub(crate) use helpers::stored_insert_contribution_templates;
 pub(crate) use schema::{
     resolve_supplied_guards_in_wrapper_tree, route_control_insert_as_one_contribution,

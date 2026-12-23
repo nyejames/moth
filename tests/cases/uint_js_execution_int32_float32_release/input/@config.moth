@@ -1,3 +1,1 @@
-project #= (
-    name = "uint_js_execution_int32_float32_release")
-html #= ()
+[in project_name:uint_js_execution_int32_float32_release]

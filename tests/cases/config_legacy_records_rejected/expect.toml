@@ -1,0 +1,22 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-CONFIG-0001", "MOTH-CONFIG-0001"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+occurrence = 1
+reason = "invalid_config.legacy_config_record"
+path = "input/@config.moth"
+line = 1
+column = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+occurrence = 2
+reason = "invalid_config.legacy_config_record"
+path = "input/@config.moth"
+line = 3
+column = 1

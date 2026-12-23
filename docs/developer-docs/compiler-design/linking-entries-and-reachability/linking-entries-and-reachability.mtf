@@ -79,7 +79,7 @@ In the walkthrough, `@entry.moth` owns dormant root work and a page fragment. `g
 
 Fragments split into useful kinds:
 
-- **folded compile-time fragments** already reduced to strings with insertion indexes
+- **folded compile-time fragments** with insertion indexes. Body and text destinations hold strings. Other named destinations hold one typed constant
 - **runtime fragments** produced when the entry runs
 - ordering metadata that preserves source indexes
 

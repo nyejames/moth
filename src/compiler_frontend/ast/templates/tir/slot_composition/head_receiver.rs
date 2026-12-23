@@ -61,7 +61,8 @@ impl LooseSlotCursor {
         schema: &TirSlotSchema,
         position: usize,
     ) -> Option<RoutedSlotArgument> {
-        schema.routed_argument(schema.loose_target_at(position)?)
+        let argument = schema.routed_argument(schema.loose_target_at(position)?)?;
+        Some(argument.as_whole(true))
     }
 }
 
@@ -105,7 +106,9 @@ impl SlotIntakeCursor {
     }
 
     pub(crate) fn argument(&self, part: SlotContributionPart) -> Option<RoutedSlotArgument> {
+        // A lent argument is one child of an insert body or a shared control.
         self.settled(self.loose_key(part)?)
+            .map(|argument| argument.as_whole(self.inherited.is_none()))
     }
 
     fn consumes(&self, key: SlotKey) -> bool {
@@ -202,6 +205,15 @@ impl SlotIntakeCursor {
         Some(self.for_key(self.loose_key(part)?))
     }
 
+    /// Intake for a receiver whose schema is already complete.
+    pub(in crate::compiler_frontend::ast::templates) fn ready(schema: Rc<TirSlotSchema>) -> Self {
+        Self {
+            schema: IntakeSchema::Ready(schema),
+            loose: LooseSlotCursor::default(),
+            inherited: None,
+        }
+    }
+
     pub(in crate::compiler_frontend::ast::templates) fn for_key(&self, key: SlotKey) -> Self {
         Self {
             inherited: Some(key),
@@ -238,11 +250,7 @@ impl HeadReceiver {
         Self {
             node,
             guarded: schema.has_guarded_consumers().then(Box::default),
-            intake: SlotIntakeCursor {
-                schema: IntakeSchema::Ready(schema),
-                loose: LooseSlotCursor::default(),
-                inherited: None,
-            },
+            intake: SlotIntakeCursor::ready(schema),
             loop_aggregate: None,
             span,
         }
@@ -350,7 +358,7 @@ impl HeadReceiver {
             || !self
                 .intake
                 .argument(SlotContributionPart::Run)
-                .is_some_and(|argument| argument.output().is_text())
+                .is_some_and(|argument| argument.for_raw_text().output().is_text())
         {
             return false;
         }
@@ -414,7 +422,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     root: TemplateIrNodeId,
     receiver: Option<&HeadReceiver>,
     loop_body: Option<&mut TemplateIrNodeId>,
-    inputs: &WrapperApplicationInputs<'_>,
+    inputs: &mut WrapperApplicationInputs<'_>,
     environment: &mut TypeEnvironment,
     scope: &ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
@@ -477,6 +485,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     fill.check_required_calls = (scope.stages_expression_calls()
         || loop_body.is_none() && !inputs.allow_runtime_plans && scope.in_required_declaration())
         && !scope.in_discarded_payload();
+    fill.application_span = span;
     let late_aggregate = fill.type_arguments(
         store,
         inputs.expressions,

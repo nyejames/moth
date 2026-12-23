@@ -13,6 +13,7 @@
 //! the same ordered continuation list. No statement is re-parsed, no argument routing is rebuilt
 //! from tokens, and no pending ID or recipe can leave its completion boundary.
 
+use crate::compiler_frontend::ast::templates::tir::prepare_rebuilt_slot_loop_aggregate_wrapper;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,7 +33,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
     ExpressionRpnItem, single_operand, single_operand_mut,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExprId, ExpressionView, OwnedExpr, PlaceId,
+    AstExpressionBuilder, ExprId, OwnedExpr, PlaceId,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
     FallibleExpressionHandling, FallibleHandling,
@@ -92,10 +93,10 @@ use crate::compiler_frontend::ast::templates::template_head_parser::{
 };
 use crate::compiler_frontend::ast::templates::tir::RetainedRangeHeaderId;
 use crate::compiler_frontend::ast::templates::tir::{
-    CapacityProofMode, ConstructionOutput, ContributionPosition, NumericTemplateIntakePosition,
-    NumericTemplateIntakeSiteId, PendingNumericTemplateIntake, RangeOperandSlot,
-    RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase, TirView,
-    prove_fixed_template_capacity,
+    CapacityProofMode, ConstructionOutput, ContributionPosition, MemberEvidence,
+    NumericTemplateIntakePosition, NumericTemplateIntakeSiteId, PendingNumericTemplateIntake,
+    RangeOperandSlot, RetainedNumericIntakeRole, TemplateIrNodeId, TemplateIrNodeKind,
+    TemplateTirPhase, TirView, prove_fixed_template_capacity,
 };
 
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -119,6 +120,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_declared_type;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastDestination, ExpectedType, cast_destination_for_context, cast_target_context_for_type_id,
@@ -571,14 +573,34 @@ pub(crate) fn install_template_contribution_role(
     span: Option<SourceSpan>,
     spread_witness: Option<SourceSpan>,
     text_body_interpolation: bool,
+    expression_builder: &mut AstExpressionBuilder,
 ) -> Result<(), ExpressionParseError> {
     let witness = spread_witness.filter(|prior| Some(*prior) != span);
+    let present_payload = if position != ContributionPosition::Spread
+        && context
+            .template_ir_store
+            .borrow()
+            .get_node(node)
+            .is_some_and(|node| node.present_payload_binding.is_some())
+    {
+        output.present_payload(type_id, environment)
+    } else {
+        None
+    };
+    let type_id = present_payload.unwrap_or(type_id);
     let role = if position == ContributionPosition::Spread {
         validate_head_spread(type_id, output, environment, context, span, witness)?
     } else if output.is_ordered() {
         Some(
             output
-                .contribution_role(type_id, position, environment, context, span)
+                .contribution_role(
+                    type_id,
+                    MemberEvidence::Value,
+                    position,
+                    environment,
+                    context,
+                    span,
+                )
                 .map_err(|error| with_spread_witness(error, witness))?,
         )
     } else {
@@ -597,27 +619,74 @@ pub(crate) fn install_template_contribution_role(
             .borrow_mut()
             .set_ordered_role(node, role)?;
     }
+    if let Some(payload) = present_payload {
+        context
+            .template_ir_store
+            .borrow_mut()
+            .contribute_present_payload(node, payload, expression_builder)?;
+        prepare_rebuilt_slot_loop_aggregate_wrapper(
+            &mut context.template_ir_store.borrow_mut(),
+            &mut [node],
+            output,
+        )?;
+    }
     Ok(())
+}
+
+/// Makes a completed operand present when its slot takes an optional value.
+pub(crate) fn wrap_routed_operand(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    expression_builder: &mut AstExpressionBuilder,
+    node_id: TemplateIrNodeId,
+    value: OwnedExpr,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let exact = match context
+        .template_ir_store
+        .borrow()
+        .get_node(node_id)
+        .map(|node| &node.kind)
+    {
+        Some(TemplateIrNodeKind::RetainedNumericIntake(
+            RetainedNumericIntakeRole::Expression {
+                routed_argument: Some(argument),
+                ..
+            },
+        )) => argument.exact_type(),
+        _ => None,
+    };
+    match exact {
+        Some(exact) => Ok(coerce_expression_to_declared_type(
+            value,
+            exact,
+            environment,
+            expression_builder,
+        )?),
+        None => Ok(value),
+    }
 }
 
 pub(crate) fn install_completed_template_expression(
     context: &ScopeContext,
     environment: &TypeEnvironment,
-    expression: ExpressionView<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    expression: OwnedExpr,
     node_id: TemplateIrNodeId,
     site: NumericTemplateIntakeSiteId,
 ) -> Result<(), ExpressionParseError> {
+    let expression = expression_builder.view_owned(expression)?;
+    let value = expression.id();
     let (span, role, authored_spread) = {
         let store = context.template_ir_store.borrow();
         let node = store.get_node(node_id).ok_or_else(|| {
             invalid_template_intake("retained expression position was missing from its store")
         })?;
-        let TemplateIrNodeKind::RetainedNumericIntake(role) = node.kind else {
+        let TemplateIrNodeKind::RetainedNumericIntake(role) = &node.kind else {
             return Err(invalid_template_intake(
                 "retained expression position was already completed",
             ));
         };
-        (node.span, role, node.authored_spread)
+        (node.span, role.clone(), node.authored_spread)
     };
     let RetainedNumericIntakeRole::Expression {
         output,
@@ -633,12 +702,30 @@ pub(crate) fn install_completed_template_expression(
         ));
     };
     let type_id = expression.require_single(ValueReceiverContext::TemplateInterpolation)?;
+    // Installing the value first lets an optional interpolation rewrite the finished node.
+    context
+        .template_ir_store
+        .borrow_mut()
+        .install_completed_numeric_intake(site, value, None)?;
     if let Some(argument) = routed_argument {
+        let present_payload = context
+            .template_ir_store
+            .borrow()
+            .get_node(node_id)
+            .filter(|node| node.present_payload_binding.is_some())
+            .and_then(|_| argument.present_payload(type_id, environment));
+        let type_id = present_payload.unwrap_or(type_id);
         if let Some(role) = argument.contribution_role(type_id, environment, context, span)? {
             context
                 .template_ir_store
                 .borrow_mut()
                 .set_ordered_role(node_id, role)?;
+        }
+        if let Some(payload) = present_payload {
+            context
+                .template_ir_store
+                .borrow_mut()
+                .contribute_present_payload(node_id, payload, expression_builder)?;
         }
     } else {
         let output = output.ok_or_else(|| {
@@ -663,12 +750,9 @@ pub(crate) fn install_completed_template_expression(
             span,
             receiver_witness,
             text_body_interpolation,
+            expression_builder,
         )?;
     }
-    context
-        .template_ir_store
-        .borrow_mut()
-        .install_completed_numeric_intake(site, expression.id(), None)?;
     Ok(())
 }
 
@@ -990,10 +1074,18 @@ impl Completion<'_, '_> {
                 continue;
             }
             if let NumericTemplateIntakePosition::Expression(node_id) = intake.position {
+                let value = wrap_routed_operand(
+                    self.context,
+                    self.type_interner.environment(),
+                    self.expression_builder,
+                    node_id,
+                    value,
+                )?;
                 install_completed_template_expression(
                     self.context,
                     self.type_interner.environment(),
-                    expression,
+                    self.expression_builder,
+                    value,
                     node_id,
                     intake.site,
                 )?;

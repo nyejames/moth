@@ -1,0 +1,48 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016"]
+
+# An imported read keeps its declared bound, whichever application finally supplies it.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 1
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 4
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 2
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 7
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 3
+reason = "invalid_collection_type.unproven_fixed_capacity"
+path = "input/@entry.moth"
+line = 10
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 4
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 13
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 5
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 16
+column = 13

@@ -1,0 +1,22 @@
+@lib s4
+
+os #[String?] = [:[from, String?]]
+n1 #String = [:<[from 1 I32]>]
+opt #[String?] = [:[from t String?]]
+typed #String = [:<[from s I32]>]
+
+unsupported {:
+    wrapper #String = [:<[from r [String]]>]
+}
+looped {:
+    value = [os, loop [1, 2] |x|:[x]]
+}
+mismatch {:
+    value = [n1, "a"]
+}
+reads_slot {:
+    f1 #[String?] = [:[opt:[in t:a[from u String]]]]
+}
+stored {:
+    value = [typed, s4]
+}

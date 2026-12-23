@@ -1,0 +1,114 @@
+@lib se, ss, limit, twice, plain, chosen, words, partly, looped, numbers, texts, text, equal, flags, number, limited, inner, outer, outer_body, yes, outer_yes, maybe, outer_loop, deep, mid, mid_loop, stored_loop, stored_read, stored_predicate, forward, loop_forward, read_forward, predicate_forward, head_n, head_w, headed_loop, headed_range, headed_text, rows, absent_row, present_row
+
+se_local #I32? = 5
+ss_local #String = "a"
+limit_local #I32 = 3
+twice_local #= [in r:[se_local][se_local]]
+plain_local #= [in r:[1][2]]
+chosen_local #= [in r:[if true:[5]]]
+words_local #= [in r:[ss_local][ss_local]]
+partly_local #= [in r:[se_local][if false:[se_local]]]
+looped_local #= [in r:[loop [1, 2] |x|:[se_local]]]
+numbers_local #= [:<[loop from r [I32] |x|:{[x]}]>]
+texts_local #= [:<[loop from r [String] |x|:{[x]}]>]
+text_local #String = [:<[from r String]>]
+equal_local #= [:<[if from s String? is |v|:[if v is "a":A][if v is not "b":nb]]>]
+flags_local #= [:<[if from f Bool? is |v|:[if v:T][if not v:F][if v is true:t][if v is not true:nt]]>]
+number_local #= [:<[if from n I32? is |v|:[if v is 3:A][if v is not 3:B][if 4 is v:C]]>]
+limited_local #= [:<[if from n I32? is |v|:[if v is limit_local:A]]>]
+inner_local #String = [:<[from s I32?]>]
+outer_local #String = [:[if from a I32? is |v|:[inner_local, [in s, v]]]]
+outer_body_local #String = [:[if from a I32? is |v|:[inner_local:[in s:[v]]]]]
+yes_local #= [:<[if from s is true:T][if from s is false:F]>]
+outer_yes_local #String = [:[if from a Bool? is |v|:[yes_local, [in s, v]]]]
+maybe_local #String = [:<[from s String?]>]
+outer_loop_local #String = [:[loop from a [String] |v|:[maybe_local, [in s, v]]]]
+deep_local #String = [:<[from a I32]>]
+mid_local #String = [:{[if from p I32? is |x|:[deep_local, [in a, x]]]}]
+mid_loop_local #String = [:{[loop from p [I32] |x|:[deep_local:[in a:[x]]]]}]
+
+folded_imported_0 #= [:[numbers, twice][text, plain][text, chosen][texts, words][numbers, partly][numbers, looped]]
+$runtime
+[:imported const [folded_imported_0]
+]
+$runtime
+[:imported runtime [numbers, twice][text, plain][text, chosen][texts, words][numbers, partly][numbers, looped]
+]
+folded_imported_1 #= [:[equal:[in s, "a"]][equal, [in s, "a"]][equal, [in s, "b"]][equal:][flags, [in f, true]][flags, [in f, false]][number, [in n, 3]][number, [in n, 4]][limited, [in n, 3]]]
+$runtime
+[:imported const [folded_imported_1]
+]
+$runtime
+[:imported runtime [equal:[in s, "a"]][equal, [in s, "a"]][equal, [in s, "b"]][equal:][flags, [in f, true]][flags, [in f, false]][number, [in n, 3]][number, [in n, 4]][limited, [in n, 3]]
+]
+folded_imported_2 #= [:[outer, [in a, 3]][outer_body, [in a, 3]][outer_yes, [in a, true]][outer_yes, [in a, false]][outer_loop:[in a:["s"]]][mid, [in p, 1]][mid_loop, [in p, [1]]]]
+$runtime
+[:imported const [folded_imported_2]
+]
+$runtime
+[:imported runtime [outer, [in a, 3]][outer_body, [in a, 3]][outer_yes, [in a, true]][outer_yes, [in a, false]][outer_loop:[in a:["s"]]][mid, [in p, 1]][mid_loop, [in p, [1]]]
+]
+folded_local_0 #= [:[numbers_local, twice_local][text_local, plain_local][text_local, chosen_local][texts_local, words_local][numbers_local, partly_local][numbers_local, looped_local]]
+$runtime
+[:local const [folded_local_0]
+]
+$runtime
+[:local runtime [numbers_local, twice_local][text_local, plain_local][text_local, chosen_local][texts_local, words_local][numbers_local, partly_local][numbers_local, looped_local]
+]
+folded_local_1 #= [:[equal_local:[in s, "a"]][equal_local, [in s, "a"]][equal_local, [in s, "b"]][equal_local:][flags_local, [in f, true]][flags_local, [in f, false]][number_local, [in n, 3]][number_local, [in n, 4]][limited_local, [in n, 3]]]
+$runtime
+[:local const [folded_local_1]
+]
+$runtime
+[:local runtime [equal_local:[in s, "a"]][equal_local, [in s, "a"]][equal_local, [in s, "b"]][equal_local:][flags_local, [in f, true]][flags_local, [in f, false]][number_local, [in n, 3]][number_local, [in n, 4]][limited_local, [in n, 3]]
+]
+folded_local_2 #= [:[outer_local, [in a, 3]][outer_body_local, [in a, 3]][outer_yes_local, [in a, true]][outer_yes_local, [in a, false]][outer_loop_local:[in a:["s"]]][mid_local, [in p, 1]][mid_loop_local, [in p, [1]]]]
+$runtime
+[:local const [folded_local_2]
+]
+$runtime
+[:local runtime [outer_local, [in a, 3]][outer_body_local, [in a, 3]][outer_yes_local, [in a, true]][outer_yes_local, [in a, false]][outer_loop_local:[in a:["s"]]][mid_local, [in p, 1]][mid_loop_local, [in p, [1]]]
+]
+regressions_imported #= [:[loop_forward:[in b:["1"]]][read_forward:[in b:B]][predicate_forward, [in b, true]][loop [head_w:[headed_loop]] |m|:{[m]}][loop [head_w:[headed_range]] |m|:{[m]}][headed_text:[headed_loop]]]
+$runtime
+[:imported const [regressions_imported]
+]
+$runtime
+[:imported runtime [loop_forward:[in b:["1"]]][read_forward:[in b:B]][predicate_forward, [in b, true]][loop [head_w:[headed_loop]] |m|:{[m]}][loop [head_w:[headed_range]] |m|:{[m]}][headed_text:[headed_loop]]
+]
+stored_loop_local #= [in s:a[loop from b [String] |z|:z]]
+stored_read_local #= [in s:a[from b String?]]
+stored_predicate_local #= [in s:a[if from b is true:z]]
+forward_local #String = [:<[from s]>]
+loop_forward_local #String = [:{[forward_local:[stored_loop_local]]}]
+read_forward_local #String = [:{[forward_local:[stored_read_local]]}]
+predicate_forward_local #String = [:{[forward_local:[stored_predicate_local]]}]
+head_n_local #[I32] = [:[from]]
+head_w_local #[I32] = [:[from r]]
+headed_loop_local #= [in r:[head_n_local, loop [1, 2] |x|:[x]]]
+headed_range_local #= [in r:[head_n_local, loop 0 to 3 |x|:[x]]]
+headed_text_local #String = [:<[loop from r [I32] |q|:{[q]}]>]
+regressions_local #= [:[loop_forward_local:[in b:["1"]]][read_forward_local:[in b:B]][predicate_forward_local, [in b, true]][loop [head_w_local:[headed_loop_local]] |m|:{[m]}][loop [head_w_local:[headed_range_local]] |m|:{[m]}][headed_text_local:[headed_loop_local]]]
+$runtime
+[:local const [regressions_local]
+]
+$runtime
+[:local runtime [loop_forward_local:[in b:["1"]]][read_forward_local:[in b:B]][predicate_forward_local, [in b, true]][loop [head_w_local:[headed_loop_local]] |m|:{[m]}][loop [head_w_local:[headed_range_local]] |m|:{[m]}][headed_text_local:[headed_loop_local]]
+]
+rows_local #[[I32]] = [:[from r]]
+absent_row_local #= [in r:[head_n_local, if false:[1]]]
+present_row_local #= [in r:[head_n_local, if true:[1]]]
+rows_imported_text #= [:<[loop [rows:[absent_row]] |m|:{[loop m |q|:[q]]}][loop [rows:[present_row]] |m|:{[loop m |q|:[q]]}]>]
+$runtime
+[:imported const [rows_imported_text]
+]
+$runtime
+[:imported runtime <[loop [rows:[absent_row]] |m|:{[loop m |q|:[q]]}][loop [rows:[present_row]] |m|:{[loop m |q|:[q]]}]>
+]
+rows_local_text #= [:<[loop [rows_local:[absent_row_local]] |m|:{[loop m |q|:[q]]}][loop [rows_local:[present_row_local]] |m|:{[loop m |q|:[q]]}]>]
+$runtime
+[:local const [rows_local_text]
+]
+$runtime
+[:local runtime <[loop [rows_local:[absent_row_local]] |m|:{[loop m |q|:[q]]}][loop [rows_local:[present_row_local]] |m|:{[loop m |q|:[q]]}]>
+]

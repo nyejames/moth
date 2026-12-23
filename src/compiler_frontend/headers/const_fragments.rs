@@ -11,7 +11,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::headers::ordering_hints::dependency_path_for_local_name;
 use crate::compiler_frontend::headers::types::{
-    Header, HeaderBuildContext, HeaderExportMode, HeaderKind, HeaderParseFailure,
+    DirectRootInsert, Header, HeaderBuildContext, HeaderExportMode, HeaderKind, HeaderParseFailure,
     LocalDeclarationOrderingHint,
 };
 use crate::compiler_frontend::source::{
@@ -24,7 +24,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
 };
 use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, TokenFactView, collect_bar_bindings, collect_scanned_symbol_references,
-    innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
+    head_insert_key, innermost_unclosed_delimiter, unclosed_delimiter_eof_diagnostic,
 };
 use crate::projects::settings::TOP_LEVEL_CONST_TEMPLATE_NAME;
 use std::collections::HashSet;
@@ -64,7 +64,7 @@ pub(super) fn create_top_level_const_template(
     cursor: &mut TokenCursor<'_>,
     context: &mut HeaderBuildContext<'_>,
     span_builder: &mut ExtendedSpanBuilder,
-) -> Result<Header, HeaderParseFailure> {
+) -> Result<(Header, Option<DirectRootInsert>), HeaderParseFailure> {
     let const_template_name = context.string_table.intern(&format!(
         "{TOP_LEVEL_CONST_TEMPLATE_NAME}{const_template_number}"
     ));
@@ -97,6 +97,12 @@ pub(super) fn create_top_level_const_template(
         HeaderParseFailure::Infrastructure,
     )?;
     let opening_index = opening.index();
+    let root_insert = head_insert_key(canonical, opening_index).and_then(|key| {
+        Some(DirectRootInsert {
+            name: key.string_id()?,
+            span: key.source_span(),
+        })
+    });
     let template_range = canonical
         .range(opening_index, post_close)
         .map_err(|error| {
@@ -247,7 +253,7 @@ pub(super) fn create_top_level_const_template(
             ))
         })?;
 
-    Ok(Header {
+    let header = Header {
         kind: HeaderKind::ConstTemplate { control_references },
         file_role: context.file_role,
         export_mode: HeaderExportMode::Private,
@@ -259,7 +265,8 @@ pub(super) fn create_top_level_const_template(
         declaration_path: full_name,
         token_sequence: None,
         capacity_references: Vec::new(),
-    })
+    };
+    Ok((header, root_insert))
 }
 
 /// Source ordering applies to authored controls even inside an inactive branch.

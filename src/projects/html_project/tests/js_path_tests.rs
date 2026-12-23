@@ -5,6 +5,7 @@ use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFra
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 use crate::compiler_frontend::module_compilation::ResolvedConstFragment;
+use crate::compiler_frontend::module_compilation::artefact::ResolvedConstFragmentValue;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
@@ -111,13 +112,17 @@ fn render_entry_fragments_ignores_named_builder_fragments() {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("title")),
             span: None,
-            value: OwnedFoldedString::Text(String::from("Metadata")),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+                "Metadata",
+            ))),
         },
         ResolvedConstFragment {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Text(String::from("<main>Body</main>")),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+                "<main>Body</main>",
+            ))),
         },
     ];
 
@@ -139,19 +144,25 @@ fn render_entry_fragments_preserves_text_and_all_text_piece_bytes() {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Text(String::from("<head>")),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+                "<head>",
+            ))),
         },
         ResolvedConstFragment {
             runtime_insertion_index: 2,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Text(String::from("</html>")),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+                "</html>",
+            ))),
         },
         ResolvedConstFragment {
             runtime_insertion_index: 1,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Text(String::from("<main>body")),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+                "<main>body",
+            ))),
         },
     ];
     let piece_fragments = vec![
@@ -159,26 +170,26 @@ fn render_entry_fragments_preserves_text_and_all_text_piece_bytes() {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Text(String::from(
-                "<head>",
-            ))]),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+                OwnedFoldedStringPiece::Text(String::from("<head>")),
+            ])),
         },
         ResolvedConstFragment {
             runtime_insertion_index: 2,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Text(String::from(
-                "</html>",
-            ))]),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+                OwnedFoldedStringPiece::Text(String::from("</html>")),
+            ])),
         },
         ResolvedConstFragment {
             runtime_insertion_index: 1,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Pieces(vec![
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Text(String::from("<main>")),
                 OwnedFoldedStringPiece::Text(String::from("body")),
-            ]),
+            ])),
         },
     ];
 
@@ -224,11 +235,11 @@ fn render_entry_fragments_renders_resource_piece_at_builder_boundary() {
         runtime_insertion_index: 0,
         destination: ConstFragmentDestination::Body,
         span: None,
-        value: OwnedFoldedString::Pieces(vec![
+        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text(String::from("before")),
             OwnedFoldedStringPiece::Resource(origin),
             OwnedFoldedStringPiece::Text(String::from("after")),
-        ]),
+        ])),
     }];
 
     let (html, slot_ids) =
@@ -247,11 +258,11 @@ fn render_entry_fragments_renders_site_root_piece_at_builder_boundary() {
         runtime_insertion_index: 0,
         destination: ConstFragmentDestination::Body,
         span: None,
-        value: OwnedFoldedString::Pieces(vec![
+        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text(String::from("before")),
             OwnedFoldedStringPiece::SiteRoot,
             OwnedFoldedStringPiece::Text(String::from("after")),
-        ]),
+        ])),
     }];
 
     let (html, slot_ids) =

@@ -256,11 +256,7 @@ fn single_file_selection_checks_the_authored_name_of_a_config_symlink() {
     let temp = tempfile::tempdir().expect("should create temp dir");
     let root = temp.path();
     let target = root.join("actual_config.moth");
-    fs::write(
-        &target,
-        "project #= (\n    name = \"linked\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write in-root config target");
+    fs::write(&target, "[in project_name:linked]\n").expect("should write in-root config target");
     let selected = root.join("@config.moth");
     symlink("actual_config.moth", &selected).expect("should create config symlink");
 
@@ -2129,7 +2125,7 @@ mod module_identity_tests {
         let root = _tmp_root.path().to_path_buf();
         let src = root.join("src");
         fs::create_dir_all(&src).expect("should create entry root");
-        fs::write(src.join("@config.moth"), "project #= (name = \"t\")\n")
+        fs::write(src.join("@config.moth"), "[in project_name:t]\n")
             .expect("should write build-only config");
 
         let (index, _project_root, entry_root) = discover_index(&root, "src");

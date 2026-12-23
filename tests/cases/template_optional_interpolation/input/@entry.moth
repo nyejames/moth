@@ -1,0 +1,174 @@
+@lib absent_insert, kept_insert, present_insert, text_wrapper, number_wrapper, option_wrapper
+
+none_const #I32? = none
+empty_const #String? = ""
+false_const #Bool? = false
+seven_const #I32? = 7
+
+show { values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_options { values [I32?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."N"]
+        }
+    }
+    return rendered
+}
+show_optional_text { values [String?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."N"]
+        }
+    }
+    return rendered
+}
+
+text_of #{ missing I32?, empty String?, no Bool?, number I32? -> String :
+    return [:<[missing]><[empty]><[no]><[number]>]
+}
+numbers_of #{ value I32? -> [I32] :
+    return [:[value][1]]
+}
+options_of #{ value I32? -> [I32?] :
+    return [:[value][value]]
+}
+spliced_of #{ values [I32]? -> [I32] :
+    return [:[values][9]]
+}
+rows_of #{ values [I32]? -> [[I32]] :
+    return [:[values]]
+}
+bounded_of #{ value I32? -> [2 I32] :
+    return [:[value][1]]
+}
+chars_of #{ value Char? -> [3 Char] :
+    return [:ab[value]]
+}
+
+-- Absence emits nothing, while empty text is output, so only the second is looped.
+listed #String = [:<[loop from cell [String] |text|:{[text]}]>]
+items_of {missing String?, empty String? -> String:
+    none_then_empty = [listed:[in cell:[missing][empty]]]
+    only_none = [listed:[in cell:[missing]]]
+    both_missing = [listed:[in cell:[missing][missing]]]
+    return [:<[none_then_empty]><[only_none]><[both_missing]>]
+}
+
+tick { log ~String, name String, value I32? -> I32? :
+    ~log = [..log, ..name]
+    return value
+}
+probe {-> String:
+    log ~= ""
+    text = [:<[tick(~log, "a", 1)]><[tick(~log, "b", none)]><[tick(~log, "c", 3)]>]
+    nums [I32] = [:[tick(~log, "d", 4)][tick(~log, "e", none)]]
+    return [:[text][show(nums)] [log]]
+}
+
+keep type T { t T? -> [T?] :
+    return [:[t]]
+}
+unwrap type T { t T? -> [T] :
+    return [:[t]]
+}
+generic {-> String:
+    one I32? = 5
+    no I32? = none
+    list [I32]? = [:[2][3]]
+    some_words [String]? = ["s", ""]
+    strings = unwrap(some_words)
+    rows = unwrap(list)
+    flat = unwrap(one)
+    empty = unwrap(no)
+    text String? = ""
+    blank = unwrap(text)
+    return [:[show(flat)][show(empty)]|[loop rows |row|:[show(row)]]|[loop strings |row|:{[loop row |w|:<[w]>]}]|[loop blank |w|:<[w]>]]
+}
+
+pending {-> String:
+    left = 1
+    right = 2
+    pairs [I64] = [:[maybe(left)][maybe(right)]]
+    return [:[loop pairs |v|:<[v]>]]
+}
+maybe { v I64 -> I64? :
+    if v is 2 {
+        return none
+    }
+    return v
+}
+
+collect #String = [:<[from]>]
+numbers #[I32] = [:[from k [I32]]]
+loose_numbers #[I32] = [:[from]]
+named_numbers #[I32] = [:[from k]]
+named_options #[I32?] = [:[from k]]
+options #[I32?] = [:[from k [I32?]]]
+words #[String?] = [:[from title String?]]
+word_list #[[I32]?] = [:[from list [I32]?]]
+
+present_bodies {m String?, list [I32]? -> String:
+    titles = [words:[in title:[m]]]
+    whole = [words:[in title, m]]
+    lists = [word_list:[in list:[list]]]
+    return [:[show_optional_text(titles)][show_optional_text(whole)][loop lists |one|:[if one is |some|:(n[show(some)])]]]
+}
+
+routed {m I32?, n I32? -> String:
+    loose = [loose_numbers:[m][n][1]]
+    named = [numbers:[in k:[m][n]]]
+    kept = [options:[in k:[m][n]]]
+    collected = [named_numbers:[in k:[m][n]]]
+    collected_options = [named_options:[in k:[m][n]]]
+    text = [collect:a[m]b[n]c]
+    return [:[show(loose)]|[show(named)]|[show_options(kept)]|[show(collected)]|[show_options(collected_options)]|[text]]
+}
+
+local_absent #= [in t:a[none_const]b]
+local_kept #= [in k:[none_const]]
+local_present #= [in k:[seven_const]]
+
+$runtime
+[:text [text_of(none, "", false, 7)]|[text_of(none_const, empty_const, false_const, seven_const)]
+]
+$runtime
+[:const <a[none_const]b><a[seven_const]b><[empty_const]><[false_const]>
+]
+$runtime
+[:numbers [show(numbers_of(none))]|[show(numbers_of(7))]|[show_options(options_of(none))]|[show_options(options_of(7))]
+]
+$runtime
+[:splices [show(spliced_of(none))]|[show(spliced_of([2, 3]))]|[loop rows_of(none) |row|:{[show(row)]}]|[loop rows_of([2]) |row|:{[show(row)]}]|[loop bounded_of(none) |v|:<[v]>]|[loop bounded_of(5) |v|:<[v]>]|[chars_of(none)]|[chars_of('c')]
+]
+$runtime
+[:looped [items_of(none, "")]
+]
+$runtime
+[:effects [probe()]
+]
+$runtime
+[:generic [generic()]|[show_options(keep(none_const))][show_options(keep(8))]
+]
+$runtime
+[:pending [pending()]
+]
+$runtime
+[:routed [routed(none, 2)]
+]
+$runtime
+[:bodies [present_bodies(none, none)]|[present_bodies("x", [4])]
+]
+$runtime
+[:local [collect:x[none_const]y]|[text_wrapper:[local_absent]]|[show([numbers:[local_kept]])]|[show_options([options:[local_kept]])]|[show([numbers:[local_present]])]
+]
+$runtime
+[:imported [text_wrapper:[absent_insert]]|[show([number_wrapper:[kept_insert]])]|[show_options([option_wrapper:[kept_insert]])]|[show([number_wrapper:[present_insert]])]
+]

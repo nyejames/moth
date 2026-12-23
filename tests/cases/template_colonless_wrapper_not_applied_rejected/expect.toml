@@ -1,0 +1,45 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-RULE-0034"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
+path = "input/@entry.moth"
+line = 9
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
+path = "input/@entry.moth"
+line = 12
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 3
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
+path = "input/@entry.moth"
+line = 15
+column = 22
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 4
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
+path = "input/@entry.moth"
+line = 18
+column = 25
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0034"
+occurrence = 1
+path = "input/@entry.moth"
+line = 21
+column = 15

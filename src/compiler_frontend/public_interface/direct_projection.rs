@@ -35,8 +35,9 @@ use super::type_projection::{
     project_defaults_provenance, project_free_function_semantics,
 };
 use crate::compiler_frontend::ast::AstPublicInterfaceProjectionInput;
-use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValuePayload, ConstValueStore, try_visit_payload_children,
+};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext,
@@ -50,7 +51,8 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, PublicTemplateSites, TemplateOutput, TemplatePiece,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicTemplateSites, TemplateOutput,
+    TemplatePiece,
 };
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
@@ -61,6 +63,7 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginTypeCategory, OriginTypeId,
 };
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -668,6 +671,7 @@ fn project_declaration_records<'a>(
                     .into());
                 };
                 validate_public_slot_types(root.path, type_context)?;
+                let operand_types = public_insert_operand_types(root.path, type_context)?;
                 let type_identity = project_constant_type_identity(
                     *type_id,
                     type_context.type_environment,
@@ -679,6 +683,19 @@ fn project_declaration_records<'a>(
                     &mut seen_origins,
                     &mut declarations,
                 )?;
+                for type_id in operand_types {
+                    let identity = project_constant_type_identity(
+                        type_id,
+                        type_context.type_environment,
+                        type_context.type_projection_context,
+                    )?;
+                    project_literal_types(
+                        &identity,
+                        type_context,
+                        &mut seen_origins,
+                        &mut declarations,
+                    )?;
+                }
                 let (folded_value, synthetic_interface_provenance, template_sites) =
                     fold_constant_value(
                         root.path,
@@ -908,8 +925,7 @@ fn receiver_methods_for_origin(
 /// imported wrapper reports in its declaring source.
 /// WHY: a slot-loop source type belongs to the caller contract even when the constant's own
 /// type never mentions it, so it follows the parameter rule instead of reaching projection as
-/// an unresolvable nominal. Only slot-loop sources hold elements a text pattern cannot render,
-/// so they are the only pattern types the constant's own type does not already cover.
+/// an unresolvable nominal. [`public_insert_operand_types`] covers whole insert operands.
 fn validate_public_slot_types(
     defining_path: PathId,
     context: &DeclarationTypeProjectionContext<'_>,
@@ -942,11 +958,27 @@ fn validate_public_slot_types(
     };
     let (span, owner) = match site {
         Some((span, owner)) => (Some(span), owner),
-        None => (
-            sites.and_then(|sites| sites.declaration),
-            sites.and_then(|sites| sites.owner.as_ref()),
-        ),
+        None => declaration_site(sites),
     };
+    Err(private_type_error(defining_path, type_id, span, owner, context)?.into())
+}
+
+fn declaration_site(
+    sites: Option<&LocalTemplateSites>,
+) -> (Option<SourceSpan>, Option<&FrozenIdentityHandle>) {
+    (
+        sites.and_then(|sites| sites.declaration),
+        sites.and_then(|sites| sites.owner.as_ref()),
+    )
+}
+
+fn private_type_error(
+    defining_path: PathId,
+    type_id: TypeId,
+    span: Option<SourceSpan>,
+    owner: Option<&FrozenIdentityHandle>,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Result<DiagnosticDraft, InfrastructureFailure> {
     let exported_name = context.path_fork.component(defining_path).ok_or_else(|| {
         InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -958,7 +990,73 @@ fn validate_public_slot_types(
     if let Some(owner) = owner {
         diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
     }
-    Err(diagnostic.into())
+    Ok(diagnostic)
+}
+
+/// Collect the operand type of every whole insert a public constant holds.
+///
+/// WHAT: rejects a type outside the public surface at the insert's declaration, and returns the
+/// rest so the interface also declares the anonymous types they name.
+/// WHY: an insert's own type is text, so the constant's type never mentions its operand.
+fn public_insert_operand_types(
+    defining_path: PathId,
+    context: &DeclarationTypeProjectionContext<'_>,
+) -> Result<Vec<TypeId>, PublicInterfaceDraftBuildFailure> {
+    let const_values = context.folded_value_context.const_values;
+    let mut types = Vec::new();
+    let mut pending = Vec::from_iter(const_values.value_for_path(&defining_path));
+    while let Some(id) = pending.pop() {
+        // Only a value that still holds a wrapper or an insert can hold an operand.
+        if const_values.stored_template_escape(id, true).is_none() {
+            continue;
+        }
+        let Some(payload) = const_values.payload(id) else {
+            continue;
+        };
+        let ConstValuePayload::Template { template, .. } = payload else {
+            try_visit_payload_children(payload, |child| {
+                pending.push(child);
+                Ok::<_, InfrastructureFailure>(())
+            })?;
+            continue;
+        };
+        // A guard or binding test inside an insert holds operands of its own.
+        let mut bodies = vec![template.pattern().pieces.as_slice()];
+        while let Some(pieces) = bodies.pop() {
+            for piece in pieces {
+                let operand = match piece {
+                    TemplatePiece::InsertValue { value, .. } => value,
+                    TemplatePiece::SlotLoop { source, body, .. } => {
+                        bodies.extend([source.as_slice(), body.as_slice()]);
+                        continue;
+                    }
+                    TemplatePiece::InsertChild { body }
+                    | TemplatePiece::InsertControl { body }
+                    | TemplatePiece::SuppliedGuard { body, .. }
+                    | TemplatePiece::BindingTest { body, .. }
+                    | TemplatePiece::Member { body, .. }
+                    | TemplatePiece::Group { body, .. } => {
+                        bodies.push(body);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if !type_is_publicly_nameable(operand.type_id, context) {
+                    let (span, owner) = declaration_site(template.sites());
+                    return Err(private_type_error(
+                        defining_path,
+                        operand.type_id,
+                        span,
+                        owner,
+                        context,
+                    )?
+                    .into());
+                }
+                types.push(operand.type_id);
+            }
+        }
+    }
+    Ok(types)
 }
 
 fn private_output_type(
@@ -996,10 +1094,13 @@ fn private_piece_source_type(
             .or_else(|| private_piece_source_type(source, context))
             .or_else(|| private_piece_source_type(body, context)),
         TemplatePiece::InsertChild { body }
+        | TemplatePiece::InsertControl { body }
         | TemplatePiece::SuppliedGuard { body, .. }
+        | TemplatePiece::BindingTest { body, .. }
         | TemplatePiece::Member { body, .. }
         | TemplatePiece::Group { body, .. } => private_piece_source_type(body, context),
         TemplatePiece::Slot(_)
+        | TemplatePiece::InsertValue { .. }
         | TemplatePiece::Text(_)
         | TemplatePiece::Provenance(_)
         | TemplatePiece::Splice(_)

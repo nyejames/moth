@@ -1,3 +1,1 @@
-project #= (
-    name = "numeric_failure_known_int_max_runtime_recovered")
-html #= ()
+[in project_name:numeric_failure_known_int_max_runtime_recovered]

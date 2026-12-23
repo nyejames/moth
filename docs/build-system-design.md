@@ -80,10 +80,7 @@ The native builder emits core Wasm and Lappet owns its Rust host boundary. The H
 
 ## Project bootstrap
 
-This section describes bootstrap with named config records. The accepted
-[config migration](template-value-slots-design.md#project-configuration)
-replaces the record inputs with typed destinations after syntax qualification.
-The bootstrap order, input policy and published project fields carry over.
+Each project or builder setting is one direct named insert in `@config.moth`, such as `[in project_name:docs]`. The [project config reference](docs/project-structure/project-config.mtf) owns the syntax.
 
 ### Self-contained `@config.moth`
 
@@ -93,32 +90,27 @@ The build system selects and reads the file and applies folded settings. It call
 
 Completed config values use the compiler's ordinary constant projection. Applying them does not retain or reconstruct an expression graph. Source-span construction remains live for the later build validations described below, independently of the expression store's lifetime.
 
-Anonymous configuration values use the compiler's unified Custom Type and
-frozen-value owners. Build consumers read completed fields and provenance.
-They consume canonical hidden origins without inferring identity from field
-shape. Config still permits only its bounded compile-time source surface and
-publishes no ordinary module API. A required-const empty value such as
-`html #= ()` remains valid without an inferred runtime receiver.
+Each setting is received under the ordinary template slot rules for its declared type. Build consumers read the completed value and its authored locations. Config permits only its bounded compile-time source surface and publishes no ordinary module API. An omitted setting takes its default.
 
 The source identity is registered upfront. Its live span owner survives config application and output-path validation on success and diagnosis, then freezes at the last producer boundary. The compiler/data-layout authorities define that handoff.
 
-Allowed source consists of exact external package declarations, earlier private helper constants, explicit `$config` bindings, at most one `project` record constant and the active builder's named configuration record. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates. All authored constants use the ordinary `snake_case` naming policy, including helpers and input bindings.
+Allowed source consists of exact external package declarations, earlier private helper constants, explicit `$config` bindings and direct named inserts which supply project and active-builder settings. Helpers may use scalar/optional values, anonymous Custom Type constants, supported folded collections and folded templates. All authored constants use the ordinary `snake_case` naming policy, including helpers and input bindings. Settings introduce no bindings, so a helper may share a setting's name.
 
-The exact external package declaration form described under [Project dependency declarations and resolver input](#project-dependency-declarations-and-resolver-input) is the only permitted dependency clause. It introduces no config binding. Reject all other dependency clauses before path resolution. Also reject authored file-value paths, runtime or mutable declarations, functions, executable scopes and regions, callback bodies, named support types, traits or reusable generics, public exports, standalone output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
+The exact external package declaration form described under [Project dependency declarations and resolver input](#project-dependency-declarations-and-resolver-input) is the only permitted dependency clause. It introduces no config binding. Reject all other dependency clauses before path resolution. Also reject authored file-value paths, runtime or mutable declarations, functions, executable scopes and regions, callback bodies, named support types, traits or reusable generics, public exports, unnamed output templates, page fragments, module-root directives, nested config sources and inactive-builder settings retained as a holding area.
 
 Config-local helpers do not become declarations visible to project modules. Only specialised build interfaces publish folded settings. Synthetic single-file operations use explicit synthetic configuration without inventing source directives or implicit input providers.
 
-`docs/docs/directives/directives.mtf` owns template-head versus source attachment, same-line directive stacking, unique names and compile-time operands. Source annotations target the immediately following construct, and `$doc`/`$todo` metadata never creates page output. `docs/docs/project-structure/build-inputs.mtf` owns the `$config` input contract. Named `project` and active-builder records plus `$config` input contracts are the only config architecture specified here. There are no `$project`, `$builder` or `$html_builder` directives.
+`docs/docs/directives/directives.mtf` owns template-head versus source attachment, same-line directive stacking, unique names and compile-time operands. Source annotations target the immediately following construct, and `$doc`/`$todo` metadata never creates page output. `docs/docs/project-structure/build-inputs.mtf` owns the `$config` input contract. Direct named settings plus `$config` input contracts are the only config architecture specified here. There are no `$project`, `$builder` or `$html_builder` directives.
 
-### Project record
+### Project settings
 
-One `project` record constant supplies project identity/settings. The `project` name has special meaning only inside `@config.moth` and publishes no ordinary project-module symbol. `docs/docs/project-structure/project-config.mtf` > `Project record` owns the complete field set and defaults.
+The compiler declares the project settings and the active builder adds its own. They form one flat set of names, so a collision is an invalid builder definition. `docs/docs/project-structure/project-config.mtf` > `Project settings` owns the complete project set and defaults.
 
-`name` and `version` are optional. An omitted name derives from the exact final component of the selected directory and must validly parse as a Moth project identifier; it is never silently rewritten. An explicit name is a valid Moth project identifier. An omitted version means unversioned; no implicit `0.1.0` exists. A starter's `"0.1.0"` input fallback is not a project-field default, and a same-named input contract does not satisfy an omitted record field.
+`project_name` and `version` are optional. An omitted `project_name` derives from the exact final component of the selected directory and must validly parse as a Moth project identifier; it is never silently rewritten. An explicit `project_name` is a valid Moth project identifier. An omitted version means unversioned; no implicit `0.1.0` exists. A starter's `"0.1.0"` input fallback is not a setting default, and a same-named input contract does not supply an omitted setting.
 
-Only predefined fields are accepted. `@project` publishes the predefined metadata values, not build-control fields such as `package_libraries` or the diagnostic limits. Arbitrary metadata, misspellings and `metadata = ...` are errors. Reusable project constants belong in ordinary source/support packages, not an open config record.
+Unknown and repeated settings are errors, as are misspellings and arbitrary metadata. `@project` publishes the predefined metadata values, with `project_name` published as `name`, not build controls such as `package_libraries` or the diagnostic limits. Reusable project constants belong in ordinary source/support packages.
 
-Project discovery and compiler-control fields are fixed-only. Reject `$config` dependence in `name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`, `max_errors_per_module` and `max_errors_per_project`, including through helpers. An equal folded literal does not erase input provenance. An ordinary project's optional `String` version may depend on inputs and need not follow ObVer. Exact external installations have the stricter identity contract below.
+Project discovery and compiler-control settings are fixed-only. Reject `$config` dependence in `project_name`, `package_libraries`, `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb`, `max_errors_per_module` and `max_errors_per_project`, including through helpers. An equal folded literal does not erase input provenance. An ordinary project's optional `String` version may depend on inputs and need not follow ObVer. Exact external installations have the stricter identity contract below.
 
 There is no `entry_root`: the selected directory is both the build root and the top of the discoverable source tree. The loop limit uses one compiler-owned default and resource-bound validator, independently of source literal ranges and numeric type selection.
 
@@ -141,7 +133,7 @@ Config fallbacks may fold the permitted single-file surface and earlier helper c
 
 After resolution, numeric inputs are owned as values of their exact canonical type with a lossless value, and original input provenance remains available for diagnostics and dependency tracking. Existing semantic fingerprint domains include the exact type and canonical value; they do not use raw spelling or source location as a second semantic input.
 
-Project fields and ordinary helper constants neither supply nor block same-named inputs. Supplying an input binding to a differently named record field does not rename its contract. Project metadata publication and input resolution are separate systems.
+Settings and ordinary helper constants neither supply nor block same-named inputs. Supplying an input binding to a differently named setting does not rename its contract. Project metadata publication and input resolution are separate systems.
 
 ### Command build-input typing
 
@@ -168,7 +160,7 @@ Programmatic APIs supply exact typed input values. They retain their declared ty
 
 ### `ProjectGlobalsInterface` and `@project`
 
-Folded `project` record settings produce one immutable synthetic interface at permanently reserved `@project`. It publishes only predefined fields as namespace members, not a nested `project` value or all config helpers/inputs. `@config.moth` publishes no namespace of its own, so `@project` stays the only build-supplied project-global interface.
+Folded project settings produce one immutable synthetic interface at permanently reserved `@project`. It publishes only predefined fields as namespace members, not all config helpers/inputs. `@config.moth` publishes no namespace of its own, so `@project` stays the only build-supplied project-global interface.
 
 The compiler's synthetic-interface contract supplies stable member identities, folded values, field fingerprints and provenance without AST/HIR/runtime bodies. Classification is ProjectLocal and MothSource for provenance/capabilities, but the interface is not discovered as a source package.
 
@@ -198,21 +190,21 @@ Project metadata is never an input provider. Each project/package boundary has i
 
 AST receives an ordinary folded constant. A Bool input uses ordinary `if`, with both branches frontend-validated before executable selection. Config values do not change source discovery, declarations, exports or graph topology. The compiler's static-specialisation section owns downstream suppression rules.
 
-### Active builder configuration record
+### Builder settings
 
-An authored HTML directory config may contain the named `html` record. An empty or omitted record uses defaults. The command already selected the builder, so this record never chooses a backend or runtime platform.
+The command already selected the builder, so no setting chooses a backend or runtime platform. An omitted builder setting uses its default. A legacy `name #= (...)` record under `project` or a registered builder name is diagnosed and never read.
 
-The canonical project-config reference owns the field set and defaults. Shared record validation fills defaults once. The typed HTML settings owner checks domains such as URL style, origin path, non-empty language/present favicon and output-root containment/profile conflicts.
+The canonical project-config reference owns the setting set and defaults. The typed HTML settings owner checks domains such as URL style, origin path, non-empty language/present favicon and output-root containment/profile conflicts.
 
 Settings consume permitted folded values without declaring inputs implicitly. An untracked favicon URL may be folded `String` text. Tracked resource paths belong in direct root builder slots because config has no source graph.
 
-Project settings and builder slot values have distinct shapes. Their explicit document fallback rules do not create a generic cross-scope inheritance or merge system. Multi-builder configuration requires structural selection rather than silently ignoring inactive records.
+Project settings and builder slot values are separate destination sets. Their explicit document fallback rules do not create a generic cross-scope inheritance or merge system. Multi-builder configuration requires structural selection rather than silently ignoring inactive settings.
 
 ### Builder slots and entry roots
 
-HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. A bare direct top-level `[in name: ...]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, folds its structural `String` and records the destination, authored span and runtime insertion index in the existing fragment handoff. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
+HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. Each registration gives the destination's type, whether it collects content or takes one value and whether a selected entry must supply it. A direct top-level `[in name: ...]` or `[in name, value]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, checks the contribution against that type and records the destination, authored span, folded value and runtime insertion index in the existing fragment handoff. Text stays structural and other types arrive as owned folded values. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
 
-The HTML body and registered destinations require `String`. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
+The HTML body and the HTML builder's registered destinations require `String`. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
 
 The HTML builder interprets `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`; the default body destination stays on the ordinary fragment lane. Scalar contributions concatenate in source order, and an explicit empty value counts as supplied. An absent title falls back through the route and then the project name with the configured prefix and postfix. An absent description emits no element, while absent language, favicon and body style use builder settings. Title text and attribute values are escaped. Each `stylesheets` contribution must identify exactly one tracked CSS origin, and the builder keeps the first contribution for each stable origin. Complete `head` contributions deduplicate after URL rendering and are inserted after built-in head content. Direct top-level templates annotated with source `$runtime` contribute only to the body; runtime named builder slots remain unsupported.
 
@@ -403,7 +395,7 @@ A `@package.moth` at the selected build root is an ordinary support surface over
 
 The project package surface never bypasses public boundaries, is invisible to internal modules, cannot import `@project` and cannot expose prohibited project-dependent facts. Provider edges ensure its dependencies compile first. It has no root runtime activation and no output route of its own.
 
-`ProjectPackageAssembly` is a separate link plan over the selected project package surface, selected descendant interfaces, reachable generated functions and permitted runtime requirements. It never recompiles or mutates the facade. A project may be both application and package. Without this facade it has no external Moth package surface. A selected project package surface does not create or require an executable entry. Its package identity uses the `project` config record's `name`.
+`ProjectPackageAssembly` is a separate link plan over the selected project package surface, selected descendant interfaces, reachable generated functions and permitted runtime requirements. It never recompiles or mutates the facade. A project may be both application and package. Without this facade it has no external Moth package surface. A selected project package surface does not create or require an executable entry. Its package identity uses the `project_name` setting.
 
 A registered project-local source package prefix must differ from the configured project package name. Both identities are keyed by that one project-local name, so reusing it would make unrelated module, declaration, const and generic origins equal. Stage 0 rejects the collision before package indexing, even when no module imports or calls either package. The diagnostic names the project name, the registered prefix and the package root.
 
@@ -471,11 +463,11 @@ Canonical package identity stays separate from a local alias. Aliases affect bin
 
 An exact top-level declaration in `@config.moth` names one external Moth-source package, its complete ObVer build and an optional replacement root alias. It declares the whole package for later resolution, not a symbol or namespace for config evaluation. Use the [canonical dependency-path reference](docs/packages/dependency-paths.mtf) for syntax and the [ObVer reference](docs/packages/obver.mtf) for version rules. The name is one valid project identifier and one directory component. Core, Builder and ProjectLocal packages are not selected this way. Check repeated canonical names, reserved roots and duplicate aliases in authored order. Source clauses bind declared direct roots without version qualifiers. They cannot reach transitive packages or private files. A public route stays a view of the selected facade.
 
-Validate `project.package_libraries` after config folding and before discovery. The omitted field means `<project root>/packages` only. A folded `[String]` value replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
+Validate `package_libraries` after config folding and before discovery. The omitted setting means `<project root>/packages` only. A folded `[String]` value replaces that default. An explicit empty collection disables lookup: diagnose the declarations at their authored sites without probing installations or falling back to the default. Libraries stay below the project root lexically and canonically. Reject absolute and parent paths, escapes, equal or overlapping roots and overlap with owned output. Neither `package_folders` nor implicit `/lib` discovery is supported.
 
 For each declaration, probe `library/name/canonical-build` in every validated library. The resolver needs permission to list the immediate parent of each found entry whose exact stored spelling is checked, including required root files and relevant symlink targets. A successful named lookup alone does not prove spelling. Failure to list is an operational filesystem error, not a missing build. Names seen during spelling verification are not resolver candidates. No broader discovery, latest-version choice, compatibility fallback or root precedence applies. Two exact matches are ambiguous even when their contents match. Add a local-module hint only if the ordinary index already knows that name, never by scanning for one or on disabled lookup.
 
-The selected version directory must contain `@config.moth` and a directly contained `@package.moth`. The package config supplies fixed `project.name` and canonical `project.version` matching the selected identity. Use the invoking project's validated libraries for the entire closure and reject attempts to set `package_libraries` in a selected dependency. Each package has its own config, private project globals and graph. Its config uses the active builder's schema and required settings, but its builder settings do not replace the invoking project's settings or control its outputs. Distinct selected trees cannot share or nest within each other or the already registered source package trees.
+The selected version directory must contain `@config.moth` and a directly contained `@package.moth`. The package config supplies fixed `project_name` and canonical `version` matching the selected identity. Use the invoking project's validated libraries for the entire closure and reject attempts to set `package_libraries` in a selected dependency. Each package has its own config, private project globals and graph. Its config uses the active builder's schema and required settings, but its builder settings do not replace the invoking project's settings or control its outputs. Distinct selected trees cannot share or nest within each other or the already registered source package trees.
 
 Bootstrap hands the same typed, immutable exact source catalogue to Stage 0 for CLI and builder SDK clients. Each selected build carries its canonical identity, root, private config, live config source owner and boundary-local direct bindings with their authored declaration provenance. Stage 0 constructs canonical graphs from this handoff and feeds existing public-interface, link and compatibility owners. The full exact build, including its label, forms part of stable package, artefact and resource identity. The alias and physical path are not identity inputs. Preserve deterministic graph order independently of search-root or directory-entry order. Exact numeric, ABI and capability checks remain in the existing compatibility owners. An incompatible artefact is rebuilt or rejected, not adapted by guessing.
 
@@ -523,7 +515,7 @@ A budget-stopped request is distinct from a diagnosed or blocked module. Unvisit
 
 ### Diagnostic budgets and scheduling cutoff
 
-The `project` record supplies two compiler-control settings, `max_errors_per_module` and `max_errors_per_project`. The project-config reference owns their defaults and validation. Config bootstrap validates both once and projects compact options. The frontend receives only the module allowance and the command scheduler owns the project threshold. Neither setting allocates storage in proportion to its value.
+`@config.moth` supplies two compiler-control settings, `max_errors_per_module` and `max_errors_per_project`. The project-config reference owns their defaults and validation. Config bootstrap validates both once and projects compact options. The frontend receives only the module allowance and the command scheduler owns the project threshold. Neither setting allocates storage in proportion to its value.
 
 Before valid project settings exist, bootstrap uses the compiler defaults and gives config/bootstrap diagnostics no manufactured semantic module owner. Invalid configuration cannot partially install its own limits. Before and during module discovery, the request's project threshold governs early errors without inventing module identities for them. Directory discovery prepares every module before semantic scheduling and ends the request at the first diagnosed preparation, which returns at most one module allowance, so the threshold first changes admission after discovery. A synthetic single-file request compiles its source packages first and prepares its one module only if the threshold has not been reached. Every request, including a development rebuild, starts with zero counts and recomputes omitted settings from defaults.
 
@@ -897,7 +889,7 @@ Stable-origin changes follow semantic fingerprint rules. Byte-only changes inval
 
 ## Output ownership
 
-Artefact builders own output settings/defaults through their config contracts. Non-emitting builders register none. HTML defaults to `_dev` and `_release`, with overrides through the `html` record.
+Artefact builders own output settings/defaults through their config contracts. Non-emitting builders register none. HTML defaults to `_dev` and `_release`, with overrides through the `dev_output` and `release_output` settings.
 
 Output roots are relative to the selected project root. A single-component output name is prefixed once with `_` when needed; a multi-component output path preserves its spelling but requires an underscore-prefixed directory component enclosing the emitted root. Normalize before containment and manifest checks. Reject absolute paths where unauthorized, parent traversal, invalid components, paths resolving to the build root and canonical or lexical source/output overlap that would expose generated content as source. Hidden output roots legitimately live inside the selected source tree. The `_` prefix grants no overwrite or delete rights: the output manifest, owner identity, managed extensions and stale-cleanup policy remain the sole ownership authorities. The build system validates paths/conflicts, skips unchanged writes, maintains manifests and removes stale artefacts. Builders and lowerers return records rather than writing final outputs directly.
 

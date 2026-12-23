@@ -39,6 +39,7 @@ use crate::build_system::resource_unions::{
 use crate::build_system::backend_build_context::BackendBuildContext;
 use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
+use crate::compiler_frontend::builder_root_slots::BuilderRootSlotName;
 use crate::compiler_frontend::compiler_errors::{
     CompilationOutcome, CompilationResult, InfrastructureClass, InfrastructureErrors,
     InfrastructureFailure,
@@ -50,7 +51,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulat
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    project_config, templates,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
@@ -76,7 +79,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceClass;
 
 use crate::compiler_frontend::source::{
-    FrozenIdentityHandle, SourceDatabase, SourceDatabaseBuilder,
+    FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceSpan,
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::compiler_symbols::CompilerSymbolSet;
@@ -132,7 +135,10 @@ pub(crate) fn finalize_project_assembly_failure(
     project_source_database: Option<Arc<SourceDatabase>>,
 ) -> Result<DiagnosticReportSet, InfrastructureErrors> {
     warnings.discard_successful_warnings();
-    let (failure, sources) = error.into_prepared_failure(warnings.string_table());
+    let (failure, sources) = error.into_prepared_failure(
+        warnings.string_table_mut(),
+        project_source_database.as_deref(),
+    );
     append_prepared_failure(
         &mut warnings,
         failure,
@@ -230,6 +236,12 @@ pub(crate) enum ProjectAssemblyError {
         draft: DiagnosticDraft,
         package_sources: Option<Arc<SourceDatabase>>,
     },
+    /// A selected entry leaves required builder destinations unsupplied. The names and the entry's
+    /// source are resolved when the diagnostic is captured.
+    MissingRootSlots {
+        slots: Vec<BuilderRootSlotName>,
+        entry_point: PathBuf,
+    },
     Infrastructure(InfrastructureFailure),
 }
 
@@ -266,24 +278,37 @@ impl ProjectAssemblyError {
 
     pub(crate) fn into_prepared_failure(
         self,
-        strings: &StringTable,
+        strings: &mut StringTable,
+        project_sources: Option<&SourceDatabase>,
     ) -> (PreparedFailure, Option<Arc<SourceDatabase>>) {
-        match self {
+        let (draft, package_sources) = match self {
             Self::Diagnostic {
                 draft,
                 package_sources,
-            } => {
-                let failure = PreparedDiagnosticBatch::capture_from_root_string_table(
-                    DiagnosticBag::from(draft),
-                    strings,
+            } => (draft, package_sources),
+            Self::MissingRootSlots { slots, entry_point } => {
+                let slots = slots
+                    .iter()
+                    .map(|slot| strings.intern(slot.as_str()))
+                    .collect();
+                let entry_start = project_sources
+                    .and_then(|sources| sources.get_by_canonical_path(&entry_point))
+                    .map(|entry| SourceSpan::new(entry.id, LocalSpan::source_start()));
+                (
+                    templates::missing_required_builder_root_slots(slots, entry_start),
                     None,
-                    || None,
                 )
-                .map_or_else(PreparedFailure::from, PreparedFailure::Diagnosed);
-                (failure, package_sources)
             }
-            Self::Infrastructure(error) => (error.into(), None),
-        }
+            Self::Infrastructure(error) => return (error.into(), None),
+        };
+        let failure = PreparedDiagnosticBatch::capture_from_root_string_table(
+            DiagnosticBag::from(draft),
+            strings,
+            None,
+            || None,
+        )
+        .map_or_else(PreparedFailure::from, PreparedFailure::Diagnosed);
+        (failure, package_sources)
     }
 }
 /// WHAT: every lookup for an empty package boundary returns the same immutable map instead of
@@ -445,7 +470,13 @@ impl ProjectCompilation {
                     )
                 })?
                 .module;
-            module.metadata.require_entry("project entry assembly")?;
+            let entry_metadata = module.metadata.require_entry("project entry assembly")?;
+            if !entry_metadata.missing_required_slots.is_empty() {
+                return Err(ProjectAssemblyError::MissingRootSlots {
+                    slots: entry_metadata.missing_required_slots.clone(),
+                    entry_point: entry_metadata.entry_point.clone(),
+                });
+            }
 
             let start_function = module
                 .executable
@@ -1736,7 +1767,8 @@ impl PackageAssembly {
         )
         .map_err(|error| match error {
             ProjectAssemblyError::Infrastructure(error) => error,
-            ProjectAssemblyError::Diagnostic { .. } => InfrastructureFailure::internal(
+            ProjectAssemblyError::Diagnostic { .. }
+            | ProjectAssemblyError::MissingRootSlots { .. } => InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
                 "a selected export reached project-context code that facade assembly accepted",
             ),
@@ -1979,7 +2011,7 @@ pub(crate) struct BuildBootstrap {
     /// WHAT: the `BuildConfigInputSet` the command layer parsed or the programmatic caller
     ///       supplied, carried on the bootstrap state so build, check and dev see one
     ///       set of explicit inputs.
-    /// WHY: declaration-owned and grouped-project `$config` resolution plus later source-contract
+    /// WHY: declaration-owned and project-setting `$config` resolution plus later source-contract
     ///       barriers consume exactly this set; command and programmatic paths own production up
     ///       to here and the compiler config service reads it from here.
     pub(crate) build_config_inputs: BuildConfigInputSet,

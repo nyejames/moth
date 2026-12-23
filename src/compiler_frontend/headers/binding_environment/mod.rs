@@ -152,5 +152,17 @@ pub(crate) fn prepare_binding_environment(
         }
     }
 
+    match builder.bind_root_receivers() {
+        Ok(()) => {}
+        Err(BindingEnvironmentError::Diagnostic(diagnostic)) => {
+            return Err(HeaderPreparationFailure::Diagnosed(DiagnosticBag::from(
+                diagnostic,
+            )));
+        }
+        Err(BindingEnvironmentError::Internal(error)) => {
+            return Err(HeaderPreparationFailure::Infrastructure(error.into()));
+        }
+    }
+
     Ok(builder.environment)
 }

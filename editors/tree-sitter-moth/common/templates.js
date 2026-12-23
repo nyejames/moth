@@ -28,11 +28,33 @@ function target($, ordinary = $.identifier) {
 // A read, guard or slot loop names a bare key or a positive position.
 const slotKey = $ => target($, choice($.identifier, alias(/(0_?)*[1-9](_?[0-9])*/, $.number)));
 
+// A type follows its key. An empty key keeps its comma, so `[from Name]` stays
+// a key and `[from, Name]` a type.
+function typedSlot($, introducer, slotType, suffix) {
+    const type = field("type", slotType);
+    return choice(
+        seq(introducer, slotKey($), type, suffix),
+        // This comma starts the type. It never trails a bare `from`.
+        prec(1, seq(introducer, ",", type, suffix)),
+    );
+}
+
+const slotDefault = $ => optional(seq("=", field("default", $._value)));
+const slotTest = $ => seq("is", choice(
+    field("test", choice($.boolean, $.none)),
+    seq("|", field("name", $.identifier), "|"),
+));
+
+const headItem = $ => choice($._value, $.slot_insert);
+// Keep a leading insert's comma apart from the other items, so a whole
+// argument and an ordinary head stay together until `]` or `:` decides.
+const headPrefix = $ => choice($._insert_prefix, seq(optional($._insert_prefix), $._head_items));
+
 function formattedHead($, rule, suffix) {
     return seq(
-        optional($._head_prefix),
+        optional(headPrefix($)),
         formatter(rule),
-        repeat(seq(",", $._head_item)),
+        repeat(seq(",", headItem($))),
         suffix,
     );
 }
@@ -55,6 +77,7 @@ const templateRules = {
     construction: $ => construction(optional(choice(
         field("head", choice("=", $.map_entries)),
         field("head", alias($._slot_read_head, $.construction_head)),
+        field("head", alias($._whole_insert_head, $.construction_head)),
         seq(field("head", $.construction_head), optional(body($.template_body))),
         seq(field("head", alias($._controlled_head, $.construction_head)), body($.template_body)),
         seq(field("head", alias($._slot_loop_head, $.construction_head)), body($.template_body)),
@@ -64,15 +87,18 @@ const templateRules = {
         body($.template_body),
     ))),
     construction_head: $ => choice(
-        seq(optional($._head_prefix), $._head_item),
-        $._head_prefix,
+        seq(optional(headPrefix($)), headItem($)),
+        headPrefix($),
         formattedHead($, $.formatter_directive, optional(",")),
     ),
-    _head_prefix: $ => repeat1(seq($._head_item, ",")),
-    _head_item: $ => choice($._value, $.slot_insert),
+    _insert_prefix: $ => prec(1, seq($.slot_insert, ",")),
+    _head_items: $ => repeat1(seq(headItem($), ",")),
+    // One value and no body is the insert's whole argument. The head owns it
+    // because the insert node has already closed when the colon could follow.
+    _whole_insert_head: $ => prec(1, seq($._insert_prefix, field("value", $._value), optional(","))),
     _control: $ => choice($.if_header, $.loop_header),
     _controlled_head: $ => choice(
-        seq(optional($._head_prefix), $._control),
+        seq(optional(headPrefix($)), $._control),
         formattedHead($, $.formatter_directive, seq(",", $._control)),
     ),
     _code_head: $ => formattedHead($, $.code_directive, optional(",")),
@@ -97,10 +123,18 @@ const templateRules = {
     code_directive: $ => seq("$code", optional(operand($))),
     note_directive: _ => "$note",
     // A read owns its whole head and has no body.
-    slot_read: $ => seq("from", optional(slotKey($)), optional(seq("=", field("default", $._value)))),
+    slot_read: $ => choice(
+        seq("from", optional(slotKey($)), slotDefault($)),
+        typedSlot($, "from", $._type, slotDefault($)),
+    ),
     // An insert always names its destination.
     slot_insert: $ => seq("in", target($)),
-    slot_guard: $ => seq("if", "from", optional(slotKey($))),
+    // Without a test a guard asks for presence, so only a predicate takes a type.
+    slot_guard: $ => choice(
+        seq("if", "from", optional(slotKey($)), optional(slotTest($))),
+        typedSlot($, seq("if", "from"), $._guard_type, slotTest($)),
+    ),
+    _guard_type: $ => $._type,
     slot_source: $ => seq("from", optional(slotKey($)), field("type", $.slot_type)),
     // The outer type is one growable collection. Its element uses the root's
     // ordinary type syntax, so fixed and optional elements remain valid.

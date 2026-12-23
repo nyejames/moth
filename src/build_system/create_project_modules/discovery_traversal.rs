@@ -193,6 +193,7 @@ pub(crate) struct ReachableTraversalOutcome {
     pub(super) input_files: Vec<PreparedSourceInput>,
     pub(super) resolved_file_references: Vec<SingleFileResolvedReference>,
     pub(super) source_package_dependencies: Vec<ResolvedSourcePackageDependency>,
+    pub(super) root_insert_keys: Vec<StringId>,
 }
 
 #[allow(
@@ -248,6 +249,7 @@ fn traverse_reachable_source_files(
         traversal_source_files: SourceDatabase::empty(),
         resolved_file_references: Vec::new(),
         source_package_dependencies: Vec::new(),
+        root_insert_keys: Vec::new(),
     };
 
     // The walk only borrows source ownership, so every terminal path reaches this barrier.
@@ -272,6 +274,7 @@ fn traverse_reachable_source_files(
         traversal_source_files,
         mut resolved_file_references,
         mut source_package_dependencies,
+        root_insert_keys,
         ..
     } = inventory;
     reachable.extend(queue);
@@ -293,6 +296,7 @@ fn traverse_reachable_source_files(
         input_files,
         resolved_file_references,
         source_package_dependencies,
+        root_insert_keys,
     })
 }
 
@@ -317,6 +321,7 @@ fn walk_reachable_sources(
         traversal_source_files,
         resolved_file_references,
         source_package_dependencies,
+        root_insert_keys,
     } = inventory;
     let DiscoveryWalkContext {
         canonical_entry_path,
@@ -375,6 +380,12 @@ fn walk_reachable_sources(
         let Ok(prepared) = prepared else {
             return Ok(DiscoveryWalkOutcome::PreparationFailed);
         };
+        root_insert_keys.extend(
+            prepared
+                .top_level_const_fragments
+                .iter()
+                .filter_map(|fragment| Some(fragment.root_insert?.name)),
+        );
         #[cfg(all(feature = "timers", feature = "benchmark_counters"))]
         {
             dependency_clauses_scanned += prepared.file_dependency_clauses.len();

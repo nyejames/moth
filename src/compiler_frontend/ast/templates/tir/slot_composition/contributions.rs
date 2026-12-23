@@ -4,15 +4,19 @@
 
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
+use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, TemplateSegmentOrigin, TemplateType,
+    SlotKey, Template, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
+use crate::compiler_frontend::ast::templates::tir::prepare_rebuilt_slot_loop_aggregate_wrapper;
 use crate::compiler_frontend::ast::templates::tir::{
-    RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+    ConstructionOutput, RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
+    TemplateTirReference,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
@@ -21,9 +25,11 @@ use crate::compiler_frontend::compiler_messages::{
     OrderedConstructionRestriction,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::value_mode::ValueMode;
 
 use rustc_hash::FxHashMap;
 
@@ -37,6 +43,129 @@ use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 /// Typed result for slot-contribution routing.
 type ContributionResult<T> = Result<T, TemplateError>;
 
+/// The supplies one application has given to its value slots.
+struct ValueSupplies<'a> {
+    store: &'a TemplateIrStore,
+    schema: &'a TirSlotSchema,
+    sites: FxHashMap<SlotKey, Option<SourceSpan>>,
+}
+
+impl ValueSupplies<'_> {
+    /// Records one supply, or reports the second beside the first.
+    fn record(
+        &mut self,
+        argument: RoutedSlotArgument,
+        span: Option<SourceSpan>,
+    ) -> ContributionResult<()> {
+        if !argument.is_value() {
+            return Ok(());
+        }
+        let Some(first) = self.sites.insert(argument.key, span) else {
+            return Ok(());
+        };
+        let draft = argument.value_error(
+            InvalidTemplateSlotReason::DuplicateValue,
+            span,
+            self.store.site_owners(),
+        );
+        Err(draft
+            .with_label(first, Some(LabelDraftMessage::EarlierSlotValue))
+            .into())
+    }
+
+    /// Reports the first value, in key order, which has neither a supply nor a default.
+    fn require_all(
+        &self,
+        application: Option<SourceSpan>,
+        strings: &StringTable,
+    ) -> ContributionResult<()> {
+        for key in self.schema.ordered_slot_keys(strings) {
+            if let Some(argument) = self.schema.routed_argument(key)
+                && argument.is_required()
+                && !self.sites.contains_key(&key)
+            {
+                return Err(argument
+                    .value_error(
+                        InvalidTemplateSlotReason::MissingValue,
+                        application,
+                        self.store.site_owners(),
+                    )
+                    .into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Routes one direct root insert to its destination and types its payload.
+///
+/// WHAT: the same single-target routing an insert gets when applied to a wrapper, against the
+///       builder's destination schema. `supplied` persists across one module's root inserts, so a
+///       second supply to a single-value destination reports both sites.
+/// Returns the typed payload nodes in authored order and where the authored value starts. Typing
+/// wraps some payloads, such as a present optional, in nodes which carry no authored source, so
+/// that site is read first.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "routing keeps the store, destination schema and typing resources apart"
+)]
+pub(in crate::compiler_frontend::ast::templates::tir) fn route_root_insert(
+    store: &mut TemplateIrStore,
+    insert: TemplateIrId,
+    schema: &TirSlotSchema,
+    supplied: &mut FxHashMap<SlotKey, Option<SourceSpan>>,
+    expressions: &mut AstExpressionBuilder,
+    environment: &mut TypeEnvironment,
+    scope: &ScopeContext,
+    strings: &StringTable,
+) -> ContributionResult<(Vec<TemplateIrNodeId>, Option<SourceSpan>)> {
+    let mut contributions = TirSlotContributions {
+        application_span: store.get_template(insert).and_then(|insert| insert.span),
+        ..Default::default()
+    };
+    let mut values = ValueSupplies {
+        store,
+        schema,
+        sites: std::mem::take(supplied),
+    };
+    let collected = collect_insert_contribution_content(
+        store,
+        insert,
+        None,
+        schema,
+        &mut contributions,
+        &mut values,
+        strings,
+    );
+    *supplied = values.sites;
+    collected?;
+    let value_span = contributions
+        .authored_nodes()
+        .next()
+        .and_then(|(_, node)| first_authored_span(store, node));
+    // No loop body is pending at a root, so typing never returns a replacement.
+    contributions.type_arguments(store, expressions, environment, scope, strings, None)?;
+    let nodes = contributions
+        .authored_nodes()
+        .map(|(_, node)| node)
+        .collect();
+    Ok((nodes, value_span))
+}
+
+/// The span of the first authored leaf below a routed payload. An empty body has none.
+fn first_authored_span(store: &TemplateIrStore, root: TemplateIrNodeId) -> Option<SourceSpan> {
+    let mut node = store.get_node(root)?;
+    while let TemplateIrNodeKind::Sequence { children } = &node.kind
+        && let Some(&first) = children.first()
+    {
+        node = store.get_node(first)?;
+    }
+    match node.kind {
+        TemplateIrNodeKind::Text { byte_len: 0, .. } => None,
+        _ => node.span,
+    }
+}
+
 /// Routed payloads in authored order. A present key may have no payload.
 #[derive(Debug, Default)]
 pub(crate) struct TirSlotContributions {
@@ -44,6 +173,8 @@ pub(crate) struct TirSlotContributions {
     presence: FxHashMap<SlotKey, SlotPresence>,
     pub(super) leaves_open_occurrences: bool,
     pub(super) check_required_calls: bool,
+    /// Locates a supply which has no source of its own, such as a loop aggregate.
+    pub(super) application_span: Option<SourceSpan>,
 }
 
 #[derive(Debug)]
@@ -97,12 +228,10 @@ impl TirSlotContributions {
         });
     }
 
-    fn route_loose_chunk(&mut self, argument: super::super::RoutedSlotArgument, nodes: Vec<usize>) {
-        self.presence.insert(argument.key, SlotPresence::Content);
-        for authored in nodes {
-            self.authored_nodes[authored].target = Some(argument.key);
-            self.authored_nodes[authored].argument = Some(argument);
-        }
+    fn route_loose(&mut self, argument: RoutedSlotArgument, authored: usize) {
+        let payload = &mut self.authored_nodes[authored];
+        payload.target = Some(argument.key);
+        payload.argument = Some(argument);
     }
 
     pub(crate) fn slot_has_routed_presence(&self, key: &SlotKey) -> bool {
@@ -130,23 +259,41 @@ impl TirSlotContributions {
     pub(super) fn type_arguments(
         &mut self,
         store: &mut TemplateIrStore,
-        expressions: &AstExpressionBuilder,
+        expressions: &mut AstExpressionBuilder,
         environment: &mut TypeEnvironment,
         scope: &ScopeContext,
         strings: &StringTable,
         pending_loop_body: Option<&mut TemplateIrNodeId>,
     ) -> ContributionResult<Option<(TemplateIrNodeId, super::super::ConstructionOutput)>> {
+        self.join_text_bodies(store);
+        let application_span = self.application_span;
         let mut typing = RoutedPayloadTyping {
             store,
             expressions,
             environment,
             scope,
             strings,
+            application_span,
             leaves_open_occurrences: false,
         };
         let mut type_payload = |node, receiving: RoutedSlotArgument| -> ContributionResult<_> {
             typing.leaves_open_occurrences = false;
-            let typed = typing.type_node(node, receiving, false)?;
+            let mut typed = typing.type_node(node, receiving, false)?;
+            if let Some(present) = receiving.present_body_type() {
+                if typing.leaves_open_occurrences {
+                    let span = typing.node(typed)?.span;
+                    return Err(receiving
+                        .value_error(
+                            InvalidTemplateSlotReason::OptionalBodyReadsSlot,
+                            span.or(application_span),
+                            typing.store.site_owners(),
+                        )
+                        .into());
+                }
+                typed = typing.present_body(typed, receiving.output(), present)?;
+            } else if receiving.constructs_value() && !typing.leaves_open_occurrences {
+                typed = typing.bounded_body(typed, receiving.output())?;
+            }
             // Even a hidden value consumes its source. Only expansion knows
             // which of the source's open slots survive into the next receiver.
             self.leaves_open_occurrences |=
@@ -169,17 +316,55 @@ impl TirSlotContributions {
             let argument = aggregate.argument.ok_or_else(|| {
                 internal_infrastructure_failure("A loop aggregate has no receiving slot.")
             })?;
-            *body = type_payload(*body, argument)?;
-            return Ok(Some((aggregate.node, argument.output())));
+            // The loop's result is the whole argument. Its body only adds to that result.
+            *body = type_payload(*body, argument.as_whole(false))?;
+            return Ok(Some((aggregate.node, argument.loop_output(environment))));
         }
         Ok(None)
     }
 
+    /// Joins the text runs of one constructed value. A value slot has a single supply, so every
+    /// text payload for its key belongs to that body.
+    fn join_text_bodies(&mut self, store: &mut TemplateIrStore) {
+        let is_text = |payload: &RoutedPayload| {
+            payload
+                .argument
+                .is_some_and(RoutedSlotArgument::constructs_text_value)
+        };
+        let mut first = 0;
+        while let Some(payload) = self.authored_nodes.get(first) {
+            let target = payload.target;
+            let is_split = is_text(payload)
+                && self.authored_nodes[first + 1..]
+                    .iter()
+                    .any(|later| later.target == target && is_text(later));
+            if is_split {
+                let span = store.get_node(payload.node).and_then(|node| node.span);
+                let mut children = Vec::new();
+                let mut index = 0;
+                self.authored_nodes.retain(|payload| {
+                    let joins = index >= first && payload.target == target && is_text(payload);
+                    if joins {
+                        children.push(payload.node);
+                    }
+                    index += 1;
+                    !joins || children.len() == 1
+                });
+                self.authored_nodes[first].node = store.push_node(TemplateIrNode::new(
+                    TemplateIrNodeKind::Sequence { children },
+                    span,
+                ));
+            }
+            first += 1;
+        }
+    }
+
     /// Build per-key buckets only for structural expansion. Runtime sites use the
     /// already-materialized source plan; guards read presence without an index.
-    pub(crate) fn replay_buckets(&self) -> TirSlotReplay<'_> {
+    pub(crate) fn replay_buckets<'a>(&'a self, schema: &'a TirSlotSchema) -> TirSlotReplay<'a> {
         let mut replay = TirSlotReplay {
             routes: self,
+            schema,
             default_nodes: Vec::new(),
             named_nodes: FxHashMap::default(),
             positional_nodes: FxHashMap::default(),
@@ -230,10 +415,12 @@ impl TirSlotContributions {
 
 struct RoutedPayloadTyping<'a> {
     store: &'a mut TemplateIrStore,
-    expressions: &'a AstExpressionBuilder,
+    expressions: &'a mut AstExpressionBuilder,
     environment: &'a mut TypeEnvironment,
     scope: &'a ScopeContext,
     strings: &'a StringTable,
+    /// Locates a loop aggregate, which has no source of its own.
+    application_span: Option<SourceSpan>,
     leaves_open_occurrences: bool,
 }
 
@@ -266,6 +453,54 @@ impl RoutedPayloadTyping<'_> {
         };
         self.leaves_open_occurrences |= has_open_occurrences;
         let node = self.node(id)?;
+        if argument.exact_type().is_some() {
+            let reason = match &node.kind {
+                TemplateIrNodeKind::Text { text, origin, .. }
+                    if argument.takes_one_expression()
+                        && *origin == TemplateSegmentOrigin::Body
+                        && !super::super::is_layout_text(self.strings.resolve(*text)) =>
+                {
+                    Some(InvalidTemplateSlotReason::ValueBodyNotOneExpression)
+                }
+                TemplateIrNodeKind::Slot { placeholder } if placeholder.parameter.is_none() => {
+                    Some(InvalidTemplateSlotReason::ValueBodyNotOneExpression)
+                }
+                // An open read has no whole form, so forwarding one keeps the body.
+                TemplateIrNodeKind::DynamicExpression { .. }
+                    if argument.body_needs_whole_argument(self.environment)
+                        && !self
+                            .scope
+                            .generic_construction
+                            .as_ref()
+                            .is_some_and(GenericConstructionContext::replays_checked_body) =>
+                {
+                    Some(InvalidTemplateSlotReason::ValueNeedsWholeArgument)
+                }
+                TemplateIrNodeKind::AggregateOutput if !argument.accepts_aggregate() => {
+                    Some(InvalidTemplateSlotReason::ControlledValue)
+                }
+                TemplateIrNodeKind::SuppliedGuard { .. }
+                | TemplateIrNodeKind::Conditional { .. }
+                | TemplateIrNodeKind::Loop { .. } => {
+                    Some(InvalidTemplateSlotReason::ControlledValue)
+                }
+                TemplateIrNodeKind::RetainedNumericIntake(role)
+                    if !matches!(role, RetainedNumericIntakeRole::Expression { .. }) =>
+                {
+                    Some(InvalidTemplateSlotReason::ControlledValue)
+                }
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                return Err(argument
+                    .value_error(
+                        reason,
+                        node.span.or(self.application_span),
+                        self.store.site_owners(),
+                    )
+                    .into());
+            }
+        }
         let contributed = match &node.kind {
             TemplateIrNodeKind::Sequence { children } => {
                 let mut replacement = None;
@@ -306,7 +541,14 @@ impl RoutedPayloadTyping<'_> {
                     self.replace_kind(id, TemplateIrNodeKind::SuppliedGuard { key, body: typed })
                 };
             }
-            TemplateIrNodeKind::ChildTemplate { reference } if node.inherits_slot_contract => {
+            // A receiver applied by a control body is a value of its own.
+            TemplateIrNodeKind::ChildTemplate { reference }
+                if node.inherits_slot_contract
+                    && !self
+                        .store
+                        .get_template(reference.root)
+                        .is_some_and(|template| template.is_receiver_application) =>
+            {
                 let reference = *reference;
                 let template = self.store.get_template(reference.root).ok_or_else(|| {
                     internal_infrastructure_failure("A routed control body was absent.")
@@ -381,8 +623,38 @@ impl RoutedPayloadTyping<'_> {
                 .into());
             }
             TemplateIrNodeKind::Text { .. } => self.environment.builtins().string,
+            TemplateIrNodeKind::Slot { placeholder } => match placeholder.parameter {
+                Some(parameter) if !placeholder.closed => {
+                    let contributed = parameter.type_id;
+                    if node.present_payload_binding.is_some()
+                        && let Some(payload) =
+                            argument.present_payload(contributed, self.environment)
+                    {
+                        let present =
+                            self.store
+                                .derive_present_payload(id, payload, self.expressions)?;
+                        prepare_rebuilt_slot_loop_aggregate_wrapper(
+                            self.store,
+                            &mut [present],
+                            argument.output(),
+                        )?;
+                        return self.type_node(present, argument, false);
+                    }
+                    contributed
+                }
+                _ => return Ok(id),
+            },
             TemplateIrNodeKind::DynamicExpression { expression, .. } => {
-                self.expressions.view(*expression)?.value_type_id()?
+                let contributed = self.expressions.view(*expression)?.value_type_id()?;
+                if node.present_payload_binding.is_some()
+                    && let Some(payload) = argument.present_payload(contributed, self.environment)
+                {
+                    let present =
+                        self.store
+                            .derive_present_payload(id, payload, self.expressions)?;
+                    return self.type_node(present, argument, false);
+                }
+                contributed
             }
             TemplateIrNodeKind::ChildTemplate { reference } => self
                 .store
@@ -406,7 +678,7 @@ impl RoutedPayloadTyping<'_> {
                         "the routed intake kind was just checked"
                     );
                 };
-                *routed_argument = Some(argument);
+                *routed_argument = Some(Box::new(argument));
                 return Ok(id);
             }
             TemplateIrNodeKind::Conditional { .. }
@@ -436,13 +708,130 @@ impl RoutedPayloadTyping<'_> {
             _ => return Ok(id),
         };
         let (span, original_role) = (node.span, node.ordered_role);
-        let role = argument.contribution_role(contributed, self.environment, self.scope, span)?;
-        if role == original_role {
-            return Ok(id);
-        }
+        let evidence = if matches!(node.kind, TemplateIrNodeKind::Slot { .. }) {
+            super::super::MemberEvidence::Read
+        } else {
+            super::super::MemberEvidence::Value
+        };
+        let role =
+            argument.member_role(contributed, evidence, self.environment, self.scope, span)?;
+        let id = match argument.exact_type() {
+            Some(exact) if exact != contributed => {
+                let origin = match &self.node(id)?.kind {
+                    TemplateIrNodeKind::DynamicExpression { origin, .. } => *origin,
+                    // An open read has no value to wrap until its own application.
+                    _ if self.leaves_open_occurrences => {
+                        return Err(argument
+                            .argument_mismatch(contributed, false, span, self.scope)
+                            .into());
+                    }
+                    // The construction becomes one completed value, not an inline render.
+                    _ => TemplateSegmentOrigin::Head,
+                };
+                self.wrapped_in_option(id, exact, origin)?
+            }
+            _ if role == original_role => return Ok(id),
+            _ => id,
+        };
         let mut typed = self.node(id)?.clone();
         typed.ordered_role = role;
         Ok(self.store.push_node(typed))
+    }
+
+    /// Keeps the body of a fixed-capacity value as one construction. Its own bound is
+    /// proved where it is supplied, whichever reads the wrapper keeps.
+    fn bounded_body(
+        &mut self,
+        body: TemplateIrNodeId,
+        output: ConstructionOutput,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        if self
+            .environment
+            .collection_fixed_capacity(output.result_type())
+            .is_none()
+        {
+            return Ok(body);
+        }
+        let id = super::schema::contribution_boundary(self.store, body, output)?;
+        if output.is_ordered() {
+            self.store
+                .set_ordered_role(id, OrderedContributionRole::SpliceElements)?;
+        }
+        Ok(id)
+    }
+
+    /// Wraps the completed collection of an `[in key: ...]` body as one present option.
+    fn present_body(
+        &mut self,
+        body: TemplateIrNodeId,
+        output: ConstructionOutput,
+        present: TypeId,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let child = super::schema::contribution_boundary(self.store, body, output)?;
+        // The enclosing application proves this bound, so lowering can reserve it.
+        if let Some(capacity) = self
+            .environment
+            .collection_fixed_capacity(output.result_type())
+            && let TemplateIrNodeKind::ChildTemplate { reference } = self.node(child)?.kind
+        {
+            self.store.set_capacity_bound(reference.root, capacity)?;
+        }
+        let id = self.wrapped_in_option(child, present, TemplateSegmentOrigin::Head)?;
+        self.store
+            .set_ordered_role(id, OrderedContributionRole::StoreOne)?;
+        Ok(id)
+    }
+
+    /// Rebuilds one complete contribution as a present value of an option type.
+    fn wrapped_in_option(
+        &mut self,
+        id: TemplateIrNodeId,
+        option: TypeId,
+        origin: TemplateSegmentOrigin,
+    ) -> ContributionResult<TemplateIrNodeId> {
+        let node = self.node(id)?;
+        let span = node.span;
+        let value = match &node.kind {
+            TemplateIrNodeKind::DynamicExpression { expression, .. } => {
+                self.expressions.own(*expression)
+            }
+            TemplateIrNodeKind::ChildTemplate { reference } if !self.leaves_open_occurrences => {
+                let output = self
+                    .store
+                    .get_template(reference.root)
+                    .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?
+                    .output;
+                let template = Template {
+                    tir_reference: TemplateTirReference {
+                        root: reference.root,
+                        phase: reference.phase,
+                        context: reference.context,
+                    },
+                    span,
+                    body_only_directive_span: None,
+                };
+                self.expressions.typed_template(
+                    template,
+                    output.result_type(),
+                    ValueMode::ImmutableOwned,
+                )?
+            }
+            _ => {
+                return Err(internal_infrastructure_failure(
+                    "Only a completed value can be wrapped in an option.",
+                ));
+            }
+        };
+        let value = self.expressions.coerced(value, option)?.id();
+        let site_id = self.store.next_expression_site_id();
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::DynamicExpression {
+                expression: value,
+                origin,
+                site_id,
+            },
+            span,
+        )))
     }
 
     /// Ordered loops replay their iteration body directly. Text preparation
@@ -491,6 +880,7 @@ impl RoutedPayloadTyping<'_> {
 
 pub(crate) struct TirSlotReplay<'a> {
     pub(super) routes: &'a TirSlotContributions,
+    pub(super) schema: &'a TirSlotSchema,
     default_nodes: Vec<TemplateIrNodeId>,
     pub(crate) named_nodes: FxHashMap<StringId, Vec<TemplateIrNodeId>>,
     pub(crate) positional_nodes: FxHashMap<usize, Vec<TemplateIrNodeId>>,
@@ -526,6 +916,11 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     increment_ast_counter(AstCounter::TirContributionRoutingCalls);
 
     let mut contributions = TirSlotContributions::default();
+    let mut values = ValueSupplies {
+        store,
+        schema,
+        sites: FxHashMap::default(),
+    };
     let mut loose_nodes = Vec::new();
     let mut has_explicit_inserts = false;
     // The loose run after the most recent explicit insert, when no later insert
@@ -586,6 +981,8 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
                 child_node.span,
                 schema,
                 &mut contributions,
+                &mut values,
+                string_table,
             )?;
 
             // The loose run that follows this insert starts at the current end
@@ -623,9 +1020,10 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         &contributions.authored_nodes,
         store,
         string_table,
-        !schema.positional_slots.is_empty() && !schema.is_portable_text(),
+        !schema.positional_slots.is_empty() && !schema.is_portable_text()
+            || schema.takes_loose_value(),
     )?;
-    for chunk in loose_chunks {
+    for mut chunk in loose_chunks {
         // Formatting whitespace around explicit inserts is not an authored loose
         // contribution. Routing it would consume a positional slot or mark the
         // default slot routed, suppressing an occurrence default the author never
@@ -645,7 +1043,31 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
         if let Some(argument) =
             super::head_receiver::LooseSlotCursor::argument_at(schema, chunk.position)
         {
-            contributions.route_loose_chunk(argument, chunk.nodes);
+            if argument.is_value() {
+                // Layout around one supply is formatting, even for a character value.
+                chunk.trim_layout(&contributions.authored_nodes, store, string_table)?;
+                let Some(&first) = chunk.nodes.first() else {
+                    continue;
+                };
+                let node = contributions.authored_nodes[first].node;
+                values.record(argument, loose_node_or_error(store, node)?.span)?;
+            }
+            contributions
+                .presence
+                .insert(argument.key, SlotPresence::Content);
+            for authored in chunk.nodes {
+                let node = contributions.authored_nodes[authored].node;
+                let is_text = matches!(
+                    loose_node_or_error(store, node)?.kind,
+                    TemplateIrNodeKind::Text { .. }
+                );
+                let argument = if is_text {
+                    argument.for_raw_text()
+                } else {
+                    argument
+                };
+                contributions.route_loose(argument, authored);
+            }
             continue;
         }
 
@@ -670,6 +1092,7 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     contributions
         .authored_nodes
         .retain(|payload| payload.target.is_some());
+    values.require_all(fill_span, string_table)?;
 
     Ok(contributions)
 }
@@ -682,6 +1105,8 @@ fn collect_insert_contribution_content(
     application_site: Option<SourceSpan>,
     schema: &TirSlotSchema,
     contributions: &mut TirSlotContributions,
+    values: &mut ValueSupplies<'_>,
+    strings: &StringTable,
 ) -> ContributionResult<()> {
     let insert_template = |id| {
         store.get_template(id).ok_or_else(|| {
@@ -701,6 +1126,7 @@ fn collect_insert_contribution_content(
         // application identifies which receiver rejected this key.
         return Err(unknown_slot_target_error(target, application_site.or(insert.span)).into());
     };
+    values.record(argument, application_site.or(insert.span))?;
     let ordered = argument.output().is_ordered();
     let Some(source) = insert
         .insert_route_source
@@ -719,6 +1145,11 @@ fn collect_insert_contribution_content(
     } else {
         insert_template(source)?
     };
+    // A whole-operand insert supplies one separate contribution typed by its
+    // completed value. Its operand is never the empty sentinel a body insert
+    // uses to supply a key without content.
+    let whole_operand = insert.insert_route_source.whole_operand();
+    let argument = argument.as_whole(whole_operand);
     if ordered
         && let Some((restriction, directive_span)) = insert.style.ordered_directive_restriction()
     {
@@ -735,6 +1166,12 @@ fn collect_insert_contribution_content(
         }
         .into());
     }
+    if argument.constructs_value() {
+        // The body is one construction, so even an empty one supplies a present value.
+        contributions.push_authored_node(target, insert.root, Some(argument));
+        contributions.record_presence(target, true);
+        return Ok(());
+    }
     let insert_children = children_of_node(store, &insert.root)?;
     let mut has_content = false;
 
@@ -747,7 +1184,8 @@ fn collect_insert_contribution_content(
 
         // A stored text insert's empty colon sentinel supplies the key
         // without adding an ordered String member.
-        if ordered
+        if !whole_operand
+            && ordered
             && matches!(
                 child_node.kind,
                 TemplateIrNodeKind::Text { byte_len: 0, .. }
@@ -755,8 +1193,31 @@ fn collect_insert_contribution_content(
         {
             continue;
         }
+        if argument.takes_one_expression() {
+            if tir_node_is_body_whitespace_only_text(child_node, strings) {
+                continue;
+            }
+            if has_content {
+                return Err(argument
+                    .value_error(
+                        InvalidTemplateSlotReason::ValueBodyNotOneExpression,
+                        child_node.span,
+                        store.site_owners(),
+                    )
+                    .into());
+            }
+        }
         contributions.push_authored_node(target, child_id, Some(argument));
         has_content = true;
+    }
+    if !has_content && argument.takes_one_expression() {
+        return Err(argument
+            .value_error(
+                InvalidTemplateSlotReason::ValueBodyNotOneExpression,
+                application_site.or(insert.span),
+                store.site_owners(),
+            )
+            .into());
     }
     contributions.record_presence(target, has_content);
 
@@ -773,6 +1234,27 @@ fn collect_insert_contribution_content(
 struct LooseTirContribution {
     position: usize,
     nodes: Vec<usize>,
+}
+
+impl LooseTirContribution {
+    fn trim_layout(
+        &mut self,
+        authored: &[RoutedPayload],
+        store: &TemplateIrStore,
+        strings: &StringTable,
+    ) -> ContributionResult<()> {
+        let is_layout = |&loose: &usize| -> ContributionResult<bool> {
+            let node = loose_node_or_error(store, authored[loose].node)?;
+            Ok(tir_node_is_body_whitespace_only_text(node, strings))
+        };
+        while self.nodes.last().map(is_layout).transpose()? == Some(true) {
+            self.nodes.pop();
+        }
+        while self.nodes.first().map(is_layout).transpose()? == Some(true) {
+            self.nodes.remove(0);
+        }
+        Ok(())
+    }
 }
 
 /// Resolves a loose contribution node, or reports a missing node as an internal failure.

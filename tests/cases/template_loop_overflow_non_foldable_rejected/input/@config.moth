@@ -1,3 +1,1 @@
-project #= (
-    name = "template_loop_overflow_non_foldable_rejected")
-html #= ()
+[in project_name:template_loop_overflow_non_foldable_rejected]

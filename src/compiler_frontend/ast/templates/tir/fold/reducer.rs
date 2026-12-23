@@ -29,9 +29,11 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
-use crate::compiler_frontend::ast::templates::template::SlotKey;
-use crate::compiler_frontend::ast::templates::template::TemplateType;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBindingValue;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    LocalBindingTest, TestOperand, constant_leaf,
+};
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldInterrupt, FoldStep, FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission,
     TemplateFoldResult, TemplateOutputLimits, TemplateWorkBudget, TirFoldContext,
@@ -41,7 +43,7 @@ use crate::compiler_frontend::ast::templates::tir::construction_output::Construc
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, TemplateIrId, TemplateIrNodeId,
 };
-use crate::compiler_frontend::ast::templates::tir::node::TemplateIrNodeKind;
+use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
 use crate::compiler_frontend::ast::templates::tir::overlays::TirSlotResolutionKind;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
@@ -51,11 +53,14 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidTemplateStructureReason, SlotLoopOperation,
+};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::folded_template::{LocalLeaves, SlotValue};
 use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::instrumentation::{
     AstCounter, add_ast_counter, increment_ast_counter,
@@ -65,7 +70,9 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
-use crate::compiler_frontend::type_coercion::string::fold_expression_to_string;
+use crate::compiler_frontend::type_coercion::string::{
+    fold_expression_to_string, fold_lane_to_string, lane_string_member,
+};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -108,6 +115,9 @@ pub(super) struct FoldTraversalInput<'view, 'store> {
     pub(super) view: &'view TirView<'store>,
     pub(super) projection: Projection,
     pub(super) projection_allowed_slot_insert_root: Option<TemplateIrId>,
+    /// Set while a stored insert publishes its authored operands. The flag says whether
+    /// `[in key, value]` supplies the one operand as a whole argument.
+    pub(super) insert_operands: Option<bool>,
     pub(super) slot_replay: Option<&'view SlotFoldReplay<'view>>,
     pub(super) receiver_span: Option<SourceSpan>,
 }
@@ -151,6 +161,8 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
         self.projection != Projection::None
     }
 
+    /// Enters another view. Its construction is a value of its own, so a stored insert's
+    /// operand request, which covers only the insert's own body, ends here.
     pub(super) fn with_view<'next>(
         &self,
         view: &'next TirView<'store>,
@@ -162,6 +174,7 @@ impl<'view, 'store> FoldTraversalInput<'view, 'store> {
             view,
             projection: self.projection,
             projection_allowed_slot_insert_root: self.projection_allowed_slot_insert_root,
+            insert_operands: None,
             slot_replay: self.slot_replay,
             receiver_span: None,
         }
@@ -231,6 +244,15 @@ pub(crate) enum FoldedConstTemplatePiece {
     InsertChild {
         body: Vec<FoldedConstTemplatePiece>,
     },
+    /// What an authored branch or loop of a stored insert selected.
+    InsertControl {
+        body: Vec<FoldedConstTemplatePiece>,
+    },
+    /// The one completed expression a stored insert supplies.
+    InsertValue {
+        whole: bool,
+        value: SlotValue<LocalLeaves>,
+    },
     SuppliedGuard {
         key: SlotKey,
         body: Vec<FoldedConstTemplatePiece>,
@@ -242,16 +264,26 @@ pub(crate) enum FoldedConstTemplatePiece {
         source: Vec<FoldedConstTemplatePiece>,
         item_path: Option<PathId>,
         index_path: Option<PathId>,
+        value_lane: bool,
+        body: Vec<FoldedConstTemplatePiece>,
+        span: Option<SourceSpan>,
+    },
+    BindingTest {
+        level: u32,
+        coerced: Option<TypeId>,
+        test: LocalBindingTest,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     },
     LoopItem {
         role: Option<OrderedContributionRole>,
         level: u32,
+        coerced: Option<TypeId>,
     },
     LoopIndex {
         role: Option<OrderedContributionRole>,
         level: u32,
+        coerced: Option<TypeId>,
     },
 }
 
@@ -429,10 +461,11 @@ impl FoldOutputState {
             context,
             input,
         );
-        if let ConstructionOutput::Ordered {
-            collection_type,
-            element_type,
-        } = output
+        if input.insert_operands.is_none()
+            && let ConstructionOutput::Ordered {
+                collection_type,
+                element_type,
+            } = output
         {
             state.enable_ordered_lane(
                 collection_type,
@@ -871,6 +904,45 @@ impl FoldOutputState {
         self.append_pieces(Some(pieces))
     }
 
+    /// Renders a captured lane in a text position, as a typed slot read there does.
+    fn replay_rendered_lane(
+        &mut self,
+        items: &OrderedTemplateItems,
+        result: &TemplateFoldResult,
+        fold_context: &mut TirFoldContext<'_>,
+    ) -> FoldStep<()> {
+        let text = match items {
+            OrderedTemplateItems::Folded(items) => rendered_lane(
+                &items.values,
+                fold_context.const_values,
+                fold_context.string_table,
+            )?,
+            OrderedTemplateItems::Live(items) => {
+                let members: Vec<_> = items.iter().map(|item| item.shape()).collect();
+                rendered_lane(
+                    &members,
+                    fold_context.const_values,
+                    fold_context.string_table,
+                )?
+            }
+        };
+        self.append_emission_value(&text, fold_context.string_table);
+        self.emitted_output |= result.emission.emitted_output();
+        for piece in result.projection_pieces.iter().flatten() {
+            if let FoldedConstTemplatePiece::Members(run) = piece {
+                let text = rendered_lane(
+                    &run.values,
+                    fold_context.const_values,
+                    fold_context.string_table,
+                )?;
+                append_const_value_projection_pieces(&text, self, fold_context.string_table);
+            } else {
+                self.replay_pieces(std::slice::from_ref(piece))?;
+            }
+        }
+        Ok(())
+    }
+
     fn charge_replay(&mut self, pieces: &[FoldedConstTemplatePiece]) -> Result<(), TemplateError> {
         use FoldedConstTemplatePiece as Piece;
         charge_projection_pieces(self.limits.as_ref(), pieces.len())?;
@@ -878,8 +950,10 @@ impl FoldOutputState {
             match piece {
                 Piece::Member { body, .. }
                 | Piece::InsertChild { body, .. }
+                | Piece::InsertControl { body }
                 | Piece::Group { body, .. }
-                | Piece::SuppliedGuard { body, .. } => self.charge_replay(body)?,
+                | Piece::SuppliedGuard { body, .. }
+                | Piece::BindingTest { body, .. } => self.charge_replay(body)?,
                 Piece::SlotLoop { source, body, .. } => {
                     self.charge_replay(source)?;
                     self.charge_replay(body)?;
@@ -910,6 +984,7 @@ impl FoldOutputState {
                 }
                 FoldedConstTemplatePiece::Member { body, .. }
                 | FoldedConstTemplatePiece::InsertChild { body, .. }
+                | FoldedConstTemplatePiece::InsertControl { body }
                 | FoldedConstTemplatePiece::Group { body, .. } => {
                     self.record_capture_reads(body)?
                 }
@@ -988,6 +1063,69 @@ impl FoldOutputState {
         Ok(())
     }
 
+    /// Append what one authored control of a stored insert selected, as its own boundary.
+    fn append_insert_control(
+        &mut self,
+        body: TemplateFoldResult,
+        string_table: &mut StringTable,
+    ) -> Result<(), TemplateError> {
+        self.merge_provenance(&body.provenance)?;
+        if let Some(reason) = body.refusal {
+            self.refusal = Some(reason);
+            return Ok(());
+        }
+        if let TemplateEmission::Output(value) = &body.emission {
+            self.append_emission_value(value, string_table);
+        }
+        self.charge_piece()?;
+        if let Some(pieces) = &mut self.projection_pieces {
+            pieces.push(FoldedConstTemplatePiece::InsertControl {
+                body: body
+                    .projection_pieces
+                    .ok_or_else(Self::missing_projection)?,
+            });
+        }
+        self.emitted_output = true;
+        Ok(())
+    }
+
+    /// Append one typed operand a stored insert supplies.
+    fn append_insert_value(
+        &mut self,
+        whole: bool,
+        value: SlotValue<LocalLeaves>,
+    ) -> Result<(), TemplateError> {
+        self.charge_piece()?;
+        if let Some(pieces) = &mut self.projection_pieces {
+            pieces.push(FoldedConstTemplatePiece::InsertValue { whole, value });
+        }
+        self.emitted_output = true;
+        Ok(())
+    }
+
+    /// Append one selection on a lexical binding with its already-folded body projection.
+    pub(super) fn append_binding_test(
+        &mut self,
+        level: u32,
+        coerced: Option<TypeId>,
+        test: LocalBindingTest,
+        body: Vec<FoldedConstTemplatePiece>,
+        span: Option<SourceSpan>,
+    ) -> Result<(), TemplateError> {
+        self.charge_piece()?;
+        if let Some(pieces) = &mut self.projection_pieces {
+            pieces.push(FoldedConstTemplatePiece::BindingTest {
+                level,
+                coerced,
+                test,
+                body,
+                span,
+            });
+        }
+        self.emitted_output = true;
+        Ok(())
+    }
+
     /// Append one structural slot-loop piece with its already-folded body projection.
     #[allow(
         clippy::too_many_arguments,
@@ -1000,6 +1138,7 @@ impl FoldOutputState {
         source: Vec<FoldedConstTemplatePiece>,
         item_path: Option<PathId>,
         index_path: Option<PathId>,
+        value_lane: bool,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     ) -> Result<(), TemplateError> {
@@ -1011,6 +1150,7 @@ impl FoldOutputState {
                 source,
                 item_path,
                 index_path,
+                value_lane,
                 body,
                 span,
             });
@@ -1119,7 +1259,7 @@ pub(crate) fn fold_prepared_template(
     let span = view.store().get_template(root_id).and_then(|t| t.span);
     if needed && fold_context.template_output_limits.is_none() {
         let result = with_standalone_ordered_budget(fold_context, span, true, |fold_context| {
-            finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false))
+            finish_eager_fold(fold_prepared_emission(prepared, view, fold_context))
         });
         return match result {
             Err(TemplateError::Budget(exhaustion)) => Ok(TemplateFoldResult::with_projection(
@@ -1135,7 +1275,7 @@ pub(crate) fn fold_prepared_template(
             result => result,
         };
     }
-    finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, false))
+    finish_eager_fold(fold_prepared_emission(prepared, view, fold_context))
 }
 
 pub(crate) enum TemplateFoldOutcome {
@@ -1148,7 +1288,7 @@ pub(crate) fn fold_prepared_live_template(
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
 ) -> Result<TemplateFoldOutcome, TemplateError> {
-    match fold_prepared_emission(prepared, view, fold_context, false) {
+    match fold_prepared_emission(prepared, view, fold_context) {
         Ok(value) => Ok(TemplateFoldOutcome::Completed(value)),
         Err(FoldInterrupt::Transferred) => Ok(TemplateFoldOutcome::Transferred),
         Err(FoldInterrupt::Error(error)) => Err(error),
@@ -1168,30 +1308,14 @@ fn finish_eager_fold(
     }
 }
 
-/// Folds a validated direct root insert without constructing an unused slot projection.
-pub(crate) fn fold_prepared_root_slot(
-    prepared: &TemplatePreparation,
-    view: TirView<'_>,
-    fold_context: &mut TirFoldContext<'_>,
-) -> Result<TemplateFoldResult, TemplateError> {
-    finish_eager_fold(fold_prepared_emission(prepared, view, fold_context, true))
-}
-
 fn fold_prepared_emission(
     prepared: &TemplatePreparation,
     view: TirView<'_>,
     fold_context: &mut TirFoldContext<'_>,
-    root_slot: bool,
 ) -> FoldStep<TemplateFoldResult> {
-    let allowed = if root_slot {
-        matches!(
-            prepared.outcome,
-            TemplatePreparationOutcome::SlotInsertHelper
-        ) && !prepared.facts.has_unfilled_slot_occurrences
-    } else {
-        matches!(prepared.outcome, TemplatePreparationOutcome::Foldable)
-    };
-    if prepared.identity != view.identity() || !allowed {
+    if prepared.identity != view.identity()
+        || !matches!(prepared.outcome, TemplatePreparationOutcome::Foldable)
+    {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             "TIR fold preparation root/phase/context identity does not match the supplied view.",
@@ -1215,7 +1339,8 @@ fn fold_prepared_emission(
         &FoldTraversalInput {
             view: &view,
             projection: Projection::None,
-            projection_allowed_slot_insert_root: root_slot.then_some(view.root_ref()),
+            projection_allowed_slot_insert_root: None,
+            insert_operands: None,
             slot_replay: None,
             receiver_span: None,
         },
@@ -1280,6 +1405,7 @@ pub(crate) fn fold_prepared_const_template_pattern(
                 Projection::Text
             },
             projection_allowed_slot_insert_root: Some(view.root_ref()),
+            insert_operands: None,
             slot_replay: None,
             receiver_span: None,
         },
@@ -1346,6 +1472,23 @@ pub(super) fn fold_tir_template_with_view(
     fold_input: &FoldTraversalInput<'_, '_>,
     render_insertion: Option<FoldInsertion<'_>>,
 ) -> FoldStep<TemplateFoldResult> {
+    let store = fold_input.view.store();
+    let template_id = fold_input.view.root_ref();
+    // A child view can construct collections inside a text parent, which opened no budget.
+    let needed = root_needs_standalone_ordered_budget(store, template_id);
+    let span = store
+        .get_template(template_id)
+        .and_then(|template| template.span);
+    with_standalone_ordered_budget(fold_context, span, needed, |fold_context| {
+        fold_budgeted_view(fold_context, fold_input, render_insertion)
+    })
+}
+
+fn fold_budgeted_view(
+    fold_context: &mut TirFoldContext<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+    render_insertion: Option<FoldInsertion<'_>>,
+) -> FoldStep<TemplateFoldResult> {
     let view = fold_input.view;
     let store = view.store();
     let template_id = view.root_ref();
@@ -1370,6 +1513,37 @@ pub(super) fn fold_tir_template_with_view(
         fold_context.template_output_limits.as_ref(),
     );
     let ordered_output = template.output;
+    // A stored insert publishes its authored operands, unless a formatter must see its text.
+    if fold_input.projection_allowed_slot_insert_root == Some(template_id)
+        && matches!(template.kind, TemplateType::SlotInsert(_))
+        && fold_input.projects_pattern()
+        && !template.supplies_formatted_text()
+    {
+        let whole = template.insert_route_source.whole_operand();
+        let operand_input = FoldTraversalInput {
+            insert_operands: Some(whole),
+            ..*fold_input
+        };
+        let mut output_state = FoldOutputState::for_output(
+            ordered_output,
+            estimated_bytes,
+            fold_context,
+            &operand_input,
+        );
+        fold_template_root_into_buffer(
+            template_id,
+            template.root,
+            &mut output_state,
+            fold_context,
+            &operand_input,
+            FoldInsertion::None,
+        )?;
+        return Ok(build_emission_from_buffer(
+            output_state,
+            estimated_bytes,
+            fold_context,
+        ));
+    }
     let mut output_state =
         FoldOutputState::for_output(ordered_output, estimated_bytes, fold_context, fold_input);
     fold_template_root_into_buffer(
@@ -1400,32 +1574,49 @@ pub(super) fn fold_tir_template_with_view(
         )?;
     }
 
-    if result.refusal.is_none()
-        && let Some(types) = fold_context.eager_ordered_types
-        && let Some(capacity) = types.collection_fixed_capacity(ordered_output.result_type())
-    {
-        match &result.emission {
-            TemplateEmission::Collection {
-                items: OrderedTemplateItems::Folded(items),
-                ..
-            } => {
-                crate::compiler_frontend::ast::fixed_capacity::CapacityBound::Known(
-                    items.values.len(),
-                )
-                .prove(capacity, capacity_span)?;
-            }
-            TemplateEmission::Output(text) => {
-                super::super::capacity_proof::prove_rendered_text(
-                    text,
-                    fold_context.string_table,
-                    capacity,
-                    capacity_span,
-                )?;
-            }
-            _ => {}
-        }
+    if result.refusal.is_none() {
+        prove_folded_capacity(
+            &result.emission,
+            ordered_output,
+            capacity_span,
+            fold_context,
+        )?;
     }
     Ok(result)
+}
+
+/// Checks one completed construction against the fixed capacity of its output.
+pub(super) fn prove_folded_capacity(
+    emission: &TemplateEmission,
+    output: ConstructionOutput,
+    span: Option<SourceSpan>,
+    context: &TirFoldContext<'_>,
+) -> Result<(), TemplateError> {
+    let Some(capacity) = context
+        .eager_ordered_types
+        .and_then(|types| types.collection_fixed_capacity(output.result_type()))
+    else {
+        return Ok(());
+    };
+    match emission {
+        TemplateEmission::Collection {
+            items: OrderedTemplateItems::Folded(items),
+            ..
+        } => {
+            crate::compiler_frontend::ast::fixed_capacity::CapacityBound::Known(items.values.len())
+                .prove(capacity, span)?;
+        }
+        TemplateEmission::Output(text) => {
+            super::super::capacity_proof::prove_rendered_text(
+                text,
+                context.string_table,
+                capacity,
+                span,
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn fold_template_root_into_buffer(
@@ -1462,6 +1653,11 @@ pub(super) fn capture_slot_sources(
     context: &mut TirFoldContext<'_>,
     input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<()> {
+    // A captured source is its receiver's value, not an operand of an enclosing insert.
+    let input = &FoldTraversalInput {
+        insert_operands: None,
+        ..*input
+    };
     for &node in sources {
         let source = input.view.effective_node(node)?;
         let Some((identity, receiving)) = source.ordered_slot_capture else {
@@ -1547,6 +1743,22 @@ fn fold_fixed_char_membership(
 // -------------------------
 //  Node folding
 // -------------------------
+
+/// Renders the members of an ordered slot lane as one string value.
+fn rendered_lane(
+    members: &[ConstValueId],
+    const_values: &ConstValueStore,
+    string_table: &mut StringTable,
+) -> Result<ConstStringValue, TemplateError> {
+    if let Some(member) = lane_string_member(members, const_values)
+        && let Some(ConstValuePayload::String(value)) = const_values.payload(member)
+    {
+        return Ok(value.clone());
+    }
+    let text = fold_lane_to_string(members, const_values, string_table)?
+        .ok_or_else(ordered_lane_mismatch)?;
+    Ok(ConstStringValue::Text(string_table.intern(&text)))
+}
 
 /// Appends one resolved constant `String` to a projection piece list without
 /// touching the emission buffer.
@@ -1634,6 +1846,11 @@ pub(super) fn fold_tir_node_into_buffer(
         }
         && let Some(result) = replay.members(identity)
     {
+        if !output_state.is_ordered()
+            && let TemplateEmission::Collection { items, .. } = &result.emission
+        {
+            return output_state.replay_rendered_lane(items, result, fold_context);
+        }
         // A guard has no declaration-time emission but still occupies a
         // position in every replay of the captured pattern.
         if let Some(pieces) = &result.projection_pieces {
@@ -1695,12 +1912,10 @@ pub(super) fn fold_tir_node_into_buffer(
             let expression_to_fold = effective_expression.unwrap_or(*expression);
             fold_tir_dynamic_expression(
                 expression_to_fold,
+                node,
                 output_state,
                 fold_context,
-                node.span,
                 fold_input,
-                node.ordered_role,
-                store.renders_inline(node, *expression),
             )
         }
 
@@ -1715,16 +1930,41 @@ pub(super) fn fold_tir_node_into_buffer(
                 && matches!(child.output, ConstructionOutput::FixedText(_));
             let receiver_span = fold_input.view.receiver_span(node, fold_input.receiver_span)?;
             let child_view = fold_input.view.structural_child(*reference)?;
-            let child_input = &FoldTraversalInput {
+            let mut child_input = FoldTraversalInput {
                 receiver_span,
                 ..fold_input.with_view(&child_view)
             };
+            // A stored insert's receiver routes a control body's members one by one, while any
+            // other child is one completed value of its own.
+            let publishes_operands = fold_input.insert_operands.is_some();
+            let ordered_role = node.ordered_role.filter(|_| !publishes_operands);
+            if publishes_operands {
+                // A control body is still the insert's own. A receiver applied there builds a
+                // value of its own.
+                if node.inherits_slot_contract
+                    && !child.is_receiver_application
+                    && child.style.ordered_output_restriction().is_none()
+                {
+                    child_input.insert_operands = fold_input.insert_operands;
+                    return fold_template_root_into_buffer(
+                        reference.root, child.root, output_state, fold_context, &child_input, insertion,
+                    );
+                }
+                if child.output.is_ordered() {
+                    child_input.projection = Projection::None;
+                    let emission = fold_child_view(fold_context, &child_input)?;
+                    return Ok(publish_insert_child(
+                        emission, child.is_receiver_application, output_state, fold_context, node.span,
+                    )?);
+                }
+            }
+            let child_input = &child_input;
             // A routed fixed receiver has its own capacity even when the
             // destination is wider. Do not flatten it into the caller's buffer.
-            let fixed_receiver = node.is_head_receiver_application
-                && fold_context.eager_ordered_types.is_some_and(|types|
-                    types.collection_fixed_capacity(child.output.result_type()).is_some());
-            if node.ordered_role.is_none()
+            let has_fixed_capacity = fold_context.eager_ordered_types.is_some_and(|types|
+                types.collection_fixed_capacity(child.output.result_type()).is_some());
+            let fixed_receiver = node.is_head_receiver_application && has_fixed_capacity;
+            if ordered_role.is_none()
                 && !fixed_receiver
                 && (output_state.is_ordered()
                     || (fixed_text_render && node.is_head_receiver_application))
@@ -1741,7 +1981,16 @@ pub(super) fn fold_tir_node_into_buffer(
             } else {
                 fold_child_template_with_insertion(insertion, fold_context, child_input)?
             };
-            if fixed_receiver && fold_input.projection == Projection::Local && node.ordered_role.is_none()
+            // A later application completes an open child and still owes its bound. A stored
+            // member carries that bound in its own piece.
+            let keeps_bound = fold_input.projection == Projection::Local
+                    && fixed_receiver
+                    && ordered_role.is_none()
+                || fold_input.projects_pattern()
+                    && has_fixed_capacity
+                    && child.summary.has_open_slots_or_guards()
+                    && ordered_role != Some(OrderedContributionRole::StoreOne);
+            if keeps_bound
                 && let Some(body) = emission.projection_pieces.take()
             {
                 emission.projection_pieces = Some(project_group(
@@ -1751,21 +2000,22 @@ pub(super) fn fold_tir_node_into_buffer(
             output_state.merge_provenance(&emission.provenance)?;
 
             if child.is_receiver_application
-                && node.ordered_role == Some(OrderedContributionRole::StoreOne)
+                && ordered_role == Some(OrderedContributionRole::StoreOne)
                 && !emission.emission.emitted_output()
                 && emission.projection_pieces.is_none()
             {
                 output_state.refusal = emission.refusal;
                 return Ok(());
             }
-            if let Some(role) = node.ordered_role {
+            if let Some(role) = ordered_role {
                 return Ok(append_ordered_child(emission, role, output_state, fold_context, node.span, child.is_receiver_application)?);
             }
             // A text insert still has an unknown receiving wrapper. Its selected
             // child must not coalesce with an adjacent child or literal text.
-            if fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
+            if (publishes_operands
+                || (fold_input.projection_allowed_slot_insert_root == Some(fold_input.view.root_ref())
+                    && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))))
                 && let Some(body) = &mut emission.projection_pieces
-                && matches!(fold_input.view.root_template()?.kind, TemplateType::SlotInsert(_))
                 && emission.refusal.is_none()
                 && (emission.emission.emitted_output() || !body.is_empty())
             {
@@ -1849,7 +2099,7 @@ pub(super) fn fold_tir_node_into_buffer(
             if resolution.is_none()
                 && let Some(default) = placeholder.default
             {
-                let (value_id, value, provenance) =
+                let (resolved, value, provenance) =
                     resolve_const_value(&*fold_context.const_values, default)?;
                 if occurrence_closed {
                     output_state.record_selected_provenance(&provenance)?;
@@ -1861,24 +2111,32 @@ pub(super) fn fold_tir_node_into_buffer(
                 let value = match value {
                     ConstValuePayload::String(value) => value,
                     ConstValuePayload::Collection(items) if output_state.is_ordered() => {
-                        if output_state.uses_live_members() {
-                            output_state.live_ordered_members(items.len())?.extend(
-                                items.iter().copied().map(TirOrderedValue::folded_scalar),
-                            );
-                        } else {
+                        if !output_state.uses_live_members() {
                             output_state.append_ordered_items(items)?;
+                            return Ok(());
                         }
-                        return Ok(());
+                        // Live members need their own storage, so the executor reads the default.
+                        let type_id = fold_context
+                            .const_values
+                            .metadata(resolved)
+                            .ok_or_else(ordered_lane_mismatch)?
+                            .type_id;
+                        let expression = fold_context
+                            .expression_builder
+                            .constant(resolved, type_id, None, ValueMode::ImmutableOwned)?
+                            .id();
+                        return contribute_live_ordered_value(
+                            expression,
+                            OrderedContributionRole::SpliceElements,
+                            output_state,
+                            fold_context,
+                            None,
+                        );
                     }
-                    // A character collection default renders as text. It keeps the same
-                    // occurrence marker as a `String` default.
-                    ConstValuePayload::Collection(_) => {
-                        let text = crate::compiler_frontend::type_coercion::string::fold_constant_to_string(
-                            value_id,
-                            &*fold_context.const_values,
-                            fold_context.string_table,
-                        )?.ok_or_else(ordered_lane_mismatch)?;
-                        rendered_collection = ConstStringValue::Text(fold_context.string_table.intern(&text));
+                    // An ordered lane default renders as text. It keeps the same occurrence
+                    // marker as a `String` default.
+                    ConstValuePayload::Collection(items) => {
+                        rendered_collection = rendered_lane(items, fold_context.const_values, fold_context.string_table)?;
                         &rendered_collection
                     }
                     _ => return Err(ordered_lane_mismatch().into()),
@@ -1926,16 +2184,18 @@ pub(super) fn fold_tir_node_into_buffer(
             selector,
             selector_site_id,
             body,
-        } => fold_tir_conditional_with_insertion(
-            selector,
-            *selector_site_id,
-            *body,
-            node.span,
-            output_state,
-            fold_context,
-            fold_input,
-            insertion,
-        ),
+        } => fold_insert_control(output_state, fold_context, fold_input, |target, context| {
+            fold_tir_conditional_with_insertion(
+                selector,
+                *selector_site_id,
+                *body,
+                node.span,
+                target,
+                context,
+                fold_input,
+                insertion,
+            )
+        }),
 
         TemplateIrNodeKind::Loop {
             header,
@@ -1943,18 +2203,20 @@ pub(super) fn fold_tir_node_into_buffer(
             body,
             aggregate_wrapper,
             slot_source,
-        } => fold_tir_loop(
-            header,
-            *header_sites,
-            *body,
-            *aggregate_wrapper,
-            slot_source.as_ref(),
-            output_state,
-            fold_context,
-            fold_input,
-            node.span,
-            insertion,
-        ),
+        } => fold_insert_control(output_state, fold_context, fold_input, |target, context| {
+            fold_tir_loop(
+                header,
+                *header_sites,
+                *body,
+                *aggregate_wrapper,
+                slot_source.as_ref(),
+                target,
+                context,
+                fold_input,
+                node.span,
+                insertion,
+            )
+        }),
 
         TemplateIrNodeKind::AggregateOutput => match insertion {
             FoldInsertion::Aggregate { output, projection } => {
@@ -2006,14 +2268,25 @@ pub(super) fn fold_tir_sequence(
 /// Folds a dynamic expression node after resolving fold bindings.
 fn fold_tir_dynamic_expression(
     expression: ExprId,
+    node: &TemplateIrNode,
     output_state: &mut FoldOutputState,
     fold_context: &mut TirFoldContext<'_>,
-    expression_span: Option<SourceSpan>,
     fold_input: &FoldTraversalInput<'_, '_>,
-    ordered_role: Option<OrderedContributionRole>,
-    inline: bool,
 ) -> FoldStep<()> {
     let store = fold_input.view.store();
+    let expression_span = node.span;
+    // A published operand takes its role from the receiver which imports it.
+    let ordered_role = node
+        .ordered_role
+        .filter(|_| fold_input.insert_operands.is_none());
+    // `expression` may be a site override, which doesn't change how the node renders.
+    let inline = match &node.kind {
+        TemplateIrNodeKind::DynamicExpression {
+            expression: authored,
+            ..
+        } => store.renders_inline(node, *authored),
+        _ => false,
+    };
     // Only an open slot loop binds projected item and index reads.
     if fold_input.projects_pattern()
         && fold_context.open_slot_loops != 0
@@ -2028,6 +2301,11 @@ fn fold_tir_dynamic_expression(
                 fold_context.expression_builder.view(expression)?,
             ))?,
         );
+    }
+    if let Some(whole) = fold_input.insert_operands
+        && publish_insert_operand(whole, expression, output_state, fold_context, fold_input)?
+    {
+        return Ok(());
     }
     if inline
         && let Some(role) = ordered_role
@@ -2112,7 +2390,21 @@ fn fold_tir_dynamic_expression(
         return Ok(());
     }
 
-    if let Some(tir_reference) = nested_template_reference(resolved, fold_context)? {
+    // A template made present in an option is one member of the option's type, which ordered
+    // ingestion below publishes. Its own construction is not the surrounding lane's content.
+    let is_present_option = ordered_role == Some(OrderedContributionRole::StoreOne)
+        && match fold_context.eager_ordered_types {
+            Some(types) => types.is_option(
+                fold_context
+                    .expression_builder
+                    .view(resolved)?
+                    .value_type_id()?,
+            ),
+            None => false,
+        };
+    if !is_present_option
+        && let Some(tir_reference) = nested_template_reference(resolved, fold_context)?
+    {
         let template_kind = nested_template_kind(&tir_reference, store)?;
 
         // Slot inserts remain composition helpers and must be rejected if they reach this final
@@ -2198,6 +2490,21 @@ fn fold_tir_dynamic_expression(
             expression_span,
             fold_input,
         );
+    }
+
+    // A stored insert keeps its optional operand unlowered until a receiver routes it. Its
+    // definition check renders text, where an absent interpolation emits nothing.
+    if node.present_payload_binding.is_some()
+        && matches!(
+            fold_context.expression_builder.view(folded)?.operation(),
+            ExpressionOperationView::Constant(value)
+                if matches!(
+                    fold_context.const_values.payload(value),
+                    Some(ConstValuePayload::OptionNone)
+                )
+        )
+    {
+        return Ok(());
     }
 
     match fold_expression_to_string(
@@ -2445,6 +2752,17 @@ fn materialize_selected_aggregate(
     ) {
         return Ok(Some(root));
     }
+    complete_selected_value(root, output, context, input)
+}
+
+/// Evaluates one selected operand to a constant of its own type.
+fn complete_selected_value(
+    root: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<Option<ExprId>> {
+    let view = context.expression_builder.view(root)?;
     let type_id = view.value_type_id()?;
     let span = view.span();
     let mode = view.value_mode();
@@ -2555,6 +2873,162 @@ fn ingest_ordered_aggregate(
     Ok(())
 }
 
+/// Publishes one authored operand of a stored insert as its own typed value.
+///
+/// WHAT: completes the expression and appends it where it sits among the insert's layout.
+///       Returns `false` without output for anything but a compile-time value, which keeps its
+///       ordinary pieces.
+/// WHY: the importing receiver groups, types and suppresses each operand as a local one does.
+///      Folded text loses the type, and a finished ordered run loses the authored boundaries.
+fn publish_insert_operand(
+    whole: bool,
+    expression: ExprId,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<bool> {
+    let resolved = resolve_fold_bindings_in_expression(expression, context)?;
+    if let Some(reason) = resolved.refusal {
+        output.refusal = Some(reason);
+        return Ok(true);
+    }
+    let view = context.expression_builder.view(resolved.expression)?;
+    let type_id = view.value_type_id()?;
+    let needs_completion = match view.operation() {
+        ExpressionOperationView::Constant(_) => false,
+        ExpressionOperationView::Reference(path) => {
+            if context.const_values.value_for_path(&path).is_none() {
+                return Ok(false);
+            }
+            true
+        }
+        ExpressionOperationView::Collection(_)
+        | ExpressionOperationView::Struct { .. }
+        | ExpressionOperationView::Choice { .. }
+        | ExpressionOperationView::Coerce {
+            operation: CoercionOperation::ToType(_),
+            ..
+        } => true,
+        _ => return Ok(false),
+    };
+    let expression = if needs_completion {
+        if context.eager_ordered_types.is_none() {
+            return Ok(false);
+        }
+        let Some(completed) = complete_selected_value(resolved.expression, output, context, input)?
+        else {
+            return Ok(true);
+        };
+        completed
+    } else {
+        resolved.expression
+    };
+    let view = context.expression_builder.view(expression)?;
+    let ExpressionOperationView::Constant(value) = view.operation() else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "A stored insert lost its completed operand.",
+        )
+        .into());
+    };
+    let (_, _, mut provenance) = resolve_const_value(&*context.const_values, value)?;
+    provenance.merge(expression_provenance(view));
+    output.record_selected_provenance(&provenance)?;
+    output.append_insert_value(
+        whole,
+        SlotValue {
+            type_id,
+            value,
+            provenance,
+        },
+    )?;
+    Ok(true)
+}
+
+/// Completes the constant a binding test compares with, as the leaf a pattern holds.
+/// `None` means completing it was refused, which `output` records.
+pub(super) fn complete_test_constant(
+    operand: TestOperand,
+    span: Option<SourceSpan>,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    input: &FoldTraversalInput<'_, '_>,
+) -> FoldStep<Option<SlotValue<LocalLeaves>>> {
+    let operand = match operand {
+        TestOperand::Expression(operand) => operand,
+        TestOperand::Variant { type_id, tag } => {
+            return publish_variant_constant(type_id, tag, span, context).map(Some);
+        }
+    };
+    let expression = match context.expression_builder.view(operand)?.operation() {
+        ExpressionOperationView::Choice { .. } | ExpressionOperationView::Struct { .. } => {
+            let Some(completed) = complete_selected_value(operand, output, context, input)? else {
+                return Ok(None);
+            };
+            completed
+        }
+        _ => operand,
+    };
+    let view = context.expression_builder.view(expression)?;
+    let constant = match view.operation() {
+        ExpressionOperationView::Constant(value) => Some(value),
+        ExpressionOperationView::Reference(path) => context.const_values.value_for_path(&path),
+        _ => None,
+    };
+    let Some(value) = constant else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "A binding test lost its compared constant.",
+        )
+        .into());
+    };
+    Ok(Some(constant_leaf(view, value, context.const_values)?))
+}
+
+/// Publishes the value of the payload-free variant a choice pattern names.
+fn publish_variant_constant(
+    type_id: TypeId,
+    tag: usize,
+    span: Option<SourceSpan>,
+    context: &mut TirFoldContext<'_>,
+) -> FoldStep<SlotValue<LocalLeaves>> {
+    let choice = context.eager_ordered_types.and_then(|types| {
+        let variant = types.variants_for(type_id)?.get(tag)?;
+        Some((*types.nominal_path(type_id)?, variant.payload.is_empty()))
+    });
+    // A pattern naming a payload variant tests the tag alone, which no constant equals.
+    if let Some((_, false)) = choice {
+        return Err(TemplateError::from(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::SlotCaptureUnsupportedOperation {
+                operation: SlotLoopOperation::Condition,
+            },
+            span,
+        ))
+        .into());
+    }
+    let nominal_path = choice
+        .map(|(nominal_path, _)| nominal_path)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ConstantEvaluation,
+                "A choice test lost the choice its pattern names.",
+            )
+        })?;
+    let value = context.const_values.insert_value(
+        ConstValueMetadata::resolved(type_id, None, ValueMode::ImmutableOwned),
+        ConstValuePayload::Choice {
+            nominal_path,
+            tag,
+            fields: Vec::new(),
+        },
+    )?;
+    Ok(SlotValue {
+        type_id,
+        value,
+        provenance: SyntheticInterfaceProvenance::empty(),
+    })
+}
+
 /// Scalar builtins other than String cannot hold a template value.
 /// Nominal and other opaque types take the general template-aware path.
 fn type_may_hold_template(types: &TypeEnvironment, mut type_id: TypeId) -> bool {
@@ -2599,6 +3073,7 @@ fn fold_ordered_template_leaves(
                     context,
                     &FoldTraversalInput {
                         projection: Projection::None,
+                        insert_operands: None,
                         ..*fold_input
                     },
                 )?;
@@ -2789,6 +3264,48 @@ fn append_ordered_child(
     }
 }
 
+/// Publishes the completed collection a stored insert's nested child contributes.
+/// A wrapper application that emitted nothing contributes no value, as in a local body.
+fn publish_insert_child(
+    child: TemplateFoldResult,
+    is_application: bool,
+    output: &mut FoldOutputState,
+    context: &mut TirFoldContext<'_>,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    output.merge_provenance(&child.provenance)?;
+    if let Some(reason) = child.refusal {
+        output.refusal = Some(reason);
+        return Ok(());
+    }
+    if is_application && !child.emission.emitted_output() {
+        return Ok(());
+    }
+    match child.emission {
+        TemplateEmission::NoOutput => Ok(()),
+        TemplateEmission::Collection {
+            items: OrderedTemplateItems::Folded(items),
+            collection_type,
+            ..
+        } => {
+            let mut metadata =
+                ConstValueMetadata::resolved(collection_type, span, ValueMode::ImmutableOwned);
+            metadata.synthetic_interface_provenance = child.provenance.clone();
+            let value =
+                publish_eager_ordered(context.const_values, context.string_table, metadata, items)?;
+            output.append_insert_value(
+                false,
+                SlotValue {
+                    type_id: collection_type,
+                    value,
+                    provenance: child.provenance,
+                },
+            )
+        }
+        _ => Err(ordered_lane_mismatch()),
+    }
+}
+
 fn ordered_lane_mismatch() -> TemplateError {
     InfrastructureFailure::internal(
         CompilerStage::AstConstruction,
@@ -2880,6 +3397,23 @@ pub(super) fn expression_provenance(
         .map_or(&EMPTY, |facts| &facts.provenance)
 }
 
+/// Folds one control node. A stored insert keeps what its control selected apart, so a
+/// receiver can still refuse a controlled supply.
+fn fold_insert_control(
+    output_state: &mut FoldOutputState,
+    fold_context: &mut TirFoldContext<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+    fold: impl FnOnce(&mut FoldOutputState, &mut TirFoldContext<'_>) -> FoldStep<()>,
+) -> FoldStep<()> {
+    if fold_input.insert_operands.is_none() {
+        return fold(output_state, fold_context);
+    }
+    let mut controlled = FoldOutputState::bounded(0, fold_context, fold_input);
+    fold(&mut controlled, fold_context)?;
+    let body = build_emission_from_buffer(controlled, 0, fold_context);
+    Ok(output_state.append_insert_control(body, fold_context.string_table)?)
+}
+
 /// Carries the completed loop output through a child reference so nested
 /// `AggregateOutput` markers can insert it without folding the loop again.
 fn fold_child_template_with_insertion(
@@ -2932,27 +3466,22 @@ fn fold_child_view(
     fold_context: &mut TirFoldContext<'_>,
     input: &FoldTraversalInput<'_, '_>,
 ) -> FoldStep<TemplateFoldResult> {
-    let root = input.view.root_ref();
-    let store = input.view.store();
-    let needed = root_needs_standalone_ordered_budget(store, root);
-    let span = store.get_template(root).and_then(|template| template.span);
-    with_standalone_ordered_budget(fold_context, span, needed, |fold_context| {
-        if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
-            fold_exact_view(input, fold_context)
-        } else {
-            fold_tir_template_with_view(fold_context, input, None)
-        }
-    })
+    if input.view.phase().is_at_least(TemplateTirPhase::Composed) {
+        fold_exact_view(input, fold_context)
+    } else {
+        fold_tir_template_with_view(fold_context, input, None)
+    }
 }
 
+/// A read of an open slot loop's binding, kept with any coercion its position applies.
 fn projected_loop_read(
     expression: ExprId,
     ordered_role: Option<OrderedContributionRole>,
     fold_context: &TirFoldContext<'_>,
 ) -> Result<Option<FoldedConstTemplatePiece>, TemplateError> {
-    let mut current = expression;
+    let mut view = fold_context.expression_builder.view(expression)?;
+    let mut coerced = None;
     loop {
-        let view = fold_context.expression_builder.view(current)?;
         match view.operation() {
             ExpressionOperationView::Reference(path) => {
                 let binding = fold_context
@@ -2965,18 +3494,25 @@ fn projected_loop_read(
                         Some(FoldedConstTemplatePiece::LoopItem {
                             role: ordered_role,
                             level: *level,
+                            coerced,
                         })
                     }
                     Some(TemplateBindingValue::LoopIndex { level, .. }) => {
                         Some(FoldedConstTemplatePiece::LoopIndex {
                             role: ordered_role,
                             level: *level,
+                            coerced,
                         })
                     }
                     _ => None,
                 });
             }
-            ExpressionOperationView::Coerce { value, .. } => current = value.id(),
+            ExpressionOperationView::Coerce { value, .. } => {
+                if coerced.is_none() {
+                    coerced = Some(view.value_type_id()?);
+                }
+                view = value;
+            }
             _ => return Ok(None),
         }
     }

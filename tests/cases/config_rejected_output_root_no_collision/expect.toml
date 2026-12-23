@@ -1,0 +1,12 @@
+entry = "."
+
+# The rejected supply must not fall back to its default and collide with the release root.
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+path = "input/@config.moth"
+line = 3

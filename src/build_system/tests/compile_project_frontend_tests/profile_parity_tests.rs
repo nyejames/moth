@@ -266,7 +266,7 @@ fn assert_same_semantics(expected: &str, actual: &str) {
     }
 }
 
-const CONFIG: &str = "project #= (\n    name = \"profile_parity\",\n)\nhtml #= ()\n";
+const CONFIG: &str = "[in project_name:profile_parity]\n";
 
 /// Required const calls, a folded const fragment, static selection, authored-dead validation,
 /// constraint evidence beside ordinary calls, imported and trusted Core calls and a generated
@@ -773,8 +773,8 @@ fn local_and_package_const_graphs_keep_shared_allocations_without_const_runtime_
         };
         // The tens digit records the copied sibling's length; the units digit the original's.
         assert_eq!(
-            counts.value,
-            OwnedFoldedString::Text("21/21/21/11/21".to_owned())
+            counts.value.require_text().expect("textual fragment"),
+            &OwnedFoldedString::Text("21/21/21/11/21".to_owned())
         );
 
         assert_ordinary_local_target(entry, strings, "runtime_length", 3);
@@ -922,7 +922,9 @@ fn const_calls_preserve_structural_resources_and_project_config_provenance() {
         let [fragment] = metadata.const_top_level_fragments.as_slice() else {
             panic!("expected one structural const fragment");
         };
-        let OwnedFoldedString::Pieces(pieces) = &fragment.value else {
+        let OwnedFoldedString::Pieces(pieces) =
+            fragment.value.require_text().expect("textual fragment")
+        else {
             panic!("the const fragment must keep the URLs structural");
         };
         let [
@@ -937,7 +939,7 @@ fn const_calls_preserve_structural_resources_and_project_config_provenance() {
             panic!("the resource must belong to the project module");
         };
         assert_eq!(config.project_name, "profile_parity");
-        assert!(config.setting_span("name").is_some());
+        assert!(config.setting_span("project_name").is_some());
         assert_eq!(
             owner.package(),
             &StablePackageIdentity::project_local(&config.project_name)

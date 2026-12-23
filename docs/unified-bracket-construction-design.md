@@ -13,7 +13,7 @@ Unify text templates, collection literals and map literals around square bracket
 
 The motivating uses are binary data, ordinary sequence construction and package-defined UI trees. A package can choose its component representation and explicitly render it to `String`. The compiler does not privilege a component system.
 
-Read sections 1-5 for construction and inference, 6-9 for evaluation and collection contracts and 10-14 for slots, wrappers and HTML. Part II describes compiler ownership. Part III maps the migration to tests and roadmap work. Examples are independent unless connected explicitly.
+Read sections 1-5 for construction and inference, 6-9 for evaluation and collection contracts and 10-14 for slots, wrappers and HTML. Part II describes compiler ownership. The cutover is complete, so sections 25, 26 and Part III are a record of how it was staged and checked. Examples are independent unless connected explicitly.
 
 ## Surrounding source syntax
 
@@ -268,14 +268,9 @@ Use the ordinary [map storage rules](docs/collections/hash-maps.mtf) for text. R
 
 ### 10. Typed slots
 
-Sections 10 and 11 describe the syntax migration baseline. After qualification,
-the [value slot design](template-value-slots-design.md) extends these rules
-with typed direct reads, whole inserts and colonless applications with
-arguments. The collecting behaviour below still applies to untyped reads.
+An untyped slot collects ordered contributions, as described below. A type after the key declares a slot that takes exactly one value. The [value slot design](template-value-slots-design.md) owns typed reads, whole arguments, predicates and optional output.
 
-A slot collects ordered contributions. It does not require exactly one value. Use an ordinary parameter or Custom Type field to express an exactly-one requirement.
-
-Use `[from]` for default content, `[from title]` for a named slot and `[from 1]` for the first position. Keys are bare names or positive integer positions. Read a slot without introducing a binding. A read owns its whole head and has no body. Its optional fallback follows the key, as in `[from = "Body"]` or `[from title = "Draft"]`. Ordinary reads have no type annotation. Pipes introduce bindings only where the grammar calls for them.
+Use `[from]` for default content, `[from title]` for a named slot and `[from 1]` for the first position. Keys are bare names or positive integer positions. Read a slot without introducing a binding. A read owns its whole head and has no body. Its optional fallback follows the key, as in `[from = "Body"]` or `[from title = "Draft"]`. Pipes introduce bindings only where the grammar calls for them.
 
 ```moth
 card #String = [$html:
@@ -290,7 +285,7 @@ card #String = [$html:
 
 Each positional, named or default key has one receiving type at definition. All occurrences agree. If a slot must both join text and collect texts, report both conflicting uses in the definition. A package can accept `[String]` and explicitly join that collection. Callers cannot change the published contract.
 
-A named open wrapper requires a colon to apply it. `alias #= card` keeps the wrapper open. `[card]` cannot store or render the open helper. `[card:]` applies it with no body contribution, allowing defaults. `[card:[""]]` supplies empty text to a default text slot and suppresses its fallback. Only slots introduced in the new composition remain open.
+A named open wrapper applies when arguments follow it, as in `[card, value]`, or its head opens a body. `alias #= card` keeps the wrapper open. `[card]` cannot store or render the open helper. `[card:]` applies it with no body contribution, allowing defaults. `[card:[""]]` supplies empty text to a default text slot and suppresses its fallback. Only slots introduced in the new composition remain open.
 
 ```moth
 img #String = [$html:<img src="[from 1]" style="[from style]" alt="[from]">]
@@ -308,9 +303,9 @@ In the first application the path supplies one value to position 1. The wrapper 
 
 Reject `[img, ..logo:Alt]` at the dots. Suggest `[img, logo:Alt]` for an existing path. With two text operands, `[img, [base, file]:Alt]` supplies a `[String]` where the slot expects text. Diagnose that mismatch and suggest spreading inside the inner construction. Never reinterpret the two texts as separate arguments.
 
-An insert names exactly one destination. Write `[in title:Guide]` or `[in title, $md:Guide]`. A compatible formatter or receiver may share the head. Keep direct entry inserts distinct from ordinary applications as in section 14. Route loose head contributions after the receiver, then loose body contributions, to positional slots in ascending order. Route any remainder to the default slot or diagnose it if no such slot exists. Route each contribution before composing it. A loop occupies one position regardless of its runtime length. A nested collection argument supplies one value. Never allocate positions by counting emitted elements.
+An insert names exactly one destination. Write `[in title:Guide]` or `[in title, $md:Guide]` to supply content and `[in title, value]` to supply one whole argument. A compatible formatter or receiver may share the head of the colon form. Keep direct entry inserts distinct from ordinary applications as in section 14. Route loose head contributions after the receiver, then loose body contributions, to positional slots in ascending order. Route any remainder to the default slot or diagnose it if no such slot exists. Route each contribution before composing it. A loop occupies one position regardless of its runtime length. A nested collection argument supplies one value. Never allocate positions by counting emitted elements.
 
-Each occurrence may have its own completed compile-time default of the receiving type. An unfilled occurrence without a default emits that type's empty result. Supplying an empty value or a conditional that produces no output suppresses the default. Repeated occurrences replay the routed result without repeating its effects. Evaluate selected application arguments in authored order. Reuse the existing runtime slot source plan.
+Each untyped occurrence may have its own completed compile-time default of the receiving type. An unfilled occurrence without a default emits that type's empty result. Supplying an empty value or a conditional that produces no output suppresses the default. Repeated occurrences replay the routed result without repeating its effects. Evaluate selected application arguments in authored order. Reuse the existing runtime slot source plan.
 
 An insert is routed only to its immediate receiver. There is no ancestor search, ambient output effect or implicit resource forwarding across bindings, function calls or module boundaries. Unknown keys remain diagnostics. A typed mismatch is diagnosed at the contribution with the receiver's declaration as useful related context.
 
@@ -486,9 +481,9 @@ $runtime
 
 At the entry root `[page]` would store one text, producing `[String]`. Use `[..page]`. The text receiver also rejects `[42]`. Use `[:[42]]` for formatted digits. Render other collections or nominal nodes explicitly. Direct builder `in` destinations have registered output contracts and remain root-only and const-required. Reject `$runtime` on those inserts. Ordinary slots cannot address the builder.
 
-The `stylesheets` insert requires a single CSS origin. The HTML builder deduplicates each complete rendered `head` contribution. Concatenating head snippets loses their individual deduplication boundaries. Multi-resource and typed collection handoffs require separate design.
+The `stylesheets` insert requires a single CSS origin. The HTML builder deduplicates each complete rendered `head` contribution. Concatenating head snippets loses their individual deduplication boundaries. A stylesheet insert which names several resources requires separate design.
 
-A different destination type, such as a byte sequence, would need an explicit builder contract. This work adds no binary builder, arbitrary sink conversion or output-purpose directive. A `.mtf` source retains its Markdown and prelude contract. Plain `.md` uses its own adapter. Importing either file cannot change its content type.
+The compiler's internal registration contract also allows destinations of other types, as described in the [value slot design](template-value-slots-design.md#two-kinds-of-root). The public SDK doesn't expose it yet. There is no binary builder, arbitrary sink conversion or output-purpose directive. A `.mtf` source retains its Markdown and prelude contract. Plain `.md` uses its own adapter. Importing either file cannot change its content type.
 
 ## Part II - Compiler impact and simplification
 
@@ -609,7 +604,7 @@ Isolate each evaluation and commit only complete reachable results. Retain defer
 
 Local and public templates share `ConstTemplatePattern` in [folded_template.rs](../src/compiler_frontend/folded_template.rs). [folded_value.rs](../src/compiler_frontend/folded_value.rs) projects the public form separately from ordinary folded values.
 
-A completed collection exports an ordinary folded value with canonical types and stable provenance. A public open template publishes the stable output type, slot schema, defaults and the minimal structural data necessary to reproduce the existing composition contract. It never exports a donor-local TIR ID, AST expression ID, local type ID, runtime slot plan or a live semantic store. Reconstruction, if required, creates consumer-local data through the existing compiler-owned import boundary.
+A completed collection exports an ordinary folded value with canonical types and stable provenance. A public open template publishes the stable output type, each slot's mode and type, defaults, predicates and the minimal structural data necessary to reproduce the existing composition contract. It never exports a donor-local TIR ID, AST expression ID, local type ID, runtime slot plan or a live semantic store. Reconstruction, if required, creates consumer-local data through the existing compiler-owned import boundary.
 
 A slot-driven loop in an open pattern needs a stable source key, a resolved collection contract, a body and references to its item and index. Reuse the typed pattern and its existing ownership of output, defaults and provenance. Rebind captures to fresh local identities on reconstruction. Store a single body independent of the number of incoming elements. Include semantic body changes in invalidation. Keep diagnostic sites at their actual origins and exclude site-only movement from the interface fingerprint. Once bound, reuse ordinary collection folding and runtime lowering.
 

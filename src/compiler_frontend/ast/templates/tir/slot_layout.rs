@@ -21,9 +21,11 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralReceiver;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
-use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template::{SlotKey, SlotParameter};
 use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
-use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::tir::construction_output::{
+    ConstructionOutput, MemberEvidence, reject_const_map,
+};
 use crate::compiler_frontend::ast::templates::tir::ids::{
     SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
 };
@@ -36,11 +38,18 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplateSlotReason};
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::folded_template::{SlotReceiverDefault, SlotReceiverValue};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::type_coercion::contextual::should_wrap_in_option;
+use crate::compiler_frontend::type_coercion::parse_context::{
+    CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
+};
 
 /// Unique slot targets addressable from one template tree.
 #[derive(Debug, Clone)]
@@ -57,6 +66,8 @@ pub(crate) struct TirSlotSchema<T = ConstructionOutput> {
     ///      walk. The layout the planner already collected owns the fact, so deciding whether
     ///      the walk has work never needs a second scan.
     pub(crate) has_supplied_guards: bool,
+    /// Lane loops whose lone predicate implied `Bool?`, with their keys.
+    implied_predicates: Vec<(SlotKey, TemplateIrNodeId)>,
     keys: FxHashMap<SlotKey, TirSlotReceivingType<T>>,
     value_conflict: Option<SlotTypeConflict<T>>,
     guard_conflicts: FxHashMap<SlotKey, SlotTypeConflict<T>>,
@@ -72,6 +83,7 @@ impl<T> Default for TirSlotSchema<T> {
             named_slots: FxHashSet::default(),
             positional_slots: Vec::new(),
             has_supplied_guards: false,
+            implied_predicates: Vec::new(),
             keys: FxHashMap::default(),
             value_conflict: None,
             guard_conflicts: FxHashMap::default(),
@@ -217,8 +229,12 @@ impl SiteLabel {
         draft: DiagnosticDraft,
         message: LabelDraftMessage,
     ) -> DiagnosticDraft {
-        let (Some(donor), Some(span)) = (self.donor, self.span) else {
-            return draft.with_local_label_cover(self.span.into(), message);
+        // A builder destination has no authored site to point at.
+        let Some(span) = self.span else {
+            return draft;
+        };
+        let Some(donor) = self.donor else {
+            return draft.with_local_label_cover(Some(span).into(), message);
         };
         let label = draft.label_count();
         draft
@@ -234,9 +250,52 @@ pub(crate) struct TirSlotReceivingType<T = ConstructionOutput> {
     /// `None` when `span` belongs to this module.
     owner: Option<TemplateSiteOwner>,
     consumes_value: bool,
+    /// Present when the key takes one typed value. `output` is then its lane.
+    value: Option<SlotValueContract>,
+}
+
+/// What every read of one value key shares.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlotValueContract {
+    pub(crate) type_id: TypeId,
+    /// See [`SlotParameter::body`].
+    pub(crate) body: Option<ConstructionOutput>,
+    /// See [`SlotParameter::implied_type`].
+    implied_type: bool,
+    /// The value an application without a supply uses. Absent makes a supply required.
+    pub(crate) default: Option<SlotValueDefault>,
+}
+
+impl SlotValueContract {
+    pub(crate) fn published(&self) -> SlotReceiverValue<TypeId> {
+        SlotReceiverValue {
+            type_id: self.type_id,
+            body: self.body.map(ConstructionOutput::pattern_output),
+            default: match self.default {
+                None => SlotReceiverDefault::Required,
+                Some(default) if default.implied => SlotReceiverDefault::Implied,
+                Some(_) => SlotReceiverDefault::Authored,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlotValueDefault {
+    /// `None` when the template selected away every read, so nothing can render it.
+    pub(crate) value: Option<ConstValueId>,
+    /// The `none` of an optional type, which any authored default replaces.
+    pub(crate) implied: bool,
+    site: TemplateSite,
 }
 
 impl TirSlotReceivingType<ConstructionOutput> {
+    /// The type a complete supply must have.
+    pub(super) fn value_type(self) -> TypeId {
+        self.value
+            .map_or(self.output.result_type(), |value| value.type_id)
+    }
+
     pub(crate) fn argument_mismatch(
         self,
         key: &SlotKey,
@@ -251,12 +310,9 @@ impl TirSlotReceivingType<ConstructionOutput> {
             } else {
                 InvalidTemplateSlotReason::ArgumentTypeMismatch
             },
-            match key {
-                SlotKey::Named(name) => Some(*name),
-                _ => None,
-            },
+            key.name(),
             None,
-            Some(self.output.result_type()),
+            Some(self.value_type()),
             Some(contributed),
             span,
         );
@@ -274,11 +330,130 @@ impl TirSlotReceivingType<ConstructionOutput> {
 pub(crate) struct RoutedSlotArgument {
     pub(crate) key: SlotKey,
     receiving: TirSlotReceivingType<ConstructionOutput>,
+    /// One complete argument rather than one child of an insert body.
+    whole: bool,
 }
 
 impl RoutedSlotArgument {
     pub(crate) fn output(self) -> ConstructionOutput {
-        self.receiving.output
+        match self.receiving.value {
+            Some(SlotValueContract {
+                body: Some(body), ..
+            }) if !self.whole => body,
+            _ => self.receiving.output,
+        }
+    }
+
+    /// The construction one loop completes as this argument. A value slot owns its bound.
+    /// Loose content only adds to its receiver, which counts what it keeps.
+    pub(in crate::compiler_frontend::ast::templates) fn loop_output(
+        self,
+        environment: &mut TypeEnvironment,
+    ) -> ConstructionOutput {
+        if self.is_value() {
+            self.output()
+        } else {
+            self.output().unbounded(environment)
+        }
+    }
+
+    pub(crate) fn as_whole(self, whole: bool) -> Self {
+        Self { whole, ..self }
+    }
+
+    /// The contract raw body text supplies. It builds an optional or fixed-size text value, as
+    /// an insert body does.
+    pub(super) fn for_raw_text(self) -> Self {
+        let body = self.as_whole(false);
+        if body.constructs_text_value() {
+            body
+        } else {
+            self
+        }
+    }
+
+    /// Whether a text body becomes this key's value in a step of its own. Plain `String`
+    /// output is already the value.
+    pub(super) fn constructs_text_value(self) -> bool {
+        self.constructs_value()
+            && self.output().is_text()
+            && self.receiving.output != ConstructionOutput::Text
+    }
+
+    /// The type this argument must have by itself, when no per-child rule applies.
+    pub(in crate::compiler_frontend::ast) fn exact_type(self) -> Option<TypeId> {
+        let value = self.receiving.value?;
+        (self.whole || value.body.is_none()).then_some(value.type_id)
+    }
+
+    /// Whether the key takes a value which no template body can build.
+    pub(in crate::compiler_frontend::ast::templates) fn takes_one_expression(self) -> bool {
+        self.receiving
+            .value
+            .is_some_and(|value| value.body.is_none())
+    }
+
+    /// Whether an insert body is refused because a map or record needs a whole argument.
+    pub(in crate::compiler_frontend::ast::templates) fn body_needs_whole_argument(
+        self,
+        environment: &TypeEnvironment,
+    ) -> bool {
+        self.receiving.value.is_some_and(|value| {
+            let inner = environment
+                .option_inner_type(value.type_id)
+                .unwrap_or(value.type_id);
+            !self.whole
+                && value.body.is_none()
+                && (environment.is_map_type(inner)
+                    || environment.fields_for(inner).is_some()
+                        && environment.variants_for(inner).is_none_or(<[_]>::is_empty))
+        })
+    }
+
+    /// Whether an aggregate built inside the lane is already the value. An optional value
+    /// still needs its completed construction wrapped.
+    pub(in crate::compiler_frontend::ast::templates) fn accepts_aggregate(self) -> bool {
+        self.receiving
+            .value
+            .is_none_or(|value| value.body == Some(self.receiving.output))
+    }
+
+    /// Whether an insert body constructs this key's one value.
+    pub(in crate::compiler_frontend::ast::templates) fn constructs_value(self) -> bool {
+        !self.whole
+            && self
+                .receiving
+                .value
+                .is_some_and(|value| value.body.is_some())
+    }
+
+    /// The type an insert body's finished construction is wrapped into, for an optional value.
+    pub(in crate::compiler_frontend::ast::templates) fn present_body_type(self) -> Option<TypeId> {
+        let value = self.receiving.value.filter(|_| !self.whole)?;
+        (value.body? != self.receiving.output).then_some(value.type_id)
+    }
+
+    /// Reports a supply that breaks the one-value contract, with the declaration labelled.
+    pub(in crate::compiler_frontend::ast::templates) fn value_error(
+        self,
+        reason: InvalidTemplateSlotReason,
+        span: Option<SourceSpan>,
+        owners: &TemplateSiteOwners,
+    ) -> DiagnosticDraft {
+        owners.resolve(self.receiving.site()).apply(
+            templates::invalid_template_slot(reason, self.key.name(), None, span),
+            LabelDraftMessage::PreviousDeclaration,
+        )
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn is_required(self) -> bool {
+        self.receiving
+            .value
+            .is_some_and(|value| value.default.is_none())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn is_value(self) -> bool {
+        self.receiving.value.is_some()
     }
 
     pub(in crate::compiler_frontend::ast::templates) fn consumes_value(self) -> bool {
@@ -289,20 +464,33 @@ impl RoutedSlotArgument {
         self,
         environment: &mut TypeEnvironment,
     ) -> Option<OrderedLiteralReceiver> {
-        let (store, splice) = match self.output() {
-            output @ ConstructionOutput::Ordered { element_type, .. } => {
-                (element_type, output.unbounded(environment).result_type())
-            }
-            ConstructionOutput::FixedText(_) => {
-                let chars = environment.intern_collection(environment.builtins().char, None);
-                (chars, chars)
-            }
-            ConstructionOutput::Text => return None,
-        };
-        Some(OrderedLiteralReceiver {
-            store,
-            splice,
-            named_slot: matches!(self.key, SlotKey::Named(_)),
+        if self.exact_type().is_some() {
+            return None;
+        }
+        self.output()
+            .literal_receiver(matches!(self.key, SlotKey::Named(_)), environment)
+    }
+
+    /// Literal hint for an operand which supplies this argument or one of its body's children.
+    pub(in crate::compiler_frontend::ast::templates) fn expected_type(
+        self,
+        environment: &TypeEnvironment,
+    ) -> ExpectedType {
+        match self.exact_type() {
+            Some(exact) => parse_expectation_for_type_id(exact, environment),
+            None => self.output().interpolation_expected_type(environment),
+        }
+    }
+
+    /// The target an operand's `cast` takes. Only an exact value names one before routing.
+    pub(in crate::compiler_frontend::ast::templates) fn cast_target(
+        self,
+        environment: &TypeEnvironment,
+        strings: &StringTable,
+        paths: &PathInternerFork,
+    ) -> CastTargetContext {
+        self.exact_type().map_or(CastTargetContext::None, |exact| {
+            cast_target_context_for_type_id(exact, environment, strings, paths)
         })
     }
 
@@ -340,6 +528,19 @@ impl RoutedSlotArgument {
         )
     }
 
+    /// The body-content counterpart of [`super::ConstructionOutput::present_payload`]. An
+    /// argument with an exact type is one whole value, which never suppresses absence.
+    pub(in crate::compiler_frontend::ast) fn present_payload(
+        self,
+        contributed: TypeId,
+        environment: &TypeEnvironment,
+    ) -> Option<TypeId> {
+        match self.exact_type() {
+            Some(_) => None,
+            None => self.output().present_payload(contributed, environment),
+        }
+    }
+
     pub(crate) fn contribution_role(
         self,
         contributed: TypeId,
@@ -347,7 +548,43 @@ impl RoutedSlotArgument {
         scope: &ScopeContext,
         span: Option<SourceSpan>,
     ) -> Result<Option<OrderedContributionRole>, TemplateError> {
+        self.member_role(contributed, MemberEvidence::Value, environment, scope, span)
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn member_role(
+        self,
+        contributed: TypeId,
+        evidence: MemberEvidence,
+        environment: &TypeEnvironment,
+        scope: &ScopeContext,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<OrderedContributionRole>, TemplateError> {
+        let mut contributed = contributed;
+        if let Some(exact) = self.exact_type() {
+            if contributed != exact && !should_wrap_in_option(contributed, exact, environment) {
+                return Err(self
+                    .argument_mismatch(contributed, false, span, scope)
+                    .into());
+            }
+            let lane = self.output();
+            if lane.is_ordered() {
+                if evidence == MemberEvidence::Value {
+                    reject_const_map(exact, environment, scope, span)?;
+                }
+                // The lane already says how it holds one value. A generic body must not
+                // keep that role, because its type argument can change the lane.
+                return Ok(Some(if lane.result_type() == exact {
+                    OrderedContributionRole::SpliceElements
+                } else {
+                    OrderedContributionRole::StoreOne
+                }));
+            }
+            contributed = exact;
+        }
         if self.output().is_ordered() {
+            if evidence == MemberEvidence::Value {
+                reject_const_map(contributed, environment, scope, span)?;
+            }
             return self
                 .output()
                 .contribution_role_with_mismatch(
@@ -374,6 +611,79 @@ impl RoutedSlotArgument {
 }
 
 impl<T> TirSlotReceivingType<T> {
+    pub(crate) fn new(output: T, site: TemplateSite, consumes_value: bool) -> Self {
+        Self {
+            output,
+            span: site.span,
+            owner: site.owner,
+            consumes_value,
+            value: None,
+        }
+    }
+
+    /// Reads one typed value through the lane `output`.
+    pub(crate) fn for_value(
+        output: T,
+        parameter: SlotParameter,
+        default: Option<ConstValueId>,
+        site: TemplateSite,
+    ) -> Self {
+        Self {
+            value: Some(SlotValueContract {
+                type_id: parameter.type_id,
+                body: parameter.body,
+                implied_type: parameter.implied_type,
+                default: default.map(|value| SlotValueDefault {
+                    value: Some(value),
+                    implied: parameter.implied_default,
+                    site,
+                }),
+            }),
+            ..Self::new(output, site, true)
+        }
+    }
+
+    pub(super) fn map_output<U>(self, output: impl FnOnce(T) -> U) -> TirSlotReceivingType<U> {
+        TirSlotReceivingType {
+            output: output(self.output),
+            span: self.span,
+            owner: self.owner,
+            consumes_value: self.consumes_value,
+            value: self.value,
+        }
+    }
+
+    /// Restores a published value contract around the default its rebuilt reads carry.
+    pub(super) fn with_published_value(
+        self,
+        published: &SlotReceiverValue<TypeId>,
+        default: Option<ConstValueId>,
+    ) -> Self {
+        let site = self.site();
+        Self {
+            value: Some(SlotValueContract {
+                type_id: published.type_id,
+                body: published
+                    .body
+                    .as_ref()
+                    .map(ConstructionOutput::from_pattern_output),
+                implied_type: false,
+                default: (published.default != SlotReceiverDefault::Required).then_some(
+                    SlotValueDefault {
+                        value: default,
+                        implied: published.default == SlotReceiverDefault::Implied,
+                        site,
+                    },
+                ),
+            }),
+            ..self
+        }
+    }
+
+    pub(crate) fn value(&self) -> Option<&SlotValueContract> {
+        self.value.as_ref()
+    }
+
     /// A guard-only key decides presence and renders no payload.
     pub(crate) fn consumes_value(&self) -> bool {
         self.consumes_value
@@ -389,13 +699,79 @@ impl<T> TirSlotReceivingType<T> {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SlotTypeConflict<T = ConstructionOutput> {
+    pub(crate) key: SlotKey,
+    pub(crate) reason: InvalidTemplateSlotReason,
     pub(crate) earlier: TirSlotReceivingType<T>,
     pub(crate) later: TirSlotReceivingType<T>,
 }
 
+/// Merges a later value-consuming occurrence into the first, or says why they disagree.
+///
+/// Reads of one value may meet in any order, so the one authored default replaces an
+/// implied one whichever comes first.
+fn agree<T: Copy + Eq>(
+    first: &mut TirSlotReceivingType<T>,
+    later: &TirSlotReceivingType<T>,
+) -> Result<(), InvalidTemplateSlotReason> {
+    let (first_value, later_value) = match (&mut first.value, &later.value) {
+        (Some(first), Some(later)) => (first, later),
+        (None, None) if first.output == later.output => return Ok(()),
+        (None, None) => return Err(InvalidTemplateSlotReason::ConflictingReceivingTypes),
+        _ => return Err(InvalidTemplateSlotReason::ConflictingSlotModes),
+    };
+    if first_value.type_id != later_value.type_id {
+        // A lone predicate only implies `Bool?`, so an explicit `Bool` in either order wins.
+        if later_value.implied_type && first_value.type_id == builtin_type_ids::BOOL {
+            return Ok(());
+        }
+        if first_value.implied_type && later_value.type_id == builtin_type_ids::BOOL {
+            let consumes_value = first.consumes_value || later.consumes_value;
+            *first = TirSlotReceivingType {
+                consumes_value,
+                ..*later
+            };
+            return Ok(());
+        }
+        return Err(InvalidTemplateSlotReason::ConflictingReceivingTypes);
+    }
+    first_value.implied_type &= later_value.implied_type;
+    match (first_value.default, later_value.default) {
+        (Some(first), Some(later))
+            if !first.implied && !later.implied && first.value != later.value =>
+        {
+            return Err(InvalidTemplateSlotReason::DuplicateValueDefault);
+        }
+        (None | Some(SlotValueDefault { implied: true, .. }), Some(later)) => {
+            first_value.default = Some(later);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl<T> TirSlotSchema<T> {
+    /// Predicate loops which implied `Bool?` for a key the wrapper declares as `Bool`.
+    pub(in crate::compiler_frontend::ast::templates) fn narrowed_predicates(
+        &self,
+    ) -> impl Iterator<Item = TemplateIrNodeId> + '_ {
+        self.implied_predicates
+            .iter()
+            .filter(|(key, _)| {
+                self.keys
+                    .get(key)
+                    .and_then(|receiving| receiving.value)
+                    .is_some_and(|value| value.type_id == builtin_type_ids::BOOL)
+            })
+            .map(|&(_, node_id)| node_id)
+    }
+
     pub(crate) fn has_any_slots(&self) -> bool {
         self.has_default_slot || !self.named_slots.is_empty() || !self.positional_slots.is_empty()
+    }
+
+    /// Whether every key's argument reaches the output unconditionally.
+    pub(in crate::compiler_frontend::ast) fn keeps_every_argument(&self) -> bool {
+        self.guarded_consumers.is_none() && self.keys.values().all(|key| key.consumes_value)
     }
 
     /// Whether any slot depends on guard presence for every value occurrence.
@@ -490,69 +866,62 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
         span: Option<SourceSpan>,
         consumes_value: bool,
     ) {
-        self.record_key_at(
+        self.record_receiver(
             key,
-            output,
-            TemplateSite { span, owner: None },
-            consumes_value,
+            TirSlotReceivingType::new(output, TemplateSite { span, owner: None }, consumes_value),
         );
     }
 
-    /// Records one occurrence with its diagnostic site.
-    pub(crate) fn record_key_at(
-        &mut self,
-        key: &SlotKey,
-        output: T,
-        site: TemplateSite,
-        consumes_value: bool,
-    ) {
-        let occurrence = TirSlotReceivingType {
-            output,
-            span: site.span,
-            owner: site.owner,
-            consumes_value,
+    /// Records one occurrence with its complete contract and diagnostic site.
+    pub(crate) fn record_receiver(&mut self, key: &SlotKey, occurrence: TirSlotReceivingType<T>) {
+        let Some(first) = self.keys.get_mut(key) else {
+            self.insert_key(*key, occurrence);
+            return;
         };
-        if let Some(first) = self.keys.get_mut(key) {
-            if first.consumes_value == consumes_value && first.output != output {
-                let conflict = SlotTypeConflict {
-                    earlier: *first,
-                    later: occurrence,
-                };
-                if consumes_value {
-                    self.value_conflict.get_or_insert(conflict);
-                } else {
-                    self.guard_conflicts.entry(*key).or_insert(conflict);
-                }
-            } else if consumes_value && !first.consumes_value {
+        if first.consumes_value != occurrence.consumes_value {
+            if occurrence.consumes_value {
                 *first = occurrence;
                 self.guard_conflicts.remove(key);
             }
             return;
         }
-        self.insert_key(*key, occurrence);
+        let Err(reason) = agree(first, &occurrence) else {
+            return;
+        };
+        let mut earlier = *first;
+        if reason == InvalidTemplateSlotReason::DuplicateValueDefault
+            && let Some(default) = earlier.value.and_then(|value| value.default)
+        {
+            // An earlier read without a default says nothing about this conflict.
+            earlier.span = default.site.span;
+            earlier.owner = default.site.owner;
+        }
+        let conflict = SlotTypeConflict {
+            key: *key,
+            reason,
+            earlier,
+            later: occurrence,
+        };
+        if occurrence.consumes_value {
+            self.value_conflict.get_or_insert(conflict);
+        } else {
+            self.guard_conflicts.entry(*key).or_insert(conflict);
+        }
     }
 
     /// Restores an authored receiver contract into a schema rebuilt from selected pieces.
     ///
     /// WHAT: inserts a missing key exactly as [`Self::record_key`] does; otherwise overwrites the
-    ///       existing key's output, value-consumer flag and site; then replaces the key's guard
+    ///       existing key's contract and site; then replaces the key's guard
     ///       ancestry with the authored replay condition, which `None` makes unconditional.
     /// WHY: selected-away occurrences can leave the rebuilt key guard-only or with another output,
     ///      and the published declaration decides its contract, diagnostics and replay ancestry.
     pub(crate) fn restore_receiver(
         &mut self,
         key: &SlotKey,
-        output: T,
-        consumes_value: bool,
+        receiver: TirSlotReceivingType<T>,
         replay_condition: Option<&[Vec<SlotKey>]>,
-        site: TemplateSite,
     ) {
-        let receiver = TirSlotReceivingType {
-            output,
-            span: site.span,
-            owner: site.owner,
-            consumes_value,
-        };
         if let Some(existing) = self.keys.get_mut(key) {
             *existing = receiver;
             self.guard_conflicts.remove(key);
@@ -640,7 +1009,29 @@ impl<T: Copy + Eq> TirSlotSchema<T> {
 impl TirSlotSchema<ConstructionOutput> {
     pub(crate) fn routed_argument(&self, key: SlotKey) -> Option<RoutedSlotArgument> {
         let receiving = self.receiving_type(&key)?;
-        Some(RoutedSlotArgument { key, receiving })
+        Some(RoutedSlotArgument {
+            key,
+            receiving,
+            whole: false,
+        })
+    }
+
+    /// The default an unrouted occurrence uses. Every read of a value shares one.
+    pub(crate) fn fallback(
+        &self,
+        key: &SlotKey,
+        occurrence: Option<ConstValueId>,
+    ) -> Option<ConstValueId> {
+        match self.keys.get(key).and_then(|receiving| receiving.value) {
+            Some(value) => value.default.and_then(|default| default.value),
+            None => occurrence,
+        }
+    }
+
+    pub(crate) fn takes_loose_value(&self) -> bool {
+        self.keys
+            .iter()
+            .any(|(key, receiving)| receiving.value.is_some() && key.name().is_none())
     }
 
     /// A text result can still contain an ordered receiver. Its default must
@@ -652,7 +1043,7 @@ impl TirSlotSchema<ConstructionOutput> {
     pub(crate) fn is_portable_text(&self) -> bool {
         self.keys
             .values()
-            .all(|key| key.output == ConstructionOutput::Text)
+            .all(|key| key.output == ConstructionOutput::Text && key.value.is_none())
     }
 }
 
@@ -669,12 +1060,8 @@ impl TirSlotSchema<Option<ConstructionOutput>> {
         let output = receiving.output?;
         Some(RoutedSlotArgument {
             key,
-            receiving: TirSlotReceivingType {
-                output,
-                span: receiving.span,
-                owner: receiving.owner,
-                consumes_value: receiving.consumes_value,
-            },
+            receiving: receiving.map_output(|_| output),
+            whole: false,
         })
     }
 }
@@ -1057,18 +1444,10 @@ where
             if !placeholder.closed {
                 if layout.collect_schema {
                     walk.record_consumer(&layout.schema, placeholder.key);
-                    if let Some(receiver) = placeholder.published_receiver(store) {
-                        layout.schema.record_key_at(
-                            &placeholder.key,
-                            receiver.output.into(),
-                            receiver.site(),
-                            true,
-                        );
-                    } else {
-                        layout
-                            .schema
-                            .record_key(&placeholder.key, output, node.span, true);
-                    }
+                    layout.schema.record_receiver(
+                        &placeholder.key,
+                        placeholder.receiver(store, output, node.span),
+                    );
                 }
 
                 if layout.collect_placeholders {
@@ -1120,6 +1499,15 @@ where
         TemplateIrNodeKind::Conditional { .. }
         | TemplateIrNodeKind::Loop { .. }
         | TemplateIrNodeKind::RetainedNumericIntake(_) => {
+            if layout.collect_schema
+                && let TemplateIrNodeKind::Loop {
+                    slot_source: Some(source),
+                    ..
+                } = &node.kind
+                && store.implies_predicate_type(source)
+            {
+                layout.schema.implied_predicates.push((source.key, node_id));
+            }
             for (root, receiving) in control_slot_roots(store, &node.kind, output) {
                 collect_from_node(
                     store,

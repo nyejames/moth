@@ -1,2 +1,3 @@
-project #= (name = "test_project", const_work_limit = 100, const_memory_limit_mb = 1)
-html #= ()
+[in project_name:test_project]
+[in const_work_limit, 100]
+[in const_memory_limit_mb, 1]

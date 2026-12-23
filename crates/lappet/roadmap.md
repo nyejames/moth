@@ -105,7 +105,7 @@ decisions live in [the runtime design](docs/design.md) and
 **Accepted compiler dependency foundation:** `@config.moth` declares an exact
 external ObVer build through `@package::2026.32.5` without binding symbols in
 config. `as` replaces the visible root without changing canonical identity.
-The default project-local library is `packages/`. Fixed `project.package_libraries`
+The default project-local library is `packages/`. Fixed `package_libraries`
 settings can replace it. An explicit empty collection disables lookup without
 probes or fallback. The resolver checks only declared exact builds under
 `library/package_name/version/` and requires permission to list the immediate

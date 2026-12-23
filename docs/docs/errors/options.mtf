@@ -14,7 +14,11 @@ A value of `T` can be used where `T?` is expected.
 `none` requires an immediate optional receiving context. It is not a
 standalone inferred type.
 
-Optional values are not automatically unwrapped.
+Optional values are not automatically unwrapped. A template body is the one
+place that reads through an option: inserting an optional value there adds
+the present value, or nothing for `none`. A collection which holds `T?` still
+keeps the absent member. A wrapper can test an optional argument with a
+@../templates/#predicates (slot predicate).
 
 ### Present-value inspection
 

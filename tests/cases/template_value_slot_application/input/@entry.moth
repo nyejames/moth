@@ -1,0 +1,197 @@
+@lib single, counted, positions, reversed, named, optional, text, titled, items, grid, flat, pair_bound, wide, s1, typed_text, untyped_text, guarded_text, noted, notes, bounded, guard_only, forwarded, maybe_pair, maybe_code, tested, defaulted
+
+-- Each line renders the imported wrapper, then the same source applied to a local twin.
+single_local #[I32] = [:[from number I32]]
+counted_local #[U32] = [:[from, U32 = 0]]
+positions_local #[I32] = [:[from 1 I32][from 2 I32][from 1 I32]]
+reversed_local #[I32] = [:[from 2 I32][from 1 I32]]
+named_local #[I32] = [:[from a I32][from b I32][from a I32]]
+optional_local #[I32?] = [:[from width I32? = 7]]
+text_local #String = [:<[from 1 String]>]
+titled_local #String = [:<[from title String]>]
+items_local #[I32] = [:[from items [I32]]]
+grid_local #[[I32]] = [:[from row [I32]]]
+flat_local #[I32] = [:[from row [I32]]]
+pair_bound_local #[I32] = [:[from pair [2 I32]]]
+wide_local #[I64] = [:[from, I64]]
+
+s1_local #= [in s:[5]]
+typed_text_local #String = [:<[from s I32]>]
+untyped_text_local #String = [:<[from s]>]
+guarded_text_local #String = [:<[if from t:P][from t String]>]
+noted_local #String = [:<[from, String?]>]
+notes_local #[String?] = [:[from, String?]]
+bounded_local #String = [:<[from 1 [3 Char]]|[from t String?]>]
+guard_only_local #[2 I32] = [:[if from:[1]]]
+held_local #[I32] = [:[from row [3 I32]]]
+forwarded_local #[I32] = [:[held_local:[in row:[1][from]]]]
+listed_text #String = [:<[from, String]>]
+listed_values #[I32] = [:[from, [I32]]]
+
+show #{ values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_unsigned #{ values [U32] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_wide #{ values [I64] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_rows #{ rows [[I32]] -> String :
+    return [loop rows |row|:{[show(row)]}]
+}
+show_optional #{ values [I32?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."N"]
+        }
+    }
+    return rendered
+}
+
+show_notes #{ values [String?] -> String :
+    return [loop values |value|:<[value]>]
+}
+
+pair_of #{ n I32 -> [I32]: return [n, n]}
+
+-- A const call decides how many items these loops supply.
+called #String = [bounded, loop pair_of(1) |n|:x]
+called_local #String = [bounded_local, loop pair_of(1) |n|:x]
+
+kept {n I32 -> I32: return n}
+letter {c Char -> Char: return c}
+
+-- A body builds the value inside the option, at compile time or at runtime.
+maybe_pair_local #[I32] = [:[from row [2 I32]?]]
+maybe_code_local #String = [:<[from text [3 Char]?]>]
+tested_local #String = [:[if from items [I32]? is |v|:has][if from items is none:none]]
+
+-- A const function reads the same typed default as any other caller.
+defaulted_local #[I32] = [:[from items [I32] = [1, 2]]]
+default_total #{n I32 -> I32:
+    total ~= 0
+    loop [defaulted:] |item| { ~total += item + n }
+    loop [defaulted_local:] |item| { ~total += item * 10 }
+    return total
+}
+
+spliced #[I32] = [flat:[in row, [1, 2]]]
+spliced_local #[I32] = [flat_local:[in row, [1, 2]]]
+
+$runtime
+[:single [show([single:[in number, 1]])][show([single:[in number:[2]]])]|[show([single_local:[in number, 1]])][show([single_local:[in number:[2]]])]
+]
+$runtime
+[:counted [show_unsigned([counted:])][show_unsigned([counted, 4])][show_unsigned([counted:[5]])]|[show_unsigned([counted_local:])][show_unsigned([counted_local, 4])][show_unsigned([counted_local:[5]])]
+]
+$runtime
+[:positions [show([positions, 1, 2])][show([positions:[3][4]])][show([reversed, 1, 2])]|[show([positions_local, 1, 2])][show([positions_local:[3][4]])][show([reversed_local, 1, 2])]
+]
+$runtime
+[:named [show([named:[in b, 2][in a, 1]])]|[show([named_local:[in b, 2][in a, 1]])]
+]
+$runtime
+[:optional [show_optional([optional:])][show_optional([optional:[in width, 8]])][show_optional([optional:[in width, none]])]|[show_optional([optional_local:])][show_optional([optional_local:[in width, 8]])][show_optional([optional_local:[in width, none]])]
+]
+$runtime
+[:text [text, "a"][titled:[in title:b [:c] d]][titled:[in title:]]|[text_local, "a"][titled_local:[in title:b [:c] d]][titled_local:[in title:]]
+]
+$runtime
+[:empty [show([items:[in items, []]])].|[show([items_local:[in items, []]])].
+]
+$runtime
+[:body [show([items:[in items:[if true:[5]][loop 0 to 2 |i|:[i]]]])]|[show([items_local:[in items:[if true:[5]][loop 0 to 2 |i|:[i]]]])]
+]
+$runtime
+[:rows [show_rows([grid:[in row, [1, 2]]])]|[show_rows([grid_local:[in row, [1, 2]]])]|[show(spliced)]|[show(spliced_local)]
+]
+$runtime
+[:bound [show([pair_bound:[in pair, [3, 4]]])]|[show([pair_bound_local:[in pair, [3, 4]]])]
+]
+$runtime
+[:wide [show_wide([wide, 9223372036854775807])]|[show_wide([wide_local, 9223372036854775807])]
+]
+
+-- One evaluation per value, in authored order, shared by every read.
+tick { log ~String, name String, value I32 -> I32 :
+    ~log = [..log, ..name]
+    return value
+}
+probe {-> String:
+    log ~= ""
+    values = [named:[in b, tick(~log, "b", 2)][in a, tick(~log, "a", 1)]]
+    loose = [reversed_local, tick(~log, "x", 3), tick(~log, "y", 4)]
+    return [:[loop values |v|:<[v]>][loop loose |v|:<[v]>] [log]]
+}
+
+$runtime
+[:runtime [probe()]
+]
+
+$runtime
+[:stored [typed_text, s1][untyped_text, s1]|[typed_text_local, s1_local][untyped_text_local, s1_local]
+]
+$runtime
+[:guarded [guarded_text:[in t:]]|[guarded_text_local:[in t:]]
+]
+-- Loose text is one value, even when a comment or insert splits it.
+$runtime
+[:noted [noted:hi][noted:a[$note: x]b][noted:]|[noted_local:hi][noted_local:a[$note: x]b][noted_local:]
+]
+$runtime
+[:notes [show_notes([notes:a[$note: x]b])][show_notes([notes:])]|[show_notes([notes_local:a[$note: x]b])][show_notes([notes_local:])]
+]
+$runtime
+[:bounded [bounded:ab[$note: x]c][bounded:a[in t:T]b]|[bounded_local:ab[$note: x]c][bounded_local:a[in t:T]b]
+]
+-- A loop fills a bounded value slot. A guard keeps none of its loose content, so nothing bounds it.
+$runtime
+[:filled [bounded, loop 0 to 3 |i|:x][show([..[guard_only, loop 0 to 3 |i|:[i]]])]|[bounded_local, loop 0 to 3 |i|:x][show([..[guard_only_local, loop 0 to 3 |i|:[i]]])]
+]
+$runtime
+[:optional [loop [maybe_pair:[in row:[kept(1)][2]]] |v|:<[v]>][loop [maybe_pair:[in row:[3][4]]] |v|:<[v]>]|[loop [maybe_pair_local:[in row:[kept(1)][2]]] |v|:<[v]>][loop [maybe_pair_local:[in row:[3][4]]] |v|:<[v]>]
+]
+$runtime
+[:optional_text [maybe_code:[in text:ab[letter('c')]]][maybe_code:[in text:]]|[maybe_code_local:[in text:ab[letter('c')]]][maybe_code_local:[in text:]]
+]
+$runtime
+[:optional_test [tested:[in items:[1][2]]],[tested:[in items:]],[tested:[in items:[kept(1)]]],[tested:[in items, none]]|[tested_local:[in items:[1][2]]],[tested_local:[in items:]],[tested_local:[in items:[kept(1)]]],[tested_local:[in items, none]]
+]
+$runtime
+[:const_default [kept(default_total(0))]
+]
+$runtime
+[:held [called][show([forwarded:[2][3]])]|[called_local][show([forwarded_local:[2][3]])]|[loop [forwarded, loop pair_of(5) |n|:[kept(n)]] |x|:<[x]>][loop [held_local:[in row:[loop pair_of(5) |n|:[kept(n)]]]] |x|:<[x]>]
+]
+$runtime
+[:loops [listed_text, loop [1, 2] |x|:[x]]|[show([listed_values, loop [1, 2] |x|:[x]])]
+]
+
+ga type T { v T -> [T] :
+    wr #[T] = [:[from r T][from r T]]
+    return [wr, [in r, v]]
+}
+gb type T { v T -> [T] :
+    wr #[T] = [:[from r T]]
+    return [wr:[in r:[v]]]
+}
+mapped {n I32 -> String:
+    mw #[[String = I32]] = [:[from r [String = I32]]]
+    table [String = I32] = ["a" = n]
+    maps = [mw, [in r, table]]
+    return [:[loop maps |m|:<[m.length]>]]
+}
+generic {-> String:
+    ones = ga(3)
+    lists = ga([1, 2])
+    built = gb(4)
+    return [:[loop ones |v|:<[v]>][loop lists |row|:{[loop row |v|:[v]]}][loop built |v|:<[v]>]]
+}
+
+$runtime
+[:generic [generic()]|[mapped(1)]
+]

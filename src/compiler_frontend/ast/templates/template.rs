@@ -14,10 +14,11 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplateIrStore, TemplateTirPhase, TemplateTirReference,
+    ConstructionOutput, TemplateIrStore, TemplateTirPhase, TemplateTirReference,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, OrderedConstructionRestriction};
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
@@ -42,6 +43,13 @@ impl SlotKey {
     pub fn named(name: StringId) -> Self {
         Self::Named(name)
     }
+
+    pub(crate) fn name(self) -> Option<StringId> {
+        match self {
+            Self::Named(name) => Some(name),
+            Self::Default | Self::Positional(_) => None,
+        }
+    }
 }
 
 /// One parsed `from` declaration.
@@ -56,12 +64,36 @@ impl SlotKey {
 pub struct SlotDeclaration {
     pub(crate) key: SlotKey,
     pub(crate) default: Option<ConstValueId>,
+    /// Present when the declaration names a type, so the key takes one value.
+    pub(crate) parameter: Option<SlotParameter>,
 }
 
 impl SlotDeclaration {
     pub(crate) fn new(key: SlotKey, default: Option<ConstValueId>) -> Self {
-        Self { key, default }
+        Self {
+            key,
+            default,
+            parameter: None,
+        }
     }
+}
+
+/// The contract of a `from` read which declares one typed value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SlotParameter {
+    pub(crate) type_id: TypeId,
+    /// How the supply is captured and replayed. Text and collections use their own
+    /// construction. Every other type uses a collection of exactly one member, which
+    /// stays internal because a read contributes the member, never the collection.
+    /// A default is stored in this shape too.
+    pub(crate) lane: ConstructionOutput,
+    /// What an `[in key: ...]` body builds. Without one, its single expression is the value.
+    /// An `[in key, value]` operand is always the value itself.
+    pub(crate) body: Option<ConstructionOutput>,
+    /// The `none` an optional type falls back to when its author gave no default.
+    pub(crate) implied_default: bool,
+    /// The `Bool?` of a lone `is true` or `is false`, which an explicit `Bool` replaces.
+    pub(crate) implied_type: bool,
 }
 
 // -------------------------
@@ -91,7 +123,7 @@ pub enum TemplateType {
     /// so no kind-based consumer sees `Supplied` past parsing.
     Supplied(SlotKey),
 
-    /// `[in name: ...]` helpers carry contribution content that only an
+    /// `[in name: ...]` and `[in name, value]` helpers carry a contribution that only an
     /// immediate parent template can consume during slot composition.
     SlotInsert(SlotKey),
 
@@ -134,7 +166,7 @@ impl StoredTemplateKind {
     ) -> crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason {
         use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason::*;
         match self {
-            Self::OpenWrapper => OpenHeadWrapperRequiresBody,
+            Self::OpenWrapper => OpenHeadWrapperNotApplied,
             Self::Insert => HelperOutsideWrapperSlot,
         }
     }

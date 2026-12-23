@@ -1,5 +1,3 @@
-project #= (
-    name = "test_project")
-html #= (
-    html_title_prefix = "Docs | ",
-    html_title_postfix = " | Moth")
+[in project_name:test_project]
+[in html_title_prefix, "Docs | "]
+[in html_title_postfix: | Moth]

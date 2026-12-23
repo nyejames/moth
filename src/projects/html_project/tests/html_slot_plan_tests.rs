@@ -17,6 +17,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 use crate::compiler_frontend::module_compilation::ResolvedConstFragment;
+use crate::compiler_frontend::module_compilation::artefact::ResolvedConstFragmentValue;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
@@ -44,7 +45,7 @@ fn named_fragment_at(
         runtime_insertion_index,
         destination: ConstFragmentDestination::Named(BuilderRootSlotName::new(name)),
         span: None,
-        value,
+        value: ResolvedConstFragmentValue::Text(value),
     }
 }
 
@@ -53,7 +54,7 @@ fn body_fragment(value: OwnedFoldedString) -> ResolvedConstFragment {
         runtime_insertion_index: 0,
         destination: ConstFragmentDestination::Body,
         span: None,
-        value,
+        value: ResolvedConstFragmentValue::Text(value),
     }
 }
 

@@ -91,6 +91,8 @@
 ]
 [(slot_read "from" @keyword) (slot_guard "from" @keyword) (slot_insert "in" @keyword)]
 (slot_guard "if" @keyword.conditional)
+(slot_guard "is" @operator)
+(slot_guard name: (identifier) @variable.parameter)
 (slot_source "from" @keyword.repeat)
 [
   (slot_read target: (identifier) @label)
@@ -98,9 +100,13 @@
   (slot_guard target: (identifier) @label)
   (slot_source target: (identifier) @label)
 ]
-; Both roots spell a slot loop's element type with the source type names.
+; Both roots spell slot types with the source type syntax.
 (builtin_type) @type.builtin
 (type_name (identifier) @type)
+(qualified_type (identifier) @module . ".")
+(qualified_type (identifier) @type .)
+(generic_type "of" @keyword.type)
+(optional_type operator: "?" @operator)
 (construction separator: ":" @punctuation.delimiter)
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (loop_bindings [(identifier) @variable.parameter])
@@ -143,12 +149,9 @@
 (choice_variant name: (identifier) @constant.enum)
 (field_declaration name: (identifier) @property)
 (field_declaration qualifier: "~" @operator)
-(qualified_type (identifier) @module . ".")
-(qualified_type (identifier) @type .)
 (generic_parameters "type" @keyword.type)
 (generic_parameter name: (identifier) @type.parameter)
 (generic_parameter ["is" "and"] @keyword.type)
-(generic_type "of" @keyword.type)
 (trait_declaration name: (identifier) @type.trait "must" @keyword.type)
 (trait_conformance type: (type_name) @type "must" @keyword.type)
 (trait_reference) @type.trait
@@ -171,7 +174,6 @@
  (#eq? @variable.builtin "this"))
 (receiver_parameter qualifier: "~" @operator)
 (return_contract "->" @operator)
-(optional_type operator: "?" @operator)
 (error_return_slot operator: "!" @operator)
 (never_return operator: "!" @operator)
 

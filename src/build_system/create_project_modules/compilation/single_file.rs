@@ -445,6 +445,11 @@ fn compile_single_file_frontend_with_target(
         }
     };
     let source_package_dependencies = collected.source_package_dependencies;
+    let demands_root_receiver = collected.root_insert_keys.iter().any(|key| {
+        builder_surface
+            .builder_root_slots()
+            .receives_export(string_table.resolve(*key))
+    });
     let mut source_owner = collected.source_files;
     let input_files = collected.input_files;
     let input_source_ids: Vec<_> = input_files.iter().map(|input| input.source_id()).collect();
@@ -462,10 +467,11 @@ fn compile_single_file_frontend_with_target(
     let result = (|| -> Result<SingleFileFrontendResult, BoundaryPremergeFailure> {
         // Stage 0 indexed package roots above for namespace and collision checks. The shared
         // inventory path materialises every registered source package when entered, so skip it
-        // only when the consumer retained no source-package edges and no Moth template needs the
-        // compiler-standard prelude providers. Every builder registers those fixed Core roots,
-        // so a template input always requires the package lane.
+        // only when the consumer retained no source-package edges, demands no root receiver and
+        // has no Moth template needing the compiler-standard prelude providers. Every builder
+        // registers those fixed Core roots, so a template input always requires the package lane.
         let requires_source_package_inventories = !source_package_dependencies.is_empty()
+            || demands_root_receiver
             || input_files
                 .iter()
                 .any(|input| source_is_moth_template(source_files, input.source_id()));

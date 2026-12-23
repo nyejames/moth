@@ -764,7 +764,7 @@ pub struct ScopeShared {
     pub(crate) source_build_config_values: Option<Arc<ResolvedBuildConfigMap>>,
     /// Names of source `$config` contracts declared by this module.
     pub(crate) source_build_config_contract_names: Option<Arc<FxHashSet<BuildInputName>>>,
-    /// Optional compiler-owned grouped-project config resolver for constant-header folding.
+    /// Optional compiler-owned config resolver for constant-header folding.
     pub(crate) config_resolution: Option<Rc<ConfigResolutionServices>>,
     /// Owning source identity for `Stage0` joins and span construction.
     ///
@@ -1730,6 +1730,16 @@ impl ScopeContext {
         let mut context = self.new_child_expression(self.expected_result_type_ids.clone());
         context.kind = self.kind.clone();
         context.active_value_target = self.active_value_target.clone();
+        context
+    }
+
+    /// An expression scope whose numeric positions complete on their own.
+    ///
+    /// WHY: a stored insert's operand completes at its definition, before the template around
+    ///      it has finished collecting its own numeric positions.
+    pub(crate) fn new_independent_operand_context(&self) -> ScopeContext {
+        let mut context = self.new_expression_policy_context();
+        context.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));
         context
     }
 

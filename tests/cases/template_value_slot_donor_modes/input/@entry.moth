@@ -1,0 +1,19 @@
+@left as left
+@right as right
+
+show #{ values [String] -> String :
+    return [loop values |value|:<[value]>]
+}
+
+$runtime
+[:default [show([left.row:])]|[show([right.row:])]
+]
+$runtime
+[:empty [show([left.row:[in items, []]])].|[show([right.row:[in items, []]])].
+]
+$runtime
+[:body [show([left.row:[in items:[:a][:b]]])]|[show([right.row:[in items:[:a][:b]]])]
+]
+$runtime
+[:whole [show([left.row:[in items, ["c"]]])]|[show([right.row:[in items, ["c"]]])]
+]

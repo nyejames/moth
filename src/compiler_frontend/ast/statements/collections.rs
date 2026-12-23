@@ -39,7 +39,9 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::source_directive_wrong_target_error;
 use crate::compiler_frontend::ast::statements::fallible_handling::apply_completed_handling_suffix;
-use crate::compiler_frontend::ast::templates::tir::TemplateReceivingEvidence;
+use crate::compiler_frontend::ast::templates::template_head_parser::TemplateHeadLookup;
+use crate::compiler_frontend::ast::templates::tir::resolve_wrapper_application;
+use crate::compiler_frontend::ast::templates::tir::{RootDestinations, TemplateReceivingEvidence};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::validate_map_key_type;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -122,8 +124,10 @@ impl IncompleteBracketLiteral {
 
 pub(crate) fn classify_value_bracket(
     token_stream: &AstCursor,
+    string_table: &mut StringTable,
+    lookup: TemplateHeadLookup<'_>,
 ) -> CollectionParseResult<BracketHead> {
-    let head = classify_ast_bracket(token_stream);
+    let mut head = classify_ast_bracket(token_stream);
     if let Some((reason, span)) = head.operator_mistake {
         return Err(token_lexical::common_syntax_mistake(reason, Some(span)).into());
     }
@@ -155,11 +159,25 @@ pub(crate) fn classify_value_bracket(
         )
         .into());
     }
+    let pending = resolve_wrapper_application(
+        &mut head,
+        token_stream,
+        token_stream.position(),
+        string_table,
+        lookup,
+    )?;
+    if let Some(wait) = pending {
+        return Err(wait.into_error());
+    }
     Ok(head)
 }
 
 /// Entry fragments receive text. Parse ordinary operands normally before
 /// checking the fragment contract; neither ordinary result kind is String.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the entry head keeps stream, scope and mutable parse resources apart"
+)]
 pub(crate) fn check_entry_bracket(
     token_stream: &mut AstCursor,
     scope_context: &ScopeContext,
@@ -168,13 +186,32 @@ pub(crate) fn check_entry_bracket(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    root_destinations: Option<&RootDestinations>,
 ) -> CollectionParseResult<TemplateReceivingEvidence> {
-    let head = classify_value_bracket(token_stream)?;
+    let head = classify_value_bracket(
+        token_stream,
+        string_table,
+        TemplateHeadLookup {
+            context: scope_context,
+            expression_builder,
+            const_values,
+            path_fork,
+            environment: type_interner.environment(),
+        },
+    )?;
     if head.uses_template_construction() {
-        return Ok(TemplateReceivingEvidence {
+        let mut receiving = TemplateReceivingEvidence {
             classified_head: Some((&head).into()),
             ..TemplateReceivingEvidence::text()
-        });
+        };
+        if let Some(destinations) = root_destinations
+            && let Some((intake, insert)) =
+                destinations.receive(&head, token_stream, string_table)?
+        {
+            receiving.slot_intake = Some(intake);
+            receiving.structural_insert = Some(insert);
+        }
+        return Ok(receiving);
     }
     let opening = token_stream.current_span();
     if !head.is_empty
@@ -1208,7 +1245,17 @@ fn parse_literal_entry(
         if opening != start {
             resources.token_stream.set_position(opening)?;
         }
-        let head = classify_value_bracket(resources.token_stream)?;
+        let head = classify_value_bracket(
+            resources.token_stream,
+            resources.string_table,
+            TemplateHeadLookup {
+                context: resources.scope_context,
+                expression_builder: resources.expression_builder,
+                const_values: resources.const_values,
+                path_fork: resources.path_fork,
+                environment: resources.type_interner.environment(),
+            },
+        )?;
         if !head.uses_template_construction() {
             let span = Some(resources.token_stream.current_span());
             let token_stream = &mut *resources.token_stream;

@@ -98,6 +98,43 @@ pub(crate) fn fold_constant_to_string(
     Ok(text)
 }
 
+/// Renders the members of an ordered slot lane as text.
+///
+/// WHY: a typed slot keeps its one value in an ordered lane, and a text read formats that value.
+pub(crate) fn fold_lane_to_string(
+    members: &[ConstValueId],
+    const_values: &ConstValueStore,
+    string_table: &StringTable,
+) -> Result<Option<String>, InfrastructureFailure> {
+    let mut rendered = String::new();
+    for &member in members {
+        let Some(text) = fold_constant_to_string(member, const_values, string_table)? else {
+            return Ok(None);
+        };
+        rendered.push_str(&text);
+    }
+    Ok(Some(rendered))
+}
+
+/// The stored string of a lane that holds exactly one string.
+///
+/// WHY: a structural string keeps its resource pieces, which plain text would lose.
+pub(crate) fn lane_string_member(
+    members: &[ConstValueId],
+    const_values: &ConstValueStore,
+) -> Option<ConstValueId> {
+    let &[mut member] = members else {
+        return None;
+    };
+    loop {
+        match const_values.payload(member)? {
+            ConstValuePayload::String(_) => return Some(member),
+            ConstValuePayload::Coerced(inner) => member = *inner,
+            _ => return None,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/string_tests.rs"]
 mod string_tests;

@@ -1,0 +1,53 @@
+$export
+single #[I32] = [:[from number I32]]
+$export
+counted #[U32] = [:[from, U32 = 0]]
+$export
+positions #[I32] = [:[from 1 I32][from 2 I32][from 1 I32]]
+$export
+reversed #[I32] = [:[from 2 I32][from 1 I32]]
+$export
+named #[I32] = [:[from a I32][from b I32][from a I32]]
+$export
+optional #[I32?] = [:[from width I32? = 7]]
+$export
+text #String = [:<[from 1 String]>]
+$export
+titled #String = [:<[from title String]>]
+$export
+items #[I32] = [:[from items [I32]]]
+$export
+grid #[[I32]] = [:[from row [I32]]]
+$export
+flat #[I32] = [:[from row [I32]]]
+$export
+pair_bound #[I32] = [:[from pair [2 I32]]]
+$export
+wide #[I64] = [:[from, I64]]
+$export
+s1 #= [in s:[5]]
+$export
+typed_text #String = [:<[from s I32]>]
+$export
+untyped_text #String = [:<[from s]>]
+$export
+guarded_text #String = [:<[if from t:P][from t String]>]
+$export
+noted #String = [:<[from, String?]>]
+$export
+notes #[String?] = [:[from, String?]]
+$export
+bounded #String = [:<[from 1 [3 Char]]|[from t String?]>]
+$export
+maybe_pair #[I32] = [:[from row [2 I32]?]]
+$export
+maybe_code #String = [:<[from text [3 Char]?]>]
+$export
+tested #String = [:[if from items [I32]? is |v|:has][if from items is none:none]]
+$export
+defaulted #[I32] = [:[from items [I32] = [1, 2]]]
+$export
+guard_only #[2 I32] = [:[if from:[1]]]
+held #[I32] = [:[from row [3 I32]]]
+$export
+forwarded #[I32] = [:[held:[in row:[1][from]]]]

@@ -1,2 +1,2 @@
-project #= (name = "test")
-html #= (origin = "/moth")
+[in project_name:test]
+[in origin:/moth]

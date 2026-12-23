@@ -47,6 +47,8 @@ pub(crate) struct AstCursor<'a> {
     synthetic_eof: Option<SourceSpan>,
     /// Retains structural evidence so nested-control lookahead and head intake agree.
     head_roles: RefCell<FxHashMap<usize, PrescannedHeadRole>>,
+    /// Settled wrapper-application facts by bracket opening, so each is decided once.
+    head_applications: RefCell<FxHashMap<usize, bool>>,
 }
 
 impl<'a> AstCursor<'a> {
@@ -58,6 +60,7 @@ impl<'a> AstCursor<'a> {
             payload_strings: None,
             synthetic_eof: None,
             head_roles: RefCell::default(),
+            head_applications: RefCell::default(),
         }
     }
 
@@ -461,6 +464,10 @@ impl<'a> AstCursor<'a> {
     /// Structural head evidence resolved while looking ahead on this cursor.
     pub(crate) fn head_roles(&self) -> &RefCell<FxHashMap<usize, PrescannedHeadRole>> {
         &self.head_roles
+    }
+
+    pub(crate) fn head_applications(&self) -> &RefCell<FxHashMap<usize, bool>> {
+        &self.head_applications
     }
 
     pub(crate) fn position(&self) -> usize {

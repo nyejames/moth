@@ -859,9 +859,11 @@ fn const_template_projection_preserves_selected_conditional_slot() -> Result<(),
             &mut expressions,
             &mut const_values
         )?,
-        vec![FoldedConstTemplatePiece::Slot {
-            source: selected_slot,
-            selected_default: false
+        vec![FoldedConstTemplatePiece::InsertControl {
+            body: vec![FoldedConstTemplatePiece::Slot {
+                source: selected_slot,
+                selected_default: false
+            }]
         }]
     );
     Ok(())
@@ -911,16 +913,18 @@ fn const_template_projection_repeats_slots_in_const_loops() -> Result<(), Templa
             &mut expressions,
             &mut const_values
         )?,
-        vec![
-            FoldedConstTemplatePiece::Slot {
-                source: body,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Slot {
-                source: body,
-                selected_default: false
-            },
-        ]
+        vec![FoldedConstTemplatePiece::InsertControl {
+            body: vec![
+                FoldedConstTemplatePiece::Slot {
+                    source: body,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Slot {
+                    source: body,
+                    selected_default: false
+                },
+            ]
+        }]
     );
 
     Ok(())
@@ -988,18 +992,20 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
             &mut expressions,
             &mut const_values
         )?,
-        vec![
-            FoldedConstTemplatePiece::Text("<".to_owned()),
-            FoldedConstTemplatePiece::Slot {
-                source: body_slot,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Slot {
-                source: body_slot,
-                selected_default: false
-            },
-            FoldedConstTemplatePiece::Text(">".to_owned()),
-        ]
+        vec![FoldedConstTemplatePiece::InsertControl {
+            body: vec![
+                FoldedConstTemplatePiece::Text("<".to_owned()),
+                FoldedConstTemplatePiece::Slot {
+                    source: body_slot,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Slot {
+                    source: body_slot,
+                    selected_default: false
+                },
+                FoldedConstTemplatePiece::Text(">".to_owned()),
+            ]
+        }]
     );
 
     Ok(())
@@ -1034,15 +1040,15 @@ fn const_template_projection_keeps_structural_no_output_empty() -> Result<(), Te
             location,
         )
     };
-    assert!(
+    assert_eq!(
         project_pattern_for_template(
             &store,
             false_conditional_template,
             &mut string_table,
             &mut expressions,
             &mut const_values
-        )?
-        .is_empty()
+        )?,
+        vec![FoldedConstTemplatePiece::InsertControl { body: Vec::new() }]
     );
 
     let zero_iteration_template = {
@@ -1071,15 +1077,15 @@ fn const_template_projection_keeps_structural_no_output_empty() -> Result<(), Te
             location,
         )
     };
-    assert!(
+    assert_eq!(
         project_pattern_for_template(
             &store,
             zero_iteration_template,
             &mut string_table,
             &mut expressions,
             &mut const_values
-        )?
-        .is_empty()
+        )?,
+        vec![FoldedConstTemplatePiece::InsertControl { body: Vec::new() }]
     );
 
     Ok(())

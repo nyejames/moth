@@ -751,6 +751,64 @@ test("formatted slot loops keep formatter, body and ordinary element type captur
     }
 });
 
+test("typed slot reads, predicates and whole inserts keep key, type, test and capture roles in both roots", (t) => {
+    const text = [
+        "[:[from title String? = shown]",
+        "[from Title]",
+        "[from, Title]",
+        "[from node html.Page]",
+        "[from box Boxed of I32]",
+        "[if from ready is true:a]",
+        "[if from on Flag is none:b]",
+        "[if from label String? is |text|:c]",
+        "[in slot, given]",
+        "[in other, first: d]]",
+    ].join("\n");
+    const bytes = Buffer.from(text);
+    const at = (role, spelling, line) => namedRange(bytes, role, spelling, bytes.indexOf(line));
+    const expected = [
+        ["[from title", ["keyword", "from"], ["label", "title"], ["type.builtin", "String"], ["operator", "?"],
+            ["operator", "="], ["variable", "shown"]],
+        ["[from Title]", ["keyword", "from"], ["label", "Title"]],
+        ["[from, Title]", ["keyword", "from"], ["type", "Title"]],
+        ["[from node", ["keyword", "from"], ["label", "node"], ["module", "html"], ["type", "Page"]],
+        ["[from box", ["keyword", "from"], ["label", "box"], ["type", "Boxed"], ["keyword.type", "of"], ["type.builtin", "I32"]],
+        ["[if from ready", ["keyword.conditional", "if"], ["keyword", "from"], ["label", "ready"], ["operator", "is"], ["boolean", "true"]],
+        ["[if from on", ["keyword.conditional", "if"], ["keyword", "from"], ["label", "on"], ["type", "Flag"],
+            ["operator", "is"], ["constant.builtin", "none"]],
+        ["[if from label", ["keyword.conditional", "if"], ["keyword", "from"], ["label", "label"], ["type.builtin", "String"],
+            ["operator", "?"], ["operator", "is"], ["variable.parameter", "text"]],
+        ["[in slot", ["keyword", "in"], ["label", "slot"], ["variable", "given"]],
+        ["[in other", ["keyword", "in"], ["label", "other"], ["variable", "first"]],
+    ].flatMap(([line, ...roles]) => roles.map(([role, spelling]) => at(role, spelling, line)));
+    for (const language of ["moth", "mtf"]) {
+        const fixture = parserFixture(t, language);
+        assert.deepEqual(captureRanges(fixture, text)
+            .filter(([role]) => !/^(?:string$|punctuation\.|_)/.test(role)), expected, language);
+
+        const query = `${fixture.sourcePath}.scm`;
+        writeFileSync(query, `
+(slot_read type: (_) @type)
+(slot_guard type: (_) @type)
+(slot_guard test: (_) @test)
+(slot_guard name: (_) @capture)
+(construction_head (slot_insert) value: (_) @argument)
+`);
+        assert.deepEqual(captureRanges(fixture, text, 0, query), [
+            at("type", "String?", "[from title"),
+            at("type", "Title", "[from, Title]"),
+            at("type", "html.Page", "[from node"),
+            at("type", "Boxed of I32", "[from box"),
+            at("test", "true", "[if from ready"),
+            at("type", "Flag", "[if from on"),
+            at("test", "none", "[if from on"),
+            at("type", "String?", "[if from label"),
+            at("capture", "text", "[if from label"),
+            at("argument", "given", "[in slot"),
+        ], language);
+    }
+});
+
 test("documentation exposes its whole operand, explicit formatter and body separately", (t) => {
     const text = '$doc [:**Intro**\r\n]\r\nintro = 1\r$doc [$raw: literal ]\nnotes = 2\n$doc "quoted"\nthird = 3';
     const bytes = Buffer.from(text);

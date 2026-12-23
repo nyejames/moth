@@ -45,7 +45,7 @@ fn write_directory_project(root: &Path, page_source: &str) {
     fs::create_dir_all(root).expect("should create source root");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"preview\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:preview]\n[in release_output:release]\n",
     )
     .expect("should write project config");
     fs::write(root.join("@entry.moth"), page_source).expect("should write page source");
@@ -204,7 +204,7 @@ fn budget_stopped_build_writes_no_output_and_reports_the_cutoff() {
     fs::create_dir_all(src.join("second")).expect("should create second module directory");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n        max_errors_per_project = 1,\n)\nhtml #= (\n    dev_output = \"preview\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in max_errors_per_project, 1]\n[in dev_output:preview]\n[in release_output:release]\n",
     )
     .expect("should write project config");
     fs::write(

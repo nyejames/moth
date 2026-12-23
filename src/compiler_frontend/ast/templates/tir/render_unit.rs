@@ -240,7 +240,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
     receiver: Option<&HeadReceiver>,
     body: &mut TemplateIrNodeId,
     template_ir_store: &mut TemplateIrStore,
-    inputs: &WrapperApplicationInputs<'_>,
+    inputs: &mut WrapperApplicationInputs<'_>,
     environment: &mut crate::compiler_frontend::datatypes::environment::TypeEnvironment,
     scope: &crate::compiler_frontend::ast::ScopeContext,
 ) -> Result<TemplateIrNodeId, TemplateError> {
@@ -273,7 +273,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_loop_aggregate_wrapp
 /// WHY: rebuilt public patterns retain each slot loop as its own structural
 ///      child, matching authored templates whose loop sits in a structural
 ///      child instead of sharing an outer head prefix.
-pub(in crate::compiler_frontend::ast::templates) fn prepare_rebuilt_slot_loop_aggregate_wrapper(
+pub(crate) fn prepare_rebuilt_slot_loop_aggregate_wrapper(
     store: &mut TemplateIrStore,
     children: &mut [TemplateIrNodeId],
     output: ConstructionOutput,

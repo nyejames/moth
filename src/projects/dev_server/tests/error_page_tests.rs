@@ -60,16 +60,13 @@ fn rendered_runtime_page_includes_version_error_text_and_dark_mode() {
 
 #[test]
 fn formatted_compiler_messages_include_typed_diagnostics() {
-    let diagnostic = project_config::invalid_config_reason(
-        None,
-        InvalidConfigReason::UnsupportedScalarValue,
-        None,
-    );
+    let diagnostic =
+        project_config::invalid_config_reason(None, InvalidConfigReason::EmptyProjectSetting, None);
     let failure = diagnostic_result(diagnostic, StringTable::new(), None);
     let formatted = format_compiler_messages(&failure);
 
     assert!(formatted.contains("MOTH-CONFIG-0001"));
-    assert!(formatted.contains("Unsupported value"));
+    assert!(formatted.contains("cannot be empty"));
 }
 
 #[test]
@@ -102,7 +99,7 @@ fn compiler_error_page_links_to_project_relative_resolved_source_path() {
     let source_span = SourceSpan::new(source_id, local_span);
     let diagnostic = project_config::invalid_config_reason(
         None,
-        InvalidConfigReason::UnsupportedScalarValue,
+        InvalidConfigReason::EmptyProjectSetting,
         Some(source_span),
     );
     let failure = diagnostic_result(diagnostic, string_table, Some(Arc::new(source_database)));
@@ -115,7 +112,7 @@ fn compiler_error_page_links_to_project_relative_resolved_source_path() {
     assert!(page.contains("data-diagnostic-code=\"MOTH-CONFIG-0001\""));
     assert!(!page.contains(">MOTH-CONFIG-0001<"));
     assert!(page.contains("--> src/docs/guide #100% &amp; &#39;ü&#39;.moth:1:5"));
-    assert!(page.contains("Unsupported value"));
+    assert!(page.contains("cannot be empty"));
     assert!(!page.contains("start.header"));
 
     assert!(page.contains("source-caret"));
@@ -168,7 +165,7 @@ fn compiler_error_page_omits_source_link_for_non_utf8_host_path() {
     let local_span = LocalSpan::exact(4, 3, &mut span_builder).expect("span should fit inline");
     let diagnostic = project_config::invalid_config_reason(
         None,
-        InvalidConfigReason::UnsupportedScalarValue,
+        InvalidConfigReason::EmptyProjectSetting,
         Some(SourceSpan::new(source_id, local_span)),
     );
     let failure = diagnostic_result(diagnostic, string_table, Some(Arc::new(source_database)));
@@ -185,11 +182,8 @@ fn compiler_error_page_omits_source_link_for_non_utf8_host_path() {
 #[test]
 fn compiler_error_page_renders_one_combined_stop_line_for_stopped_discovery() {
     let root = tempfile::tempdir().expect("should create temp dir");
-    let diagnostic = project_config::invalid_config_reason(
-        None,
-        InvalidConfigReason::UnsupportedScalarValue,
-        None,
-    );
+    let diagnostic =
+        project_config::invalid_config_reason(None, InvalidConfigReason::EmptyProjectSetting, None);
     let failure = diagnostic_result(diagnostic, StringTable::new(), None);
 
     let mut discovery_stops = DiagnosticDiscoveryStops::MODULE_ERROR_ALLOWANCE;

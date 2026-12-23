@@ -47,6 +47,7 @@ pub(super) fn reject_guard_across_skipped_wrapper(
                 inline: true, body, ..
             }
             | FoldedConstTemplatePiece::InsertChild { body, .. }
+            | FoldedConstTemplatePiece::BindingTest { body, .. }
             | FoldedConstTemplatePiece::Group { body, .. } => {
                 reject_guard_across_skipped_wrapper(body)?;
             }

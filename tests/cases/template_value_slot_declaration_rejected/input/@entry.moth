@@ -1,0 +1,15 @@
+missing {:
+    wrapper #[I32] = [:[from,]]
+}
+extra {:
+    wrapper #[I32] = [:[from number I32, $md]]
+}
+two_types {:
+    wrapper #String = [:[from number I32][from number U32]]
+}
+typed_untyped {:
+    wrapper #[String] = [:[from title][from title String]]
+}
+two_defaults {:
+    wrapper #[I32] = [:[from number I32 = 1][from number I32 = 1]]
+}

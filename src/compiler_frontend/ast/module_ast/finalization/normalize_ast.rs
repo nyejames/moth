@@ -1534,6 +1534,22 @@ fn normalize_expression_templates_with_context(
     Ok(())
 }
 
+/// Replaces a folded template with its constant value, keeping the template's provenance.
+fn folded_replacement(
+    view: ExpressionView<'_>,
+    value: ConstValueId,
+    provenance: &SyntheticInterfaceProvenance,
+) -> OwnedCompletedExpressionInput {
+    let mut input = replacement_input(view, CompletedOperation::Constant(value));
+    let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
+        provenance: SyntheticInterfaceProvenance::default(),
+        diagnostic_spelling: None,
+    });
+    occurrence.provenance = occurrence.provenance.union(provenance);
+    input.value_mode = ValueMode::ImmutableOwned;
+    input
+}
+
 /// Normalise template and statement-bearing nodes before ordinary expression children.
 fn normalize_expression_template_node(
     expression: &mut ExprId,
@@ -1584,14 +1600,14 @@ fn normalize_expression_template_node(
                     ConstValuePayload::String(value),
                     view.span(),
                 )?;
-                let mut input = replacement_input(view, CompletedOperation::Constant(value));
-                let occurrence = input.occurrence.get_or_insert_with(|| OccurrenceFacts {
-                    provenance: SyntheticInterfaceProvenance::default(),
-                    diagnostic_spelling: None,
-                });
-                occurrence.provenance = occurrence.provenance.union(&provenance);
-                input.value_mode = ValueMode::ImmutableOwned;
-                Some(input)
+                Some(folded_replacement(view, value, &provenance))
+            }
+            FinalizedTemplateValue::FoldedCollection(value, provenance) => {
+                Some(folded_replacement(
+                    context.expression_builder.view(*expression)?,
+                    value,
+                    &provenance,
+                ))
             }
             FinalizedTemplateValue::Runtime(prepared) => {
                 let handoff =

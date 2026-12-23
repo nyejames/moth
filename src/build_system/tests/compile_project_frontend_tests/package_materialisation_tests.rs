@@ -202,7 +202,7 @@ fn source_package_invalid_numeric_default_retains_its_source_for_directory_and_s
         fs::create_dir_all(&package_root).expect("should create source package root");
         fs::write(
             project_root.join("@config.moth"),
-            "project #= (name = \"docs\")\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write project config");
         fs::write(package_root.join("@package.moth"), &package_source)
@@ -289,11 +289,7 @@ fn source_package_config_inputs_are_isolated_from_project_inputs() {
     let src = dir.join("src");
     fs::create_dir_all(&package).expect("should create source package root");
     fs::create_dir_all(&src).expect("should create project entry root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@builder/test/config_input helper\nproject_snapshot = 1\n$config\nenabled #Bool\nvalue = helper()\n",
@@ -488,11 +484,7 @@ fn write_registered_packages_project(
 ) -> (tempfile::TempDir, Vec<PathBuf>) {
     let temp = tempfile::tempdir().expect("should create temp dir");
     let dir = temp.path().to_path_buf();
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     let entry_path = dir.join(entry_relative_path);
     fs::create_dir_all(entry_path.parent().expect("the entry has a parent"))
         .expect("should create the entry directory");
@@ -866,11 +858,7 @@ fn directory_graph_retains_diagnostics_from_later_independent_source_packages() 
     let second_package = dir.join("packages/builder/test/second");
     fs::create_dir_all(&first_package).expect("should create first package");
     fs::create_dir_all(&second_package).expect("should create second package");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         first_package.join("@package.moth"),
@@ -941,11 +929,7 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
     fs::create_dir_all(&package).expect("should create package root");
     fs::create_dir_all(&warning_package).expect("should create warning package root");
     fs::create_dir_all(&src).expect("should create entry root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@builder/test/broken run\nvalue = run()\n",
@@ -1072,11 +1056,7 @@ fn same_module_generated_sidecars_rebuild_const_templates_in_their_fresh_store()
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("@entry.moth"),
         r#"shell #= [:<span>[from]</span>]
@@ -1131,11 +1111,7 @@ fn generated_sidecar_refreshes_active_base_public_summary() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("impl.moth"),
         r#"seed_helper type T {value ~I32, marker T  -> I32:
@@ -1556,11 +1532,8 @@ fn published_link_facts_follow_private_failure_lane_rewrites() {
         let _temp = tempfile::tempdir().expect("should create temp dir");
         let dir = _temp.path().to_path_buf();
         fs::create_dir_all(dir.join("src")).expect("should create source root");
-        fs::write(
-            dir.join("@config.moth"),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-        )
-        .expect("should write config");
+        fs::write(dir.join("@config.moth"), "[in project_name:docs]\n")
+            .expect("should write config");
         let page = match support {
             Some(support) => {
                 fs::create_dir_all(dir.join("src/utils")).expect("should create support root");
@@ -1653,11 +1626,7 @@ fn compile_single_api_facade_project(
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("src/@mod.moth"), facade).expect("should write facade");
     fs::write(dir.join("src/@entry.moth"), "[:ok]\n").expect("should write entry");
     fs::write(
@@ -1686,11 +1655,7 @@ fn compile_single_page_project(page: &str) -> CompilationResult<ProjectFrontendC
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("src/@entry.moth"), page).expect("should write page");
 
     let mut config = Config::new(dir.clone());
@@ -1850,11 +1815,7 @@ fn static_if_duplicate_identity_request_publishes_one_canonical_sidecar() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     // Static-if prunes the inactive `identity(1)` request before deduplication, so the two
     // active requests must share one canonical `identity<U64>` sidecar.
     fs::write(
@@ -1962,11 +1923,7 @@ fn inactive_static_if_retained_method_on_concrete_field_publishes_no_request() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     // The inactive `peek` call completes after its static-if range closed. Only the active
     // `get` call may publish a request, so the pruned `peek` request must not survive.
     fs::write(
@@ -2051,11 +2008,7 @@ fn valid_identity_request_before_failed_concrete_body_publishes_nothing() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     // `outer<U64>` passes a U64 into `inner`'s String parameter only in its concrete body, so the
     // earlier valid `identity<U64>` request must roll back with the failed transaction.
     fs::write(
@@ -2128,11 +2081,7 @@ fn generated_materialisation_preserves_exact_request_span_in_recursive_diagnosti
     let function_name = "l".repeat(1024);
     fs::create_dir_all(dir.join("src")).expect("should create source root");
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("src/helpers.moth"),
         format!("{function_name} type T {{value T  -> T:\n    return {function_name}(value)\n}}\n"),
@@ -2209,15 +2158,7 @@ fn imported_generic_materialisation_preserves_donor_identity_with_colliding_sour
     let package_path = package_root.join("@package.moth");
     fs::create_dir_all(dir.join("src")).expect("should create project source root");
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (
-    name = \"docs\",
-    ,
-)
-html #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     let package_source = format!(
         "{inner_name} type U {{text String, result U  -> U:\n    return result\n}}\n\n$export\n{function_name} type T {{{parameter_name} T  -> I32:\n    if \"one\" {{\n        case \"one\": return 1\n        case \"one\": return 1\n        else: return 1\n    }}\n    return {inner_name}({parameter_name}, 1)\n}}\n",
     );
@@ -2377,11 +2318,7 @@ fn imported_nested_generic_materialisation_preserves_call_site_identity_with_col
     let package_path = package_root.join("@package.moth");
     fs::create_dir_all(dir.join("src")).expect("should create project source root");
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         &package_path,
         r#"inner type U {text String, value U  -> U:
@@ -2475,7 +2412,7 @@ fn nested_generic_budget_refusal_uses_requester_identity_with_colliding_sources(
     fs::create_dir_all(project.path().join("src")).expect("create source directory");
     fs::write(
         project.path().join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("write config");
     fs::write(
@@ -2546,11 +2483,7 @@ fn generated_sidecars_reconstruct_complete_generic_nominal_members() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("provider")).expect("should create provider module");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("provider/@mod.moth"),
         r#"identity type T {value T  -> T:
@@ -2737,11 +2670,7 @@ fn requester_public_receiver_evidence_preserves_independent_declaration_bounds()
     let root = temporary_directory.path();
     let source_root = root.to_path_buf();
     fs::create_dir_all(source_root.join("provider")).expect("should create generic provider");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (name = \"docs\")\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         source_root.join("provider/@mod.moth"),
         r#"$export
@@ -2921,11 +2850,7 @@ fn generated_sidecars_remap_inherited_nominals_after_multi_module_publication() 
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("provider")).expect("should create provider module");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("provider/@mod.moth"),
         r#"$export
@@ -3078,11 +3003,7 @@ fn generated_sidecars_reconstruct_hidden_facade_nominal_closure() {
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("facade/provider")).expect("should create provider module");
     fs::create_dir_all(dir.join("generics")).expect("should create generic provider module");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("facade/provider/@mod.moth"),
         r#"$export
@@ -3188,7 +3109,7 @@ fn implicit_failure_generated_private_helper_facts_survive_materialisation_and_c
     fs::create_dir_all(&src).expect("should create project entry root");
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
+        "[in project_name:implicit-failure]\n",
     )
     .expect("should write config");
     fs::write(
@@ -3274,7 +3195,7 @@ fn implicit_failure_later_generated_request_reuses_converged_private_helper_summ
     fs::create_dir_all(&helper).expect("should create declaring module");
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
+        "[in project_name:implicit-failure]\n",
     )
     .expect("should write config");
     fs::write(
@@ -3429,7 +3350,7 @@ fn later_materialisation_admits_frozen_private_ordered_authority() {
     fs::create_dir_all(&helper).unwrap();
     fs::write(
         project.path().join("@config.moth"),
-        "project #= (\n    name = \"ordered-private-reuse\",\n)\nhtml #= ()\n",
+        "[in project_name:ordered-private-reuse]\n",
     )
     .unwrap();
     fs::write(
@@ -3586,7 +3507,7 @@ fn assert_later_request_rejected(declaring_source: &str, requester_source: &str,
     fs::create_dir_all(src.join("helper")).expect("should create declaring module");
     fs::write(
         temp_dir.path().join("@config.moth"),
-        "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
+        "[in project_name:implicit-failure]\n",
     )
     .expect("should write config");
     fs::write(src.join("helper").join("@mod.moth"), declaring_source)
@@ -3661,7 +3582,7 @@ fn implicit_failure_private_helper_infallible_to_fallible_changes_exported_calle
     fs::create_dir_all(src.join("helper")).expect("should create declaring module");
     fs::write(
         temp_dir.path().join("@config.moth"),
-        "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
+        "[in project_name:implicit-failure]\n",
     )
     .expect("should write config");
     // The `$export` declarations are byte-identical in both versions: only the private helper
@@ -3792,7 +3713,7 @@ fn exported_private_chain_witness_rendering_is_stable_across_repeated_compilatio
     fs::create_dir_all(&src).expect("should create entry root");
     fs::write(
         temp_dir.path().join("@config.moth"),
-        "project #= (\n    name = \"implicit-failure\",\n)\nhtml #= ()\n",
+        "[in project_name:implicit-failure]\n",
     )
     .expect("should write config");
     const CHAIN_TAIL: &str = "multiply {left I32, right I32  -> I32:\n    return left * right\n}\n\
@@ -3884,11 +3805,7 @@ fn source_package_warning_staged_by_frontend_outcome() {
     let src = dir.join("src");
     fs::create_dir_all(&package).expect("should create package root");
     fs::create_dir_all(&src).expect("should create entry root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
@@ -4011,7 +3928,7 @@ fn successful_source_package_warning_uses_package_snapshot_for_colliding_logical
     fs::create_dir_all(&package_root).expect("should create source package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -4089,7 +4006,7 @@ fn source_package_diagnostic_uses_package_snapshot_for_colliding_logical_path() 
     fs::create_dir_all(&package_root).expect("should create source package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -4163,11 +4080,7 @@ fn compile_paired_root_fixture(case: &str) -> ProjectFrontendCompilation {
     let temp = tempfile::tempdir().expect("should create temp dir");
     let dir = temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (name = \"docs\")\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/cases")
         .join(case)
@@ -4322,11 +4235,7 @@ fn compile_inline_root_fixture(files: &[(&str, &str)]) -> ProjectFrontendCompila
     let temp = tempfile::tempdir().expect("should create temp dir");
     let dir = temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create source root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (name = \"docs\")\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     for (relative_path, source) in files {
         let path = dir.join("src").join(relative_path);
         if let Some(parent) = path.parent() {
@@ -4506,7 +4415,7 @@ fn paired_root_facade_warning_retains_its_source_and_string_facts() {
     fs::create_dir_all(&source_root).expect("should create source root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(source_root.join("@entry.moth"), "[:entry]\n").expect("should write entry");
@@ -4928,7 +4837,7 @@ fn registered_package_const_reparse_does_not_reemit_authored_warnings() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("@entry.moth"), entry).expect("should write project entry");
@@ -5046,7 +4955,7 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     let package_root = temp.path().join("sharedpkg");
     fs::create_dir_all(&project_root).expect("should create project root");
     fs::create_dir_all(&package_root).expect("should create package root");
-    let config_text = "project #= (\n    name = \"tools\",\n)\nhtml #= ()\n";
+    let config_text = "[in project_name:tools]\n";
     fs::write(project_root.join("@config.moth"), config_text).expect("should write project config");
     fs::write(
         project_root.join("@package.moth"),
@@ -5087,7 +4996,7 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
     };
     assert_eq!(config.project_name, "tools");
     let setting_span = config
-        .setting_span("name")
+        .setting_span("project_name")
         .expect("the real config bootstrap must retain the authored name span");
 
     let mut warning_owner = BoundaryAccumulator::with_root_string_table(string_table);
@@ -5130,13 +5039,13 @@ fn project_and_project_local_package_sharing_a_name_are_rejected() {
         .site_position(view.primary_site())
         .expect("the config name collision must retain a primary site");
     let name_value_start = config_text
-        .find("\"tools\"")
+        .find("tools")
         .expect("the config text contains the name value") as u32;
-    assert_eq!(position.start.line, 1);
-    assert_eq!(position.line, "    name = \"tools\",");
+    assert_eq!(position.start.line, 0);
+    assert_eq!(position.line, "[in project_name:tools]");
     assert_eq!(
         position.byte_range,
-        name_value_start..name_value_start + "\"tools\"".len() as u32,
+        name_value_start..name_value_start + "tools".len() as u32,
         "the diagnostic primary site must be the exact authored name value"
     );
     let rendered =
@@ -5318,7 +5227,7 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(src.join("@entry.moth"), "value = 1\n")
@@ -5434,10 +5343,12 @@ impl BackendBuilder for ConstSiteHtmlBuilder {
             .const_top_level_fragments;
         let folded = fragments
             .iter()
-            .map(|fragment| match &fragment.value {
-                OwnedFoldedString::Text(text) => text.trim(),
-                other => panic!("expected a textual fragment, got {other:?}"),
-            })
+            .map(
+                |fragment| match fragment.value.require_text().expect("textual fragment") {
+                    OwnedFoldedString::Text(text) => text.trim(),
+                    other => panic!("expected a textual fragment, got {other:?}"),
+                },
+            )
             .collect::<Vec<_>>();
         assert_eq!(
             folded,
@@ -5684,7 +5595,7 @@ fn registered_package_const_chain_mounts_only_selected_closure_paths() {
     fs::create_dir_all(&src).expect("should create project source root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(
@@ -5865,7 +5776,7 @@ fn registered_package_const_work_limit_keeps_the_package_primary_and_project_cal
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n    const_work_limit = 100,\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in const_work_limit, 100]\n",
     )
     .expect("should write project config");
     fs::write(
@@ -6049,9 +5960,7 @@ fn generated_sidecars_share_the_requester_aggregate_const_work_limit() {
     fs::create_dir_all(&generic_root).expect("should create generic package root");
     fs::write(
         project_root.join("@config.moth"),
-        format!(
-            "project #= (\n    name = \"docs\",\n    const_work_limit = {WORK_LIMIT},\n)\nhtml #= ()\n"
-        ),
+        format!("[in project_name:docs]\n[in const_work_limit, {WORK_LIMIT}]\n"),
     )
     .expect("should write project config");
     let type_names = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
@@ -6171,7 +6080,7 @@ fn boracle_single_file_reports_package_const_failure_through_its_donor_identity(
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(

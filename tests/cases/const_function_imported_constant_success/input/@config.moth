@@ -1,3 +1,1 @@
-project #= (
-    name = "importconst")
-html #= ()
+[in project_name:importconst]

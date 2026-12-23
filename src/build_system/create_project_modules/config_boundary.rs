@@ -246,7 +246,7 @@ pub(super) fn effective_project_fields(
         name_type,
         true,
         Some(PrimitiveBuildValue::String(config.project_name.clone())),
-        config.setting_span("name"),
+        config.setting_span("project_name"),
     )?];
 
     let optional_string_type = BuildInputType::Optional(PrimitiveBuildInputType::String);
@@ -535,7 +535,7 @@ pub(super) fn build_config_resolution_failure(
     ) {
         crate::compiler_bug!(
             crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-            "grouped-project build-config value for '{}' was not retained by config folding",
+            "build-config value for project setting '{}' was not retained by config folding",
             error.name().as_str()
         );
     }

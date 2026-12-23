@@ -1,4 +1,2 @@
-project #= (
-    name = "test_project",
-    template_const_loop_iteration_limit = true)
-html #= ()
+[in project_name:test_project]
+[in template_const_loop_iteration_limit, true]

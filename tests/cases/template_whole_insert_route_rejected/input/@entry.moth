@@ -1,0 +1,22 @@
+@lib number
+rows #[I32] = [:[from r]]
+wide #[U64] = [:[from r]]
+open #[I32] = [:[from]]
+values #[I32] = [2]
+local_number #= [in r, 1]
+
+inline_open_operand {:
+    value = [rows, [in r, open]]
+}
+unknown_key {:
+    value = [rows, [in q, 1]]
+}
+wrong_type {:
+    value = [rows, [in r, "x"]]
+}
+local_type {:
+    value = [wide, local_number]
+}
+imported_type {:
+    value = [wide, number]
+}

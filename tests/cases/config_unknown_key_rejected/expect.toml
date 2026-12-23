@@ -3,11 +3,20 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-CONFIG-0001"]
+diagnostic_codes = ["MOTH-CONFIG-0001", "MOTH-CONFIG-0001"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-CONFIG-0001"
 occurrence = 1
-reason = "invalid_config.unknown_record_field"
+reason = "invalid_config.unknown_key"
 path = "input/@config.moth"
-line = 4
+line = 2
+column = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+occurrence = 2
+reason = "invalid_config.unknown_key"
+path = "input/@config.moth"
+line = 3
+column = 5

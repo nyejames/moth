@@ -16,10 +16,11 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Style;
 use crate::compiler_frontend::ast::templates::tir::{
     ControlFlowBodyKind, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole,
-    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateTirPhase,
-    TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
+    TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
+    TemplateTirPhase, TemplateTirReference, WrapperApplicationInputs, apply_head_receiver,
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
-    head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
+    head_prefix_tir_nodes, prepare_loop_aggregate_wrapper,
+    prepare_rebuilt_slot_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -130,7 +131,7 @@ fn compose_conditional_body_tir_root(
         candidate_root,
         construction.head_receiver.as_ref(),
         None,
-        &WrapperApplicationInputs {
+        &mut WrapperApplicationInputs {
             expressions: expression_builder,
             const_values,
             string_table,
@@ -205,7 +206,7 @@ fn prepare_loop_render_unit_roots(
         construction_context.head_receiver.as_ref(),
         &mut body,
         &mut store,
-        &WrapperApplicationInputs {
+        &mut WrapperApplicationInputs {
             expressions: expression_builder,
             const_values,
             string_table,
@@ -244,6 +245,28 @@ enum ControlFlowRenderTarget {
     },
 }
 
+/// The selection inside a value predicate's lane loop, when `node_id` is one.
+fn value_lane_conditional(
+    store: &TemplateIrStore,
+    node_id: TemplateIrNodeId,
+) -> Option<TemplateIrNodeId> {
+    let TemplateIrNodeKind::Loop {
+        body,
+        slot_source: Some(source),
+        ..
+    } = &store.get_node(node_id)?.kind
+    else {
+        return None;
+    };
+    if !source.value_lane {
+        return None;
+    }
+    match &store.get_node(*body)?.kind {
+        TemplateIrNodeKind::Sequence { children } => children.first().copied(),
+        _ => None,
+    }
+}
+
 /// Prepares the first registered control-flow node through the shared TIR render-unit owner.
 pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_units(
     construction_context: &TemplateConstructionContext,
@@ -255,6 +278,27 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             "prepare_control_flow_render_units called on template without a TIR control-flow node",
         )
     })?;
+
+    // A value predicate formats and wraps its selected body as an `if` does. Its lane
+    // loop only needs the marker which appends that body at the authored position.
+    let predicate = {
+        let store = request.context.template_ir_store.borrow();
+        value_lane_conditional(&store, control_flow_node_id)
+    };
+    let (loop_node_id, control_flow_node_id) = match predicate {
+        Some(conditional_id) => (Some(control_flow_node_id), conditional_id),
+        None => (None, control_flow_node_id),
+    };
+    if let Some(loop_node_id) = loop_node_id
+        && let Some(output) = construction_context.output()
+        && !construction_context.is_ordered()
+    {
+        prepare_rebuilt_slot_loop_aggregate_wrapper(
+            &mut request.context.template_ir_store.borrow_mut(),
+            &mut [loop_node_id],
+            output,
+        )?;
+    }
 
     // Copy the target shape before formatting mutates the shared store.
     let target = {
@@ -277,7 +321,7 @@ pub(in crate::compiler_frontend::ast::templates) fn prepare_control_flow_render_
             TemplateIrNodeKind::RetainedNumericIntake(role)
                 if role.completes_into_control_flow() =>
             {
-                let role = *role;
+                let role = role.clone();
                 let (body_kind, body_root) = match role {
                     RetainedNumericIntakeRole::ConditionalLoopCondition { body, .. }
                     | RetainedNumericIntakeRole::LoopRange { body, .. }

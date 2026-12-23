@@ -107,7 +107,7 @@ fn assert_has_diagnostic_code<T>(result: &CompilationResult<T>, expected_code: &
         "expected diagnostic code {expected_code}, got {actual_codes:?}"
     );
 }
-const CONFIG_SOURCE: &str = "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n";
+const CONFIG_SOURCE: &str = "[in project_name:docs]\n";
 
 /// Writes one directory project from `(relative path, source text)` files.
 ///
@@ -226,6 +226,8 @@ fn entry_folded_fragments(artifact: &CompiledModuleArtifact) -> Vec<String> {
         .map(|fragment| {
             fragment
                 .value
+                .require_text()
+                .expect("the fixture's const fragments must be text")
                 .clone()
                 .into_text()
                 .expect("the fixture's const fragments must be fully textual")
@@ -250,6 +252,8 @@ mod profile_parity_tests;
 mod provider_sources_tests;
 #[path = "public_export_route_tests.rs"]
 mod public_export_route_tests;
+#[path = "root_receiver_tests.rs"]
+mod root_receiver_tests;
 #[path = "scheduling_budget_tests.rs"]
 mod scheduling_budget_tests;
 #[path = "single_file_directory_discovery_tests.rs"]

@@ -1,2 +1,1 @@
-project #= ( name = "release_scalar_alias" )
-html #= ()
+[in project_name:release_scalar_alias]

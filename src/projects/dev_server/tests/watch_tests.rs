@@ -356,7 +356,7 @@ fn config_retarget_through_excluded_library_changes_both_watch_backends() {
     fs::create_dir(&package).expect("default library");
     fs::create_dir(root.join("directory")).expect("non-file config target");
     for settings in ["first.moth", "second.moth"] {
-        fs::write(root.join(settings), "project #= (name = \"game\")\n").expect("visible source");
+        fs::write(root.join(settings), "[in project_name:game]\n").expect("visible source");
     }
     symlink("packages/active", root.join(CONFIG_FILE_NAME)).expect("authored config alias");
     let active = package.join("active");

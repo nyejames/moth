@@ -1,4 +1,1 @@
-project #= (
-    name = "implicit_failure_folded_assertion_erased_handler_nested_accepted")
-
-html #= ()
+[in project_name:implicit_failure_folded_assertion_erased_handler_nested_accepted]

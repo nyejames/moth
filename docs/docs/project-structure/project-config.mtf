@@ -16,7 +16,7 @@ Project and builder settings are named destinations in an optional `@config.moth
 
 Use `["[in name:text]"]` to supply text. Every character after the colon belongs to the value, including a leading space. Use `["[in name, value]"]` to pass one whole value, such as a number, a `Bool`, `none` or a collection. The value must fold at compile time and match the setting's type.
 
-Each setting takes one value and an omitted setting keeps its default. An explicit `none` is different from an omission. The compiler supplies the project settings and the command's builder adds its own. All of them share one flat set of names. The compiler rejects an unknown or repeated setting.
+Each setting takes one value and an omitted setting keeps its default. An explicit `none` is different from an omission. The compiler supplies the project settings and the command's builder adds its own. All of them share one flat set of names. The compiler rejects an unknown or repeated setting. A record named `project`, or named after the builder's section such as `html`, is also rejected and the error shows the inserts to write instead.
 
 Settings don't introduce bindings, so a helper constant can share a setting's name. Beside its settings, the file can hold helper constants, `$config` inputs and exact package dependencies. It can't produce unnamed output or run code.
 

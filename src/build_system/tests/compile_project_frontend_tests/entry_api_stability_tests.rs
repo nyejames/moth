@@ -423,6 +423,75 @@ fn slot_loop_private_body_edits_change_the_interface_and_moves_do_not() {
     );
 }
 
+/// WHAT: changing only an exported wrapper's predicate, or only a resource its predicate body
+///       holds, changes the provider interface and the consumer's folded output.
+/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes, so the
+///       published test and the body's resource origin must both take part in it.
+#[test]
+fn donor_predicate_or_resource_edits_change_the_interface_and_consumer_output() {
+    use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
+
+    let compile = |expected: bool, asset: &str| {
+        let child = format!(
+            "$export\nicon #String = [:<[if from on Bool? is {expected}: [@assets/{asset}]]>]\n"
+        );
+        compile_template_fixture(&[
+            ("src/@entry.moth", "@child icon\n[:[icon:[in on, true]]]\n"),
+            ("src/child/@mod.moth", &child),
+            ("src/child/assets/first.svg", "<svg/>"),
+            ("src/child/assets/second.svg", "<svg/>"),
+        ])
+    };
+    let consumed_resources = |compiled: &ProjectFrontendCompilation| {
+        let entry = entry_artifact(compiled).module.metadata.entry.as_ref();
+        let fragments = &entry
+            .expect("the fixture owns an entry root")
+            .const_top_level_fragments;
+        let mut resources = Vec::new();
+        for fragment in fragments {
+            let OwnedFoldedString::Pieces(pieces) =
+                fragment.value.require_text().expect("textual fragment")
+            else {
+                continue;
+            };
+            for piece in pieces {
+                if let OwnedFoldedStringPiece::Resource(origin) = piece {
+                    resources.push(origin.logical_path().as_str().to_owned());
+                }
+            }
+        }
+        resources
+    };
+
+    let base = compile(true, "first.svg");
+    let predicate_changed = compile(false, "first.svg");
+    let resource_changed = compile(true, "second.svg");
+
+    let base_resources = consumed_resources(&base);
+    assert!(
+        matches!(base_resources.as_slice(), [path] if path.ends_with("first.svg")),
+        "{base_resources:?}"
+    );
+    assert_entry_folded_output(&predicate_changed, "<>");
+    let changed_resources = consumed_resources(&resource_changed);
+    assert!(
+        matches!(changed_resources.as_slice(), [path] if path.ends_with("second.svg")),
+        "{changed_resources:?}"
+    );
+
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    for (changed, what) in [
+        (&predicate_changed, "predicate"),
+        (&resource_changed, "resource"),
+    ] {
+        assert_ne!(
+            base_interface,
+            interface_fingerprint_content(normal_interface_for(changed, "child")),
+            "changing only the donor's {what} must change the provider interface"
+        );
+    }
+}
+
 /// WHAT: editing the private helper constant selected by `[@settings site_name]` inside a `.mtf`
 ///       body changes the entry's folded content and nothing else in the public surface.
 /// WHY:  qualified references are ordinary declaration dependencies. A private helper value is an
@@ -1208,6 +1277,7 @@ fn formatted_string_operand_preserves_canonical_public_insert_value() {
                     },
                     text("</p>"),
                 ],
+                formatted_insert: true,
                 folded_provenance: Default::default(),
             }),
             folded: None,

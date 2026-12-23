@@ -10,14 +10,13 @@ module.exports = grammar({
     word: $ => $.identifier,
     conflicts: $ => [
         ...expressionConflicts($),
-        // In `[name Type]`, the capacity name and element type are not a
-        // qualified or parameterised type without their own punctuation.
-        [$.type_name, $._fixed_collection_type_tail],
+        // A comma after `of` arguments adds an argument or ends a slot read's head.
+        [$.generic_type],
     ],
     rules: {
         template_file: $ => repeat($._body_item),
         ...mothRules,
-        ...typeExpressionRules(),
+        ...typeExpressionRules(false),
         // Template files use the ordinary type syntax without Moth's
         // declaration scanner. Ordinary type gaps are inline whitespace here.
         _nonreceiver_name: $ => alias($._type_identifier, $.identifier),

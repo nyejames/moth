@@ -1,0 +1,158 @@
+@facade numbers, tag, renamed
+@facade as lib
+
+local #[I32] = [1, 2, 3:[from]]
+alias #= local
+record #= (wrapper = local)
+card #= [:<h>[from title = "none"]</h>[from]]
+pair #= [:[from 1]-[from 2 = "d"]-[from]]
+maybe #[I32?] = [:[from]]
+stored #= [in title:T]
+
+show #{ values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+
+rows #{ values [[I32]] -> String :
+    return [loop values |row|:{[show(row)]}]
+}
+entry { values [String = [I32]] -> String :
+    found = values.get("key") catch then []
+    return consume(found)
+}
+
+-- Every line renders the form without a colon, then the colon form.
+module_value #[I32] = [local, 4]
+module_value_colon #[I32] = [local, 4:]
+nested_value #[I32] = [local, [4, 5, 6]]
+flat_value #[I32] = [local, 4, 5, 6]
+mixed_value #[I32] = [local, 4:[5]]
+prefixed #[I32] = [..[9], local, 4]
+prefixed_colon #[I32] = [..[9], local, 4:]
+collection_entry #[[I32]] = [[local, 4], [local, 5]]
+collection_entry_colon #[[I32]] = [[local, 4:], [local, 5:]]
+map_value #[String = [I32]] = ["key" = [local, 4]]
+map_value_colon #[String = [I32]] = ["key" = [local, 4:]]
+Box = (values [I32])
+field #= Box([local, 4])
+field_colon #= Box([local, 4:])
+nested_loose #[I32] = [local, [local, 4], 5]
+nested_loose_colon #[I32] = [local, [local, 4:], 5:]
+child #[I32] = [:[local, 4]]
+child_colon #[I32] = [:[local, 4:]]
+text_child #String = [tag:[tag, "x"]]
+text_child_colon #String = [tag:[tag, "x":]]
+
+from_const_function #{ -> [I32] :
+    value = [local, 4]
+    return value
+}
+from_const_function_colon #{ -> [I32] :
+    value = [local, 4:]
+    return value
+}
+const_called #= from_const_function()
+const_called_colon #= from_const_function_colon()
+
+consume { values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+returned {-> [I32] : return [local, 4]}
+returned_colon {-> [I32] : return [local, 4:]}
+
+tick { count ~I32 -> I32 :
+    ~count += 1
+    return count
+}
+runtime_probe {-> String :
+    count ~= 0
+    other ~= 0
+    value = [local, tick(~count)]
+    value_colon = [local, tick(~other):]
+    return [:[consume(value)][count]|[consume(value_colon)][other]]
+}
+
+in_generic type T {marker T -> [I32] :
+    return [local, 4]
+}
+
+locals_probe {-> String :
+    value = [local, 4]
+    value_colon = [local, 4:]
+    return [:[consume(value)]|[consume(value_colon)]]
+}
+
+-- Wrappers declared after their use, reached through a field default and const
+-- functions, wait for the declaration before choosing the construction.
+Deferred = (values [I32] = [late_field, 7])
+deferred #= Deferred()
+made #= make_late()
+make_late #{ -> [I32] : return [late_const, 5] }
+late_body {-> [I32] : return [late_body_wrapper, 6] }
+late_field #[I32] = [1:[from]]
+late_const #[I32] = [2:[from]]
+late_body_wrapper #[I32] = [3:[from]]
+
+[:later [show(deferred.values)][show(made)]
+]
+$runtime
+[:later runtime [consume(late_body())]
+]
+[:module [show(module_value)]|[show(module_value_colon)]
+]
+[:grouping [show(nested_value)]|[show(flat_value)]|[show(mixed_value)]
+]
+[:prefix [show(prefixed)]|[show(prefixed_colon)]
+]
+[:entry [rows(collection_entry)]|[rows(collection_entry_colon)]
+]
+$runtime
+[:map [entry(map_value)]|[entry(map_value_colon)]
+]
+[:field [show(field.values)]|[show(field_colon.values)]
+]
+[:loose [show(nested_loose)]|[show(nested_loose_colon)]
+]
+[:child [show(child)]|[show(child_colon)] [text_child]|[text_child_colon]
+]
+[:const [show(const_called)]|[show(const_called_colon)]
+]
+$runtime
+[:runtime [consume([local, 4])]|[consume([local, 4:])] [consume(returned())]|[consume(returned_colon())] [locals_probe()] [runtime_probe()] [consume(in_generic(1))]
+]
+$runtime
+[:names [consume([alias, 4])]|[consume([record.wrapper, 4])]|[consume([lib.numbers, 4])]|[consume([numbers, 4])]|[consume([renamed, 4])]
+]
+-- An entry fragment is itself an application.
+[tag, "fragment"]
+[tag, "fragment":]
+$runtime
+[tag, "runtime"]
+[:
+slots [card, "body"]|[card, "body":]
+slots [pair, "a", "b", "c"]|[pair, "a", "b", "c":]
+slots [pair, "a"]|[pair, "a":]
+slots [card, stored]|[card, stored:]
+slots [card, [in title:I]]|[card, [in title:I]:]
+slots [.."p:", tag, "x"]|[.."p:", tag, "x":]
+slots [tag, "a text"]|[tag, "a text":]
+slots [tag,
+    "layout", -- trailing comment
+]|[tag,
+    "layout", -- trailing comment
+:]
+options [show_options([maybe, none])]|[show_options([maybe, none:])]
+empty [show([local, []])]|[show([local, []:])]
+collections [show([4, 5])]
+]
+show_options #{ values [I32?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."<none>"]
+        }
+    }
+    return rendered
+}

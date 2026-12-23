@@ -1,0 +1,17 @@
+single #[I32] = [:[from number I32]]
+
+missing {:
+    value = [single:]
+}
+duplicate {:
+    value = [single:[in number, 1][in number, 2]]
+}
+second_child {:
+    value = [single:[in number:[1][2]]]
+}
+wrong_type {:
+    value = [single:[in number, [1]]]
+}
+raw_text {:
+    value = [single:[in number:800]]
+}

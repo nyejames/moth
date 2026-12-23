@@ -1,3 +1,1 @@
-project #= (
-    name = "choice_missing_separator_rejected")
-html #= ()
+[in project_name:choice_missing_separator_rejected]

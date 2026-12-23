@@ -1,0 +1,23 @@
+$export
+Pub = (a I32, b I32 = 2)
+$export
+C = (:
+    A,
+    B = (n I32),
+)
+$export
+Count as I32
+
+$export
+record #[Pub] = [:[from r Pub]]
+$export
+maybe_record #[Pub?] = [:[from r Pub?]]
+$export
+choice #[C] = [:[from r C]]
+
+$export
+ihp #= [in r, Pub(1)]
+$export
+i1 #= [in r, C::A]
+$export
+i2 #[C] = [in r:[C::B(2)]]

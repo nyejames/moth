@@ -1,0 +1,3 @@
+-- Collected content: each occurrence owns its fallback.
+$export
+row #[String] = [:[from items = ["R"]][from items = ["r"]]]

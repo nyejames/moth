@@ -282,7 +282,7 @@ impl EntryFixture {
         fs::create_dir(&source_root).expect("should create source directory");
         fs::write(
             source_root.join("@config.moth"),
-            "project #= (name = \"entry_contract\")\nhtml #= ()\n",
+            "[in project_name:entry_contract]\n",
         )
         .expect("should write directory config");
         // The existing runtime harness owns index.html plus root page.js/page.wasm.

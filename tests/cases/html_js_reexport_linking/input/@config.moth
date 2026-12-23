@@ -1,3 +1,1 @@
-project #= (
-    name = "js_reexport_probe")
-html #= ()
+[in project_name:js_reexport_probe]

@@ -6,6 +6,7 @@
 //! so later stages do not rebuild dependency bindings or rediscover top-level symbols.
 //! MUST NOT: parse executable bodies, fold constants, or perform AST semantic validation.
 
+use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
 use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{
@@ -388,6 +389,10 @@ pub(crate) struct HeaderBindingEnvironment {
     /// WHY: imported declarations cross the interface boundary without provider source spans, but
     ///      a consumer diagnostic can still point at the binding that introduced the callee.
     pub(crate) imported_declaration_spans_by_local_path: FxHashMap<PathId, SourceSpan>,
+    /// Exported types which direct root inserts receive, each with its local declaration path.
+    ///
+    /// The path is registered for projection only. No file sees a name for it.
+    pub(crate) root_receivers: Vec<(PackageTypeExport, PathId)>,
     /// Unselected trait and evidence roots can still pull default graphs into the consumer.
     /// Two facades of one module need not expose the same roots.
     pub(crate) imported_trait_spans: FxHashMap<OriginDeclarationId, SourceSpan>,

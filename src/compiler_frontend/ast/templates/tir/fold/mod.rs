@@ -14,5 +14,5 @@ mod wrappers;
 
 pub(crate) use reducer::{
     FoldedConstTemplatePiece, TemplateFoldOutcome, fold_prepared_const_template_pattern,
-    fold_prepared_live_template, fold_prepared_root_slot, fold_prepared_template,
+    fold_prepared_live_template, fold_prepared_template,
 };

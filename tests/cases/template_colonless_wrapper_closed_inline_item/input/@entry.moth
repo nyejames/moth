@@ -1,0 +1,19 @@
+-- A slot marker routed only to a presence test leaves the inline item closed,
+-- so these stay collections.
+guard #= [:[if from:shown]]
+numbers #[I32] = [:[if from:[7]]]
+outer #= [:<[from]>]
+
+count { values [String?] -> I32 : return values.length() }
+join { values [String] -> String : return [loop values |value|:([value])] }
+rows { values [[I32]?] -> I32 : return values.length() }
+
+leading [String?] = [[guard:[from]], none]
+both [String?] = [none, [guard:[from]], none]
+converted [String] = [[guard:[from]], cast 4]
+typed [[I32]?] = [[numbers:[from]], none]
+-- An inline item which keeps its slot open applies to what follows.
+applied = [[outer:[from]], "x"]
+
+$runtime
+[:[count(leading)] [count(both)] [join(converted)] [rows(typed)] [applied]]

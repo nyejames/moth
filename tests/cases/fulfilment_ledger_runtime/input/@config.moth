@@ -1,3 +1,1 @@
-project #= (
-    name = "fulfilment_ledger_runtime")
-html #= ()
+[in project_name:fulfilment_ledger_runtime]

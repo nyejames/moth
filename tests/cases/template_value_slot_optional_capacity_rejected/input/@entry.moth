@@ -1,0 +1,12 @@
+@lib pair
+code #String = [:<[from text [3 Char]?]>]
+
+row_items {n I32 -> [I32]:
+    return [pair:[in row:[n][n][n]]]
+}
+text_items {n Char -> String:
+    return [code:[in text:abc[n]]]
+}
+looped_items {items [I32] -> [I32]:
+    return [pair:[in row:[loop items |item|:[item]]]]
+}

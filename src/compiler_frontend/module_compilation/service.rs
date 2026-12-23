@@ -14,13 +14,21 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::analyse_numeric_proofs;
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::AstBuildResult;
+use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
+use crate::compiler_frontend::ast::templates::top_level_templates::ConstFragmentValue;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
+};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
 #[cfg(feature = "boracle")]
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_value::owned_folded_string_from_const_string;
+use crate::compiler_frontend::folded_value::{
+    FoldedValueGenericParameterResolver, FoldedValueProjectionContext,
+    convert_const_value_to_folded_value, owned_folded_string_from_const_string,
+};
 use crate::compiler_frontend::headers::parse_file_headers::{
     BoundModuleHeaders, HeaderKind, HeaderPreparationFailure, PreparedHeaderSyntax,
     bind_module_headers,
@@ -34,7 +42,7 @@ use crate::compiler_frontend::hir::reachability::collect_module_function_link_fa
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::module_compilation::artefact::{
     EntryRootMetadata, Module, ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
-    ModuleRootActivity, ResolvedConstFragment,
+    ModuleRootActivity, ResolvedConstFragment, ResolvedConstFragmentValue, ResolvedTypedConstant,
 };
 use crate::compiler_frontend::module_compilation::context::ModuleCompilationContext;
 use crate::compiler_frontend::module_compilation::external_imports::collect_external_import_candidates;
@@ -850,14 +858,26 @@ fn run_semantic_stages(
 
     let const_top_level_fragments = {
         let module_resources = module_resources.borrow();
+        let projection_context = CanonicalTypeProjectionContext::new(
+            &module_ast.type_environment,
+            &FoldedValueGenericParameterResolver,
+            compiler.external_package_registry.as_ref(),
+        );
+        let folded_value_context = FoldedValueProjectionContext {
+            type_environment: &module_ast.type_environment,
+            string_table: &compiler.string_table,
+            projection_context: &projection_context,
+            resources: Some(&module_resources),
+            path_fork: &compiler.path_fork,
+        };
         module_ast
             .const_top_level_fragments
             .iter()
             .map(|fragment| {
-                owned_folded_string_from_const_string(
+                publish_fragment_value(
                     &fragment.value,
-                    &module_resources,
-                    &compiler.string_table,
+                    &module_ast.const_values,
+                    &folded_value_context,
                 )
                 .map(|value| ResolvedConstFragment {
                     runtime_insertion_index: fragment.runtime_insertion_index,
@@ -873,6 +893,13 @@ fn run_semantic_stages(
     let entry_metadata = match entry_point_path {
         Some(entry_point_path) => Some(EntryRootMetadata {
             entry_point: entry_point_path.to_path_buf(),
+            missing_required_slots: context.builder_root_slots.map_or_else(Vec::new, |slots| {
+                slots.missing_required(
+                    const_top_level_fragments
+                        .iter()
+                        .map(|fragment| &fragment.destination),
+                )
+            }),
             const_top_level_fragments,
             root_activity,
         }),
@@ -1241,6 +1268,56 @@ fn record_header_counters(headers: &BoundModuleHeaders) {
         FrontendCounter::TopLevelDeclarationCount,
         top_level_declaration_count,
     );
+}
+
+/// Detaches one folded fragment from the module's value store, strings and resource handles.
+fn publish_fragment_value(
+    value: &ConstFragmentValue,
+    const_values: &ConstValueStore,
+    context: &FoldedValueProjectionContext<'_>,
+) -> Result<ResolvedConstFragmentValue, InfrastructureFailure> {
+    let (value, type_id) = match value {
+        ConstFragmentValue::Text(text) => {
+            let resources = context.resources.ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ProjectBuildAssembly,
+                    "const fragment publication lost the module resource table",
+                )
+            })?;
+            return owned_folded_string_from_const_string(text, resources, context.string_table)
+                .map(ResolvedConstFragmentValue::Text);
+        }
+        ConstFragmentValue::Typed { value, type_id } => (*value, *type_id),
+    };
+    let mut present = value;
+    while let Some(ConstValuePayload::OptionSome(inner) | ConstValuePayload::Coerced(inner)) =
+        const_values.payload(present)
+    {
+        present = *inner;
+    }
+    let element_spans = match const_values.payload(present) {
+        Some(ConstValuePayload::Collection(items)) => items
+            .iter()
+            .map(|&item| {
+                const_values
+                    .metadata(item)
+                    .and_then(|metadata| metadata.span)
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    Ok(ResolvedConstFragmentValue::Typed(Box::new(
+        ResolvedTypedConstant {
+            value: convert_const_value_to_folded_value(const_values, value, context)?,
+            type_identity: project_type_id_to_canonical_identity(
+                type_id,
+                context.type_environment,
+                context.projection_context,
+            )?,
+            element_spans,
+        },
+    )))
 }
 
 fn record_frontend_capacity_estimate(

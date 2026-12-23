@@ -383,10 +383,6 @@ impl UnsupportedBackendFeatureReason {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidConfigReason {
-    MissingKey,
-    MissingActiveBuilderSection {
-        section: StringId,
-    },
     DuplicateKey,
     FunctionUnsupported,
     TraitDeclarationUnsupported,
@@ -397,13 +393,8 @@ pub enum InvalidConfigReason {
     PlainBindingUnsupported,
     UnsupportedStatement,
     StandaloneTemplateUnsupported,
-    MissingValue,
-    UnsupportedScalarValue,
-    NotCompileTimeConstant,
-    ValueCouldNotFold,
     EmptyProjectSetting,
-    /// A `$config` input dependency targeted a grouped-project field whose schema policy is
-    /// fixed-only.
+    /// A `$config` input dependency reached a setting which can't be configured.
     ConfigQualifierFixedField,
     /// A source or project field's name cannot become a build-config contract.
     ConfigContractNameInvalid,
@@ -449,20 +440,21 @@ pub enum InvalidConfigReason {
     },
     /// A required declaration-owned config contract had no input, global or default.
     MissingConfigInput,
+    /// An insert names a setting which neither the compiler nor the active builder registers.
     UnknownKey {
         key: StringId,
     },
-    UnknownRecordField {
+    MissingRequiredSetting {
+        setting: StringId,
+    },
+    /// A constant binds a record under a name which used to hold settings.
+    LegacyConfigRecord {
         record: StringId,
-        field: StringId,
     },
-    MissingRequiredRecordField {
-        record: StringId,
-        field: StringId,
-    },
-    InvalidConfigValueShape {
-        expected: StringId,
-    },
+    /// An installed dependency supplied a setting which only the invoking project may choose.
+    DependencySettingUnsupported,
+    /// A runtime binding uses a setting's name, so the author most likely meant to supply it.
+    SettingBindingUnsupported,
     InvalidProjectSettingValue {
         value: StringId,
         expected: StringId,
@@ -957,6 +949,18 @@ pub enum InvalidTemplateDirectiveReason {
     InvalidSlotDefault,
     /// A collection slot default did not receive a completed value of its receiving type.
     InvalidTypedSlotDefault,
+    /// `[from, ...]` marked a default value slot and named no type.
+    MissingSlotType,
+    /// `[if from KEY TYPE]` named a type without an `is` test.
+    PredicateTypeWithoutTest,
+    /// `[if from KEY is ...]` was followed by something other than its one test.
+    InvalidPredicateTest,
+    /// A predicate capture asked for mutable access to a supplied value.
+    MutablePredicateCapture,
+    /// `is none` or `is |name|` tested a key with no established optional type.
+    PredicateNeedsOptionalType,
+    /// `is true` or `is false` tested a key which doesn't hold a `Bool`.
+    PredicateNeedsBoolType,
     /// `[if from ...]` received an invalid target declaration.
     InvalidSuppliedTarget,
     /// `[if from ... = ...]` received a default assignment it does not accept.
@@ -964,8 +968,16 @@ pub enum InvalidTemplateDirectiveReason {
     /// `[if from ...]` reached the head boundary without its required `:` body.
     MissingSuppliedBody,
     MissingDirectiveBody,
+    /// `[in key, ...]` reached the closing bracket without its one whole value.
+    MissingInsertOperand,
+    /// A whole-operand insert shared its head with another item or value.
+    WholeInsertNotAlone,
+    /// A stored whole-operand insert operand has no receiving type to complete it.
+    UnconstrainedStoredInsertOperand,
     MissingFormatterBody,
     MissingEntryFormatterBody,
+    /// A formatter reached the head boundary of a bodyless wrapper application.
+    MissingAppliedFormatterBody,
     /// `[in ...]` received an invalid slot name declaration.
     InvalidInsertTarget,
     /// A known directive appeared in a context its definition does not allow.
@@ -1183,8 +1195,11 @@ pub enum InvalidTemplateStructureReason {
     TemplateConstLoopExpansionLimitExceeded {
         limit: usize,
     },
-    /// A direct top-level `[in name: ...]` target is not registered by the active builder.
+    /// A direct top-level `[in name: ...]` or `[in name, value]` target is not registered by the
+    /// active builder.
     BuilderRootSlotNotRegistered,
+    /// A selected entry does not supply a destination the active builder requires.
+    MissingRequiredBuilderRootSlot,
     /// A `$md` section marker does not follow the `@#id` grammar.
     InvalidMarkdownSectionMarker,
     /// Two section markers appear on the same Markdown heading, paragraph or list item.
@@ -1212,7 +1227,7 @@ pub enum InvalidTemplateStructureReason {
     },
     SpreadRequiresCompletedValue,
     SecondHeadReceiver,
-    OpenHeadWrapperRequiresBody,
+    OpenHeadWrapperNotApplied,
     /// A slot loop omitted or left empty its mandatory collection type annotation.
     SlotLoopMissingCollectionType,
     /// A slot loop reached its body without binding the current element.
@@ -1229,6 +1244,10 @@ pub enum InvalidTemplateStructureReason {
     SlotLoopStepNotSupported,
     /// A slot-loop body performs an operation V1 cannot publish or rebuild.
     SlotLoopUnsupportedOperation {
+        operation: SlotLoopOperation,
+    },
+    /// A template computes with the value a slot predicate captured.
+    SlotCaptureUnsupportedOperation {
         operation: SlotLoopOperation,
     },
     /// A slot loop shares its template head with values, spreads or a receiver.
@@ -1942,7 +1961,23 @@ pub enum InvalidTemplateSlotReason {
     TextCollectionArgumentMismatch,
     ReceiverOutputMismatch,
     ConflictingReceivingTypes,
+    /// One key both collects content and takes a single typed value.
+    ConflictingSlotModes,
+    /// Reads of one typed value declared a second default.
+    DuplicateValueDefault,
     ImportedInsertNonTextOperand,
+    /// An application left a value without a default unsupplied.
+    MissingValue,
+    /// An application supplied one value twice.
+    DuplicateValue,
+    /// A body for a single value held something other than one expression.
+    ValueBodyNotOneExpression,
+    /// A branch or loop inside the application decides whether a value is supplied.
+    ControlledValue,
+    /// The body of an optional value reads a slot which its own application has not filled.
+    OptionalBodyReadsSlot,
+    /// A body supplied a map or record, which only a whole argument can.
+    ValueNeedsWholeArgument,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

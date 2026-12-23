@@ -252,11 +252,14 @@ fn expand_slot_node_inner<'a>(
             }
 
             // Presence alone suppresses a fallback, even for an empty named insert.
-            if placeholder.default.is_some()
-                && !replay.routes.slot_has_routed_presence(&placeholder.key)
+            if !replay.routes.slot_has_routed_presence(&placeholder.key)
+                && let Some(fallback) = replay
+                    .schema
+                    .fallback(&placeholder.key, placeholder.default)
             {
                 // Fix only this occurrence. Other applications share the open original.
                 let mut placeholder = placeholder.clone();
+                placeholder.default = Some(fallback);
                 placeholder.closed = true;
                 return Ok(Node(store.push_node(TemplateIrNode::new(
                     TemplateIrNodeKind::Slot { placeholder },
@@ -443,7 +446,7 @@ fn derive_slot_control_with_source(
 
 /// Keep the original child identity inside a boundary that routes as one
 /// contribution. The outer style belongs to the next receiving occurrence.
-fn contribution_boundary(
+pub(super) fn contribution_boundary(
     store: &mut TemplateIrStore,
     content: TemplateIrNodeId,
     output: ConstructionOutput,

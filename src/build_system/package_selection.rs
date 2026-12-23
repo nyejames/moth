@@ -363,7 +363,7 @@ fn find_installation(
         let mut diagnostic_strings = DiagnosticStringBuilder::new(strings);
         let value = diagnostic_strings.intern(build);
         let expected = diagnostic_strings.intern(if search_roots.is_empty() {
-            "an installed exact package build; project.package_libraries disables package lookup"
+            "an installed exact package build; package_libraries disables package lookup"
         } else {
             "the exact package build installed in a configured package library"
         });

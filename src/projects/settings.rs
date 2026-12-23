@@ -73,7 +73,7 @@ pub const TOKEN_TO_NODE_RATIO: usize = 10; // About ten AST nodes per header.
 pub const MINIMUM_LIKELY_DECLARATIONS: usize = 10; // Baseline symbol reservation for small files.
 
 /// Generic builder values are keyed by section and field, independently of project settings.
-/// A `none` value removes only the field in its own section.
+/// A setting supplied as `none` is stored nowhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuilderSettings {
     strings: BTreeMap<String, BTreeMap<String, (String, Option<SourceSpan>)>>,
@@ -134,16 +134,6 @@ impl BuilderSettings {
         }
     }
 
-    /// Remove a value only from the named builder section.
-    pub(crate) fn clear(&mut self, section: &str, name: &str) {
-        if let Some(fields) = self.strings.get_mut(section) {
-            fields.remove(name);
-        }
-        if let Some(fields) = self.bools.get_mut(section) {
-            fields.remove(name);
-        }
-    }
-
     fn setting_span(&self, section: &str, name: &str) -> Option<SourceSpan> {
         self.strings
             .get(section)
@@ -196,10 +186,10 @@ pub struct Config {
     /// Builder section values for fields no typed `Config` field owns, keyed by section and field.
     pub(crate) builder_settings: BuilderSettings,
 
-    /// Declaration-owned and grouped-project input-resolution dependencies retained only until
+    /// Declaration-owned and project-setting input-resolution dependencies retained only until
     /// build-boundary provider projection.
     pub(crate) project_field_config_dependencies: Vec<FoldedConfigProjectFieldDependency>,
-    /// Declaration-owned and grouped-project input-resolution records retained until build-boundary
+    /// Declaration-owned input-resolution records retained until build-boundary
     /// provider projection.
     pub(crate) config_resolution_records: Vec<ConfigResolutionRecord>,
 }

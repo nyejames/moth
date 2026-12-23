@@ -769,7 +769,7 @@ fn primitive_value_from_template(
     let mut fold_result = fold_prepared_template(&preparation, view, &mut fold_context)
         .map_err(ExpressionParseError::from)?;
     if let Some(diagnostic) = fold_result.take_required_diagnostic() {
-        // A grouped-project config field must resolve to concrete build-time text.
+        // A config input must resolve to concrete build-time text.
         return Err(ExpressionParseError::Diagnostic(diagnostic));
     }
     match fold_result.emission {

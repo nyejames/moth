@@ -6,7 +6,7 @@ diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 1
-reason = "invalid_template_structure.open_head_wrapper_requires_body"
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
 path = "input/@entry.moth"
 line = 6
 column = 13
@@ -14,7 +14,7 @@ column = 13
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 2
-reason = "invalid_template_structure.open_head_wrapper_requires_body"
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
 path = "input/@entry.moth"
 line = 10
 column = 22
@@ -22,7 +22,7 @@ column = 22
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 3
-reason = "invalid_template_structure.open_head_wrapper_requires_body"
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
 path = "input/@entry.moth"
 line = 14
 column = 24
@@ -30,7 +30,7 @@ column = 24
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 4
-reason = "invalid_template_structure.open_head_wrapper_requires_body"
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
 path = "input/@entry.moth"
 line = 18
 column = 16
@@ -38,7 +38,7 @@ column = 16
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
 occurrence = 5
-reason = "invalid_template_structure.open_head_wrapper_requires_body"
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
 path = "input/@entry.moth"
 line = 23
 column = 18

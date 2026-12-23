@@ -1,3 +1,1 @@
-project #= (
-    name = "entry_error_top_level_propagation_success")
-html #= ()
+[in project_name:entry_error_top_level_propagation_success]

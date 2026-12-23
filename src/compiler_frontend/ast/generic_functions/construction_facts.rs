@@ -83,6 +83,11 @@ impl GenericConstructionContext {
         })
     }
 
+    /// Whether the generic definition already accepted this body for every type argument.
+    pub(crate) fn replays_checked_body(&self) -> bool {
+        matches!(self, Self::Replay { .. })
+    }
+
     pub(crate) fn retained_role(
         &self,
         span: Option<SourceSpan>,

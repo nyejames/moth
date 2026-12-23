@@ -1,0 +1,22 @@
+numbers #[I32] = [:[from]]
+other #[I32] = [:[from]]
+card #= [:<[from]>]
+count #= 1
+values #[I32] = [2]
+
+-- A wrapper with no argument after it isn't applied. An unknown name stays unknown.
+reject_bare {:
+    value #= [numbers]
+}
+reject_trailing {:
+    value #= [numbers,]
+}
+reject_prefixed {:
+    value #= [count, numbers]
+}
+reject_spread_prefix {:
+    value #= [..values, numbers]
+}
+reject_unknown_name {:
+    value #= [numbrs, 4]
+}

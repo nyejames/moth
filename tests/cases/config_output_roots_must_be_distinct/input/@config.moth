@@ -1,2 +1,3 @@
-project #= ( name = "test_project")
-html #= ( dev_output = "_dist/release", release_output = "_dist\\release" )
+[in project_name:test_project]
+[in dev_output:_dist/release]
+[in release_output, "_dist\\release"]

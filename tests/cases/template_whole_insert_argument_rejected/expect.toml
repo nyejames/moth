@@ -1,0 +1,46 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 1
+reason = "invalid_template_directive.whole_insert_not_alone"
+path = "input/@entry.moth"
+line = 5
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 2
+reason = "invalid_template_directive.whole_insert_not_alone"
+path = "input/@entry.moth"
+line = 8
+column = 26
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.spread_in_slot_argument"
+path = "input/@entry.moth"
+line = 11
+column = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 3
+reason = "invalid_template_directive.unconstrained_stored_insert_operand"
+path = "input/@entry.moth"
+line = 14
+column = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 4
+reason = "invalid_template_directive.unconstrained_stored_insert_operand"
+path = "input/@entry.moth"
+line = 17
+column = 21

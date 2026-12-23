@@ -79,46 +79,38 @@ pub(crate) fn plan_html_entry_slots(
             continue;
         };
 
+        // Every destination this builder registers collects text.
+        let value = fragment.value.require_text()?;
         match slot_name.as_str() {
-            "title" => append_metadata_value(
-                &mut plan.metadata.title,
-                &fragment.value,
-                structural_url_renderer,
-            )?,
+            "title" => {
+                append_metadata_value(&mut plan.metadata.title, value, structural_url_renderer)?
+            }
             "description" => append_metadata_value(
                 &mut plan.metadata.description,
-                &fragment.value,
+                value,
                 structural_url_renderer,
             )?,
-            "lang" => append_metadata_value(
-                &mut plan.metadata.lang,
-                &fragment.value,
-                structural_url_renderer,
-            )?,
-            "favicon" => append_metadata_value(
-                &mut plan.metadata.favicon,
-                &fragment.value,
-                structural_url_renderer,
-            )?,
+            "lang" => {
+                append_metadata_value(&mut plan.metadata.lang, value, structural_url_renderer)?
+            }
+            "favicon" => {
+                append_metadata_value(&mut plan.metadata.favicon, value, structural_url_renderer)?
+            }
             "body_style" => append_metadata_value(
                 &mut plan.metadata.body_style,
-                &fragment.value,
+                value,
                 structural_url_renderer,
             )?,
             "stylesheets" => {
-                let origin = stylesheet_origin(
-                    &fragment.value,
-                    fragment.span,
-                    source_domain,
-                    diagnostic_strings,
-                )?;
+                let origin =
+                    stylesheet_origin(value, fragment.span, source_domain, diagnostic_strings)?;
                 if seen_stylesheet_origins.insert(origin) {
                     plan.stylesheet_hrefs
                         .push(structural_url_renderer.render_resource_origin(origin)?);
                 }
             }
             "head" => {
-                let rendered = match &fragment.value {
+                let rendered = match value {
                     OwnedFoldedString::Text(text) => Cow::Borrowed(text.as_str()),
                     value => Cow::Owned(structural_url_renderer.render_owned(value)?),
                 };

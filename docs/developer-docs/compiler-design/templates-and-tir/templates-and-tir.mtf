@@ -31,8 +31,11 @@ receives `String`, so the single child `["[greet(visitor)]"]` contributes
 the characters of the greeting. To emit that text as a direct entry fragment
 on its own, use `["[..greet(visitor)]"]`.
 
-An open wrapper requires a colon to apply it. Route each argument intact to
-its immediate slot, then compose it as a body child under the slot type. A
+An open wrapper applies when arguments follow it or its head opens a body.
+The retained receiver role decides that for a head without a body. Route each argument intact to
+its immediate slot. A collecting slot composes it as a body child under the
+slot type. A value slot checks its one argument against its exact type first
+and shares it between every read, predicate and capture of the key. A
 direct spread on the argument is invalid. Repeated uses share the routed
 source. A supplied empty value suppresses the fallback. Structural controls
 inherit the receiving context and remain one direct child even when they

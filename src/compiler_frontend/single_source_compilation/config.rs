@@ -2,54 +2,54 @@
 //!
 //! WHAT: the compiler-owned stage sequence for one authored `@config.moth` — tokenization,
 //!       declaration-shell preparation, interface binding for the single authored source, local
-//!       declaration ordering, AST folding and folded-value projection — stopping at owned
-//!       folded declarations and separate exact package requests for the build system.
+//!       declaration ordering, AST folding and folded-value projection — stopping at the owned
+//!       supplied settings and separate exact package requests for the build system.
 //! WHY:  config is written in normal Moth syntax but must bootstrap before source-package discovery
 //!       exists, so it needs a shorter path than canonical module compilation. That path is a named
 //!       compiler service rather than a build-owned stage sequence: the build system supplies the
 //!       source and consumes the outputs without composing preparation, binding, ordering or AST.
 //!
 //! The service produces no HIR, borrow facts, link facts or public interface. It owns the config
-//! dialect surface — which declaration shapes, start-body statements and dependency clauses
-//! `@config.moth` accepts — and the authored key-name spans config diagnostics underline. Config
-//! key schema and the application of folded values to project settings stay build-owned.
+//! dialect surface: which declarations, inserts, start-body statements and dependency clauses
+//! `@config.moth` accepts. The setting catalogue, defaults, domain checks and the application of
+//! values to project settings stay build-owned.
 
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
+use crate::compiler_frontend::ast::templates::top_level_templates::ConstFragmentValue;
 use crate::compiler_frontend::ast::{Ast, AstBuildContext, AstBuildInput};
 use crate::compiler_frontend::build_config::{
-    BuildConfigInputSet, BuilderConfigGlobalSet, ConfigResolutionRecord, ConfigResolutionServices,
-    FoldedConfigProjectFieldDependency,
+    BuildConfigInputSet, BuildInputName, BuilderConfigGlobalSet, ConfigResolutionRecord,
+    ConfigResolutionServices,
 };
-use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, CanonicalTypeProjectionContext, NominalOriginResolver,
-    project_type_id_to_canonical_identity,
+use crate::compiler_frontend::builder_root_slots::{
+    BuilderRootSlotName, BuilderRootSlotSchema, ConstFragmentDestination,
 };
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::validate_preparation_draft_spans;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     names_declarations, project_config, token_lexical,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDraft, InvalidConfigReason, PreparedFailure,
     SourceSpanCapacityResource,
 };
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::NominalTypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext, PublicFoldedValue,
-    convert_const_value_to_folded_tree,
+    convert_const_value_to_folded_tree, owned_folded_string_from_const_string,
 };
 use crate::compiler_frontend::headers::parse_file_headers::{
-    FileFrontendPrepareError, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole,
-    Header, HeaderKind, HeaderParseOptions, HeaderPreparationFailure, bind_module_headers,
-    prepare_file_from_tokens, prepare_header_syntax,
+    DirectRootInsert, FileFrontendPrepareError, FileFrontendPrepareFailure,
+    FileFrontendPrepareOutput, FileRole, Header, HeaderKind, HeaderParseOptions,
+    HeaderPreparationFailure, bind_module_headers, prepare_file_from_tokens, prepare_header_syntax,
 };
 use crate::compiler_frontend::headers::{ExternalPackageDeclaration, SourceTokenOwner};
 use crate::compiler_frontend::module_compilation::{
@@ -58,8 +58,8 @@ use crate::compiler_frontend::module_compilation::{
 use crate::compiler_frontend::module_dependencies::{
     ContentSourceTargets, resolve_module_dependencies,
 };
+use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_interface::SourceProviderDependencySet;
-use crate::compiler_frontend::semantic_identity::OriginTypeId;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceDatabase, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternError, PathInternerFork};
@@ -67,7 +67,8 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 
 /// One authored config source and the capability surface it compiles against.
@@ -86,13 +87,16 @@ pub(crate) struct ConfigCompilationRequest<'a> {
     pub(crate) build_config_inputs: &'a BuildConfigInputSet,
     /// Typed platform-neutral primitive globals supplied by the selected builder.
     pub(crate) builder_config_globals: &'a BuilderConfigGlobalSet,
+    /// Every setting a direct named insert may supply, with the type each one receives.
+    pub(crate) destinations: &'a BuilderRootSlotSchema,
+    /// Names which held settings records. A record bound to one is diagnosed, never read.
+    pub(crate) reserved_record_names: &'a [&'a str],
 }
 
-/// Folded config values and independent build inputs a caller validates and applies.
+/// Supplied settings and independent build inputs a caller validates and applies.
 pub(crate) struct CompiledConfigSource {
-    /// One owned folded declaration per authored top-level compile-time constant, in the
-    /// declaration-table order the module store produces.
-    pub(crate) declarations: Vec<FoldedConfigDeclaration>,
+    /// The settings the file supplies, in source order.
+    pub(crate) settings: Vec<SuppliedConfigSetting>,
     /// Authored exact package requests, in source order. These never enter config binding.
     pub(crate) external_package_declarations: Vec<ExternalPackageDeclaration>,
     /// Declaration-owned bootstrap resolution facts for the build config handoff.
@@ -102,8 +106,16 @@ pub(crate) struct CompiledConfigSource {
     ///      `create_project_modules::config_boundary::effective_project_fields` projecting private
     ///      input-contract fields.
     pub(crate) resolution_records: Vec<ConfigResolutionRecord>,
-    /// Receiving project fields whose folded values depend on declaration-owned inputs.
-    pub(crate) project_field_dependencies: Vec<FoldedConfigProjectFieldDependency>,
+}
+
+/// One direct named insert. The receiving slot has already typed its value.
+pub(crate) struct SuppliedConfigSetting {
+    pub(crate) name: BuilderRootSlotName,
+    pub(crate) key_span: SourceSpan,
+    pub(crate) value_span: Option<SourceSpan>,
+    pub(crate) value: PublicFoldedValue,
+    /// The `$config` inputs the value depends on.
+    pub(crate) input_names: Vec<BuildInputName>,
 }
 
 /// The semantic config result plus the source-local span owner produced while compiling it.
@@ -114,28 +126,6 @@ pub(crate) struct ConfigCompilationOutcome {
     pub(crate) result: Result<CompiledConfigSource, PreparedFailure>,
     pub(crate) file_id: SourceId,
     pub(crate) span_builder: ExtendedSpanBuilder,
-}
-
-/// One authored declaration in module order. Only records can supply settings;
-/// each field carries its own value and source location.
-pub(crate) struct FoldedConfigDeclaration {
-    pub(crate) name: StringId,
-    pub(crate) fields: Option<Vec<FoldedConfigField>>,
-    pub(crate) span: Option<SourceSpan>,
-    pub(crate) name_span: Option<SourceSpan>,
-}
-
-pub(crate) struct FoldedConfigField {
-    pub(crate) name: String,
-    pub(crate) span: Option<SourceSpan>,
-    pub(crate) value: PublicFoldedValue,
-    pub(crate) type_identity: CanonicalTypeIdentity,
-}
-
-#[derive(Default)]
-struct ConfigDeclarationProjection {
-    declarations: Vec<FoldedConfigDeclaration>,
-    project_field_dependencies: Vec<FoldedConfigProjectFieldDependency>,
 }
 
 /// Compile one authored `@config.moth` to owned values and package requests with source spans.
@@ -287,13 +277,19 @@ fn compile_prepared_config_source(
         path_fork,
     )?;
 
-    // Preserve key-name spans before AST consumes the headers. The full header path becomes the
-    // declaration ID, so every folded declaration can carry its exact authored name span.
-    let authored_key_name_provenance = collect_authored_config_key_name_provenance(
+    // Keep the authored spans AST consumes: the names of records under reserved names and the
+    // key of each insert, which match the folded fragments one to one.
+    let reserved_name_spans = collect_reserved_name_spans(
         &sorted.headers,
-        authored_scope,
-        &sorted.module_symbols.source_paths_by_source_id,
+        request.reserved_record_names,
+        string_table,
+        path_fork,
     );
+    let insert_keys = sorted
+        .top_level_const_fragments
+        .iter()
+        .filter_map(|fragment| fragment.root_insert)
+        .collect::<Vec<_>>();
 
     // Fold the ordered declarations. Config stops here: no HIR, borrow facts or interface.
     let config_resolution =
@@ -318,7 +314,7 @@ fn compile_prepared_config_source(
             file_value_resolution: None,
             config_resolution: Some(std::rc::Rc::clone(&config_resolution)),
             build_config_values: std::sync::Arc::new(Default::default()),
-            builder_root_slots: None,
+            builder_root_slots: Some(request.destinations),
             provider_materialisations: None,
             template_const_loop_iteration_limit: DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
             const_execution_limits: ConstExecutionLimits::default(),
@@ -331,59 +327,46 @@ fn compile_prepared_config_source(
     )?
     .ast;
 
-    // Reject authored start-body statements and mutable config bindings. Only top-level
-    // compile-time constants are config entries, so these dialect rejections are owned by
+    // Reject the authored surfaces which fold but supply nothing. These rejections are owned by
     // this service and never reach build-side validation.
-    let config_rejections = reject_authored_config_dialect(&ast, authored_scope, path_fork);
-    if config_rejections.has_errors() {
-        return Err(capture_config_diagnostics(config_rejections, string_table));
-    }
-
-    let ConfigDeclarationProjection {
-        declarations,
-        project_field_dependencies,
-    } = project_authored_config_declarations(
+    let mut rejections = reject_authored_config_start_body(
         &ast,
         authored_scope,
-        &authored_key_name_provenance,
-        request,
+        request.destinations,
         string_table,
         path_fork,
+    );
+    rejections.append(reject_config_bindings(
+        &ast,
+        authored_scope,
+        &reserved_name_spans,
+        path_fork,
+    ));
+    if rejections.has_errors() {
+        return Err(capture_config_diagnostics(rejections, string_table));
+    }
+
+    let settings = collect_supplied_settings(
+        &ast,
+        &insert_keys,
+        request,
         &config_resolution,
+        string_table,
+        path_fork,
     )?;
 
     Ok(CompiledConfigSource {
-        declarations,
+        settings,
         external_package_declarations: std::mem::take(
             &mut prepared_file.external_package_declarations,
         ),
         resolution_records: config_resolution.take_records(),
-        project_field_dependencies,
     })
 }
 
 // -------------------------
 //  Config Dialect Rejections After Folding
 // -------------------------
-
-/// Reject the authored config dialect surfaces that fold but are not config entries.
-///
-/// Only top-level compile-time constants are config entries. Plain bindings and runtime
-/// statements in the entry body, and mutable config bindings, are rejected here so build-side
-/// validation consumes folded declarations without walking AST nodes or inspecting value modes.
-fn reject_authored_config_dialect(
-    ast: &Ast,
-    authored_scope: PathId,
-    path_fork: &PathInternerFork,
-) -> DiagnosticBag {
-    let mut rejections = reject_authored_config_start_body(ast, authored_scope, path_fork);
-    rejections.append(reject_mutable_config_bindings(
-        ast,
-        authored_scope,
-        path_fork,
-    ));
-    rejections
-}
 
 /// Reject authored statements inside the config's entry body.
 ///
@@ -392,6 +375,8 @@ fn reject_authored_config_dialect(
 fn reject_authored_config_start_body(
     ast: &Ast,
     authored_scope: PathId,
+    destinations: &BuilderRootSlotSchema,
+    string_table: &StringTable,
     path_fork: &PathInternerFork,
 ) -> DiagnosticBag {
     let mut rejections = DiagnosticBag::new();
@@ -410,9 +395,17 @@ fn reject_authored_config_start_body(
             match &body_node.kind {
                 NodeKind::VariableDeclaration(declaration) => {
                     let key = path_fork.component(declaration.id);
+                    // A helper constant supplies nothing, so a setting's name needs the insert.
+                    let names_setting = key.is_some_and(|key| {
+                        destinations.resolve(string_table.resolve(key)).is_some()
+                    });
                     rejections.push(config_diagnostic(
                         key,
-                        InvalidConfigReason::PlainBindingUnsupported,
+                        if names_setting {
+                            InvalidConfigReason::SettingBindingUnsupported
+                        } else {
+                            InvalidConfigReason::PlainBindingUnsupported
+                        },
                         declaration
                             .value
                             .initializer()
@@ -442,10 +435,14 @@ fn reject_authored_config_start_body(
     rejections
 }
 
-/// Reject mutable top-level bindings that reached the folded module store.
-fn reject_mutable_config_bindings(
+/// Reject mutable top-level bindings and records bound to a reserved legacy name.
+///
+/// A record under a reserved name once held settings. It is diagnosed at its declaration, directly
+/// or through an alias, so upgrading can't silently select defaults. Its fields are never read.
+fn reject_config_bindings(
     ast: &Ast,
     authored_scope: PathId,
+    reserved_name_spans: &FxHashMap<PathId, ReservedName>,
     path_fork: &PathInternerFork,
 ) -> DiagnosticBag {
     let mut rejections = DiagnosticBag::new();
@@ -463,175 +460,100 @@ fn reject_mutable_config_bindings(
                 metadata.span,
             ));
         }
+
+        if let Some(reserved) = reserved_name_spans.get(path)
+            && is_record(&ast.const_values, row.id)
+        {
+            rejections.push(config_diagnostic(
+                None,
+                InvalidConfigReason::LegacyConfigRecord {
+                    record: reserved.name,
+                },
+                reserved.span,
+            ));
+        }
     }
 
     rejections
 }
 
+fn is_record(const_values: &ConstValueStore, mut value: ConstValueId) -> bool {
+    while let Some(ConstValuePayload::Coerced(inner) | ConstValuePayload::OptionSome(inner)) =
+        const_values.payload(value)
+    {
+        value = *inner;
+    }
+    matches!(
+        const_values.payload(value),
+        Some(ConstValuePayload::Record(_))
+    )
+}
+
 // -------------------------
-//  Folded Declaration Projection
+//  Supplied Settings
 // -------------------------
 
-/// Project settings in declaration order while field values, their source
-/// spans and config-input provenance still have their module-local owners.
-fn project_authored_config_declarations(
+/// Detach each insert's typed value while its module-local owners still exist.
+fn collect_supplied_settings(
     ast: &Ast,
-    authored_scope: PathId,
-    authored_key_name_provenance: &HashMap<PathId, Option<SourceSpan>>,
+    insert_keys: &[DirectRootInsert],
     request: &ConfigCompilationRequest<'_>,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
     config_resolution: &ConfigResolutionServices,
-) -> Result<ConfigDeclarationProjection, PreparedFailure> {
-    let nominal_origins = ConfigNominalOriginResolver {
-        type_environment: &ast.type_environment,
-    };
-    let generic_parameter_origins = FoldedValueGenericParameterResolver;
+    string_table: &StringTable,
+    path_fork: &PathInternerFork,
+) -> Result<Vec<SuppliedConfigSetting>, InfrastructureFailure> {
     let projection_context = CanonicalTypeProjectionContext::new(
-        &nominal_origins,
-        &generic_parameter_origins,
+        &ast.type_environment,
+        &FoldedValueGenericParameterResolver,
         request.binding_packages,
     );
-    let folded_value_context = FoldedValueProjectionContext {
+    // Config rejects authored file-value paths, so no text refers to a resource.
+    let resources = ModuleResourceTable::new();
+    let context = FoldedValueProjectionContext {
         type_environment: &ast.type_environment,
         string_table,
         projection_context: &projection_context,
-        resources: None,
+        resources: Some(&resources),
         path_fork,
     };
 
-    let mut projection = ConfigDeclarationProjection::default();
-    for row in ast.const_values.iter_module_constant_views() {
-        let (path, value_id, metadata) = (row.path, row.id, row.metadata);
-
-        // A module constant's source file is the parent of its symbol path, so the authored
-        // scope is checked directly in the module-local path table.
-        if path_fork.try_parent(*path) != Some(authored_scope) {
-            continue;
-        }
-
-        let Some(name) = path_fork.component(*path) else {
-            continue;
-        };
-        let is_project = string_table.resolve(name) == "project";
-        let fields = project_setting_fields(
-            &ast.const_values,
-            value_id,
-            &folded_value_context,
-            is_project.then_some((
-                config_resolution,
-                &mut projection.project_field_dependencies,
-            )),
-        )?;
-        let name_span = authored_key_name_provenance
-            .get(path)
-            .copied()
-            .flatten()
-            .or(metadata.span);
-        projection.declarations.push(FoldedConfigDeclaration {
-            name,
-            fields,
-            span: metadata.span,
-            name_span,
-        });
+    // Each admitted template is one insert, so the two lists pair up in source order.
+    if ast.const_top_level_fragments.len() != insert_keys.len() {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "Config inserts and folded fragments do not pair up.",
+        ));
     }
 
-    Ok(projection)
-}
-
-fn project_setting_fields(
-    const_values: &ConstValueStore,
-    mut value_id: ConstValueId,
-    context: &FoldedValueProjectionContext<'_>,
-    mut project_dependencies: Option<(
-        &ConfigResolutionServices,
-        &mut Vec<FoldedConfigProjectFieldDependency>,
-    )>,
-) -> Result<Option<Vec<FoldedConfigField>>, InfrastructureFailure> {
-    let fields = loop {
-        match const_values
-            .payload(value_id)
-            .expect("a registered config constant has a value")
-        {
-            ConstValuePayload::Coerced(inner) => value_id = *inner,
-            ConstValuePayload::Record(fields) => break fields,
-            _ => return Ok(None),
-        }
-    };
-    fields
+    ast.const_top_level_fragments
         .iter()
-        .map(|field| {
-            let name = context
-                .path_fork
-                .component(field.name)
-                .expect("a record field has a name");
-            let metadata = const_values
-                .metadata(field.value)
-                .expect("a record field has value metadata");
-            let value = convert_const_value_to_folded_tree(const_values, field.value, context)?;
-            let type_identity = project_type_id_to_canonical_identity(
-                metadata.type_id,
-                context.type_environment,
-                context.projection_context,
-            )?;
-            if let Some((resolution, dependencies)) = &mut project_dependencies {
-                let input_names =
-                    resolution.input_names_for_provenance(&metadata.synthetic_interface_provenance);
-                if !input_names.is_empty() {
-                    dependencies.push(FoldedConfigProjectFieldDependency {
-                        field_name: name,
-                        input_names,
-                        span: metadata.span,
-                    });
+        .zip(insert_keys)
+        .map(|(fragment, key)| {
+            let ConstFragmentDestination::Named(name) = &fragment.destination else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "A config insert did not fold into its named setting.",
+                ));
+            };
+            // A setting has no allocation identity, so a repeated value is published in place.
+            let value = match &fragment.value {
+                ConstFragmentValue::Text(text) => PublicFoldedValue::String(
+                    owned_folded_string_from_const_string(text, &resources, string_table)?,
+                ),
+                ConstFragmentValue::Typed { value, .. } => {
+                    convert_const_value_to_folded_tree(&ast.const_values, *value, &context)?
                 }
-            }
-            Ok(FoldedConfigField {
-                name: context.string_table.resolve(name).to_owned(),
-                span: metadata.span,
+            };
+            Ok(SuppliedConfigSetting {
+                name: name.clone(),
+                key_span: key.span,
+                // An empty body authors no value, so its diagnostics point at the key.
+                value_span: fragment.value_span.or(Some(key.span)),
                 value,
-                type_identity,
+                input_names: config_resolution.input_names_for_provenance(&fragment.provenance),
             })
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
-}
-
-/// Resolves config folded-value nominal origins through the module's registered canonical
-/// identities.
-///
-/// WHAT: reads the canonical identity the config module's type environment registered for a
-///       nominal. Config binds no package requests and declares no exported origin.
-/// WHY:  the shared folded-value projection needs one `NominalOriginResolver`; a config nominal
-///       without a registered canonical identity has no owned boundary identity to project.
-struct ConfigNominalOriginResolver<'a> {
-    type_environment: &'a TypeEnvironment,
-}
-
-impl NominalOriginResolver for ConfigNominalOriginResolver<'_> {
-    fn resolve_nominal_origin(
-        &self,
-        nominal_id: NominalTypeId,
-    ) -> Result<OriginTypeId, InfrastructureFailure> {
-        let type_id = self
-            .type_environment
-            .type_id_for_nominal_id(nominal_id)
-            .unwrap_or_else(|| {
-                crate::compiler_bug!(
-                    CompilerStage::ConstantEvaluation,
-                    "Config folded-value projection has an unknown nominal type"
-                )
-            });
-        match self
-            .type_environment
-            .canonical_identity_for_type_id(type_id)
-        {
-            Some(CanonicalTypeIdentity::SourceNominal(origin)) => Ok(origin.clone()),
-            _ => crate::compiler_bug!(
-                CompilerStage::ConstantEvaluation,
-                "Config folded-value projection has no source nominal origin"
-            ),
-        }
-    }
+        .collect()
 }
 
 /// Capture config-stage diagnostics that never attached a path or type snapshot.
@@ -756,9 +678,10 @@ fn prepare_config_file(
         diagnosed.push(diagnostic);
     }
     diagnosed.append(validate_authored_config_surface(
-        &output.headers,
+        &output,
+        request,
+        string_table,
         path_fork,
-        request.file_id,
     )?);
     if diagnosed.has_errors() {
         Err(capture_config_diagnostics(diagnosed, string_table))
@@ -768,31 +691,37 @@ fn prepare_config_file(
 }
 
 // -------------------------
-//  Authored Key-Name Spans
+//  Reserved Name Spans
 // -------------------------
 
-/// Collect authored key-name spans for config key-identity diagnostics.
-///
-fn collect_authored_config_key_name_provenance(
+struct ReservedName {
+    name: StringId,
+    span: Option<SourceSpan>,
+}
+
+/// Collect the constants declared under a reserved legacy name.
+fn collect_reserved_name_spans(
     headers: &[Header],
-    authored_scope: PathId,
-    source_paths_by_source_id: &rustc_hash::FxHashMap<SourceId, PathId>,
-) -> HashMap<PathId, Option<SourceSpan>> {
-    let mut key_name_provenance = HashMap::new();
-    for header in headers {
-        let HeaderKind::Constant { .. } = &header.kind else {
-            continue;
-        };
-        if source_paths_by_source_id
-            .get(&header.tokens.source())
-            .copied()
-            != Some(authored_scope)
-        {
-            continue;
-        }
-        key_name_provenance.insert(header.declaration_path, header.name_span);
-    }
-    key_name_provenance
+    reserved_record_names: &[&str],
+    string_table: &StringTable,
+    path_fork: &PathInternerFork,
+) -> FxHashMap<PathId, ReservedName> {
+    headers
+        .iter()
+        .filter(|header| matches!(header.kind, HeaderKind::Constant { .. }))
+        .filter_map(|header| {
+            let name = path_fork.component(header.declaration_path)?;
+            reserved_record_names
+                .contains(&string_table.resolve(name))
+                .then_some((
+                    header.declaration_path,
+                    ReservedName {
+                        name,
+                        span: header.name_span,
+                    },
+                ))
+        })
+        .collect()
 }
 
 // -------------------------
@@ -803,48 +732,87 @@ fn collect_authored_config_key_name_provenance(
 /// normalized declaration shapes.
 ///
 /// WHY: config uses frontend parsing for expression semantics, but config is not a normal module.
-/// It is compile-time-only, so runtime declarations such as functions and standalone templates are
-/// rejected before AST. Named support types — structs, choices and type aliases — are equally
-/// rejected: user-authored `@config.moth` is a flat surface of anonymous const records and
-/// compiler-owned constants, and record-shaped helpers must be declared as anonymous const
-/// records and referenced by name. Trait surfaces are source-module metadata and are
-/// deliberately kept out of config.
+/// It is compile-time-only, so runtime declarations such as functions are rejected before AST. The
+/// only template it admits is a direct insert which names a registered setting, once each. Named
+/// support types (structs, choices and type aliases) are rejected: helpers are constants and
+/// anonymous const records. Trait surfaces are source-module metadata and are deliberately kept
+/// out of config.
 fn validate_authored_config_surface(
-    headers: &[Header],
+    file: &FileFrontendPrepareOutput,
+    request: &ConfigCompilationRequest<'_>,
+    string_table: &StringTable,
     path_fork: &PathInternerFork,
-    authored_file_id: SourceId,
 ) -> Result<DiagnosticBag, PreparedFailure> {
     let mut errors = DiagnosticBag::new();
+    let mut supplied: FxHashMap<StringId, SourceSpan> = FxHashMap::default();
 
-    for header in headers {
+    for header in &file.headers {
         let reason = match &header.kind {
-            HeaderKind::Function { .. } => Some(InvalidConfigReason::FunctionUnsupported),
+            HeaderKind::Function { .. } => InvalidConfigReason::FunctionUnsupported,
             HeaderKind::ConstTemplate { .. } => {
-                Some(InvalidConfigReason::StandaloneTemplateUnsupported)
+                let insert = file
+                    .top_level_const_fragments
+                    .iter()
+                    .find(|fragment| fragment.header_path == header.declaration_path)
+                    .and_then(|fragment| fragment.root_insert);
+                let diagnostic = match insert {
+                    None => config_diagnostic(
+                        None,
+                        InvalidConfigReason::StandaloneTemplateUnsupported,
+                        header.name_span,
+                    ),
+                    Some(insert)
+                        if request
+                            .destinations
+                            .resolve(string_table.resolve(insert.name))
+                            .is_none() =>
+                    {
+                        config_diagnostic(
+                            None,
+                            InvalidConfigReason::UnknownKey { key: insert.name },
+                            Some(insert.span),
+                        )
+                    }
+                    Some(insert) => match supplied.entry(insert.name) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(insert.span);
+                            continue;
+                        }
+                        Entry::Occupied(first) => config_diagnostic(
+                            Some(insert.name),
+                            InvalidConfigReason::DuplicateKey,
+                            Some(insert.span),
+                        )
+                        .with_label(
+                            Some(*first.get()),
+                            Some(LabelDraftMessage::PreviousDeclaration),
+                        ),
+                    },
+                };
+                validate_preparation_draft_spans(&diagnostic, request.file_id)
+                    .map_err(PreparedFailure::from)?;
+                errors.push(diagnostic);
+                continue;
             }
-            HeaderKind::Trait { .. } => Some(InvalidConfigReason::TraitDeclarationUnsupported),
-            HeaderKind::TraitConformance { .. } => {
-                Some(InvalidConfigReason::TraitConformanceUnsupported)
-            }
+            HeaderKind::Trait { .. } => InvalidConfigReason::TraitDeclarationUnsupported,
+            HeaderKind::TraitConformance { .. } => InvalidConfigReason::TraitConformanceUnsupported,
             HeaderKind::TraitIncompatibility { .. } => {
-                Some(InvalidConfigReason::TraitIncompatibilityUnsupported)
+                InvalidConfigReason::TraitIncompatibilityUnsupported
             }
-            HeaderKind::Constant { .. } | HeaderKind::StartFunction { .. } => None,
+            HeaderKind::Constant { .. } | HeaderKind::StartFunction { .. } => continue,
             HeaderKind::Custom { .. } | HeaderKind::TypeAlias { .. } => {
-                Some(InvalidConfigReason::NamedTypeUnsupported)
+                InvalidConfigReason::NamedTypeUnsupported
             }
         };
 
-        if let Some(reason) = reason {
-            let diagnostic = config_diagnostic(
-                path_fork.component(header.declaration_path),
-                reason,
-                header.name_span,
-            );
-            validate_preparation_draft_spans(&diagnostic, authored_file_id)
-                .map_err(PreparedFailure::from)?;
-            errors.push(diagnostic);
-        }
+        let diagnostic = config_diagnostic(
+            path_fork.component(header.declaration_path),
+            reason,
+            header.name_span,
+        );
+        validate_preparation_draft_spans(&diagnostic, request.file_id)
+            .map_err(PreparedFailure::from)?;
+        errors.push(diagnostic);
     }
 
     Ok(errors)

@@ -34,7 +34,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::headers::ExternalPackageDeclaration;
 use crate::compiler_frontend::module_compilation::{
-    ConstExecutionLimits, DEFAULT_MAX_ERRORS_PER_MODULE,
+    ConstExecutionLimits, DEFAULT_MAX_ERRORS_PER_MODULE, DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
 };
 use crate::compiler_frontend::semantic_identity::ExactPackageBuild;
 use crate::compiler_frontend::single_source_compilation::{
@@ -184,9 +184,12 @@ pub(crate) fn load_project_config(
         if config.entry_dir.is_dir() {
             let defaults_result = {
                 let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-                validation::apply_defaults_without_config(
+                validation::apply_config_settings(
                     config,
+                    &[],
                     &services.frontend_surface.config_schemas,
+                    false,
+                    None,
                     &mut diagnostic_strings,
                 )
             };
@@ -247,11 +250,15 @@ fn reset_project_config_state(config: &mut Config) {
     config.max_errors_per_module = Some(DEFAULT_MAX_ERRORS_PER_MODULE);
     config.max_errors_per_project = Some(DEFAULT_MAX_ERRORS_PER_PROJECT);
     config.const_execution_limits = ConstExecutionLimits::default();
+    config.template_const_loop_iteration_limit = DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS;
 }
+
+const PROJECT_NAME_FALLBACK_EXPECTATION: &str =
+    "a valid Moth project identifier, supplied as `[in project_name:my_project]`";
 
 /// Apply the selected directory name as the default project identity.
 ///
-/// WHAT: when no explicit `project.name` was folded, use the exact final component of the selected
+/// WHAT: when no `project_name` was supplied, use the exact final component of the selected
 /// directory without rewriting its spelling. An invalid identifier is a user diagnostic rather
 /// than a silently sanitised name.
 /// WHY: directory compilation is valid without `@config.moth`, while stable project identity still
@@ -278,12 +285,10 @@ fn apply_directory_name_default(
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
         return Err(capture_root_diagnostics(
             vec![project_config::invalid_config_reason(
-                Some(diagnostic_strings.intern("name")),
+                Some(diagnostic_strings.intern("project_name")),
                 InvalidConfigReason::InvalidProjectSettingValue {
                     value: diagnostic_strings.intern("<selected directory>"),
-                    expected: diagnostic_strings.intern(
-                        "set project.name in @config.moth to a valid Moth project identifier",
-                    ),
+                    expected: diagnostic_strings.intern(PROJECT_NAME_FALLBACK_EXPECTATION),
                 },
                 None,
             )],
@@ -295,12 +300,10 @@ fn apply_directory_name_default(
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
         return Err(capture_root_diagnostics(
             vec![project_config::invalid_config_reason(
-                Some(diagnostic_strings.intern("name")),
+                Some(diagnostic_strings.intern("project_name")),
                 InvalidConfigReason::InvalidProjectSettingValue {
                     value: diagnostic_strings.intern(directory_name),
-                    expected: diagnostic_strings.intern(
-                        "set project.name in @config.moth to a valid Moth project identifier",
-                    ),
+                    expected: diagnostic_strings.intern(PROJECT_NAME_FALLBACK_EXPECTATION),
                 },
                 None,
             )],
@@ -316,11 +319,10 @@ fn apply_directory_name_default(
 //  Internal Orchestration
 // -------------------------
 
-/// Compile `@config.moth` and apply folded top-level constant declarations to the `Config` struct.
+/// Compile `@config.moth` and apply its supplied settings to the `Config` struct.
 ///
 /// WHY: config uses normal Moth syntax, so Stage 0 hands the source to the compiler's config
-/// compilation service and then applies a dedicated config-only validation pass to the folded
-/// declarations it returns.
+/// compilation service and then applies the typed settings it returns.
 pub(crate) fn compile_project_config_file(
     config: &mut Config,
     config_path: &Path,
@@ -495,6 +497,8 @@ fn compile_config_file(
         ProjectConfigMode::Project => services.build_config_inputs,
         ProjectConfigMode::SelectedPackage { .. } => &empty_inputs,
     };
+    let config_schemas = &services.frontend_surface.config_schemas;
+    let reserved_record_names = config_schemas.reserved_record_names().collect::<Vec<_>>();
     let ConfigCompilationOutcome {
         result,
         file_id: outcome_file_id,
@@ -508,6 +512,8 @@ fn compile_config_file(
             binding_packages: &services.frontend_surface.binding_packages,
             build_config_inputs,
             builder_config_globals: services.frontend_surface.config_globals(),
+            destinations: config_schemas.destinations(),
+            reserved_record_names: &reserved_record_names,
         },
         string_table,
     );
@@ -584,7 +590,6 @@ fn compile_config_file(
 
     // Keep the compiler-owned input provenance for this boundary's own @project interface.
     config.config_resolution_records = compiled_config.resolution_records;
-    config.project_field_config_dependencies = compiled_config.project_field_dependencies;
     Ok(LoadedProjectConfig {
         outputs,
         declarations: compiled_config.external_package_declarations,
@@ -627,11 +632,12 @@ fn validate_and_apply_compiled_config(
     let mut errors = Vec::new();
     let validation_result = {
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-        validation::validate_and_apply_config_declarations(
+        validation::apply_config_settings(
             config,
-            compiled_config,
+            &compiled_config.settings,
             &services.frontend_surface.config_schemas,
             matches!(mode, ProjectConfigMode::SelectedPackage { .. }),
+            Some(config_start),
             &mut diagnostic_strings,
         )
     };
@@ -640,9 +646,6 @@ fn validate_and_apply_compiled_config(
         Err(ConfigApplyError::Diagnostics(validation_errors)) => {
             errors = validation_errors;
             None
-        }
-        Err(ConfigApplyError::FixedOnlyInput(diagnostic)) => {
-            return Err(capture_root_diagnostics(vec![diagnostic], string_table));
         }
         Err(ConfigApplyError::Compiler(error)) => {
             return Err(PreparedFailure::from(error));
@@ -655,8 +658,7 @@ fn validate_and_apply_compiled_config(
         let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
         errors = validation::validate_selected_package_metadata(
             config,
-            compiled_config,
-            authored_libraries.is_some(),
+            &compiled_config.settings,
             name,
             build,
             config_start,

@@ -75,7 +75,7 @@ fn unknown_key_renders_authored_key() {
 
     assert_eq!(
         message,
-        "Unknown config key 'custom_key'. Top-level names must be `project`, a registered builder or tooling section, or a private helper constant.",
+        "Unknown setting 'custom_key'. `@config.moth` accepts the compiler's project settings and the settings of the active builder.",
         "UnknownKey should render the exact authored key name"
     );
 }
@@ -115,7 +115,7 @@ fn unsupported_statement_message_has_no_retired_import_spelling() {
     );
 
     assert!(!message.contains("#Import"));
-    assert!(message.contains("grouped project"));
+    assert!(message.contains("direct named inserts"));
 }
 
 #[test]

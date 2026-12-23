@@ -15,17 +15,18 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::folded_template::{SlotDefault, SlotReceiver, TemplateOutput};
+use crate::compiler_frontend::folded_template::{SlotReceiver, SlotValue, TemplateOutput};
 use crate::compiler_frontend::folded_value::{
     FoldedAllocationDefinition, OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate,
-    PublicConstTemplateKind, PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedValue,
-    PublicTemplateSlotKey,
+    PublicConstTemplateKind, PublicConstTemplatePiece, PublicConstTemplateSlot, PublicFoldedField,
+    PublicFoldedValue, PublicTemplateSlotKey,
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::{HirReachability, ReachableResourceUse};
 use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::module_compilation::artefact::{
-    ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts, ResolvedConstFragment,
+    EntryRootMetadata, ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
+    ResolvedConstFragment, ResolvedConstFragmentValue, ResolvedTypedConstant,
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::{
@@ -41,6 +42,7 @@ use crate::compiler_frontend::semantic_identity::{
     OriginDeclarationId, OriginTypeCategory, OriginTypeId, PublicExportRoute,
     StableModuleOriginIdentity, StablePackageIdentity,
 };
+use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use std::path::PathBuf;
@@ -110,13 +112,12 @@ fn reachable_resource_use_reads_only_live_origins_through_its_table() {
 fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
     let fragment_resource = origin("assets/fragment.svg");
     let mut module = module_with_resource_table(ModuleResourceTable::new());
-    module.metadata.entry = Some(
-        crate::compiler_frontend::module_compilation::artefact::EntryRootMetadata {
-            entry_point: PathBuf::from("test/@entry.moth"),
-            const_top_level_fragments: Vec::new(),
-            root_activity: Default::default(),
-        },
-    );
+    module.metadata.entry = Some(EntryRootMetadata {
+        entry_point: PathBuf::from("test/@entry.moth"),
+        const_top_level_fragments: Vec::new(),
+        missing_required_slots: Vec::new(),
+        root_activity: Default::default(),
+    });
     module
         .metadata
         .entry
@@ -127,9 +128,9 @@ fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("stylesheets")),
             span: None,
-            value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(
-                fragment_resource.clone(),
-            )]),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+                OwnedFoldedStringPiece::Resource(fragment_resource.clone()),
+            ])),
         });
 
     let mut union = ResourceOriginUnion::new();
@@ -137,6 +138,84 @@ fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
         .expect("an empty executable reachability still permits metadata planning");
 
     assert_eq!(union.origins(), &[fragment_resource]);
+}
+
+#[test]
+fn typed_const_fragment_elements_keep_one_occurrence_per_use_and_site() {
+    let shared = origin("assets/shared.svg");
+    let nested = origin("assets/nested.svg");
+    let text = |origin: &StableResourceOriginId| {
+        PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(origin.clone()),
+        ]))
+    };
+    let reference = || PublicFoldedValue::AllocationReference {
+        index: 0,
+        provenance: SyntheticInterfaceProvenance::empty(),
+    };
+    let site = |start| {
+        Some(SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact_inline(start, 1).expect("an inline span"),
+        ))
+    };
+    let elements = PublicFoldedValue::Collection(vec![
+        PublicFoldedValue::AllocationDefinition {
+            index: 0,
+            definition: Box::new(FoldedAllocationDefinition {
+                type_identity: CanonicalTypeIdentity::string(),
+                value: PublicFoldedValue::Collection(vec![text(&shared)]),
+                provenance: SyntheticInterfaceProvenance::empty(),
+            }),
+        },
+        // One element is one site, however often it repeats a shared value.
+        PublicFoldedValue::Collection(vec![
+            reference(),
+            reference(),
+            PublicFoldedValue::Choice {
+                type_identity: Box::new(CanonicalTypeIdentity::string()),
+                variant_name: "Image".to_owned(),
+                fields: vec![PublicFoldedField {
+                    name: "file".to_owned(),
+                    type_identity: CanonicalTypeIdentity::string(),
+                    value: text(&nested),
+                }],
+            },
+        ]),
+        reference(),
+    ]);
+    let mut module = module_with_resource_table(ModuleResourceTable::new());
+    module.metadata.entry = Some(EntryRootMetadata {
+        entry_point: PathBuf::from("test/@entry.moth"),
+        const_top_level_fragments: vec![ResolvedConstFragment {
+            runtime_insertion_index: 0,
+            destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("assets")),
+            span: site(0),
+            value: ResolvedConstFragmentValue::Typed(Box::new(ResolvedTypedConstant {
+                value: PublicFoldedValue::OptionSome(Box::new(elements)),
+                type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
+                element_spans: vec![site(1), site(2), site(3)],
+            })),
+        }],
+        missing_required_slots: Vec::new(),
+        root_activity: Default::default(),
+    });
+
+    let mut union = ResourceOriginUnion::for_entry();
+    append_entry_module_resources(&mut union, &module, &HirReachability::default(), None)
+        .expect("metadata planning needs no executable reachability");
+
+    assert_eq!(union.origins(), &[shared.clone(), nested.clone()]);
+    let occurrences = union.occurrences().expect("entry unions keep their sites");
+    let sites = |origin| {
+        occurrences[origin]
+            .metadata
+            .iter()
+            .map(|occurrence| occurrence.span)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sites(&shared), [site(1), site(2), site(3)]);
+    assert_eq!(sites(&nested), [site(2)]);
 }
 
 #[test]
@@ -217,6 +296,7 @@ fn an_imported_insert_child_keeps_its_resource_live() {
                         vec![OwnedFoldedStringPiece::Resource(resource.clone())],
                     ))],
                 }],
+                formatted_insert: false,
                 folded_provenance: Default::default(),
             }),
             folded: None,
@@ -236,10 +316,11 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
             output: TemplateOutput::Text,
             consumes_value: true,
             replay_condition: None,
+            value: None,
         }],
         pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
             key: PublicTemplateSlotKey::Default,
-            default: Some(SlotDefault {
+            default: Some(SlotValue {
                 type_id: CanonicalTypeIdentity::Collection {
                     element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)),
                     fixed_capacity: None,
@@ -250,6 +331,7 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
                 provenance: SyntheticInterfaceProvenance::empty(),
             }),
         })],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let mut union = ResourceOriginUnion::new();

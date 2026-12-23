@@ -1,0 +1,3 @@
+-- The donor declaration that each consumer error labels.
+$export
+single #[I32] = [:[from number I32]]

@@ -373,8 +373,10 @@ pub(crate) fn render_entry_fragments(
         .iter()
         .filter(|fragment| fragment.destination.is_body())
         .map(|fragment| {
-            structural_url_renderer
-                .render_owned(&fragment.value)
+            fragment
+                .value
+                .require_text()
+                .and_then(|value| structural_url_renderer.render_owned(value))
                 .map(|text| (fragment.runtime_insertion_index, text))
         })
         .collect::<Result<_, _>>()?;

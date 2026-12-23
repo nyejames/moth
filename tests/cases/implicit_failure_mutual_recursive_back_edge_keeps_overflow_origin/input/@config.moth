@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_mutual_recursive_back_edge_keeps_overflow_origin")
-html #= ()
+[in project_name:implicit_failure_mutual_recursive_back_edge_keeps_overflow_origin]

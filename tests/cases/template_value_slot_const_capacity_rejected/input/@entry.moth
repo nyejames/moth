@@ -1,0 +1,6 @@
+@lib numbers
+
+four_of #{ n I32 -> [I32]: return [n, n, n, n]}
+
+-- Only running the call reveals how many items the loop supplies.
+total #[I32] = [numbers, loop four_of(1) |n|:[n]]

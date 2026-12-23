@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use super::slot_layout::{IntakeRoot, IntakeRootEntry};
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, LoopBindings};
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralContext;
@@ -23,7 +23,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotDeclaration, SlotKey, Style, TemplateSegmentOrigin, TemplateType,
+    SlotDeclaration, SlotKey, SlotParameter, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
@@ -32,8 +32,9 @@ use crate::compiler_frontend::ast::templates::tir::HeadReceiver;
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{
-    RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr, TemplateIrNode,
-    TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotLoopSource, TirSlotPlaceholder,
+    InsertRouteSource, RetainedNumericIntakeRole, TemplateBranchSelectorKind, TemplateIr,
+    TemplateIrNode, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites, TirSlotLoopSource,
+    TirSlotPlaceholder,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     NumericTemplateIntakePosition, RangeOperandSlot,
@@ -50,6 +51,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 
@@ -106,8 +108,15 @@ pub(crate) struct TemplateConstructionContext {
     /// second schema or a copy of the receiver's consumed placeholders.
     intake_slots: Vec<IntakeRootEntry<Option<ConstructionOutput>>>,
     pub(in crate::compiler_frontend::ast::templates) is_slot_insert_head: bool,
+    /// The head parser read this insert as `[in key, value]`. Recorded here so
+    /// `finish` stamps the whole-operand role on the TIR root once, including
+    /// for constructions replayed after a numeric deferral.
+    pub(in crate::compiler_frontend::ast::templates) insert_whole_operand: bool,
     pub(in crate::compiler_frontend::ast::templates) single_expression_child: bool,
     control_flow_node_id: Option<TemplateIrNodeId>,
+    /// The wrapper whose earlier slot declarations this construction can see.
+    /// Allocated on first use and shared with every child template.
+    wrapper: Option<u32>,
     span: Option<SourceSpan>,
     /// Every retained position resumes with the enclosing control's policy.
     policy: NumericPolicy,
@@ -140,6 +149,9 @@ pub(crate) struct TemplateConstructionContext {
     pub(in crate::compiler_frontend::ast::templates) ordered_spread_receiver:
         Option<OrderedLiteralContext>,
     pub(in crate::compiler_frontend::ast::templates) text_body_interpolation: bool,
+    /// The hidden capture for this construction's one head expression, when it is a
+    /// direct body interpolation.
+    pub(in crate::compiler_frontend::ast::templates) interpolation_binding: Option<PathId>,
     pub(in crate::compiler_frontend::ast::templates) retain_body_operand: bool,
     pub(in crate::compiler_frontend::ast::templates) retain_text_slot_operands: bool,
     pub(in crate::compiler_frontend::ast::templates) raw_body_text: bool,
@@ -162,6 +174,7 @@ impl TemplateConstructionContext {
             store,
             children: Vec::new(),
             is_slot_insert_head: false,
+            insert_whole_operand: false,
             head_node_count: 0,
             head_receiver: None,
             pending_declarations: None,
@@ -171,6 +184,7 @@ impl TemplateConstructionContext {
             intake_slots: Vec::new(),
             single_expression_child: false,
             control_flow_node_id: None,
+            wrapper: None,
             span,
             policy: NumericPolicy::default(),
             output: None,
@@ -189,6 +203,7 @@ impl TemplateConstructionContext {
             classified_head: None,
             ordered_spread_receiver: None,
             text_body_interpolation: false,
+            interpolation_binding: None,
             retain_body_operand: false,
             retain_text_slot_operands: false,
             raw_body_text: false,
@@ -460,12 +475,12 @@ impl TemplateConstructionContext {
         &self,
         environment: &TypeEnvironment,
     ) -> ExpectedType {
-        self.slot_argument(super::SlotContributionPart::Separate)
-            .map(super::RoutedSlotArgument::output)
-            .or(self.output)
-            .map_or(ExpectedType::Infer, |output| {
+        match self.slot_argument(super::SlotContributionPart::Separate) {
+            Some(argument) => argument.expected_type(environment),
+            None => self.output.map_or(ExpectedType::Infer, |output| {
                 output.interpolation_expected_type(environment)
-            })
+            }),
+        }
     }
 
     pub(crate) fn output_is_committed(&self) -> bool {
@@ -854,6 +869,9 @@ impl TemplateConstructionContext {
             node.authored_spread = authored_spread;
             node.ordinary_head_item =
                 origin == TemplateSegmentOrigin::Head && self.slot_intake().is_none();
+            if origin == TemplateSegmentOrigin::Head {
+                node.present_payload_binding = self.interpolation_binding;
+            }
             store.push_node(node)
         };
 
@@ -862,6 +880,39 @@ impl TemplateConstructionContext {
         self.record_loose_argument();
 
         node_id
+    }
+
+    /// Marks a direct read of an optional slot, whose absence may be suppressed.
+    pub(in crate::compiler_frontend::ast::templates) fn mark_optional_read(
+        &self,
+        node: TemplateIrNodeId,
+        binding: PathId,
+        item: PathId,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut store = self.store.borrow_mut();
+        let node = store.node_mut(node)?;
+        node.present_payload_binding = Some(binding);
+        let TemplateIrNodeKind::Slot { placeholder } = &mut node.kind else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "An optional read was marked on a node which isn't a slot.",
+            ));
+        };
+        placeholder.read_item = Some(item);
+        Ok(())
+    }
+
+    /// Marks the expression of a direct body interpolation, whose absence may be suppressed.
+    pub(in crate::compiler_frontend::ast::templates) fn mark_interpolation(
+        &self,
+        node: TemplateIrNodeId,
+        binding: PathId,
+    ) -> Result<(), InfrastructureFailure> {
+        self.store
+            .borrow_mut()
+            .node_mut(node)?
+            .present_payload_binding = Some(binding);
+        Ok(())
     }
 
     pub(crate) fn mark_head_text_operand(
@@ -905,6 +956,9 @@ impl TemplateConstructionContext {
             node.authored_spread = spread_span.is_some();
             node.ordinary_head_item =
                 origin == TemplateSegmentOrigin::Head && routed_argument.is_none();
+            if origin == TemplateSegmentOrigin::Head {
+                node.present_payload_binding = self.interpolation_binding;
+            }
             let node_id = store.push_node(node);
             store.register_pending_numeric_template_intake(
                 domain,
@@ -1188,21 +1242,42 @@ impl TemplateConstructionContext {
         &mut self,
         slot: &SlotDeclaration,
         span: Option<SourceSpan>,
-    ) -> TemplateIrNodeId {
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
         let node_id = {
             let mut store = self.store.borrow_mut();
-            let placeholder =
+            let mut placeholder =
                 TirSlotPlaceholder::new(slot.key, store.next_slot_occurrence_id(), slot.default);
-            store.push_node(TemplateIrNode::new(
+            placeholder.parameter = slot.parameter;
+            let read = store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::Slot { placeholder },
                 span,
-            ))
+            ));
+            match slot.parameter {
+                Some(parameter) if self.keeps_read_boundary(parameter) => {
+                    Self::push_interpolation_child(&mut store, read, parameter.lane, span)?
+                }
+                _ => read,
+            }
         };
 
         self.expose_slots(node_id, super::SlotContributionPart::Separate);
         self.children.push(node_id);
         self.record_loose_argument();
-        node_id
+        Ok(node_id)
+    }
+
+    /// Whether a value's read is a child of its own.
+    ///
+    /// WHY: a collection or character value keeps its boundary, so an ordered body stores or
+    ///      splices the whole value rather than the pieces its supply was built from. Text
+    ///      appends text either way.
+    pub(in crate::compiler_frontend::ast::templates) fn keeps_read_boundary(
+        &self,
+        parameter: SlotParameter,
+    ) -> bool {
+        parameter.lane.result_type() == parameter.type_id
+            && !(parameter.lane == ConstructionOutput::Text
+                && self.output.is_some_and(ConstructionOutput::is_text))
     }
 
     /// Records one `if from` guard authored as a direct child of this body.
@@ -1413,37 +1488,74 @@ impl TemplateConstructionContext {
     pub(crate) fn record_slot_loop(
         &mut self,
         bindings: Box<LoopBindings>,
-        key: SlotKey,
-        source: TemplateIrNodeId,
-        collection_type: TypeId,
-        element_type: TypeId,
+        source: TirSlotLoopSource,
         body: TemplateIrNodeId,
         span: Option<SourceSpan>,
     ) -> TemplateIrNodeId {
+        let node_id = self
+            .store
+            .borrow_mut()
+            .push_slot_loop(bindings, source, body, span);
+        self.record_control_flow_node(node_id);
+        node_id
+    }
+
+    /// Records a value predicate as the slot loop over its one-member lane, whose body
+    /// is the authored selection over the hidden item.
+    pub(crate) fn record_slot_predicate(
+        &mut self,
+        selector: TemplateBranchSelector,
+        item: Declaration,
+        source: TirSlotLoopSource,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) {
         let node_id = {
             let mut store = self.store.borrow_mut();
-            let header = TemplateLoopHeader::SlotCollection { bindings };
-            let header_sites = store.allocate_loop_header_expression_sites(&header);
-            store.push_node(TemplateIrNode::new(
-                TemplateIrNodeKind::Loop {
-                    header,
-                    header_sites,
+            let selector_site_id = store.next_expression_site_id();
+            let conditional = store.push_node(TemplateIrNode::new(
+                TemplateIrNodeKind::Conditional {
+                    selector: Box::new(selector),
+                    selector_site_id,
                     body,
-                    aggregate_wrapper: None,
-                    slot_source: Some(TirSlotLoopSource {
-                        key,
-                        source,
-                        collection_type,
-                        element_type,
-                    }),
                 },
                 span,
-            ))
+            ));
+            store.push_value_lane_loop(item, source, conditional, span)
         };
-
         self.record_control_flow_node(node_id);
+        self.expose_slots(node_id, super::SlotContributionPart::Separate);
+    }
 
-        node_id
+    /// The identity of the wrapper this construction belongs to.
+    pub(in crate::compiler_frontend::ast::templates) fn wrapper(&mut self) -> u32 {
+        *self
+            .wrapper
+            .get_or_insert_with(|| self.store.borrow_mut().next_wrapper_id())
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn join_wrapper(&mut self, wrapper: u32) {
+        self.wrapper = Some(wrapper);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn declare_slot_type(
+        &mut self,
+        key: SlotKey,
+        type_id: TypeId,
+    ) {
+        let wrapper = self.wrapper();
+        self.store
+            .borrow_mut()
+            .declare_slot_type(wrapper, key, type_id);
+    }
+
+    /// The type an earlier declaration in this wrapper gave `key`.
+    pub(in crate::compiler_frontend::ast::templates) fn declared_slot_type(
+        &mut self,
+        key: SlotKey,
+    ) -> Option<TypeId> {
+        let wrapper = self.wrapper();
+        self.store.borrow().declared_slot_type(wrapper, key)
     }
 
     fn record_control_flow_node(&mut self, node_id: TemplateIrNodeId) {
@@ -1828,6 +1940,7 @@ impl TemplateConstructionContext {
             span,
             output,
             head_receiver,
+            insert_whole_operand,
             ..
         } = self;
         let output = output.ok_or_else(|| {
@@ -1889,6 +2002,9 @@ impl TemplateConstructionContext {
 
         let mut template = TemplateIr::new(root, style, kind, summary, span);
         template.output = output;
+        if insert_whole_operand {
+            template.insert_route_source = InsertRouteSource::WholeOperand;
+        }
         let template_id = store.push_template(template);
 
         Ok(TemplateTirReference {

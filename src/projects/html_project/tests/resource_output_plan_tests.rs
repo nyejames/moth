@@ -23,6 +23,7 @@ use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStrin
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::reachability::{HirReachability, ReachableResourceUse};
 use crate::compiler_frontend::module_compilation::ResolvedConstFragment;
+use crate::compiler_frontend::module_compilation::artefact::ResolvedConstFragmentValue;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableProviderResourceOwnerId,
 };
@@ -907,7 +908,9 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
         runtime_insertion_index: 0,
         destination: ConstFragmentDestination::Body,
         span: Some(fragment_span),
-        value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(origin.clone())]),
+        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(origin.clone()),
+        ])),
     }];
 
     let live_span = authored_span(6);

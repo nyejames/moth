@@ -39,7 +39,7 @@ use crate::compiler_frontend::headers::symbol_collection::build_module_symbols;
 #[cfg(test)]
 pub use crate::compiler_frontend::headers::types::HeaderExportMode;
 pub use crate::compiler_frontend::headers::types::{
-    BoundModuleHeaders, FileFrontendPrepareError, FileFrontendPrepareFailure,
+    BoundModuleHeaders, DirectRootInsert, FileFrontendPrepareError, FileFrontendPrepareFailure,
     FileFrontendPrepareOutput, FileRole, Header, HeaderKind, HeaderParseOptions,
     LocalDeclarationOrderingHint, LocalDeclarationOrderingHintOrigin, PreparedHeaderSyntax,
     RetainedDependencyClause, TopLevelConstFragment,

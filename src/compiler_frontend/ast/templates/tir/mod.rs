@@ -92,6 +92,7 @@ mod preparation;
 pub(crate) mod public_const_rebuild;
 pub(crate) mod refs;
 mod render_unit;
+mod root_destinations;
 mod slot_composition;
 mod slot_layout;
 mod slot_plan;
@@ -131,12 +132,11 @@ pub(crate) use expression_sites::{
 pub(crate) use node::TemplateLoopHeaderExpressionSites;
 pub(crate) use node::{
     RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr, TemplateIrNode,
-    TemplateIrNodeKind,
+    TemplateIrNodeKind, TirSlotLoopSource,
 };
 pub(crate) use store::{ControlFlowBodyKind, TemplateIrStore};
 #[cfg(test)]
 pub(crate) use summary::TemplateIrSummary;
-pub(crate) use summary::summarize_existing_root;
 
 pub(crate) use refs::TemplateTirReference;
 pub(crate) use view::{TirView, TirViewIdentity};
@@ -154,13 +154,13 @@ pub(crate) use node::TirSlotPlaceholder;
 #[cfg(test)]
 pub(crate) use slot_layout::collect_tir_slot_layout;
 pub(crate) use slot_layout::{
-    RoutedSlotArgument, SiteLabel, TemplateSite, TemplateSiteOwners, TirSlotPlaceholderRef,
-    TirSlotSchema, collect_tir_slot_placeholders, collect_tir_slot_schema,
+    RoutedSlotArgument, SiteLabel, SlotValueContract, TemplateSite, TemplateSiteOwners,
+    TirSlotPlaceholderRef, TirSlotSchema, collect_tir_slot_placeholders, collect_tir_slot_schema,
 };
 
 pub(super) use slot_composition::{
     HeadReceiver, WrapperApplicationInputs, apply_head_receiver, open_receiver_schema,
-    reject_direct_slot_spread,
+    reject_direct_slot_spread, unknown_slot_target_error,
 };
 pub(crate) use slot_composition::{
     SlotContributionPart, SlotIntakeCursor, TirSlotContributions,
@@ -176,11 +176,12 @@ pub(crate) use construction_context::{
 };
 mod capacity_proof;
 pub(crate) use construction_output::{
-    BodyReceiverEvidence, ConstructionOutput, ContributionPosition, StructuralInsertOperand,
-    TemplateReceivingEvidence, body_receiver_evidence, collection_receiver_output,
-    complete_structural_insert, construction_establishes_text, control_shares_receiver,
-    head_opens_own_receiver, is_layout_text, named_insert_head_target, resolve_construction_output,
-    spread_operand_error,
+    BodyReceiverEvidence, ConstructionOutput, ContributionPosition, MemberEvidence,
+    StructuralInsertOperand, TemplateHeadForm, TemplateReceivingEvidence, body_receiver_evidence,
+    collection_receiver_output, complete_structural_insert, construction_establishes_text,
+    control_shares_receiver, head_opens_own_receiver, interpolation_binding, is_layout_text,
+    named_insert_head_target, resolve_construction_output, resolve_wrapper_application,
+    slot_item_binding, spread_operand_error, unwrap_option_layers,
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};
@@ -190,7 +191,7 @@ pub(crate) use expression_constness::tir_node_is_const_evaluable_value;
 
 pub(crate) use fold::{
     FoldedConstTemplatePiece, TemplateFoldOutcome, fold_prepared_const_template_pattern,
-    fold_prepared_live_template, fold_prepared_root_slot, fold_prepared_template,
+    fold_prepared_live_template, fold_prepared_template,
 };
 pub(crate) use handoff_materialization::{
     PreparedRuntimeHandoff, owned_runtime_handoff_for_prepared_view,
@@ -200,12 +201,16 @@ pub(crate) use preparation::{
     TemplatePreparationOutcome, prepare_tir_view, prepare_tir_view_with_source_scope,
     prepare_tir_view_with_source_scope_and_bindings, refresh_kind_from_preparation,
 };
+pub(crate) use root_destinations::RootDestinations;
 
 #[cfg(test)]
 pub(crate) use formatter_view::format_tir_template;
+#[cfg(test)]
+pub(crate) use summary::summarize_existing_root;
 
 pub(in crate::compiler_frontend::ast::templates) use construction_context::InferredStructuralChild;
 
+pub(crate) use render_unit::prepare_rebuilt_slot_loop_aggregate_wrapper;
 pub(in crate::compiler_frontend::ast::templates) use render_unit::{
     build_conditional_body_candidate_root_from_tir_nodes, format_tir_body_root,
     head_prefix_tir_nodes, prepare_loop_aggregate_wrapper, run_tir_formatter_with_warnings,

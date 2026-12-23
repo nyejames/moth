@@ -3,15 +3,15 @@
 //! Proof reads resolved occurrences and known operand shapes. It never evaluates a
 //! contribution, executes a body, or asks backend layout to establish source validity.
 
+use super::construction_output::ConstructionOutput;
 use super::expression_constness::{
     const_conditional_loop_condition_value, effective_branch_selector_for_view,
     effective_loop_header_for_view,
 };
 use super::expression_overlays::visit_loop_header_expression_sites;
 use super::ids::TemplateIrNodeId;
-use super::node::TemplateIrNodeKind;
+use super::node::{TemplateIrNodeKind, TemplateLoopHeaderExpressionSites};
 use super::overlays::TirSlotResolutionKind;
-use super::refs::TemplateTirReference;
 use super::view::TirView;
 use crate::compiler_frontend::ast::const_values::required_calls::has_required_call;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -159,13 +159,10 @@ pub(super) enum KnownSequence<'a> {
 
 impl<'a> KnownSequence<'a> {
     pub(super) fn from_expression(
-        mut value: ExpressionView<'_>,
+        value: ExpressionView<'_>,
         constants: &'a ConstValueStore,
     ) -> Option<Self> {
-        while let ExpressionOperationView::Coerce { value: inner, .. } = value.operation() {
-            value = inner;
-        }
-        match value.operation() {
+        match uncoerced(value).operation() {
             ExpressionOperationView::Collection(items) => Some(Self::Items(items.len())),
             ExpressionOperationView::Constant(id) => Self::from_constant(id, constants),
             ExpressionOperationView::Reference(path) => {
@@ -211,6 +208,8 @@ struct Bound {
     span: Option<SourceSpan>,
     // Selected empty text still counts as an emitted member; absent output does not.
     can_emit: bool,
+    /// Running a required call may still settle an unknown bound.
+    awaits_call: bool,
 }
 
 impl Bound {
@@ -236,6 +235,7 @@ impl Bound {
             maximum: CapacityBound::Known(length),
             span,
             can_emit: length != 0,
+            awaits_call: false,
         }
     }
 
@@ -244,6 +244,7 @@ impl Bound {
             maximum: CapacityBound::Unknown,
             span,
             can_emit: true,
+            awaits_call: false,
         }
     }
 
@@ -265,10 +266,12 @@ impl Bound {
                 maximum: left.checked_add(right).map_or(Overflow, Known),
                 span,
                 can_emit: false,
+                awaits_call: false,
             },
         };
         Self {
             can_emit: self.can_emit || other.can_emit,
+            awaits_call: self.awaits_call || other.awaits_call,
             ..combined
         }
     }
@@ -283,6 +286,7 @@ impl Bound {
                     .map_or(Overflow, Known),
                 span,
                 can_emit: self.can_emit && count != 0,
+                awaits_call: self.awaits_call,
             },
             _ => self,
         }
@@ -391,35 +395,35 @@ impl<'a> Proof<'a> {
         for source in sources {
             self.captures.remove(&source);
         }
-        let Some(capacity) = self
-            .types
-            .collection_fixed_capacity(template.output.result_type())
-        else {
-            return Ok((output, None));
+        let proven = self.complete(
+            template.output,
+            output,
+            input.receiver_span.or(output.span).or(template.span),
+        )?;
+        Ok((output, proven))
+    }
+
+    /// Proves one completed construction against the fixed capacity of its output.
+    fn complete(
+        &mut self,
+        output: ConstructionOutput,
+        bound: Bound,
+        span: Option<SourceSpan>,
+    ) -> Result<Option<usize>, TemplateError> {
+        let Some(capacity) = self.types.collection_fixed_capacity(output.result_type()) else {
+            return Ok(None);
         };
         // The same selection completes nested rows and open patterns. Never
         // invoke a call to discover a bound: prove the completed pattern or
         // the closed membership instead, before it can leave the fold.
         if matches!(self.mode, CapacityProofMode::Retained)
-            && matches!(output.maximum, CapacityBound::Unknown)
-            && has_required_call(
-                TemplateTirReference {
-                    root: view.root_ref(),
-                    phase: view.phase(),
-                    context: view.context(),
-                },
-                self.expressions,
-                view.store(),
-            )?
+            && matches!(bound.maximum, CapacityBound::Unknown)
+            && bound.awaits_call
         {
             self.deferred = true;
-            return Ok((output, None));
+            return Ok(None);
         }
-        let proven = output.maximum.prove(
-            capacity,
-            input.receiver_span.or(output.span).or(template.span),
-        )?;
-        Ok((output, Some(proven)))
+        Ok(Some(bound.maximum.prove(capacity, span)?))
     }
 
     fn node(
@@ -470,7 +474,9 @@ impl<'a> Proof<'a> {
                     return Ok(Bound::known(0, span));
                 }
                 if store_one {
-                    if let ExpressionOperationView::Template(template) = value.operation() {
+                    if let ExpressionOperationView::Template(template) =
+                        uncoerced(value).operation()
+                    {
                         let bound = self.template(
                             &view.nested_template_value(template.tir_reference)?,
                             input,
@@ -551,7 +557,10 @@ impl<'a> Proof<'a> {
                             view.store(),
                         )?
                     {
-                        Bound::unknown(span)
+                        Bound {
+                            awaits_call: true,
+                            ..Bound::unknown(span)
+                        }
                     } else {
                         body
                     }
@@ -572,12 +581,18 @@ impl<'a> Proof<'a> {
                         self.skipped_operand(view, self.expressions.view(id)?)
                     })?;
                 }
+                let mut source_awaits = false;
                 let count = match slot_source {
                     // The owned source construction bounds the elements the loop visits.
-                    Some(source) => match self.node(view, source.source, input)?.maximum {
-                        CapacityBound::Known(length) => Some(length as u128),
-                        _ => None,
-                    },
+                    Some(source) => {
+                        let bound = self.node(view, source.source, input)?;
+                        source_awaits = bound.awaits_call;
+                        match bound.maximum {
+                            CapacityBound::Known(length) => Some(length as u128),
+                            // A value lane holds exactly one member.
+                            _ => source.value_lane.then_some(1),
+                        }
+                    }
                     None => self.loop_count(view, header)?,
                 };
                 if count == Some(0) {
@@ -588,15 +603,27 @@ impl<'a> Proof<'a> {
                     return Ok(Bound::known(0, span));
                 }
                 let body = self.node(view, *body, input)?;
-                let aggregate =
-                    count.map_or_else(|| Bound::unknown(span), |count| body.repeat(count, span));
+                let aggregate = match count {
+                    Some(count) => body.repeat(count, span),
+                    None => Bound {
+                        awaits_call: body.awaits_call
+                            || source_awaits
+                            || self.header_awaits_call(view, header, header_sites)?,
+                        ..Bound::unknown(span)
+                    },
+                };
+                let head = aggregate_wrapper.and_then(|root| view.store().loop_head(root));
+                // The loop is one complete argument, whichever reads its receiver keeps.
+                if let Some(head) = &head {
+                    self.complete(head.aggregate, aggregate, aggregate.span.or(span))?;
+                }
                 match aggregate_wrapper {
                     Some(wrapper) if aggregate.can_emit => self.node(
                         view,
                         *wrapper,
                         Input {
                             aggregate: Some(&AggregateBound {
-                                marker: view.store().loop_head(*wrapper).map(|head| head.marker),
+                                marker: head.map(|head| head.marker),
                                 bound: aggregate,
                                 parent: input.aggregate,
                             }),
@@ -721,7 +748,7 @@ impl<'a> Proof<'a> {
         value: ExpressionView<'_>,
         input: Input<'_>,
     ) -> Result<Bound, TemplateError> {
-        if let ExpressionOperationView::Template(template) = value.operation() {
+        if let ExpressionOperationView::Template(template) = uncoerced(value).operation() {
             return self.template(&view.nested_template_value(template.tir_reference)?, input);
         }
         let type_id = value.value_type_id()?;
@@ -730,10 +757,10 @@ impl<'a> Proof<'a> {
         {
             self.sequence(view, value)?
         } else {
-            maximum_scalar_format_width(type_id, self.types).map_or_else(
-                || Bound::unknown(value.span()),
-                |width| Bound::known(width, value.span()),
-            )
+            match maximum_scalar_format_width(type_id, self.types) {
+                Some(width) => Bound::known(width, value.span()),
+                None => self.unknown_value(view, value)?,
+            }
         };
         // Interpolating a completed value selects it even when it is empty.
         Ok(Bound {
@@ -762,8 +789,44 @@ impl<'a> Proof<'a> {
         {
             return Ok(Bound::known(length, span));
         }
-        Ok(Bound::unknown(span))
+        self.unknown_value(view, value)
     }
+
+    fn unknown_value(
+        &self,
+        view: &TirView<'_>,
+        value: ExpressionView<'_>,
+    ) -> Result<Bound, TemplateError> {
+        Ok(Bound {
+            awaits_call: matches!(self.mode, CapacityProofMode::Retained)
+                && has_required_call(value.id(), self.expressions, view.store())?,
+            ..Bound::unknown(value.span())
+        })
+    }
+
+    fn header_awaits_call(
+        &self,
+        view: &TirView<'_>,
+        header: &TemplateLoopHeader,
+        header_sites: &TemplateLoopHeaderExpressionSites,
+    ) -> Result<bool, TemplateError> {
+        let mut awaits = false;
+        if matches!(self.mode, CapacityProofMode::Retained) {
+            visit_loop_header_expression_sites(header, header_sites, |_, id| {
+                awaits = awaits || has_required_call(id, self.expressions, view.store())?;
+                Ok::<_, TemplateError>(())
+            })?;
+        }
+        Ok(awaits)
+    }
+}
+
+/// The value a coercion wraps, such as the completed body of an optional value.
+fn uncoerced(mut value: ExpressionView<'_>) -> ExpressionView<'_> {
+    while let ExpressionOperationView::Coerce { value: inner, .. } = value.operation() {
+        value = inner;
+    }
+    value
 }
 
 /// A nested fixed character receiver contributes text to its caller without

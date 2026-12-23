@@ -1,8 +1,8 @@
-A slot collects contributions in order. The wrapper definition gives each
-positional, named or default slot one receiving type. Every use of a key must
-agree on its type. An imported wrapper keeps the same contract. Callers cannot
-change the type. Use a function parameter or a Custom Type field if you need
-exactly one value.
+The wrapper definition gives each positional, named or default slot one
+receiving type. An untyped slot collects contributions in order. A typed slot
+takes exactly one value. See @#typed-values (Typed values). Every use of a key
+must agree. An imported wrapper keeps the same contract. Callers cannot change
+it.
 
 ### Passing a collection to a slot
 
@@ -19,7 +19,7 @@ a `String`, so `from 1` contributes the path's characters to `src`. The
 caller supplies `Moth logo` to the default slot inside `alt`. Neither
 argument needs a spread.
 
-The same rule applies to every slot. In a slot receiving `["[T]"]`, a value
+The same rule applies to every collecting slot. In a slot receiving `["[T]"]`, a value
 of type `T` contributes one element and a value of type `["[T]"]` contributes
 its elements. A collection can itself be one element. A slot loop repeats
 markup for each element it receives. See @#slot-loops (Slot loops).
@@ -51,6 +51,119 @@ is an error. If the path comes in two pieces, first build one path.
 Both valid applications give the first slot one path. The second does so even
 when both pieces are empty. An empty path still fills the position.
 
+### Typed values @#typed-values
+
+Writing a type after the key declares a slot that takes one value of that type.
+
+[codeblock, $code "moth":
+    [from count I32]           -- named value
+    [from 1 String]            -- positional value
+    [from, U32]                -- default slot value
+    [from width U32 = 800]     -- value with a default
+    [from title String?]       -- optional value, none by default
+    [from rows [String]]       -- one whole list
+]
+
+The comma separates an empty key from its type, so `["[from count]"]` is always
+a key and `["[from, Count]"]` is always a type. An untyped `["[from title]"]`
+still collects content.
+
+All reads of a key share one value, in any order. Each read repeats the same
+type, or an alias of it. Only one read can declare a default and that default
+serves them all. A value with no default is required, even if its read is
+guarded. An optional value with no default is `none`. An explicit `none` counts
+as a supply, so it hides the default. Each supplied value is evaluated once, in
+the order written.
+
+[codeblock, $code "moth":
+    single #[I32] = [:[from number I32]]
+
+    one #= [single:[in number, 1]]       -- [1]
+    also_one #= [single:[in number:[1]]] -- [1]
+]
+
+A whole argument, written as `["[in key, value]"]` or as a loose value, must
+have exactly the declared type. A `T` can also go into a `T?`.
+
+Loose text in the application's body, as in `["[note:Hello]"]`, builds a text value
+like a colon body does. That includes an optional or fixed-size one. An
+interpolation beside the text is a second supply.
+
+A colon body builds the value when the type is `String` or a collection. For an
+optional `String` or collection it always builds a present value, so
+`["[in title:]"]` supplies empty text. Pass `none` as a whole argument to leave
+it absent. A map or record needs a whole argument, though a body can still
+forward one open read of the same type, as in `["[in r:[from q Pub]]"]`. For any
+other type the body must be exactly one bracketed expression.
+
+A loose loop can be the whole argument for a `String` or collection value, but
+not for an optional one. An `if` or loop in an insert's head, as in
+`["[in title, loop ...]"]`, chooses the content of its body, so an optional value
+is present even when no content is chosen.
+The body of an optional `String` or collection value can't read a slot that's
+still open.
+
+The compiler rejects:
+
+- a missing required value or a second supply for one key
+- a value of the wrong type or a collection over its fixed capacity
+- a scalar body with raw text, no content or several children
+- an `if` or loop that decides whether a scalar or loose optional value is supplied
+- reads that disagree on type, mix typed and untyped forms or declare two defaults
+
+Control flow inside a collection body is fine, as is control around the whole
+application.
+
+### Predicates and optional reads @#predicates
+
+A bare `if from` asks whether a key was supplied. Add `is` and a test to ask
+about the value instead. The tests are `is true`, `is false`, `is none` and
+`is |name|`, and the value can be known at compile time or only at runtime.
+
+[codeblock, $code "moth":
+    button #String = [$html:<button[if from disabled is true: disabled]>[from]</button>]
+    link #String = [$html:<a href="[from 1 String]"[if from title String? is |text|: title="[text]"]>[from]</a>]
+
+    [button:[in disabled, true]Save]              -- <button disabled>Save</button>
+    [button:[in disabled, false]Save]             -- <button>Save</button>
+    [link, "/docs":[in title:Read the guide]Docs] -- <a href="/docs" title="Read the guide">Docs</a>
+    [link, "/docs":[in title, none]Docs]          -- <a href="/docs">Docs</a>
+]
+
+A predicate reads the same value as every `["[from]"]` read of its key, which is
+evaluated once. An omitted value takes the declared default first, so a default
+can pass a predicate without passing a bare `if from`.
+
+[codeblock, $code "moth":
+    state #= [:<[if from on: supplied][if from on Bool? is |v|:, has [v]][if from on is true:, is on]>]
+
+    [state:]                  -- <>
+    [state:[in on, none]]     -- < supplied>
+    [state:[in on, false]]    -- < supplied, has false>
+    [state:[in on, true]]     -- < supplied, has true, is on>
+]
+
+The key needs a value type:
+
+- a lone `is true` or `is false` makes it `Bool?` if no read declares a type
+- a declared `Bool` wins wherever the read is written
+- `is none` and `is |name|` need an optional type, written in the test as above or declared earlier in the template
+- a collecting slot can't be tested
+- a predicate takes no fallback, so declare one on a `["[from]"]` read
+
+The captured name holds the present value inside the selected body. It can't be
+mutable or reuse a visible name. Read it directly or test it with a template
+`if`. A `Bool` can be tested as it is or with `not`, and a value can be compared
+with a constant using `is` or `is not`, including a variant without a payload.
+Prepare anything else before you supply
+the value. Arithmetic, calls and other computation on a capture are rejected.
+
+A `["[from]"]` read of an optional value in a body gives the present value once
+or nothing for `none`, as described in @#optional-values (Optional values). A receiver such as `["[I32?]"]` keeps the absent member.
+
+HTML-Wasm doesn't support predicates or value slots whose values are only known
+at runtime yet. Constant applications work on both HTML backends.
+
 ### Declaration and insert forms
 
 `from` and `in` are keywords. `from` controls where a wrapper places its
@@ -77,7 +190,9 @@ The declaration and insert forms are:
     [from name = "Fallback"]   -- named slot with a default
     [from 1]                   -- first positional slot
     [from 1 = "Fallback"]      -- positional slot with a default
-    [in name:body]             -- contribution to one named slot
+    [from name String]         -- named value slot
+    [in name:body]             -- content for one named slot
+    [in name, value]           -- one whole argument for one named slot
 ]
 
 Write names and positions as bare tokens. They do not refer to lexical
@@ -87,8 +202,21 @@ its head and cannot open a body.
 
 `in` accepts only a bare named target. Quoted names such as `in "title"`
 and positional targets are invalid. Each insert fills one named slot. A head
-can hold only one `in`. It can share that head with other items, such as
-the formatter in `["[in note, $md:**Draft**]"]`.
+can hold only one `in`. With a colon, `in` can share that head with other
+items, such as the formatter in `["[in note, $md:**Draft**]"]`.
+
+Without a colon, `["[in name, value]"]` passes exactly one expression. It
+follows the same rules as a loose argument, so a collecting slot receiving `["[T]"]`
+takes one `T` or the members of a `["[T]"]`. A typed slot takes exactly its type.
+No other head item is allowed.
+
+[codeblock, $code "moth":
+    row #[I32] = [1, 2:[from cells]]
+
+    one #= [row, [in cells, 3]]          -- [1, 2, 3]
+    several #= [row, [in cells, [3, 4]]] -- [1, 2, 3, 4]
+    supplied #= [row, [in cells, []]]    -- [1, 2]
+]
 
 `from` and `in` are reserved words in Moth and MON. Like other keywords, they
 cannot be reclaimed as names by changing ASCII case or adding leading
@@ -97,8 +225,8 @@ such as `"from"` is still ordinary data.
 
 ### Defaults
 
-Each occurrence can declare a compile-time default of its slot's receiving
-type. A text default can be a literal, a completed constant or a structural
+Each occurrence of an untyped slot can declare a compile-time default of its
+receiving type. A text default can be a literal, a completed constant or a structural
 resource path.
 
 [codeblock, $code "moth":
@@ -121,7 +249,7 @@ A failing default is reported before calls in the enclosing expression's
 arguments execute. Once the defaults are valid, selected arguments still run
 once in the order written.
 
-Each slot occurrence owns its own default, even when another occurrence uses the
+Each untyped slot occurrence owns its own default, even when another occurrence uses the
 same key. A routed contribution, including an explicitly empty one, suppresses
 that occurrence's default. An occurrence with no default and no routed
 contribution renders empty. Repeated named occurrences consume the same routed
@@ -145,8 +273,11 @@ separate fallbacks. The empty text in `unset` supplies the default slot and supp
 source order. Contributions containing `A-` and `B-` fill both title occurrences
 with `A-B-`. An explicitly empty insert still counts as routed.
 
-Apply an open wrapper with a colon, even when you supply no content.
-The application settles its own defaults. Only slots declared in the new
+Apply an open wrapper to arguments, as in `["[card, value]"]`, or with a
+colon, as in `["[card:]"]`, when there are none. An entry fragment needs one of
+these applications, even for a wrapper written inline. A colon is also needed for
+body content or when an inline wrapper's own slot is written inside a nested
+wrapper or formatter. The application settles its own defaults. Only slots declared in the new
 composition remain open. Use `alias #= card` to keep the original wrapper
 open. An ordinary collection cannot hold an open wrapper.
 
@@ -223,9 +354,10 @@ text. Its caller still chooses a destination with `in style`.
 
 ### Presence guards
 
-`if from` tests whether routing supplied a key. It never reads the stored or
+A bare `if from` tests whether routing supplied a key. It never reads the stored or
 rendered value and supplies no type evidence. If a guard is the only use of its key,
-the enclosing construction supplies the receiving type.
+the enclosing construction supplies the receiving type. With an `is` test it
+becomes a predicate, which reads the value. See @#predicates (Predicates).
 
 A guard accepts the same default, named and positional keys as `from`. It
 requires a colon and body, takes no default and has no `else` form. Write it
@@ -306,7 +438,7 @@ A stored insert can be used as a direct contribution to the receiving wrapper.
 An ordinary operand or function argument is a value position even inside a
 bracket construction. Complete the composition before using its result there.
 
-Each direct child of a named insert contributes separately. For a slot of
+Each direct child of a named insert contributes separately. For a collecting slot of
 type `["[T]"]`, a `T` supplies one element. A compatible collection supplies
 all its elements in order, so an empty collection supplies none.
 
@@ -323,8 +455,24 @@ all its elements in order, so an empty collection supplies none.
 ]
 
 `grouped` builds one string before routing it. The single child in `listed`
-supplies two strings. Inline, stored and projected inserts keep the same
-boundaries. See @#slot-loops (Slot loops).
+supplies two strings. Inline, stored, projected and imported inserts keep the
+same boundaries. See @#slot-loops (Slot loops).
+
+A formatted insert, such as `["[in note, $md:**Draft**]"]`, is finished text.
+It can only fill a text slot.
+
+A stored `["[in name, value]"]` checks its value where it's declared and keeps
+that type in every module that uses it. Whole numbers and other literals take
+their ordinary default types. An annotation gives the value another type. `none`
+and `["[]"]` have no type of their own there, so annotate the insert, name a typed
+value first or write the insert inline.
+
+[codeblock, $code "moth":
+    count #= [in cells, 1]          -- stores I32
+
+    wide #[U64] = [in cells, 1]     -- stores U64
+    cleared #[I32] = [in cells, []]
+]
 
 ### Storage of structural helpers
 
@@ -364,7 +512,7 @@ nonempty.
 ### Structural helpers in runtime values @#structural-helpers-in-runtime-values
 
 `in`, `from` and `if from` control composition. They resolve during
-compilation, even when their content executes at runtime. A standalone `in`
+compilation, even when their content or a predicate's test executes at runtime. A standalone `in`
 must not escape into a runtime value, including from a function that is never
 called. A `String` return annotation does not make it legal, and a nonconstant
 binding cannot hold one:

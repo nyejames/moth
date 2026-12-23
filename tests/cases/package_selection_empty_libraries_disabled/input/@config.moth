@@ -2,7 +2,5 @@
 
 roots #[String] = []
 
-project #= (
-    name = "game",
-    package_libraries = roots,
-)
+[in project_name:game]
+[in package_libraries, roots]

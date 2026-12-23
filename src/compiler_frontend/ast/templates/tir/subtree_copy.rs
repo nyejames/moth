@@ -283,6 +283,7 @@ fn copy_tir_node_with_active_slot_plan(
             node.authored_spread = source_node.authored_spread;
             node.ordinary_head_item = source_node.ordinary_head_item;
             node.is_head_text_operand = source_node.is_head_text_operand;
+            node.present_payload_binding = source_node.present_payload_binding;
             let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)
@@ -516,6 +517,7 @@ fn copy_tir_node_with_active_slot_plan(
                             source,
                             collection_type: slot_source.collection_type,
                             element_type: slot_source.element_type,
+                            value_lane: slot_source.value_lane,
                         },
                     )
                 })
@@ -712,6 +714,7 @@ fn copy_tir_node_with_active_slot_plan(
             node.authored_spread = source_node.authored_spread;
             node.ordinary_head_item = source_node.ordinary_head_item;
             node.is_head_text_operand = source_node.is_head_text_operand;
+            node.present_payload_binding = source_node.present_payload_binding;
             let node_id = store.push_node(node);
             store
                 .replicate_pending_numeric_intakes_for_copied_node(source_node_id, node_id)

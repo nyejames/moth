@@ -18,6 +18,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
+    AuthoredBindingTest, BindingTest,
+};
+use crate::compiler_frontend::ast::templates::template_control_flow::{
     ConstCollectionCursor, ConstRangeCursor, TemplateBindingValue, TemplateBranchSelector,
     TemplateFoldBinding, TemplateLoopHeader, build_collection_iteration_bindings,
     build_range_iteration_bindings, const_collection_items, const_collection_step,
@@ -38,6 +41,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -54,8 +58,9 @@ use super::estimate::{
 };
 use super::reducer::{
     FoldInsertion, FoldOutputState, FoldTraversalInput, SlotFoldReplay, build_emission_from_buffer,
-    capture_slot_sources, charge_template_iteration, expression_provenance, fold_slot_loop_source,
-    fold_tir_node, fold_tir_node_into_buffer, fold_tir_sequence,
+    capture_slot_sources, charge_template_iteration, complete_test_constant, expression_provenance,
+    fold_slot_loop_source, fold_tir_node, fold_tir_node_into_buffer, fold_tir_sequence,
+    prove_folded_capacity,
 };
 use super::wrappers::{
     append_template_result_to_buffer, fold_tir_aggregate_wrapper,
@@ -384,6 +389,75 @@ fn collect_source_constant_paths(
     Ok(())
 }
 
+/// Retains a test on the slot-loop item or capture at `level` with its projected body.
+/// A present capture binds the payload as the next lexical level.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the retained test and the fold owners are independent inputs at this TIR boundary."
+)]
+fn project_binding_test(
+    level: u32,
+    coerced: Option<TypeId>,
+    test: AuthoredBindingTest,
+    body_id: TemplateIrNodeId,
+    node_span: Option<SourceSpan>,
+    output_state: &mut FoldOutputState,
+    fold_context: &mut TirFoldContext<'_>,
+    fold_input: &FoldTraversalInput<'_, '_>,
+    insertion: FoldInsertion<'_>,
+) -> FoldStep<()> {
+    let test = match test {
+        BindingTest::Is(value) => BindingTest::Is(value),
+        BindingTest::Present(capture) => BindingTest::Present(capture),
+        BindingTest::Equals { value, negated } => {
+            let Some(value) =
+                complete_test_constant(value, node_span, output_state, fold_context, fold_input)?
+            else {
+                return Ok(());
+            };
+            BindingTest::Equals { value, negated }
+        }
+    };
+    let mut body_state = FoldOutputState::for_output(
+        output_state.construction_output(),
+        0,
+        fold_context,
+        fold_input,
+    );
+    let open_levels = fold_context.open_slot_loops;
+    let mut captured = Vec::new();
+    if let BindingTest::Present((path, _)) = &test {
+        let path = *path;
+        captured.push(TemplateFoldBinding {
+            path,
+            value: TemplateBindingValue::LoopItem { level: open_levels },
+        });
+        fold_context.open_slot_loops = open_levels + 1;
+    }
+    let previous_bindings = fold_context.push_bindings(captured)?;
+    let body_result = fold_tir_node_into_buffer(
+        body_id,
+        &mut body_state,
+        fold_context,
+        fold_input,
+        insertion,
+    );
+    fold_context.open_slot_loops = open_levels;
+    fold_context.restore_bindings(previous_bindings);
+    body_result?;
+    output_state.merge_provenance(&body_state.provenance)?;
+    if let Some(constant) = test.constant() {
+        output_state.merge_provenance(&constant.provenance)?;
+    }
+    if let Some(reason) = body_state.refusal.take() {
+        output_state.refusal = Some(reason);
+        return Ok(());
+    }
+    let body = body_state.projection_pieces.take().unwrap_or_default();
+    output_state.append_binding_test(level, coerced, test, body, node_span)?;
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "The selector, site, body, span and fold owners are independent inputs at this TIR boundary."
@@ -401,6 +475,29 @@ pub(super) fn fold_tir_conditional_with_insertion(
     let effective_expression = fold_input
         .effective_expression_for_site(&*fold_context.expression_builder, selector_site_id)?
         .unwrap_or_else(|| selector.condition_expression());
+
+    // A test on an open slot loop's binding is the consumer's to decide.
+    if fold_input.projects_pattern()
+        && fold_context.open_slot_loops != 0
+        && let Some((subject, coerced, test)) = selector.binding_test(
+            effective_expression,
+            fold_context.expression_builder,
+            fold_context.const_values,
+        )?
+        && let Some(level) = fold_context.open_item_level(subject)
+    {
+        return project_binding_test(
+            level,
+            coerced,
+            test,
+            body_id,
+            node_span,
+            output_state,
+            fold_context,
+            fold_input,
+            insertion,
+        );
+    }
 
     match selector {
         TemplateBranchSelector::Bool(_) => {
@@ -1156,6 +1253,7 @@ pub(super) fn fold_tir_loop(
                     source_pieces,
                     bindings.item.as_ref().map(|binding| binding.id),
                     bindings.index.as_ref().map(|binding| binding.id),
+                    slot_source.value_lane,
                     body_pieces,
                     loop_span,
                 )?;
@@ -1369,6 +1467,7 @@ pub(super) fn fold_tir_loop(
         };
         let aggregate =
             build_emission_from_buffer(aggregate_state, estimated_aggregate, fold_context);
+        prove_folded_capacity(&aggregate.emission, head.aggregate, loop_span, fold_context)?;
         let mut replay = SlotFoldReplay::new(parent);
         replay.aggregate = Some((head.marker, &aggregate));
         return fold_tir_node_into_buffer(

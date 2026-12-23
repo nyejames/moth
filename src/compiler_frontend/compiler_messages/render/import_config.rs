@@ -32,19 +32,11 @@ pub(crate) fn invalid_config_message(
     let key_label = key_name.as_deref().unwrap_or("config");
 
     match reason {
-        InvalidConfigReason::MissingKey => "Config constant is missing a key name.".to_owned(),
-        InvalidConfigReason::MissingActiveBuilderSection { section } => {
-            let section_name = string_table.resolve(*section);
-            format!(
-                "`@config.moth` requires the active builder section '{section_name}'. Add a \
-                 '{section_name}' record to `@config.moth`."
-            )
-        }
         InvalidConfigReason::DuplicateKey => {
             if let Some(key_name) = key_name {
-                format!("Duplicate config key '{key_name}' found. Each config key must be unique.")
+                format!("Setting '{key_name}' is supplied more than once. Each setting takes one value.")
             } else {
-                "Duplicate config key found. Each config key must be unique.".to_owned()
+                "Duplicate name found. Each name in `@config.moth` must be unique.".to_owned()
             }
         }
         InvalidConfigReason::FileValuePathUnsupported => {
@@ -66,33 +58,27 @@ pub(crate) fn invalid_config_message(
             "`@config.moth` cannot project named Custom Types or type aliases as folded values. Declare anonymous constant helpers first, then reference them by name.".to_owned()
         }
         InvalidConfigReason::MutableBindingUnsupported => {
-            "`@config.moth` settings must be immutable constant declarations. Use `name #= value`.".to_owned()
+            "`@config.moth` bindings are immutable. Declare a helper with `name #= value`, or supply a setting with `[in name, value]`.".to_owned()
         }
         InvalidConfigReason::PlainBindingUnsupported => {
             format!(
-                "Config key '{key_label}' must be a top-level compile-time constant. Write `{key_label} #= value` instead of a runtime binding."
+                "`@config.moth` has no runtime bindings. Declare a helper constant with `{key_label} #= value`."
             )
         }
         InvalidConfigReason::UnsupportedStatement => {
-            "`@config.moth` supports grouped project and builder settings plus private compile-time helper constants only.".to_owned()
+            "`@config.moth` supports direct named inserts and private compile-time helper constants only.".to_owned()
         }
         InvalidConfigReason::StandaloneTemplateUnsupported => {
-            "`@config.moth` does not support standalone templates or page fragments. Assign a folded template to a known setting instead.".to_owned()
-        }
-        InvalidConfigReason::MissingValue => {
-            format!("Missing value for config constant '{key_label}'.")
-        }
-        InvalidConfigReason::UnsupportedScalarValue => {
-            format!("Unsupported value for config constant '{key_label}'.")
+            "`@config.moth` supports only direct named inserts, such as `[in version:1.0.0]`. Other templates and page fragments are not allowed.".to_owned()
         }
         InvalidConfigReason::ConfigQualifierFixedField => format!(
-            "Project field '{key_label}' is fixed-only and cannot use `$config` inputs."
+            "Setting '{key_label}' is fixed and cannot depend on `$config` inputs."
         ),
         InvalidConfigReason::ProjectGlobalsNameReserved => {
             "The name `project` is reserved for the explicit `@project` project-globals dependency and cannot be claimed by a module or source package.".to_owned()
         }
         InvalidConfigReason::ConfigContractNameInvalid => format!(
-            "Config field '{key_label}' must use a lower_snake_case name so it can be supplied as a build input."
+            "Setting '{key_label}' must use a lower_snake_case name so it can be supplied as a build input."
         ),
         InvalidConfigReason::ConfigQualifierInvalidPlacement => {
             "`$config` is valid only above a top-level compile-time declaration with an explicit type."
@@ -157,38 +143,46 @@ pub(crate) fn invalid_config_message(
             )
         }
         InvalidConfigReason::MissingConfigInput => {
-            format!("Missing input for required config field '{key_label}'.")
-        }
-        InvalidConfigReason::NotCompileTimeConstant => {
-            format!(
-                "Config value '{key_label}' must be a compile-time constant value. Config declarations cannot use runtime expressions, function calls, host calls, or references to non-constant bindings."
-            )
-        }
-        InvalidConfigReason::ValueCouldNotFold => {
-            format!(
-                "Config value '{key_label}' could not be fully evaluated at compile time. Config declarations cannot depend on runtime evaluation."
-            )
+            format!("Missing input for required config setting '{key_label}'.")
         }
         InvalidConfigReason::EmptyProjectSetting => {
             format!("Config setting '{key_label}' cannot be empty.")
         }
-        InvalidConfigReason::UnknownKey { key } => format!(
-            "Unknown config key '{}'. Top-level names must be `project`, a registered builder or tooling section, or a private helper constant.",
-            string_table.resolve(*key)
+        InvalidConfigReason::UnknownKey { key } => {
+            let key = string_table.resolve(*key);
+            // `name` is what the project setting was called inside the old record, and it's too
+            // far from `project_name` for a closest-name suggestion.
+            let hint = if key == "name" {
+                " The project's name is `project_name`."
+            } else {
+                ""
+            };
+            format!(
+                "Unknown setting '{key}'. `@config.moth` accepts the compiler's project settings and the settings of the active builder.{hint}"
+            )
+        }
+        InvalidConfigReason::MissingRequiredSetting { setting } => {
+            let setting = string_table.resolve(*setting);
+            format!(
+                "`@config.moth` requires the setting '{setting}'. Supply it with `[in {setting}, value]`."
+            )
+        }
+        InvalidConfigReason::LegacyConfigRecord { record } => {
+            let record = string_table.resolve(*record);
+            let example = if record == "project" {
+                "`[in project_name:my_project]` and `[in version:1.0.0]`, where `name` becomes `project_name`"
+            } else {
+                "`[in setting_name:text]` or `[in setting_name, value]`, using each field's own name"
+            };
+            format!(
+                "`{record} #= (...)` no longer supplies settings. Replace it with one direct insert per field: {example}. If the record is empty, delete it."
+            )
+        }
+        InvalidConfigReason::SettingBindingUnsupported => format!(
+            "A binding doesn't supply the setting '{key_label}'. Write `[in {key_label}, value]`."
         ),
-        InvalidConfigReason::UnknownRecordField { record, field } => format!(
-            "Unknown field '{}' in config record '{}'.",
-            string_table.resolve(*field),
-            string_table.resolve(*record)
-        ),
-        InvalidConfigReason::MissingRequiredRecordField { record, field } => format!(
-            "Config record '{}' requires field '{}'.",
-            string_table.resolve(*record),
-            string_table.resolve(*field)
-        ),
-        InvalidConfigReason::InvalidConfigValueShape { expected } => format!(
-            "Invalid value shape for config constant '{key_label}'. Expected {}.",
-            string_table.resolve(*expected)
+        InvalidConfigReason::DependencySettingUnsupported => format!(
+            "A dependency package cannot set '{key_label}'. It uses the invoking project's value."
         ),
         InvalidConfigReason::InvalidProjectSettingValue { value, expected } => format!(
             "Invalid value '{}' for config setting '{key_label}'. Expected {}.",

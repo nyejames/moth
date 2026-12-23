@@ -1,2 +1,1 @@
-project #= (name = "text_collection_host_retention")
-html #= ()
+[in project_name:text_collection_host_retention]

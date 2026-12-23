@@ -1,3 +1,1 @@
-project #= (
-    name = "option_postfix_multiple_success_nested_branch_rejected")
-html #= ()
+[in project_name:option_postfix_multiple_success_nested_branch_rejected]

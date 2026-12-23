@@ -324,7 +324,17 @@ fn reject_operand_after_value_template(
 
     let starts_bracket = token_stream.current_tag() == TokenTag::TEMPLATE_HEAD;
     if starts_bracket
-        && let head = classify_value_bracket(token_stream)?
+        && let head = classify_value_bracket(
+            token_stream,
+            string_table,
+            TemplateHeadLookup {
+                context,
+                expression_builder: state.expression_builder,
+                const_values: state.const_values,
+                path_fork,
+                environment: type_interner.environment(),
+            },
+        )?
         && head.uses_template_construction()
     {
         parse_template_expression(
@@ -1021,7 +1031,17 @@ fn dispatch_non_group_expression_token(
         }
 
         TokenTag::TEMPLATE_HEAD => {
-            let head = classify_value_bracket(token_stream)?;
+            let head = classify_value_bracket(
+                token_stream,
+                string_table,
+                TemplateHeadLookup {
+                    context,
+                    expression_builder,
+                    const_values,
+                    path_fork,
+                    environment: type_interner.environment(),
+                },
+            )?;
             let opening = Some(token_stream.current_span());
             // Only a whole slot head receives the empty body-slot rule. An
             // inner literal still needs a peer or annotation to choose its rank.
@@ -1151,9 +1171,9 @@ fn dispatch_non_group_expression_token(
             let head_hint = ordered_head
                 .and_then(|head| head.output_hint())
                 .filter(|output| output.is_ordered());
-            let owns_ordered_operand_output = if (ordered.is_some() || head_hint.is_some())
-                && let Some(body_start) = head.body_start
-            {
+            let owns_ordered_operand_output = if ordered.is_none() && head_hint.is_none() {
+                false
+            } else if let Some(body_start) = head.body_start {
                 head_opens_own_receiver(
                     token_stream,
                     token_stream.position(),
@@ -1162,7 +1182,7 @@ fn dispatch_non_group_expression_token(
                     lookup,
                 )?
             } else {
-                false
+                head.applies_wrapper
             };
             let independent =
                 is_postfix_base || ordered_spread_receiver.is_some() || owns_ordered_operand_output;

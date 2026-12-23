@@ -1,3 +1,1 @@
-project #= (
-    name = "adversarial_moth_non_utf8_source_rejected")
-html #= ()
+[in project_name:adversarial_moth_non_utf8_source_rejected]

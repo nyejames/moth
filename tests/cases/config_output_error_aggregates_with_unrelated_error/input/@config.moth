@@ -1,6 +1,2 @@
-project #= (
-    name = "",
-)
-html #= (
-    dev_output = "../dev",
-)
+[in project_name, ""]
+[in dev_output:../dev]

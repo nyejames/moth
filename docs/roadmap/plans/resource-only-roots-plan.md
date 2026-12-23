@@ -51,7 +51,7 @@ posts #= @posts/*.mtf::File(Content)
     ]
 ]
 
-[$in routes, loop posts |post|:
+[in routes, loop posts |post|:
     [if post.content is |body|:
         [Route::Page(path = post.metadata.stem, body = body)]
     ]

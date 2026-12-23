@@ -651,7 +651,7 @@ fn completed_wrapper_applications_fold_inside_const_bodies() {
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.open_head_wrapper_requires_body"),
+        Some("invalid_template_structure.open_head_wrapper_not_applied"),
     );
 
     let runtime_arg = "cells #String = [:X[from]]\n\

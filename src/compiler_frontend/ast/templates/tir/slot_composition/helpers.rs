@@ -30,7 +30,7 @@ use super::contributions::TirSlotContributions;
 
 pub(in crate::compiler_frontend::ast::templates) struct WrapperApplicationInputs<'a> {
     pub(in crate::compiler_frontend::ast::templates) string_table: &'a StringTable,
-    pub(in crate::compiler_frontend::ast::templates) expressions: &'a AstExpressionBuilder,
+    pub(in crate::compiler_frontend::ast::templates) expressions: &'a mut AstExpressionBuilder,
     pub(in crate::compiler_frontend::ast::templates) const_values: &'a ConstValueStore,
     pub(in crate::compiler_frontend::ast::templates) external_package_registry:
         Option<&'a ExternalPackageRegistry>,
@@ -64,7 +64,7 @@ pub(super) fn internal_infrastructure_failure(message: &str) -> TemplateError {
 ///       `InvalidTemplateSlotReason` variants.
 /// WHY: TIR-native slot routing must preserve the established user-facing
 ///      diagnostic semantics at its own error boundary.
-pub(super) fn unknown_slot_target_error(
+pub(in crate::compiler_frontend::ast::templates) fn unknown_slot_target_error(
     target: &SlotKey,
     span: Option<SourceSpan>,
 ) -> DiagnosticDraft {
@@ -285,7 +285,7 @@ pub(super) fn compose_wrapper_application(
                 .get_or_insert((node, receiving.output));
             ordered_sources.push(node);
         }
-        let replay = routed.replay_buckets();
+        let replay = routed.replay_buckets(schema);
         let (expanded_root, capture_remaps) =
             super::schema::expand_tir_slot_placeholders_into(store, wrapper, &replay)?;
 

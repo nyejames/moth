@@ -1,3 +1,1 @@
-project #= (
-    name = "uint_range_runtime_int64_release")
-html #= ()
+[in project_name:uint_range_runtime_int64_release]

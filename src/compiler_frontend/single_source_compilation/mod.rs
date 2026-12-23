@@ -28,11 +28,9 @@ mod config;
 #[cfg(test)]
 mod moth_template;
 
-#[cfg(test)]
-pub(crate) use config::FoldedConfigField;
 pub(crate) use config::{
     CompiledConfigSource, ConfigCompilationOutcome, ConfigCompilationRequest,
-    FoldedConfigDeclaration, compile_config_source,
+    SuppliedConfigSetting, compile_config_source,
 };
 #[cfg(test)]
 pub(crate) use moth_template::{

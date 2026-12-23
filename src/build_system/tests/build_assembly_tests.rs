@@ -22,7 +22,7 @@ use crate::build_system::test_support::synthetic_source_root;
 use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
-use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
+use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::{
     BoundaryAccumulator, SuccessfulWarningBoundary, SuccessfulWarningPosition,
@@ -57,7 +57,7 @@ use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind};
 use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::module_compilation::artefact::{
     EntryRootMetadata, ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
-    ResolvedConstFragment,
+    ResolvedConstFragment, ResolvedConstFragmentValue,
 };
 use crate::compiler_frontend::module_compilation::{
     CompiledModuleArtifact, Module, ModuleRootActivity,
@@ -88,8 +88,8 @@ fn assert_project_context_diagnostic(
     error: ProjectAssemblyError,
     expected_reason: ProjectContextEscapeReason,
 ) {
-    let string_table = StringTable::new();
-    let (failure, source) = error.into_prepared_failure(&string_table);
+    let mut string_table = StringTable::new();
+    let (failure, source) = error.into_prepared_failure(&mut string_table, None);
     let PreparedFailure::Diagnosed(batch) = failure else {
         panic!("project-context assembly failure should retain its prepared diagnostic batch");
     };
@@ -269,6 +269,7 @@ fn synthetic_module(
         metadata: ModuleCompilerMetadata {
             entry: start_function.map(|_| EntryRootMetadata {
                 entry_point: PathBuf::from(entry_point),
+                missing_required_slots: Vec::new(),
                 const_top_level_fragments: const_fragments
                     .into_iter()
                     .enumerate()
@@ -276,9 +277,9 @@ fn synthetic_module(
                         runtime_insertion_index,
                         destination: ConstFragmentDestination::Body,
                         span: None,
-                        value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(
-                            origin,
-                        )]),
+                        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+                            OwnedFoldedStringPiece::Resource(origin),
+                        ])),
                     })
                     .collect(),
                 root_activity: ModuleRootActivity {
@@ -709,6 +710,36 @@ fn source_package_facade_rejects_project_context_public_declaration() {
 }
 
 #[test]
+fn selected_entry_missing_a_required_destination_fails_assembly() {
+    let origin = StableModuleOriginIdentity::from_portable_path(
+        StablePackageIdentity::project_local("assembly-required-destination"),
+        "src/@entry.moth".to_owned(),
+        ModuleRootRole::Entry,
+    );
+    let start = OriginFunctionId::new_free(origin, "page_start".to_owned());
+    let mut module = synthetic_module(
+        "@entry.moth",
+        vec![(start, Vec::new(), None)],
+        Some(FunctionId(0)),
+        Vec::new(),
+    );
+    module
+        .metadata
+        .entry
+        .as_mut()
+        .expect("fixture module represents an entry root")
+        .missing_required_slots = vec![BuilderRootSlotName::new("title")];
+
+    match crate::build_system::test_support::project_compilation_from_test_modules(vec![module]) {
+        Err(ProjectAssemblyError::MissingRootSlots { slots, .. }) => {
+            assert_eq!(slots, [BuilderRootSlotName::new("title")]);
+        }
+        Err(other) => panic!("expected a missing destination, found {other:?}"),
+        Ok(_) => panic!("a required destination must be supplied by a selected entry"),
+    }
+}
+
+#[test]
 fn entry_union_keeps_entry_fragment_and_excludes_linked_module_fragment() {
     let project_package = StablePackageIdentity::project_local("assembly-entry-project");
     let provider_package =
@@ -748,12 +779,19 @@ fn entry_union_keeps_entry_fragment_and_excludes_linked_module_fragment() {
         provider_module_origin.clone(),
         PathBuf::from("provider/@mod.moth"),
     )]);
-    let provider_module = synthetic_module(
+    let mut provider_module = synthetic_module(
         "provider/@mod.moth",
         vec![(helper_origin, Vec::new(), None)],
         Some(FunctionId(0)),
         vec![linked_resource],
     );
+    // A dependency entry stays dormant, so what it omits is never required of the build.
+    provider_module
+        .metadata
+        .entry
+        .as_mut()
+        .expect("fixture module represents an entry root")
+        .missing_required_slots = vec![BuilderRootSlotName::new("title")];
     let provider_boundary = boundary(
         package_graph,
         vec![artifact(
@@ -1321,7 +1359,7 @@ fn a_compile_time_facade_export_assembles_without_an_executable_root() {
     let root = temp.path();
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"const_export\",\n)\nhtml #= ()\n",
+        "[in project_name:const_export]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1378,12 +1416,12 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
         fs::create_dir_all(&pkg).expect("should create package dir");
         fs::write(
             root.join("@config.moth"),
-            "@renderer::2027.2\nproject #= (name = \"app\", package_libraries = [\"packages\"])\n",
+            "@renderer::2027.2\n\n[in project_name:app]\n[in package_libraries, [\"packages\"]]\n",
         )
         .expect("should write app config");
         fs::write(
             pkg.join("@config.moth"),
-            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+            "[in project_name:renderer]\n[in version:2027.2]\n",
         )
         .expect("should write package config");
         fs::write(pkg.join("helper.moth"), helper).expect("should write helper");
@@ -1471,12 +1509,12 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
     fs::create_dir_all(&pkg).expect("should create package dir");
     fs::write(
         root.join("@config.moth"),
-        "@renderer::2027.2\nproject #= (name = \"app\", package_libraries = [\"packages\"])\n",
+        "@renderer::2027.2\n\n[in project_name:app]\n[in package_libraries, [\"packages\"]]\n",
     )
     .expect("should write app config");
     fs::write(
         pkg.join("@config.moth"),
-        "project #= (name = \"renderer\", version = \"2027.2\")\n",
+        "[in project_name:renderer]\n[in version:2027.2]\n",
     )
     .expect("should write package config");
     fs::write(
@@ -1601,7 +1639,7 @@ fn imported_and_generic_nonreturning_callees_reject_caller_borrow_conflict() {
             fs::create_dir_all(&dep).expect("dep dir");
             fs::write(dep.join("@mod.moth"), dep_source).expect("dep module");
         }
-        fs::write(root.join("@config.moth"), "project #= (name = \"app\")\n").expect("config");
+        fs::write(root.join("@config.moth"), "[in project_name:app]\n").expect("config");
         fs::write(root.join("@entry.moth"), entry_source).expect("entry");
         let mut stops = DiagnosticDiscoveryStops::NONE;
         let outcome = build_project(

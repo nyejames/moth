@@ -1,0 +1,2 @@
+$export
+@lib Color as Hue, Shade, P, paint, shade, point, items, optional_items, item_insert, flagged_chars, optional_char, captured_char

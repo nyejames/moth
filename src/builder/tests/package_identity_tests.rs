@@ -12,8 +12,8 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Declares only the mandatory `project` section because the test builder adds no config sections.
-const CONFIG_SOURCE: &str = "project #= (\n    name = \"docs\",\n)\n";
+/// Supplies only the mandatory `project_name` setting because the test builder registers no others.
+const CONFIG_SOURCE: &str = "[in project_name:docs]\n";
 
 /// The project's only page, importing `greet` from the `@builder/test/ui` package.
 const PAGE_SOURCE: &str = "@builder/test/ui greet\nmessage = greet()\n";

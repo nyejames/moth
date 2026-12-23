@@ -554,6 +554,34 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
             }
         }
 
+        for (export, span) in
+            prepared.demanded_exports(self.boundary.builder_surface.builder_root_slots())
+        {
+            let prefix = export.package_prefix();
+            let package_id = self
+                .boundary
+                .completed_packages
+                .by_prefix(&prefix)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        format!(
+                            "ModuleId {} started semantic binding before source package @{prefix} completed",
+                            consumer_module_id.index()
+                        ),
+                    )
+                })?;
+            let package = self.boundary.completed_packages.package(package_id)?;
+
+            dependencies.push(SourceProviderDependency {
+                kind: ProviderDependencyKind::RootReceiver {
+                    export: export.clone(),
+                    span,
+                },
+                interface: package.root_interface()?,
+            });
+        }
+
         SourceProviderDependencySet::new(dependencies)
     }
 
@@ -571,7 +599,8 @@ impl<'boundary, 'services> DirectoryModuleCompileContext<'boundary, 'services> {
     ///
     /// `includes_moth_template` adds the same fixed prelude packages the canonical lane binds for
     /// every `.mtf` consumer; both implicit providers are then classified like authored package
-    /// dependencies instead of failing facade lookup.
+    /// dependencies instead of failing facade lookup. A check-only source owns no entry fragment,
+    /// so no root insert can demand a package here.
     fn classify_check_only_providers(
         &self,
         budget_open: bool,
@@ -1274,6 +1303,7 @@ pub(super) fn compile_module_waves_in_premerge_lane(
             source_package_dependencies,
             &module_waves,
             context.completed_packages(),
+            context.builder_surface.builder_root_slots(),
         )?;
         'waves: for wave in module_waves {
             let mut ready = Vec::new();

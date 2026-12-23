@@ -11,11 +11,7 @@ invented file, network or browser API.
 `@config.moth`:
 
 ```moth
-project #= (
-    name = "task_dashboard",
-)
-
-html #= ()
+[in project_name:task_dashboard]
 ```
 
 ## Program

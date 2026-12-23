@@ -244,6 +244,15 @@ pub struct TopLevelConstFragment {
     pub header_path: PathId,
     /// Exact authored source span of this const fragment.
     pub span: SourceSpan,
+    /// The key of the fragment head's own `in` item.
+    pub root_insert: Option<DirectRootInsert>,
+}
+
+/// The authored key of a top-level `[in name ...]`.
+#[derive(Clone, Copy, Debug)]
+pub struct DirectRootInsert {
+    pub name: StringId,
+    pub span: SourceSpan,
 }
 
 /// Optional settings that affect module header parsing.
@@ -799,7 +808,11 @@ impl TopLevelConstFragment {
         self.header_path = remap.get(self.header_path);
     }
 
-    pub fn remap_string_ids(&mut self, _remap: &StringIdRemap) {}
+    pub fn remap_string_ids(&mut self, remap: &StringIdRemap) {
+        if let Some(insert) = &mut self.root_insert {
+            insert.name = remap.get(insert.name);
+        }
+    }
 
     fn validate_required_source_prefix(
         &self,
@@ -829,6 +842,9 @@ impl TopLevelConstFragment {
             path_fork,
         )?;
         self.span = SourceSpan::new(final_file_id, self.span.local());
+        if let Some(insert) = &mut self.root_insert {
+            insert.span = SourceSpan::new(final_file_id, insert.span.local());
+        }
         Ok(())
     }
 }
@@ -2361,6 +2377,11 @@ impl FileFrontendPrepareOutput {
                 Some(fragment.span),
                 self.file_id,
                 "top-level const fragment",
+            )?;
+            validate_source_span(
+                fragment.root_insert.map(|insert| insert.span),
+                self.file_id,
+                "top-level const fragment insert key",
             )?;
         }
         Ok(())

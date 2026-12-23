@@ -126,9 +126,10 @@ The compiler checks what the author supplied before evaluating the body.
 
 ### Applying wrappers
 
-A wrapper declares slots. Apply it with a colon, even when you have no body
-content to supply. A head may apply one receiving wrapper. Ordinary output
-before it stays outside. Arguments after it go to the wrapper's slots.
+A wrapper declares slots. A head may apply one receiving wrapper. Ordinary
+output before it stays outside. Arguments after it go to the wrapper's slots.
+`["[card, value]"]` and `["[card, value:]"]` apply the same wrapper. Use
+`["[card:]"]` when there are no arguments or body content to supply.
 
 [codeblock, $code "moth":
     prefix = "<main>"
@@ -159,7 +160,7 @@ establish that context. Layout whitespace alone cannot.
 
 A character contributes itself. A character collection contributes its
 characters. Moth formats `Bool`, fixed-width integers, binary floats and
-decimal values as text. A `Byte`, `Error` or optional value has no automatic
+decimal values as text. A `Byte` or `Error` value has no automatic
 formatting. Use an explicit conversion where one exists or supply the
 text yourself.
 
@@ -188,6 +189,32 @@ Give the body a receiving type when the values disagree.
     ambiguous = [:[name][count]]       -- conflicting element types
     badge String = [:[name][count]]    -- "Priya42"
 ]
+
+### Optional values @#optional-values
+
+A body child holding one optional expression contributes the present value
+once and contributes nothing for `none`. The text around it stays. A
+receiver that takes the option itself keeps it, so `none` stays a member.
+
+[codeblock, $code "moth":
+    nickname String? = none
+    greeting String = [:Hello [nickname]!]     -- "Hello !"
+
+    age I32? = none
+    known [I32] = [:[age][7]]                  -- one number, 7
+    every [I32?] = [:[age][age]]               -- two members, both none
+]
+
+This works when the value inside the option could be used there: text that
+can be formatted, an element or a compatible collection. Anything else is a
+type mismatch. Empty text is still output, unlike `none`. A collecting slot
+gets one empty string from `""` and nothing from `none`. Without a known
+receiving type, the body keeps the option, so `["[:[age]]"]` is an `["[I32?]"]`.
+
+Absence is only dropped for body content. Arguments, spreads, ordinary head
+items such as `["[age, age]"]` and stored values keep the option. So does the
+single expression in a value slot's body when that slot takes one plain
+value, such as `["[from n I32]"]`.
 
 For a Custom Type that implements `CASTABLE_TO_STRING`, convert the value
 explicitly before inserting it. The declaration supplies the cast target.

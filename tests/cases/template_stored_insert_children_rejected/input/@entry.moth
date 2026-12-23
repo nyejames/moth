@@ -1,0 +1,19 @@
+@lib plain, se, guarded
+
+plain_local #= [in r:[1][2]]
+guarded_local #= [in r:[if true:[se]]]
+rows #= [:[from r [[I32]]]]
+single #= [:[from r I32]]
+
+imported_rows {:
+    value = [rows, plain]
+}
+local_rows {:
+    value = [rows, plain_local]
+}
+imported_control {:
+    value = [single, guarded]
+}
+local_control {:
+    value = [single, guarded_local]
+}

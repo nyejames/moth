@@ -1851,7 +1851,7 @@ fn write_cross_module_project(
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(module_a.join("@entry.moth"), "@module_b\n[:pageA]\n").expect("should write pageA");
@@ -2031,7 +2031,7 @@ fn direct_selection_resolves_cross_module_child_facade() {
     fs::create_dir_all(src.join("child")).expect("should create child module dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@child greet\n[:entry]\n").expect("should write entry");
@@ -2092,7 +2092,7 @@ fn namespace_route_entries_resolve_exactly_and_never_bypass_private_paths() {
     fs::create_dir_all(src.join("child/private")).expect("should create private child directory");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@mod.moth"), "").expect("should write parent root");
@@ -2217,7 +2217,7 @@ fn namespace_does_not_publish_routes_under_an_ambiguous_facade_base() {
     fs::create_dir_all(src.join("b/forms")).expect("should create support facade dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@mod.moth"), "").expect("should write parent root");
@@ -2294,7 +2294,7 @@ fn namespace_selects_present_child_surfaces_without_surface_fallback() {
         .expect("should create paired entry/support child");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@mod.moth"), "").expect("should write normal parent root");
@@ -2443,7 +2443,7 @@ fn direct_selection_resolves_source_package_facade() {
     fs::create_dir_all(&package_root).expect("should create helper package dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@builder/helper add\n[:entry]\n")
@@ -2518,7 +2518,7 @@ fn underscore_prefixed_source_package_prefix_precedes_hidden_directory_rejection
     fs::create_dir_all(&package_root).expect("should create toolkit package dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(

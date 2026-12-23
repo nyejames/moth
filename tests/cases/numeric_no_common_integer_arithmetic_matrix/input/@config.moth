@@ -1,6 +1,4 @@
 project_error_limit #I32? = none
 
-project #= (
-    name = "exact_arithmetic_matrix",
-    max_errors_per_project = project_error_limit)
-html #= ()
+[in project_name:exact_arithmetic_matrix]
+[in max_errors_per_project, project_error_limit]

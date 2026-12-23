@@ -1,0 +1,84 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+# The same supply errors as the local case, labelled in the donor file.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.missing_value"
+path = "input/@entry.moth"
+line = 4
+column = 14
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.duplicate_value"
+path = "input/@entry.moth"
+line = 7
+column = 35
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 7
+column = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.value_body_not_one_expression"
+path = "input/@entry.moth"
+line = 10
+column = 36
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 13
+column = 33
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 5
+reason = "invalid_template_slot.value_body_not_one_expression"
+path = "input/@entry.moth"
+line = 16
+column = 32
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 3
+column = 19

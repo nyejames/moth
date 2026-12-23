@@ -1,4 +1,1 @@
-project #= (
-    name = "selected_config",
-)
-html #= ()
+[in project_name:selected_config]

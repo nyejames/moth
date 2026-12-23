@@ -115,7 +115,7 @@ fn directory_discovery_counts_resolved_clauses_by_language_family() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), entry_source).expect("should write entry");

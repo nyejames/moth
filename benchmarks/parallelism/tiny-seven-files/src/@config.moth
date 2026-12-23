@@ -1,7 +1,3 @@
-project #= (
-    name = "tiny_seven_files",
-)
-html #= (
-    dev_output = "_dev",
-    release_output = "_release",
-)
+[in project_name:tiny_seven_files]
+[in dev_output:_dev]
+[in release_output:_release]

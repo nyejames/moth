@@ -3,6 +3,4 @@ configured_maximum #I32 = 2147483647
 
 overflow #I32 = configured_maximum + 1
 
-project #= (
-    name = "numeric_failure_bootstrap_config_origin_overflow_rejected")
-html #= ()
+[in project_name:numeric_failure_bootstrap_config_origin_overflow_rejected]

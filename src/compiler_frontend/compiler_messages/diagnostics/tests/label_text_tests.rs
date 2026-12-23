@@ -65,6 +65,7 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::CONFIG_INPUT_ORIGIN,
         LabelMessageCode::TRAIT_REQUIREMENT_SITE,
         LabelMessageCode::RECEIVER_METHOD_SITE,
+        LabelMessageCode::EARLIER_SLOT_VALUE,
         LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
         LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
         LabelMessageCode::TEMPLATE_STARTS_HERE,
@@ -140,6 +141,10 @@ fn label_cases(
         (
             LabelDraftMessage::ReceiverMethodSite,
             "receiver method".to_owned(),
+        ),
+        (
+            LabelDraftMessage::EarlierSlotValue,
+            "value first supplied here".to_owned(),
         ),
         (
             LabelDraftMessage::EarlierTemplateHeadItem,

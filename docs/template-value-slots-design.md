@@ -1,12 +1,11 @@
 # Template value slots and typed root destinations
 
-This is the accepted design for the cutover after syntax and const
-qualification. The
-[current slot reference](docs/templates/template-slots.mtf)
-describes the starting point. The examples below and the
+This is the design contract for slots which take one value, whole arguments,
+optional output and typed destinations at an entry or config root. The
+[slot](docs/templates/template-slots.mtf) and
 [project configuration](docs/project-structure/project-config.mtf)
-reference describe the target.
-The [progress matrix](docs/progress/@entry.moth) tracks delivery.
+references teach the forms. The
+[progress matrix](docs/progress/@entry.moth) records target support.
 
 ## A slot receives values inside a construction
 
@@ -140,11 +139,14 @@ Replay the checked value without retyping its source at each use.
   text. `[in rows:[:A][:B]]` can supply one two-element list. An empty
   insert supplies the empty collection where legal. A second insert is a
   duplicate even if the first is empty. For a loose default value use one
-  whole argument or group several pieces into one nested construction.
+  whole argument or group several pieces into one nested construction. Loose
+  raw text builds a text value as a named body does, including an optional or
+  fixed-size one. An interpolation beside it is a second supply.
 - A scalar body must have exactly one expression child after discarding
   layout. Reject raw text, an empty
   body, a mixed head, several children or a structural producer with
-  variable output count. Require a whole argument for a map or record.
+  variable output count. Require a whole argument for a map or record,
+  except that a body can forward one open read of the same type.
   No parsing text as a number or Boolean. `[in width:800]` is an error.
 - Decide supplies statically per application after routing stored helpers.
   Reject a value fill controlled by an inner branch or loop that could
@@ -155,7 +157,9 @@ Replay the checked value without retyping its source at each use.
 For an optional ordered value, a colon body constructs a present collection.
 With a `String?` destination, `[in title:]` supplies empty text and
 `[in title:[maybe_title]]` does too when `maybe_title` is absent. Use
-`[in title, maybe_title]` to pass the option itself. For an optional scalar,
+`[in title, maybe_title]` to pass the option itself. An `if` or loop in the
+insert's head chooses the content of its body, so the value is present even
+when no content is chosen. For an optional scalar,
 check the single expression child against the option type directly.
 
 Resolve the parameter before composing its read into the surrounding body.
@@ -180,13 +184,14 @@ A bare `if from` tests routing. It takes no type or fallback.
 A predicate following `from` inspects
 the resolved value and can depend on runtime data. Use the existing
 [option predicate](docs/errors/options.mtf) and template condition semantics.
-Use Boolean literal tests, `is none` and `is |name|` in this first cut.
+The tests are `is true`, `is false`, `is none` and `is |name|`.
 A lone `is true` or `is false` supplies enough evidence for a `Bool?` value
 slot if no value declaration exists. An explicit Boolean contract wins
 regardless of order. Reject a predicate on a collecting slot. An option
 capture needs a known option type. Bind the present payload only in the
-selected body with ordinary no-shadowing. Allow direct reads and ordinary
-template conditions on the captured value. Do not introduce mutable slot
+selected body with ordinary no-shadowing. Allow direct reads and template
+conditions which test a captured `Bool` or compare the value with a constant.
+Prepare any other computation before supplying the value. Do not introduce mutable slot
 captures or an implicit truth test for text, numbers or collections.
 
 | Caller, for an optional slot without a fallback | Bare presence | Present capture | Boolean test `is true` |
@@ -256,14 +261,14 @@ of bare keys within this file. Check collisions at builder registration,
 including automatic output fields. Keep ordinary entry names independent.
 A builder cannot override a compiler destination.
 
-| Source before migration | Destination | Policy |
+| `@project` field | Destination | Policy |
 | --- | --- | --- |
-| `project.name` | `project_name` | Fixed. Preserve directory fallback and identifier validation |
-| `project.version`, `author`, `license` | `version`, `author`, `license` | Optional text. Preserve input permissions and exact package identity checks |
-| `project.package_libraries` | `package_libraries` | One fixed-input list of texts. An explicit empty list disables lookup |
+| `name` | `project_name` | Fixed. Preserve directory fallback and identifier validation |
+| `version`, `author`, `license` | `version`, `author`, `license` | Optional text. Preserve input permissions and exact package identity checks |
+| `package_libraries` | `package_libraries` | One fixed-input list of texts. An explicit empty list disables lookup |
 | `template_const_loop_iteration_limit`, `const_work_limit`, `const_memory_limit_mb` | Same field names | Fixed `I32`. Retain ranges and defaults |
 | `max_errors_per_module`, `max_errors_per_project` | Same field names | Fixed `I32?`. Preserve explicit absence |
-| Active builder fields, including output roots | Same field names | Preserve the registered types, required fields, defaults and domain checks |
+| Not published: active builder fields, including output roots | Their registered names | Preserve the registered types, required fields, defaults and domain checks |
 
 Each setting takes one value. Apply existing schema defaults only on
 omission. For example, omitting `max_errors_per_module` keeps five errors.
@@ -289,12 +294,10 @@ No config source graph, package type lookup, page output, HIR or general
 script execution. The config service folds values and returns stable
 facts. The build owner applies settings and checks paths and policy.
 
-Remove implicit settings from `project #= (...)` and the active builder
-record in one cutover. Diagnose the old record shapes at their declaration
-with migration examples so upgrading cannot silently select defaults.
-Reserve the old section names for this diagnostic when they bind a legacy
-record, including through an alias. Keep unrelated helper records legal. A migration diagnostic
-must never interpret a legacy setting or give it precedence.
+A constant record named `project` or named after the active builder's section
+is an error at its declaration, including through an alias. The diagnostic
+shows the matching inserts, so an old config cannot silently select defaults.
+Its fields are never read as settings. Other helper records stay legal.
 
 ### Entry destinations
 
@@ -313,3 +316,11 @@ retains per-insert and element boundaries. Entry-specific interpretation
 belongs to the builder. The HTML body remains text and does not convert an
 arbitrary collection into a page. Do not add runtime named roots, dynamic
 dispatch, implicit dependencies in config or callbacks into the parser.
+
+## Outside this design
+
+- Computation on each item of a slot loop. The
+  [slot loop plan](roadmap/plans/slot-loop-expansion-plan.md) owns it.
+- Public SDK registration of root destinations and reads of their values. The
+  [typed builder SDK plan](roadmap/plans/typed-builder-sdk-plan.md) owns both.
+- Stored inserts and open wrappers inside a const function.

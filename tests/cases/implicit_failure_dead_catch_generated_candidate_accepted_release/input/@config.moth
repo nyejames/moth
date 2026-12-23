@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_dead_catch_generated_candidate_accepted_release")
-html #= ()
+[in project_name:implicit_failure_dead_catch_generated_candidate_accepted_release]

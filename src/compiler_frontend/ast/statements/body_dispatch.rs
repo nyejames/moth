@@ -618,6 +618,7 @@ fn parse_body_draft(
                 const_values,
                 string_table,
                 path_fork,
+                None,
             )?;
             let fragment_span = Some(token_stream.current_span());
             let template = parse_statement_template(

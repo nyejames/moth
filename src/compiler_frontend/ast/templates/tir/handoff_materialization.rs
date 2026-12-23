@@ -29,6 +29,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, owned_folded_string_from_const_string, owned_folded_string_from_const_value,
 };
+use crate::compiler_frontend::type_coercion::string::{
+    fold_constant_to_string, fold_lane_to_string, lane_string_member,
+};
 
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
 use crate::compiler_frontend::ast::templates::tir::expression_constness::{
@@ -996,22 +999,31 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 span,
             });
         }
-        let text = if matches!(output, ConstructionOutput::FixedText(_)) {
-            let text = crate::compiler_frontend::type_coercion::string::fold_constant_to_string(
-                default,
-                self.const_values,
-                self.string_table,
-            )?
+        // A typed default is stored in its ordered lane, which a text read renders.
+        let members = match self.const_values.payload(default) {
+            Some(ConstValuePayload::Collection(members)) => Some(members.as_slice()),
+            _ => None,
+        };
+        let string = members.map_or(Some(default), |members| {
+            lane_string_member(members, self.const_values)
+        });
+        let text = if matches!(output, ConstructionOutput::FixedText(_)) || string.is_none() {
+            let text = match members {
+                Some(members) => {
+                    fold_lane_to_string(members, self.const_values, self.string_table)?
+                }
+                None => fold_constant_to_string(default, self.const_values, self.string_table)?,
+            }
             .ok_or_else(|| {
                 InfrastructureFailure::hir_transformation(
-                    "A fixed character slot default does not contain characters.",
+                    "A text slot default does not contain renderable values.",
                 )
             })?;
             OwnedFoldedString::Text(text)
         } else {
             owned_folded_string_from_const_value(
                 self.const_values,
-                default,
+                string.unwrap_or(default),
                 self.module_resources,
                 self.string_table,
             )?

@@ -13,6 +13,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotSiteId;
+use crate::compiler_frontend::ast::templates::tir::TirSlotSchema;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
@@ -179,7 +180,7 @@ pub(crate) fn expand_tir_slot_placeholders(
     expand_tir_slot_placeholders_into(
         store,
         wrapper_template_id,
-        &routed_contributions.replay_buckets(),
+        &routed_contributions.replay_buckets(&TirSlotSchema::default()),
     )
     .map(|(root, _)| root)
 }

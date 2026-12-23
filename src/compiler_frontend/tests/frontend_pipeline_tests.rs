@@ -34,9 +34,12 @@ use crate::compiler_frontend::ast::expressions::failure_facts::{
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, ValueCatchBlock,
 };
-use crate::compiler_frontend::ast::templates::top_level_templates::AstConstTopLevelFragment;
+use crate::compiler_frontend::ast::templates::top_level_templates::{
+    AstConstTopLevelFragment, ConstFragmentValue,
+};
 use crate::compiler_frontend::builder_root_slots::{
-    BuilderRootSlotName, BuilderRootSlotSchema, ConstFragmentDestination,
+    BuilderRootSlotName, BuilderRootSlotSchema, ConstFragmentDestination, RootSlotContract,
+    RootSlotSupply, RootSlotType,
 };
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::canonical_type_identity::{
@@ -911,8 +914,10 @@ fn compiles_single_file_program_through_borrow_check() {
 /// Resolves the complete text of a fragment whose fixture value is a plain text run.
 fn fragment_text(fragment: &AstConstTopLevelFragment, string_table: &StringTable) -> String {
     match &fragment.value {
-        ConstStringValue::Text(text) => string_table.resolve(*text).to_owned(),
-        ConstStringValue::Pieces(pieces) => pieces
+        ConstFragmentValue::Text(ConstStringValue::Text(text)) => {
+            string_table.resolve(*text).to_owned()
+        }
+        ConstFragmentValue::Text(ConstStringValue::Pieces(pieces)) => pieces
             .iter()
             .map(|piece| match piece {
                 crate::compiler_frontend::ast::const_values::store::ConstStringPiece::Text(
@@ -921,6 +926,7 @@ fn fragment_text(fragment: &AstConstTopLevelFragment, string_table: &StringTable
                 _ => panic!("fixture fragment should contain only text pieces"),
             })
             .collect(),
+        ConstFragmentValue::Typed { .. } => panic!("fixture fragment should be text"),
     }
 }
 
@@ -928,7 +934,7 @@ fn fragment_text(fragment: &AstConstTopLevelFragment, string_table: &StringTable
 fn direct_root_named_insert_routes_to_registered_builder_slot() {
     // A builder-neutral schema name proves the frontend does not depend on HTML slot vocabulary.
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
 
     let mut project = FrontendProject::new(
         &[(
@@ -978,13 +984,140 @@ fn direct_root_named_insert_routes_to_registered_builder_slot() {
     );
 }
 
+/// Builds an entry-only project whose builder declares typed, builder-neutral destinations.
+fn typed_destination_project(
+    destinations: &[(&str, RootSlotType, RootSlotSupply)],
+    source: &str,
+) -> FrontendProject {
+    let mut schema = BuilderRootSlotSchema::default();
+    for (name, received, supply) in destinations {
+        schema.register(
+            *name,
+            RootSlotContract {
+                received: received.clone(),
+                supply: *supply,
+                required: false,
+            },
+        );
+    }
+    FrontendProject::new(
+        &[("src/@entry.moth", source)],
+        "src/@entry.moth",
+        StyleDirectiveRegistry::built_ins(),
+    )
+    .with_builder_root_slots(schema)
+}
+
+fn i64_slot() -> RootSlotType {
+    RootSlotType::FixedScalar(FixedScalar::I64)
+}
+
+#[test]
+fn typed_root_destinations_receive_their_declared_types() {
+    let optional_text = RootSlotType::Optional(Box::new(RootSlotType::Text));
+    let text_list = RootSlotType::Collection(Box::new(RootSlotType::Text));
+    let mut project = typed_destination_project(
+        &[
+            ("count", i64_slot(), RootSlotSupply::Value),
+            ("absent", optional_text.clone(), RootSlotSupply::Value),
+            ("present", optional_text, RootSlotSupply::Value),
+            ("names", text_list.clone(), RootSlotSupply::Value),
+            ("none_yet", text_list, RootSlotSupply::Value),
+        ],
+        concat!(
+            "[in count, 9000000000]\n",
+            "$runtime\n[: body]\n",
+            "[in absent, none]\n",
+            "[in present: here]\n",
+            "[in names, [\"a\", \"b\"]]\n",
+            "[in none_yet, []]\n",
+        ),
+    );
+
+    let ast = project.ast();
+    let fragments = &ast.const_top_level_fragments;
+    assert_eq!(
+        fragments
+            .iter()
+            .map(|fragment| fragment.runtime_insertion_index)
+            .collect::<Vec<_>>(),
+        [0, 1, 1, 1, 1]
+    );
+    let payloads = fragments
+        .iter()
+        .map(|fragment| match &fragment.value {
+            ConstFragmentValue::Typed { value, .. } => ast
+                .const_values
+                .payload(*value)
+                .expect("published constant"),
+            ConstFragmentValue::Text(_) => panic!("typed destinations publish typed constants"),
+        })
+        .collect::<Vec<_>>();
+
+    let wide = FixedScalarValue::signed(FixedScalar::I64, 9_000_000_000).expect("I64 literal");
+    assert!(matches!(payloads[0], ConstValuePayload::FixedScalar(value) if *value == wide));
+    assert!(matches!(payloads[1], ConstValuePayload::OptionNone));
+    assert!(matches!(payloads[2], ConstValuePayload::OptionSome(_)));
+    assert!(matches!(payloads[3], ConstValuePayload::Collection(items) if items.len() == 2));
+    assert!(matches!(payloads[4], ConstValuePayload::Collection(items) if items.is_empty()));
+}
+
+#[test]
+fn typed_destination_reports_an_invalid_item_at_the_item() {
+    let source = "[in numbers, [1, \"two\"]]\n";
+    let numbers = RootSlotType::Collection(Box::new(i64_slot()));
+    let mut project =
+        typed_destination_project(&[("numbers", numbers, RootSlotSupply::Value)], source);
+
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("a String item cannot enter an I64 collection");
+    let span = diagnostic_primary_span(single_ast_error_view(&failure))
+        .expect("the invalid item is located");
+    let range = span
+        .local()
+        .inline_range()
+        .expect("a short fixture keeps its spans inline");
+    assert_eq!(
+        &source[range.start() as usize..range.end() as usize],
+        "\"two\""
+    );
+    assert!(
+        diagnostic_label_spans(single_ast_error_view(&failure)).is_empty(),
+        "a builder destination has no authored declaration to label"
+    );
+}
+
+#[test]
+fn second_supply_to_a_single_value_destination_is_a_duplicate() {
+    let mut project = typed_destination_project(
+        &[("count", i64_slot(), RootSlotSupply::Value)],
+        "[in count, 1]\n[in count, 2]\n",
+    );
+
+    let failure = project
+        .ast_result()
+        .expect_ast_failure("a single-value destination takes one supply");
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.duplicate_value"),
+    );
+    let primary = diagnostic_primary_span(diagnostic).expect("the second supply is located");
+    let labels = diagnostic_label_spans(single_ast_error_view(&failure));
+    assert!(
+        labels.iter().flatten().any(|first| *first != primary),
+        "the first supply keeps its own label: {labels:?}"
+    );
+}
+
 #[test]
 fn bodyless_builder_root_insert_keeps_its_colon_repair() {
     use crate::compiler_frontend::tests::parse_support::ast_first_error_rendered_message;
 
     let project = |source| {
         let mut schema = BuilderRootSlotSchema::default();
-        schema.register("title");
+        schema.register("title", RootSlotContract::collected_text());
         FrontendProject::new(
             &[("src/@entry.moth", source)],
             "src/@entry.moth",
@@ -1015,7 +1148,7 @@ fn bodyless_builder_root_insert_keeps_its_colon_repair() {
 #[test]
 fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
 
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", "[in title: Title]\n$runtime\n[: body]\n")],
@@ -1041,7 +1174,7 @@ fn unregistered_direct_root_builder_slot_diagnoses_at_authored_site() {
 #[test]
 fn runtime_direct_root_builder_slot_contribution_is_not_folded() {
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
 
     let mut project = FrontendProject::new(
         &[(
@@ -1066,7 +1199,7 @@ fn runtime_direct_root_builder_slot_contribution_is_not_folded() {
 #[test]
 fn nested_insert_in_ordinary_root_fragment_stays_an_ordinary_helper() {
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
 
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", "[: before [in sidebar: Nested] after]\n")],
@@ -1088,7 +1221,7 @@ fn nested_insert_in_ordinary_root_fragment_stays_an_ordinary_helper() {
 #[test]
 fn root_builder_insert_rejects_unresolved_template_slots() {
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
     let mut project = FrontendProject::new(
         &[(
             "src/@entry.moth",
@@ -1104,14 +1237,14 @@ fn root_builder_insert_rejects_unresolved_template_slots() {
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
-        Some("invalid_template_structure.open_head_wrapper_requires_body"),
+        Some("invalid_template_structure.open_head_wrapper_not_applied"),
     );
 }
 
 #[test]
 fn aliased_root_insert_is_not_a_builder_message() {
     let mut schema = BuilderRootSlotSchema::default();
-    schema.register("sidebar");
+    schema.register("sidebar", RootSlotContract::collected_text());
     let mut project = FrontendProject::new(
         &[("src/@entry.moth", "part #= [in sidebar: X]\n[:[part]]\n")],
         "src/@entry.moth",

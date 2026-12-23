@@ -6,6 +6,10 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### A head that starts with `else` can crash the compiler
+
+- Confirmed on `2a30812c5` and unchanged since. `x = [else]` in an entry file reports an internal compiler error, "No nodes found in expression". `[:[else]]` correctly reports MOTH-SYNTAX-0002 "Unexpected token `else`". A head which is only `[else]` reaches expression ordering with no operand, so refuse the token where the head parser hands over (`src/compiler_frontend/ast/expressions/eval_expression/ordering.rs:31`).
+
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
@@ -22,11 +26,6 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 
 - `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
 - Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
-
-### Imported text inserts only fill character-text slots
-
-- In `@entry.moth`, declare `wrap #[I32] = [:[$supplied key:[7]]]`, `fill #String = [$in key:[1]]` and `out #[I32] = [wrap:[fill]]`. The local fill can be checked before its payload is discarded. Move `fill` under `$export` in `provider/@mod.moth` and add `@provider fill` in `@entry.moth`. The ordered application now reports `MOTH-RULE-0052` at the imported fill. Re-exporting the fill has the same limit. Use an ordinary `String` receiver to keep the existing text behaviour.
-- The same boundary covers `[$in key:[""]]`, `[$in key:[$supplied live:]]` (including a layout-only guard body), `[$in key:[if false:["bad"]]]` and `[$in key:[loop 0 to 0 |i|:["bad"]]]`. Folded public text alone cannot distinguish an empty String member from no members, recover empty guard bodies or validate inactive operands. Phase 8 supports imported collection inserts with matching ordered slots. Text inserts still need receiver-dependent operand facts. Track that extension under [builder slots and template constraints](roadmap/roadmap.md#builder-slot-and-template-constraints).
 
 ### Receiver-dependent template operands need an operand draft
 
@@ -49,7 +48,7 @@ On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and
 
 ### Generic capture treats a body-local record label as a module reference
 
-- Originally confirmed with `ready #[I32] = [:[$slot]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
+- Originally confirmed with `ready #[I32] = [:[from]]` followed by `read type T {unused T -> String:`, `held #= (ready = "RD")`, `return held.ready` and `}`. The generic body captured the unrelated module wrapper and reported `MOTH-RULE-0052`.
 - Syntax Phase 8 made typed wrappers publishable, so that repro now succeeds. The over-capture remains. `stable_body_symbol_names` (`src/compiler_frontend/ast/generic_functions/materialisation/semantic_closure.rs:310-325`) collects every symbol not preceded by `.`, so the label still selects and freezes the module constant into the sidecar. Select only names that resolve as references.
 
 ### Captured open wrappers keep no declaration sites
@@ -315,3 +314,94 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - `src/build_system/build.rs:1529-1551` gives `PackageAssembly` an `allow(dead_code)` reason that `src/builder/host_requirements.rs` contradicts.
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
+
+### Colon applications in field and parameter defaults
+
+- Found: 2026-12 value slots slice 1. Observed with colon applications, which that slice didn't change.
+- Where: AST constant scheduling, template head parsing after a declaration wait.
+- Observed: with `numbers #[I32] = [:[from]]` declared later, `Box = (values [I32] = [numbers, 7:])` plus `boxed #= Box()` reports that the head applies two receiving wrappers. `Box = (values [I32] = [numbers:[7]])` ends in the compiler bug `Directive operand resumed outside its suspended parser frame`. The colonless `[numbers, 7]` succeeds.
+- Investigate: how a suspended template head restores its receiver when it resumes.
+
+### Const functions stop field reads in const template loops
+
+- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
+- Where: AST const template folding, loop bodies.
+- Observed: with `P = (v I32)` and `a #[P] = [P(2)]`, the entry fragment `[:[loop a |i|:<[i.v]>]]` compiles. Adding any const function to the same module, even one nothing calls, rejects `i.v` with "Top-level const templates must be fully foldable at compile time".
+- Investigate: why declaring a const function changes how the fragment's loop folds.
+
+### Unannotated constant records with a generic constructor field end in a compiler bug
+
+- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
+- Where: AST expression parsing, retained numeric operands at a declaration initializer.
+- Observed: with `B type T = (v T)`, `h #= (a = B(1))` and `h #= (a = [B(1)])` report `numeric-dependent expression at a compile-time declaration initializer cannot be retained`. `h #= B(1)` and `h #= [B(1)]` succeed.
+- Investigate: numeric completion for anonymous record fields.
+
+### Generic constructor arguments ignore a wrapper slot's receiving type
+
+- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
+- Where: AST template contribution typing.
+- Observed: with `B type T = (v T)` and `w #[B of U64] = [:[from]]`, `[w:[B(2)]]` reports a mismatch between `[B of U64]` and `B of I32`. `a #[B of U64] = [B(2)]` infers `U64`.
+- Investigate: pass the slot's element type into generic inference for routed contributions.
+
+### Selected-away text supplies skip compile-time evaluation
+
+- Found: 2026-12 value slots slice 2. The behaviour predates value slots, because untyped text slots do the same.
+- Where: AST const template application, supplies whose every read was selected away.
+- Observed: with `w #String = [:[if false:[from l String]]]`, `f #{n I32 -> String: return [w:[in l, [:[1 // n]]]]}` and `x #= f(0)` fold cleanly. An untyped `[from l]` with `[in l:[1 // n]]` does too. The same application with `[from l I32]` and `[in l, 1 // n]` reports division by zero (`MOTH-RULE-0053`).
+- Investigate: whether const folding should evaluate a supply independently of the slot's type when no read of it is selected.
+
+### Imported body inserts skip checks on content that control flow selected away
+
+- Found: 2026-12 value slots slice 3.
+- Where: stored insert publication, `FoldTraversalInput::insert_operands` in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`.
+- Observed: `i #= [in r:[if false:["bad"]]]` or a zero-trip `[loop 0 to 0 |i|:["bad"]]` body is rejected for an `[I32]` slot in its own module. Imported, it's accepted and contributes nothing. A published insert carries only the operands that folding selected, so the importer has no type for the others.
+- Investigate: publish the types of unselected body children with the insert's control boundary.
+
+### A stored insert holding a loop renders nothing beside runtime content
+
+- Found: 2026-12 value slots slice 3. It predates value slots.
+- Where: runtime fragments which apply a stored insert whose body is a constant loop.
+- Observed: `i #= [in k:[loop [1, 2] |x|:[n]]]` with `n #= 7`, applied in a fragment that also makes a runtime call, renders `<>`. It should render `<77>`.
+- Investigate: why the constant loop's output is lost when the insert is routed into a runtime handoff.
+
+### A stored insert refuses a body which is a loop
+
+- Found: 2026-12 value slots slice 3. It predates value slots.
+- Where: stored inserts whose body child is a constant loop.
+- Observed: with `n #[I32] = [:[from]]`, `i #= [in r:[loop [1, 2] |x|:[x]]]` reports "Const templates can only capture compile-time values in the template head", and `i #= [in r:[n, [loop [1, 2] |x|:[x]]]]` reports that the loop source must fold to a collection. The inline forms build.
+- Investigate: how the stored insert's loop binds its source and item when the definition is checked.
+
+### Const functions accept an optional map in a value slot
+
+- Found: 2026-12 value slots slice 2.
+- Where: `RoutedSlotArgument::member_role` in `src/compiler_frontend/ast/templates/tir/slot_layout.rs`.
+- Observed: with `w #[[String = I32]?] = [:[from r [String = I32]?]]`, a const function can declare `v = [w, [in r, m]]` for a map parameter `m`. The same function with a non-optional map slot is rejected at its definition.
+- Investigate: check the type inside the option without rejecting an explicit `none`.
+
+### Applying a `$md` wrapper with slots formats its body twice
+
+- Found: 2026-12 value slots slice 3. It predates predicates.
+- Where: const application of a `$md` wrapper which declares a slot.
+- Observed: with `r #= [$md:` / `# Head` / `[from]` / `]`, `[r: x]` renders `<p>&lt;h1&gt;Head&lt;/h1&gt; x</p>`. A `$md` template without slots renders `<h1>Head</h1>`.
+- Investigate: whether composition reruns the formatter over text the wrapper already formatted.
+
+### A constant refuses an `Error` which a template folds
+
+- Found: 2026-12 value slots slice 5. It predates value slots.
+- Where: constant declarations against const template heads.
+- Observed: `x #= Error("abc").message` reports `MOTH-RULE-0053`, because `Error` isn't a constant. `[: [Error("abc").message]]` folds, and so does `[in version, Error("abc").message]` in `@config.moth`.
+- Investigate: which rule is right, then apply it in both positions.
+
+### A const function skips the bound of a value slot nothing reads
+
+- Found: 2026-12 value slots final review.
+- Where: const function capacity checks in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
+- Observed: with `w #[I32] = [:[if from b:[3]][if from c:[from b [1 I32]]]]`, `[w:[in b:[z][z]]]` for an `I32` parameter `z` is accepted inside a const function. It's rejected in an ordinary function and in a const function which also supplies `c`.
+- Investigate: prove the bound from the supply itself instead of from its reads.
+
+### A splice inside a collection literal hides a loop's length
+
+- Found: 2026-12 value slots slice 6. It predates value slots.
+- Where: loop sources in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
+- Observed: with a `[3 I32]` value slot, `[numbers, loop [..pair, 3] |i|:[i]]` for a `[2 I32]` value `pair` reports "no proven bound for fixed capacity 3". It holds three items.
+- Investigate: whether the loop bound can add the lengths of a literal's splices when each one is known.

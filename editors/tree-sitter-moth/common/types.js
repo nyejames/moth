@@ -42,19 +42,22 @@ const builtinType = _ => choice(...[
 
 // Shared ordinary type syntax. Roots that parse templates supply their own
 // nonreceiver names, type gaps and type commas; Moth declarations add binding
-// annotations and return contracts below.
-function typeExpressionRules() {
+// annotations and return contracts below. A root whose type gap is plain
+// whitespace has no gap token after a name, since that token would also take
+// the gap before a default, predicate or closing bracket.
+function typeExpressionRules(nameGap = true) {
     return {
         type_name: $ => choice($.builtin_type, $._nonreceiver_name),
         qualified_type: $ => seq($._nonreceiver_name, repeat1(seq(token.immediate("."), $._inline_gap, $._nonreceiver_name))),
         builtin_type: builtinType,
-        ...nestedTypes(false),
+        ...nestedTypes(false, nameGap),
     };
 }
 
 // Binding annotations stop at a line break at every depth. Share the recursive
 // productions with signatures, aliasing their binding variants to the same CST.
-function nestedTypes(binding) {
+function nestedTypes(binding, nameGap = true) {
+    const afterName = $ => nameGap ? [$._binding_type_gap] : [];
     const key = name => binding ? `_binding_${name.replace(/^_/, "")}` : name;
     const node = ($, name) => binding ? alias($[key(name)], $[name]) : $[name];
     return {
@@ -80,7 +83,7 @@ function nestedTypes(binding) {
                     field("capacity", alias(/(0_?)*[1-9](_?[0-9])*/, $.number)),
                     token.immediate(/\p{White_Space}+/u),
                 ),
-                seq(field("capacity", $._nonreceiver_name), $._binding_type_gap),
+                seq(field("capacity", $._nonreceiver_name), ...afterName($)),
             ),
             field("element", $[key("_type")]),
             "]",
@@ -94,7 +97,7 @@ function nestedTypes(binding) {
         // are complete (unnamed return slots), `of` owns the bare arguments.
         [key("generic_type")]: $ => seq(
             field("constructor", $.type_name),
-            $._binding_type_gap, typeWord("of"),
+            ...afterName($), typeWord("of"),
             // A name needs a gap after the keyword. An immediately attached
             // bracket is already a distinct token and can start the argument.
             field("argument", choice(seq($._binding_type_gap, $[key("_base_type")]), $[key("_adjacent_bracket_type")])),

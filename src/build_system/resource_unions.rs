@@ -12,11 +12,12 @@
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicConstTemplatePiece,
-    PublicConstTemplateSlot, PublicFoldedField, PublicFoldedValue,
+    OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece, PublicConstTemplateSlot,
+    PublicFoldedField, PublicFoldedValue,
 };
 use crate::compiler_frontend::hir::reachability::HirReachability;
 use crate::compiler_frontend::module_compilation::Module;
+use crate::compiler_frontend::module_compilation::artefact::ResolvedConstFragmentValue;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::public_interface::{
     PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
@@ -148,11 +149,33 @@ pub(crate) fn append_const_fragment_resources(
     let Some(entry) = &module.metadata.entry else {
         return;
     };
+    let mut record = |origin: &StableResourceOriginId, span: Option<SourceSpan>| {
+        union.record_occurrence(origin, span, source_domain, false);
+        union.insert(origin.clone());
+    };
     for fragment in &entry.const_top_level_fragments {
-        for_each_resource(&fragment.value, |origin| {
-            union.record_occurrence(origin, fragment.span, source_domain, false);
-            union.insert(origin.clone());
-        });
+        match &fragment.value {
+            ResolvedConstFragmentValue::Text(text) => {
+                for_each_resource(text, &mut |origin| record(origin, fragment.span));
+            }
+            ResolvedConstFragmentValue::Typed(constant) => {
+                let mut shared = SharedValues::default();
+                match constant.sited_elements() {
+                    Some(elements) => {
+                        for (value, span) in elements {
+                            // Each element is its own output occurrence of what it shares.
+                            shared.visited.clear();
+                            for_each_value_resource(value, &mut shared, &mut |origin| {
+                                record(origin, span.or(fragment.span))
+                            });
+                        }
+                    }
+                    None => for_each_value_resource(&constant.value, &mut shared, &mut |origin| {
+                        record(origin, fragment.span)
+                    }),
+                }
+            }
+        }
     }
 }
 
@@ -290,59 +313,81 @@ pub(crate) fn append_public_folded_value(
     union: &mut ResourceOriginUnion,
     value: &PublicFoldedValue,
 ) {
+    for_each_root_resource(value, &mut |origin| {
+        union.insert(origin.clone());
+    });
+}
+
+/// Allocations of one folded root, by their graph-local index.
+///
+/// A reference repeats its definition's resources unless they were already visited.
+#[derive(Default)]
+struct SharedValues<'a> {
+    definitions: FxHashMap<usize, &'a PublicFoldedValue>,
+    visited: FxHashSet<usize>,
+}
+
+/// The one structural visit of an owned folded value, in authored order.
+fn for_each_value_resource<'a>(
+    value: &'a PublicFoldedValue,
+    shared: &mut SharedValues<'a>,
+    visit: &mut dyn FnMut(&StableResourceOriginId),
+) {
     match value {
-        PublicFoldedValue::String(string) => append_owned_folded_string(union, string),
+        PublicFoldedValue::String(string) => for_each_resource(string, visit),
         PublicFoldedValue::ConstTemplate { template, .. } => {
-            append_public_const_template(union, template)
+            for_each_template_resource(&template.pieces, visit)
         }
         PublicFoldedValue::Collection(values) => {
             for value in values {
-                append_public_folded_value(union, value);
+                for_each_value_resource(value, shared, visit);
             }
         }
         PublicFoldedValue::Map(entries) => {
             for entry in entries {
-                append_public_folded_value(union, &entry.key);
-                append_public_folded_value(union, &entry.value);
+                for_each_value_resource(&entry.key, shared, visit);
+                for_each_value_resource(&entry.value, shared, visit);
             }
         }
         PublicFoldedValue::Record(fields) => {
             for PublicFoldedField { value, .. } in fields {
-                append_public_folded_value(union, value);
+                for_each_value_resource(value, shared, visit);
             }
         }
         PublicFoldedValue::Choice { fields, .. } => {
             for PublicFoldedField { value, .. } in fields {
-                append_public_folded_value(union, value);
+                for_each_value_resource(value, shared, visit);
             }
         }
         PublicFoldedValue::Range { start, end } => {
-            append_public_folded_value(union, start);
-            append_public_folded_value(union, end);
+            for_each_value_resource(start, shared, visit);
+            for_each_value_resource(end, shared, visit);
         }
-        PublicFoldedValue::OptionSome(value) => append_public_folded_value(union, value),
-        PublicFoldedValue::AllocationDefinition { definition, .. } => {
-            append_public_folded_value(union, &definition.value);
+        PublicFoldedValue::OptionSome(value) => for_each_value_resource(value, shared, visit),
+        PublicFoldedValue::AllocationDefinition { index, definition } => {
+            shared.definitions.insert(*index, &definition.value);
+            shared.visited.insert(*index);
+            for_each_value_resource(&definition.value, shared, visit);
+        }
+        PublicFoldedValue::AllocationReference { index, .. } => {
+            if shared.visited.insert(*index)
+                && let Some(definition) = shared.definitions.get(index).copied()
+            {
+                for_each_value_resource(definition, shared, visit);
+            }
         }
         PublicFoldedValue::AllocationCoercion { value, .. } => {
-            append_public_folded_value(union, value);
+            for_each_value_resource(value, shared, visit);
         }
         PublicFoldedValue::FixedScalar(_)
         | PublicFoldedValue::Number(_)
         | PublicFoldedValue::Bool(_)
         | PublicFoldedValue::Char(_)
-        | PublicFoldedValue::OptionNone
-        | PublicFoldedValue::AllocationReference { .. } => {}
+        | PublicFoldedValue::OptionNone => {}
     }
 }
 
-fn append_owned_folded_string(union: &mut ResourceOriginUnion, string: &OwnedFoldedString) {
-    for_each_resource(string, |origin| {
-        union.insert(origin.clone());
-    });
-}
-
-fn for_each_resource(string: &OwnedFoldedString, mut visit: impl FnMut(&StableResourceOriginId)) {
+fn for_each_resource(string: &OwnedFoldedString, visit: &mut dyn FnMut(&StableResourceOriginId)) {
     if let OwnedFoldedString::Pieces(pieces) = string {
         for piece in pieces {
             if let OwnedFoldedStringPiece::Resource(origin) = piece {
@@ -352,30 +397,44 @@ fn for_each_resource(string: &OwnedFoldedString, mut visit: impl FnMut(&StableRe
     }
 }
 
-fn append_public_const_template(union: &mut ResourceOriginUnion, template: &PublicConstTemplate) {
-    append_public_const_template_pieces(union, &template.pieces);
+/// Visit a value which owns its own graph, such as each value held by a template.
+fn for_each_root_resource(
+    value: &PublicFoldedValue,
+    visit: &mut dyn FnMut(&StableResourceOriginId),
+) {
+    for_each_value_resource(value, &mut SharedValues::default(), visit);
 }
 
-fn append_public_const_template_pieces(
-    union: &mut ResourceOriginUnion,
+fn for_each_template_resource(
     pieces: &[PublicConstTemplatePiece],
+    visit: &mut dyn FnMut(&StableResourceOriginId),
 ) {
     for piece in pieces {
         match piece {
-            PublicConstTemplatePiece::Text(string) => append_owned_folded_string(union, string),
+            PublicConstTemplatePiece::Text(string) => for_each_resource(string, visit),
             PublicConstTemplatePiece::Provenance(_) => {}
-            PublicConstTemplatePiece::Slot(slot) => append_public_const_template_slot(union, slot),
-            PublicConstTemplatePiece::Splice(value) => append_public_folded_value(union, value),
+            PublicConstTemplatePiece::Slot(slot) => for_each_slot_resource(slot, visit),
+            PublicConstTemplatePiece::InsertValue { value, .. } => {
+                for_each_root_resource(&value.value, visit)
+            }
+            PublicConstTemplatePiece::Splice(value) => for_each_root_resource(value, visit),
+            PublicConstTemplatePiece::BindingTest { test, body, .. } => {
+                if let Some(constant) = test.constant() {
+                    for_each_root_resource(&constant.value, visit);
+                }
+                for_each_template_resource(body, visit);
+            }
             // Every boundary retains resources the consuming application can render.
             PublicConstTemplatePiece::InsertChild { body }
+            | PublicConstTemplatePiece::InsertControl { body }
             | PublicConstTemplatePiece::SuppliedGuard { body, .. }
             | PublicConstTemplatePiece::Member { body, .. }
             | PublicConstTemplatePiece::Group { body, .. } => {
-                append_public_const_template_pieces(union, body);
+                for_each_template_resource(body, visit);
             }
             PublicConstTemplatePiece::SlotLoop { source, body, .. } => {
-                append_public_const_template_pieces(union, source);
-                append_public_const_template_pieces(union, body);
+                for_each_template_resource(source, visit);
+                for_each_template_resource(body, visit);
             }
             PublicConstTemplatePiece::LoopItem { .. }
             | PublicConstTemplatePiece::LoopIndex { .. } => {}
@@ -383,12 +442,12 @@ fn append_public_const_template_pieces(
     }
 }
 
-fn append_public_const_template_slot(
-    union: &mut ResourceOriginUnion,
+fn for_each_slot_resource(
     slot: &PublicConstTemplateSlot,
+    visit: &mut dyn FnMut(&StableResourceOriginId),
 ) {
     if let Some(default) = &slot.default {
-        append_public_folded_value(union, &default.value);
+        for_each_root_resource(&default.value, visit);
     }
 }
 

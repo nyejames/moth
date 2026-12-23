@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_range_step_zero_before_bounds")
-html #= ()
+[in project_name:implicit_failure_range_step_zero_before_bounds]

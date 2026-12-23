@@ -135,6 +135,8 @@ module.exports = grammar({
         export_route: _ => token(exportRoute),
         catch_body: $ => seq(blockOpen($), statementLines($, $._body_statement), "}"),
         ...mothRules,
+        // The scanner's type gap can also precede a slot predicate's `is`.
+        _guard_type: $ => seq($._type, optional($._binding_type_gap)),
         ...branchingRules,
         binary_expression: $ => binaryExpression($, $._comparison_break, $._sum_break),
         ...catchRules,

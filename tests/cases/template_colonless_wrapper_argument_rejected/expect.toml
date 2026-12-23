@@ -1,0 +1,38 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0021", "MOTH-RULE-0052"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.second_head_receiver"
+path = "input/@entry.moth"
+line = 9
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.spread_in_slot_argument"
+path = "input/@entry.moth"
+line = 12
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 1
+reason = "invalid_template_directive.missing_formatter_body"
+path = "input/@entry.moth"
+line = 15
+column = 29
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 18
+column = 24

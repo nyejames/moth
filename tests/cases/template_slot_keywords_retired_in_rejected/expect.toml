@@ -4,7 +4,7 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-SYNTAX-0021"]
-message_contains = ["Retired directive `$in`. Write `[in title: ...]` instead."]
+message_contains = ["Retired directive `$in`. Write `[in title: ...]` or `[in title, value]` instead."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0021"

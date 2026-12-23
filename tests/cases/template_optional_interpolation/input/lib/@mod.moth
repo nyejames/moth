@@ -1,0 +1,14 @@
+none_number #I32? = none
+seven #I32? = 7
+$export
+absent_insert #= [in t:a[none_number]b]
+$export
+kept_insert #= [in k:[none_number]]
+$export
+present_insert #= [in k:[seven]]
+$export
+text_wrapper #String = [:<[from t String]>]
+$export
+number_wrapper #[I32] = [:[from k [I32]]]
+$export
+option_wrapper #[I32?] = [:[from k [I32?]]]

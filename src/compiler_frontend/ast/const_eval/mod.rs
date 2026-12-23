@@ -974,13 +974,14 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
                         }
                         Err(error) => return Err(error),
                     };
+                    let inherited = self.operand_provenance(children);
                     return self.insert(
                         expression,
                         ConstValuePayload::Bool(
                             equal == matches!(facts.operator, Operator::Equality),
                         ),
                         ConstValueKind::Literal,
-                        None,
+                        Some(&inherited),
                     );
                 }
                 match binary_payload(
@@ -1191,7 +1192,28 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
             }
             _ => return Ok(None),
         };
-        self.insert(expression, payload, ConstValueKind::Literal, None)
+        let inherited = self.operand_provenance(children);
+        self.insert(
+            expression,
+            payload,
+            ConstValueKind::Literal,
+            Some(&inherited),
+        )
+    }
+
+    /// The $config inputs a folded operator depends on through its operands. Allocates only when
+    /// an operand carries some.
+    fn operand_provenance(
+        &self,
+        operands: &[Option<ConstValueId>],
+    ) -> SyntheticInterfaceProvenance {
+        let mut provenance = SyntheticInterfaceProvenance::empty();
+        for operand in operands.iter().flatten() {
+            if let Some(metadata) = self.values.metadata(*operand) {
+                provenance.merge(&metadata.synthetic_interface_provenance);
+            }
+        }
+        provenance
     }
 
     /// Completes a cast once its source has folded to the single child slot.

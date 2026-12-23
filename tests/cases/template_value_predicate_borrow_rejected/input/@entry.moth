@@ -1,0 +1,13 @@
+Link = (name String)
+
+grow {holder ~Link -> String:
+    ~holder.name = "b"
+    return "g"
+}
+
+wrapper {shared ~Link:
+    io.line([[:<[if from s String? is |v|:[grow(~shared)][v]]>], [in s, shared.name]])
+}
+
+h ~= Link("a")
+wrapper(~h)

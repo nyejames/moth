@@ -1,0 +1,22 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0082", "MOTH-RULE-0082"]
+
+# A stored whole insert publishes its operand's type, so an export can't use a private one.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 1
+path = "input/direct/@mod.moth"
+line = 3
+column = 9
+
+# A record field reports the insert it holds.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 2
+path = "input/nested/@mod.moth"
+line = 3
+column = 20

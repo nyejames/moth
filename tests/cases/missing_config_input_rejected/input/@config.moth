@@ -1,3 +1,1 @@
-project #= (
-    name = "missing_config_input_rejected")
-html #= ()
+[in project_name:missing_config_input_rejected]

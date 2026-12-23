@@ -1,8 +1,3 @@
-project #= (
-    name = "renderer",
-    version = "2027.2-debug",
-)
-
-game #= (
-    title = "package only",
-)
+[in project_name:renderer]
+[in version:2027.2-debug]
+[in title:package only]

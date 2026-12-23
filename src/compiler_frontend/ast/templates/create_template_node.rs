@@ -78,6 +78,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateSlotReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
 };
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::source::{SourceSpan, SourceSpanCover};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -667,6 +668,7 @@ impl Template {
             position,
             receiving,
             parent_body,
+            wrapper,
         } = parse_options;
         let receiving = TemplateReceivingEvidence {
             text_receiver: receiving.text_receiver || position.is_entry(),
@@ -715,6 +717,9 @@ impl Template {
             )
             .with_numeric_policy(context.numeric_policy.get());
 
+            if let Some(wrapper) = wrapper {
+                construction_context.join_wrapper(wrapper);
+            }
             construction_context.pending_member = receiving.pending_member;
             construction_context.head_declarations = receiving.head_declarations.clone();
             if construction_context.head_declarations.is_none()
@@ -730,6 +735,11 @@ impl Template {
                     ..
                 },
             );
+            if construction_context.text_body_interpolation {
+                construction_context.interpolation_binding = Some(
+                    super::tir::interpolation_binding(context, string_table, path_fork)?,
+                );
+            }
             construction_context.retain_body_operand = matches!(
                 position,
                 TemplatePosition::BodyChild {
@@ -802,8 +812,9 @@ impl Template {
                         string_table,
                     )?
                     .is_some();
-            if let Some(argument) = named_argument.filter(|argument| argument.output().is_ordered())
-            {
+            if let Some(argument) = named_argument.filter(|argument| {
+                argument.output().is_ordered() || argument.present_body_type().is_some()
+            }) {
                 construction_context.set_output(
                     argument
                         .output()
@@ -811,9 +822,14 @@ impl Template {
                 );
                 construction_context.inherited_slot_intake =
                     slot_intake.map(|cursor| cursor.for_key(argument.key));
-            } else if pending_insert.is_some()
-                && let Some(key) = insert_target
+            } else if let Some(key) = insert_target
+                && (pending_insert.is_some()
+                    || named_argument.is_some()
+                        && construction_context
+                            .classified_head
+                            .is_some_and(|head| !head.has_body))
             {
+                // A whole operand is this key's argument. A colon head builds content first.
                 construction_context.inherited_slot_intake =
                     slot_intake.map(|cursor| cursor.for_key(key));
             }
@@ -873,6 +889,7 @@ impl Template {
                 };
                 if let Some((type_id, span)) = construction_context.unrouted_head_scalar
                     && !build_state.unbound_named_insert
+                    && !construction_context.insert_whole_operand
                 {
                     return Err(templates::invalid_template_structure(
                         InvalidTemplateStructureReason::UnsupportedTypeInTemplateHead { type_id },
@@ -1020,14 +1037,31 @@ impl Template {
                     .output()
                     .unwrap_or(ConstructionOutput::Text);
                 construction_context.set_output(output);
-                super::template_body_parser::record_selected_empty(
-                    &mut construction_context,
-                    output,
-                    type_interner.environment(),
-                    expression_builder,
-                    const_values,
-                    string_table,
-                )?;
+                // A whole-operand insert already recorded its one operand.
+                // Only a body insert needs the empty-supply sentinel here.
+                if !construction_context.insert_whole_operand {
+                    if matches!(build_state.kind, TemplateType::SlotInsert(_))
+                        && let Some(argument) = construction_context
+                            .slot_argument(super::tir::SlotContributionPart::Run)
+                            .filter(|argument| argument.takes_one_expression())
+                    {
+                        return Err(argument
+                            .value_error(
+                                InvalidTemplateSlotReason::ValueBodyNotOneExpression,
+                                construction_context.span(),
+                                &context.template_site_owners,
+                            )
+                            .into());
+                    }
+                    super::template_body_parser::record_selected_empty(
+                        &mut construction_context,
+                        output,
+                        type_interner.environment(),
+                        expression_builder,
+                        const_values,
+                        string_table,
+                    )?;
+                }
             }
 
             (
@@ -1983,6 +2017,36 @@ fn prepare_template_finish(
     Ok(())
 }
 
+/// Gives lone predicates the explicit `Bool` their completed wrapper declared.
+fn narrow_lone_predicates(
+    context: &ScopeContext,
+    root: super::tir::TemplateIrId,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+) -> Result<(), TemplateError> {
+    let mut store = context.template_ir_store.borrow_mut();
+    if !store
+        .get_template(root)
+        .is_some_and(|template| template.summary.has_implied_predicates)
+    {
+        return Ok(());
+    }
+    let schema = super::tir::collect_tir_slot_schema(&store, root)?;
+    let mut narrowed = schema.narrowed_predicates().peekable();
+    if narrowed.peek().is_none() {
+        return Ok(());
+    }
+    let parameter = super::template_head_parser::core_directives::value_slot_parameter(
+        builtin_type_ids::BOOL,
+        type_interner,
+    );
+    for loop_id in narrowed {
+        store.narrow_predicate(loop_id, parameter, expression_builder, const_values)?;
+    }
+    Ok(())
+}
+
 pub(super) fn finish_template(
     finish: TemplateFinish,
     mut services: DeferredExpressionServices<'_, '_>,
@@ -2070,7 +2134,7 @@ fn finish_prepared_template(
             root,
             Some(receiver),
             None,
-            &WrapperApplicationInputs {
+            &mut WrapperApplicationInputs {
                 expressions: expression_builder,
                 const_values,
                 string_table,
@@ -2102,6 +2166,16 @@ fn finish_prepared_template(
         tir_reference.phase = TemplateTirPhase::Composed;
     }
 
+    if !structural_child {
+        narrow_lone_predicates(
+            context,
+            tir_reference.root,
+            type_interner,
+            expression_builder,
+            const_values,
+        )?;
+    }
+
     {
         let mut store = context.template_ir_store.borrow_mut();
         let root = store.get_template(tir_reference.root).ok_or_else(|| {
@@ -2121,8 +2195,8 @@ fn finish_prepared_template(
                     .template_site_owners
                     .resolve(conflict.earlier.site());
                 let draft = templates::invalid_template_slot(
-                    InvalidTemplateSlotReason::ConflictingReceivingTypes,
-                    None,
+                    conflict.reason,
+                    conflict.key.name(),
                     None,
                     conflict.later.span,
                 );

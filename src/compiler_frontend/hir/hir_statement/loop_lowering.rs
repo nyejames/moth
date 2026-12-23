@@ -1129,7 +1129,6 @@ impl<'a> HirBuilder<'a> {
                 item_binding,
                 types.binding,
                 body_current_value,
-                &visible_bindings,
                 span_ref,
             )?;
             visible_bindings.push(binding);
@@ -1153,7 +1152,6 @@ impl<'a> HirBuilder<'a> {
                 index_binding,
                 types.int_type,
                 index_value,
-                &visible_bindings,
                 span_ref,
             )?;
             visible_bindings.push(binding);
@@ -2215,7 +2213,6 @@ impl<'a> HirBuilder<'a> {
                 item_binding,
                 runtime.types.element,
                 item_value,
-                &visible_bindings,
                 span_ref,
             )?;
             visible_bindings.push(binding);
@@ -2233,7 +2230,6 @@ impl<'a> HirBuilder<'a> {
                 index_binding,
                 runtime.types.index,
                 user_index_value,
-                &visible_bindings,
                 span_ref,
             )?;
             visible_bindings.push(binding);
@@ -2479,21 +2475,10 @@ impl<'a> HirBuilder<'a> {
         binding: &crate::compiler_frontend::ast::ast_nodes::Declaration,
         ty: TypeId,
         value: HirValueId,
-        visible_bindings: &[(PathId, LocalId)],
         span_ref: &Option<SourceSpan>,
     ) -> Result<(PathId, LocalId), HirConstructionFailure> {
-        // AST scopes already enforce no-shadowing. This guard keeps HIR honest if a
-        // malformed AST ever tries to bind a loop name over an already-visible local.
-        if self.locals_by_name.contains_key(&binding.id)
-            || visible_bindings.iter().any(|(path, _)| path == &binding.id)
-        {
-            return Err(InfrastructureFailure::hir_transformation(format!(
-                "Local '{}' is already declared in this function scope",
-                self.symbol_name_for_diagnostics(&binding.id)
-            ))
-            .into());
-        }
-
+        // AST scopes own no-shadowing. A replayed template body binds the same path inside its
+        // own instance, which shadows the outer one until its temporary scope ends.
         let local_id =
             self.register_authored_local(binding.id, ty, false, binding.binding_span, *span_ref)?;
 

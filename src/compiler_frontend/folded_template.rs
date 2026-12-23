@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::{
@@ -110,6 +111,9 @@ pub(crate) struct ConstTemplatePattern<L: TemplateLeaves> {
     /// declaration selected away.
     pub(crate) receivers: Vec<SlotReceiver<L>>,
     pub(crate) pieces: Vec<TemplatePiece<L>>,
+    /// A formatted insert body: `pieces` hold its formatter's text rather than its authored
+    /// operands, so only a text receiver can take them.
+    pub(crate) formatted_insert: bool,
     /// Dependencies of the companion folded String, excluding guards retained only for reuse.
     pub(crate) folded_provenance: SyntheticInterfaceProvenance,
 }
@@ -152,6 +156,47 @@ pub(crate) struct SlotReceiver<L: TemplateLeaves> {
     /// Guard-key chains under which a value occurrence replays, outermost guard first.
     /// `None` means an unconditional occurrence consumes the value.
     pub(crate) replay_condition: Option<Vec<Vec<L::Key>>>,
+    /// Present when the key takes one typed value. `output` is then the lane its reads replay.
+    pub(crate) value: Option<SlotReceiverValue<L::Type>>,
+}
+
+/// The contract shared by every read of one typed value.
+///
+/// WHY: the default's value stays in the pieces, on the first remaining read of the key. A
+///      template can select away every read, and its applications must still know whether they
+///      may omit the value.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SlotReceiverValue<T> {
+    pub(crate) type_id: T,
+    /// What an insert body builds. Without one, its single expression is the value.
+    pub(crate) body: Option<TemplateOutput<T>>,
+    pub(crate) default: SlotReceiverDefault,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SlotReceiverDefault {
+    /// Every application supplies the value.
+    Required,
+    /// An optional type without an authored default falls back to `none`.
+    Implied,
+    Authored,
+}
+
+impl<T> SlotReceiverValue<T> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        mut map: impl FnMut(&T) -> Result<U, E>,
+    ) -> Result<SlotReceiverValue<U>, E> {
+        Ok(SlotReceiverValue {
+            type_id: map(&self.type_id)?,
+            body: self
+                .body
+                .as_ref()
+                .map(|body| body.try_map(&mut map))
+                .transpose()?,
+            default: self.default,
+        })
+    }
 }
 
 /// Which lexical bindings a published slot loop introduces.
@@ -179,6 +224,18 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     InsertChild {
         body: Vec<TemplatePiece<L>>,
     },
+    /// What an authored branch or loop of an insert selected. A receiver routes its members
+    /// one by one, and refuses it where it takes one value.
+    InsertControl {
+        body: Vec<TemplatePiece<L>>,
+    },
+    /// The one completed expression an insert supplies.
+    InsertValue {
+        /// Whether `[in key, value]` supplies it as a whole argument, rather than as the
+        /// only child of a body.
+        whole: bool,
+        value: SlotValue<L>,
+    },
     SuppliedGuard {
         key: L::Key,
         body: Vec<TemplatePiece<L>>,
@@ -203,17 +260,32 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         output: TemplateOutput<L::Type>,
         source: Vec<TemplatePiece<L>>,
         bindings: TemplateLoopBindings,
+        /// See [`TirSlotLoopSource::value_lane`](crate::compiler_frontend::ast::templates::tir::TirSlotLoopSource).
+        value_lane: bool,
+        body: Vec<TemplatePiece<L>>,
+    },
+    /// A selection on the lexical binding at `level`. A present capture binds the payload
+    /// one level deeper than every enclosing binding.
+    BindingTest {
+        level: u32,
+        /// The type the tested binding is coerced to, when the test doesn't read it as bound.
+        coerced: Option<L::Type>,
+        test: BindingTest<L::Type, SlotValue<L>>,
         body: Vec<TemplatePiece<L>>,
     },
     /// Item read of the enclosing slot loop at `level`, counted from the outermost loop.
     LoopItem {
         role: Option<OrderedContributionRole>,
         level: u32,
+        /// The type this read is coerced to, when it isn't the binding's own.
+        coerced: Option<L::Type>,
     },
     /// Index read of the enclosing slot loop at `level`, counted from the outermost loop.
     LoopIndex {
         role: Option<OrderedContributionRole>,
         level: u32,
+        /// The type this read is coerced to, when it isn't the binding's own.
+        coerced: Option<L::Type>,
     },
 }
 
@@ -221,16 +293,16 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
 pub(crate) struct TemplateSlot<L: TemplateLeaves> {
     pub(crate) key: L::Key,
     /// `None` is an occurrence with no fallback. An empty value is an authored empty fallback.
-    pub(crate) default: Option<SlotDefault<L>>,
+    pub(crate) default: Option<SlotValue<L>>,
 }
 
-/// One occurrence-owned completed fallback of the receiving type.
+/// One completed typed value: an occurrence's own fallback or an insert's whole operand.
 ///
 /// WHAT: the value with its type and the provenance of every constant its donor resolved through.
-/// WHY: a rebuilt fallback in another module is a fresh constant, so it must keep the donor's
-/// dependency set instead of starting empty.
+/// WHY: a rebuilt value in another module is a fresh constant, so it must keep the donor's
+///      dependency set instead of starting empty.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SlotDefault<L: TemplateLeaves> {
+pub(crate) struct SlotValue<L: TemplateLeaves> {
     pub(crate) type_id: L::Type,
     pub(crate) value: L::Value,
     pub(crate) provenance: SyntheticInterfaceProvenance,
@@ -276,7 +348,9 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
         TemplatePiece::Text(ConstStringValue::Text(_)) | TemplatePiece::Splice(_) => 0,
         TemplatePiece::Provenance(provenance) => provenance.cloned_allocation_bytes(),
         TemplatePiece::InsertChild { body }
+        | TemplatePiece::InsertControl { body }
         | TemplatePiece::SuppliedGuard { body, .. }
+        | TemplatePiece::BindingTest { body, .. }
         | TemplatePiece::Member { body, .. }
         | TemplatePiece::Group { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
         TemplatePiece::SlotLoop { source, body, .. } => {
@@ -288,6 +362,7 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
             .default
             .as_ref()
             .map_or(0, |default| default.provenance.cloned_allocation_bytes()),
+        TemplatePiece::InsertValue { value, .. } => value.provenance.cloned_allocation_bytes(),
     }
 }
 
@@ -300,6 +375,9 @@ impl ConstTemplatePattern<PublicLeaves> {
             receiver
                 .output
                 .visit(&mut |identity| identity.visit(visitor));
+            if let Some(value) = &receiver.value {
+                value.type_id.visit(visitor);
+            }
         }
         visit_piece_types(&self.pieces, visitor);
     }
@@ -311,10 +389,12 @@ fn visit_piece_types(
 ) {
     for piece in pieces {
         match piece {
-            TemplatePiece::Text(_)
-            | TemplatePiece::Provenance(_)
-            | TemplatePiece::LoopItem { .. }
-            | TemplatePiece::LoopIndex { .. } => {}
+            TemplatePiece::Text(_) | TemplatePiece::Provenance(_) => {}
+            TemplatePiece::LoopItem { coerced, .. } | TemplatePiece::LoopIndex { coerced, .. } => {
+                if let Some(type_id) = coerced {
+                    type_id.visit(visitor);
+                }
+            }
             TemplatePiece::Splice(value) => value.visit_type_identities(visitor),
             TemplatePiece::Slot(slot) => {
                 if let Some(default) = &slot.default {
@@ -322,11 +402,35 @@ fn visit_piece_types(
                     default.value.visit_type_identities(visitor);
                 }
             }
-            TemplatePiece::InsertChild { body } | TemplatePiece::SuppliedGuard { body, .. } => {
+            TemplatePiece::InsertValue { value, .. } => {
+                value.type_id.visit(visitor);
+                value.value.visit_type_identities(visitor);
+            }
+            TemplatePiece::InsertChild { body }
+            | TemplatePiece::InsertControl { body }
+            | TemplatePiece::SuppliedGuard { body, .. } => {
                 visit_piece_types(body, visitor);
             }
             TemplatePiece::Member { output, body, .. } | TemplatePiece::Group { output, body } => {
                 output.visit(&mut |identity| identity.visit(visitor));
+                visit_piece_types(body, visitor);
+            }
+            TemplatePiece::BindingTest {
+                coerced,
+                test,
+                body,
+                ..
+            } => {
+                if let Some(type_id) = coerced {
+                    type_id.visit(visitor);
+                }
+                if let BindingTest::Present(type_id) = test {
+                    type_id.visit(visitor);
+                }
+                if let Some(constant) = test.constant() {
+                    constant.type_id.visit(visitor);
+                    constant.value.visit_type_identities(visitor);
+                }
                 visit_piece_types(body, visitor);
             }
             TemplatePiece::SlotLoop {

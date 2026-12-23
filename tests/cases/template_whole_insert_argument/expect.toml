@@ -1,0 +1,25 @@
+entry = "."
+
+# Lines compare inline, stored and imported whole inserts with loose and body arguments.
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+one <1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>
+many <1><2><3><4><5>|<1><2><3><4><5><6>|<1><2><3><4><5><4>|<1><2><3><4><5><4>
+rows {<1><2>}|{<1>}{<2><3>}|{<1><2>}|{<1><2>}
+lent {}{<7>}|{}{<7>}|{}|{}|{}|{}
+pair <1><2><3> nested <1><2><3><1><2><3><4> sum <1><2><3><4><4>
+default <8>||||
+text <h>T</h>|<h>T</h>|<h>T</h>
+built <h><i>3</i></h>|<h><i>3</i></h>|<h><i>3</i></h>
+empty <h>D</h>|<h></h>|<h></h>|<h></h>
+number <h>5</h>
+flag on|body|on|body||body
+layout <h>spaced</h>
+wide <7><8>|<7><8>|<7>
+options <none>|<none>|<none>
+points <9>|<9>|<9>
+boxes <2><3>
+fixed 44|<1><2><4><5>|<1><2><4><5>
+runtime <1><2><3><1><2><2>{5}{3}{4}{6}6"""

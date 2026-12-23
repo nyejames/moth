@@ -13,13 +13,14 @@ use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
     TemplateSlotContributionSourcePlan, TemplateSlotPlanId, TemplateSlotSitePlan,
-    TirSlotPlaceholder, TirSlotPlaceholderRef, collect_tir_slot_placeholders,
+    TirSlotPlaceholder, TirSlotPlaceholderRef, TirSlotSchema, collect_tir_slot_placeholders,
     push_runtime_slot_contribution_source,
 };
 use crate::compiler_frontend::source::SourceSpan;
 
 pub(super) struct RuntimeWrapperSitePlanBuilder<'a> {
     pub(super) sources: &'a [TemplateSlotContributionSourcePlan],
+    pub(super) schema: &'a TirSlotSchema,
     pub(super) slot_plan_id: TemplateSlotPlanId,
     pub(super) store: &'a mut TemplateIrStore,
 }
@@ -65,9 +66,9 @@ impl RuntimeWrapperSitePlanBuilder<'_> {
 
         // Routing owns presence: a source of this key suppresses the fallback even when
         // the source renders empty. Only an occurrence with no routed source carries
-        // its own default into the site tree.
+        // its own default into the site tree. A value's reads share one default instead.
         if fill_roots.is_empty()
-            && let Some(default) = placeholder.default
+            && let Some(default) = self.schema.fallback(&placeholder.key, placeholder.default)
         {
             let mut default_placeholder = TirSlotPlaceholder::new(
                 placeholder.key,

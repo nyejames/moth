@@ -55,7 +55,7 @@ fn write_project(root: &Path) -> PathBuf {
     fs::create_dir_all(&project).expect("project directory should be created");
     fs::write(
         project.join("@config.moth"),
-        "project #= (\n    name = \"installed\",\n)\nhtml #= ()\n",
+        "[in project_name:installed]\n",
     )
     .expect("config should be written");
     fs::write(
@@ -247,7 +247,7 @@ fn symlinked_installed_package_set_reports_its_own_normal_only_package_as_damage
     fs::create_dir_all(&project).expect("project directory should be created");
     fs::write(
         project.join("@config.moth"),
-        "project #= (\n    name = \"symlinked\",\n)\nhtml #= ()\n",
+        "[in project_name:symlinked]\n",
     )
     .expect("config should be written");
     fs::write(project.join("@entry.moth"), "[:page]\n").expect("entry should be written");

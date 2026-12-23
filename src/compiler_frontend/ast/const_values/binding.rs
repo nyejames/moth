@@ -23,16 +23,16 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::templates::template::{
-    Template, TemplateConstValueKind, TemplateType,
+    SlotKey, Template, TemplateConstValueKind, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, TemplateIrNodeKind,
-    TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome, TemplateSite,
-    TemplateTirPhase, TirSlotPlaceholder, TirSlotSchema, TirView, collect_tir_slot_schema,
+    CapacityProofMode, ConstructionOutput, FoldedConstTemplatePiece, SlotValueContract,
+    TemplateIrNodeKind, TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
+    TemplateSite, TemplateTirPhase, TirSlotSchema, TirView, collect_tir_slot_schema,
     fold_prepared_const_template_pattern, fold_prepared_template, prepare_tir_view,
     prove_fixed_template_capacity,
 };
@@ -46,7 +46,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotDefault, SlotReceiver,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, SlotValue,
     TemplateLoopBindings, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
     TemplateSlot,
 };
@@ -305,7 +305,7 @@ pub(crate) fn const_template_value_from_projection(
             })
         }
 
-        // INVARIANT: `in name: ...` helpers are composition inputs, not values. They keep their
+        // INVARIANT: `[in name]` helpers are composition inputs, not values. They keep their
         // public projection without a folded string.
         TemplateConstValueKind::SlotInsertHelper => Ok(ConstTemplateValue::Portable {
             template: Box::new(pattern),
@@ -825,8 +825,12 @@ fn assemble_const_template_pattern(
         view,
         fold_context,
         published_runs,
+        schema: &schema,
+        published_defaults: FxHashSet::default(),
     };
     let pieces = projection.pieces(pieces, output, folded_provenance)?;
+    let formatted_insert =
+        matches!(kind, TemplatePatternKind::SlotInsert(_)) && template.supplies_formatted_text();
     let pattern = ConstTemplatePattern {
         kind,
         output: output.pattern_output(),
@@ -837,9 +841,11 @@ fn assemble_const_template_pattern(
                 key,
                 output: receiving.output.pattern_output(),
                 consumes_value: receiving.consumes_value(),
+                value: receiving.value().map(SlotValueContract::published),
             })
             .collect(),
         pieces,
+        formatted_insert,
         folded_provenance: SyntheticInterfaceProvenance::empty(),
     };
     Ok((pattern, sites))
@@ -870,6 +876,9 @@ struct PatternProjection<'p, 'v, 'f, 'c> {
     fold_context: &'f mut TirFoldContext<'c>,
     /// Ordered run ids recorded in traversal order for local TIR rebuild.
     published_runs: Option<&'p mut Vec<ConstValueId>>,
+    schema: &'p TirSlotSchema,
+    /// Value keys whose shared default an earlier read already carries.
+    published_defaults: FxHashSet<SlotKey>,
 }
 
 impl PatternProjection<'_, '_, '_, '_> {
@@ -926,16 +935,32 @@ impl PatternProjection<'_, '_, '_, '_> {
                         )
                         .into());
                     };
-                    let slot = self.slot(placeholder)?;
+                    let fallback = self.schema.fallback(&placeholder.key, placeholder.default);
+                    let mut default = self.slot_default(fallback)?;
                     if *selected_default
                         && let Some(folded_provenance) = folded_provenance.as_deref_mut()
-                        && let Some(default) = &slot.default
+                        && let Some(default) = &default
                     {
                         folded_provenance.merge(&default.provenance);
                     }
-                    projected.push(TemplatePiece::Slot(slot));
+                    if placeholder.parameter.is_some()
+                        && !self.published_defaults.insert(placeholder.key)
+                    {
+                        default = None;
+                    }
+                    projected.push(TemplatePiece::Slot(TemplateSlot {
+                        key: placeholder.key,
+                        default,
+                    }));
                 }
+                Piece::InsertValue { whole, value } => projected.push(TemplatePiece::InsertValue {
+                    whole: *whole,
+                    value: value.clone(),
+                }),
                 Piece::InsertChild { body } => projected.push(TemplatePiece::InsertChild {
+                    body: self.pieces(body, output, None)?,
+                }),
+                Piece::InsertControl { body } => projected.push(TemplatePiece::InsertControl {
                     body: self.pieces(body, output, None)?,
                 }),
                 Piece::SuppliedGuard { key, body, .. } => {
@@ -964,7 +989,7 @@ impl PatternProjection<'_, '_, '_, '_> {
                     let output = *output;
                     projected.push(TemplatePiece::Group {
                         output: output.pattern_output(),
-                        body: self.pieces(body, output, None)?,
+                        body: self.pieces(body, output, folded_provenance.as_deref_mut())?,
                     });
                 }
                 Piece::SlotLoop {
@@ -973,6 +998,7 @@ impl PatternProjection<'_, '_, '_, '_> {
                     source,
                     item_path,
                     index_path,
+                    value_lane,
                     body,
                     ..
                 } => {
@@ -986,16 +1012,44 @@ impl PatternProjection<'_, '_, '_, '_> {
                             item: item_path.is_some(),
                             index: index_path.is_some(),
                         },
+                        value_lane: *value_lane,
                         body,
                     });
                 }
-                Piece::LoopItem { role, level } => projected.push(TemplatePiece::LoopItem {
-                    role: *role,
+                Piece::BindingTest {
+                    level,
+                    coerced,
+                    test,
+                    body,
+                    ..
+                } => projected.push(TemplatePiece::BindingTest {
                     level: *level,
+                    coerced: *coerced,
+                    test: test
+                        .try_map(
+                            |&(_, type_id)| Ok::<_, std::convert::Infallible>(type_id),
+                            |constant| Ok(constant.clone()),
+                        )
+                        .unwrap_or_else(|never| match never {}),
+                    body: self.pieces(body, output, None)?,
                 }),
-                Piece::LoopIndex { role, level } => projected.push(TemplatePiece::LoopIndex {
+                Piece::LoopItem {
+                    role,
+                    level,
+                    coerced,
+                } => projected.push(TemplatePiece::LoopItem {
                     role: *role,
                     level: *level,
+                    coerced: *coerced,
+                }),
+                Piece::LoopIndex {
+                    role,
+                    level,
+                    coerced,
+                } => projected.push(TemplatePiece::LoopIndex {
+                    role: *role,
+                    level: *level,
+                    coerced: *coerced,
                 }),
             }
         }
@@ -1070,12 +1124,12 @@ impl PatternProjection<'_, '_, '_, '_> {
         Ok(value)
     }
 
-    /// Projects the occurrence's own default with its structural provenance.
-    fn slot(
-        &mut self,
-        placeholder: &TirSlotPlaceholder,
-    ) -> Result<TemplateSlot<LocalLeaves>, ConstValueStoreError> {
-        let default = match placeholder.default {
+    /// Projects one stored default with its structural provenance.
+    fn slot_default(
+        &self,
+        default: Option<ConstValueId>,
+    ) -> Result<Option<SlotValue<LocalLeaves>>, ConstValueStoreError> {
+        Ok(match default {
             Some(value) => {
                 let (_, _, provenance) =
                     resolve_const_value(&*self.fold_context.const_values, value)?;
@@ -1090,17 +1144,13 @@ impl PatternProjection<'_, '_, '_, '_> {
                         )
                     })?
                     .type_id;
-                Some(SlotDefault {
+                Some(SlotValue {
                     type_id,
                     value,
                     provenance,
                 })
             }
             None => None,
-        };
-        Ok(TemplateSlot {
-            key: placeholder.key,
-            default,
         })
     }
 }

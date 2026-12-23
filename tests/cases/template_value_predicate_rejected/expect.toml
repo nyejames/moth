@@ -1,0 +1,48 @@
+entry = "."
+
+# Predicates which the wrapper definition rejects.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021", "MOTH-SYNTAX-0021"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.conflicting_slot_modes"
+path = "input/@entry.moth"
+line = 3
+column = 42
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 1
+reason = "invalid_template_directive.predicate_needs_optional_type"
+path = "input/@entry.moth"
+line = 6
+column = 34
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 2
+reason = "invalid_template_directive.predicate_needs_bool_type"
+path = "input/@entry.moth"
+line = 9
+column = 42
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 3
+reason = "invalid_template_directive.missing_supplied_body"
+path = "input/@entry.moth"
+line = 12
+column = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0021"
+occurrence = 4
+reason = "invalid_template_directive.predicate_type_without_test"
+path = "input/@entry.moth"
+line = 15
+column = 31

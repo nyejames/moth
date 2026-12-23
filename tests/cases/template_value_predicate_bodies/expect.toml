@@ -1,0 +1,24 @@
+entry = "."
+
+# Variants and records compare too, imported through a renaming re-export and as local twins.
+# Selected bodies keep the member boundaries of a collecting construction, a fallback after a
+# predicate still serves its read, captures compare with constants and nested wrappers replay one supplied value.
+# Optional loop items contribute their payload, and predicates construct fixed `Char`
+# collections.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+const (i)(k)(i)|(T)(U)|(1,2,)(3,)|(p)(q)|add|(3)(7)|<ANthree><B>
+runtime (i)(k)(i)|(T)(U)|(1,2,)(3,)|(p)(q)|add|(3)(7)|<ANthree><B>
+replay <<s>>(<0<0s>>)
+imported const <R><nB><>|<E><><>|<Zz><>
+imported runtime <R><nB><>|<E><><>|<Zz><>
+local const <R><nB><>|<E><><>|<Zz><>
+local runtime <R><nB><>|<E><><>|<Zz><>
+plain b
+imported const <{a}{}{b}><{a}{}{b}>zabaaca
+imported runtime <{a}{}{b}><{a}{}{b}>zabaaca
+local const <{a}{}{b}><{a}{}{b}>zabaaca
+local runtime <{a}{}{b}><{a}{}{b}>zabaaca"""

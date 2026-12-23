@@ -1,3 +1,1 @@
-project #= (
-    name = "source_config_cross_file")
-html #= ()
+[in project_name:source_config_cross_file]

@@ -69,7 +69,7 @@ fn compact_const_value_extent_checks_preserve_capacity_resource_and_span() {
 
 #[test]
 fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
-    use crate::compiler_frontend::folded_template::{SlotDefault, TemplateSlot};
+    use crate::compiler_frontend::folded_template::{SlotValue, TemplateSlot};
 
     let mut store = ConstValueStore::default();
     let root = store
@@ -89,12 +89,13 @@ fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
                 receivers: Vec::new(),
                 pieces: vec![TemplatePiece::Slot(TemplateSlot {
                     key: SlotKey::Default,
-                    default: Some(SlotDefault {
+                    default: Some(SlotValue {
                         type_id: builtin_type_ids::BOOL,
                         value: default,
                         provenance: SyntheticInterfaceProvenance::empty(),
                     }),
                 })],
+                formatted_insert: false,
                 folded_provenance: SyntheticInterfaceProvenance::empty(),
             };
             candidate
@@ -214,11 +215,13 @@ fn folded_string_read_retains_coercion_provenance_and_excludes_open_guards() {
                         output: TemplateOutput::Text,
                         consumes_value: false,
                         replay_condition: None,
+                        value: None,
                     }],
                     pieces: vec![TemplatePiece::SuppliedGuard {
                         key: SlotKey::Default,
                         body: vec![TemplatePiece::Provenance(guard.clone())],
                     }],
+                    formatted_insert: false,
                     folded_provenance: selected.clone(),
                 }),
                 authored_insert: None,
@@ -530,6 +533,7 @@ fn template_defaults_check_splice_depth_and_isolate_children() {
                             output: TemplateOutput::Text,
                             receivers: vec![],
                             pieces: vec![TemplatePiece::Splice(child)],
+                            formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),
                         }),
                         authored_insert: None,
@@ -570,7 +574,7 @@ fn template_defaults_check_splice_depth_and_isolate_children() {
 fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
     use crate::compiler_frontend::ast::const_values::const_execution::MAX_PROJECTION_DEPTH;
     use crate::compiler_frontend::folded_template::{
-        SlotDefault, TemplateLoopBindings, TemplateSlot,
+        SlotValue, TemplateLoopBindings, TemplateSlot,
     };
 
     for child_depth in [MAX_PROJECTION_DEPTH - 5, MAX_PROJECTION_DEPTH - 4] {
@@ -594,7 +598,7 @@ fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
                 output: TemplateOutput::Text,
                 source: vec![TemplatePiece::Slot(TemplateSlot {
                     key: SlotKey::Default,
-                    default: Some(SlotDefault {
+                    default: Some(SlotValue {
                         type_id: builtin_type_ids::BOOL,
                         value: coerced,
                         provenance: SyntheticInterfaceProvenance::empty(),
@@ -604,6 +608,7 @@ fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
                     item: false,
                     index: false,
                 },
+                value_lane: false,
                 body: vec![TemplatePiece::Splice(coerced)],
             }],
         }];
@@ -617,6 +622,7 @@ fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
                             output: TemplateOutput::Text,
                             receivers: vec![],
                             pieces,
+                            formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),
                         }),
                         authored_insert: None,
@@ -663,6 +669,7 @@ fn default_graph_charges_template_pieces_without_value_children() {
                         output: TemplateOutput::Text,
                         receivers: vec![],
                         pieces: vec![TemplatePiece::InsertChild { body: Vec::new() }; 64],
+                        formatted_insert: false,
                         folded_provenance: SyntheticInterfaceProvenance::empty(),
                     }),
                     authored_insert: None,
@@ -723,6 +730,7 @@ fn derived_default_counts_empty_nested_template_lists_and_rolls_back() {
                             output: TemplateOutput::Text,
                             receivers: vec![],
                             pieces,
+                            formatted_insert: false,
                             folded_provenance: SyntheticInterfaceProvenance::empty(),
                         }),
                         authored_insert: None,

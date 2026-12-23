@@ -1278,6 +1278,7 @@ fn stored_title_insert(constants: &mut ConstValueStore, strings: &mut StringTabl
                         output: TemplateOutput::Text,
                         receivers: Vec::new(),
                         pieces: Vec::new(),
+                        formatted_insert: false,
                         folded_provenance: SyntheticInterfaceProvenance::empty(),
                     }),
                     authored_insert: None,

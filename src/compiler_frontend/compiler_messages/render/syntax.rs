@@ -24,11 +24,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
-    ChoiceVariantSeparatorGap, CommonSyntaxMistakeReason, CompilerStage, InvalidLoopHeaderReason,
-    InvalidMatchArmReason, InvalidScopeLayoutReason, InvalidStandaloneStatementReason,
-    InvalidStatementPositionReason, InvalidStringEscapeReason, InvalidThisUsageReason,
-    InvalidTypeAnnotationReason, MissingWhitespace, OperatorOperandPosition, SourceScopeConstruct,
-    SymbolicSpacingConstruct, SymbolicSpacingError,
+    ChoiceVariantSeparatorGap, CommonSyntaxMistakeReason, CompilerStage, InvalidExpressionReason,
+    InvalidLoopHeaderReason, InvalidMatchArmReason, InvalidScopeLayoutReason,
+    InvalidStandaloneStatementReason, InvalidStatementPositionReason, InvalidStringEscapeReason,
+    InvalidThisUsageReason, InvalidTypeAnnotationReason, MissingWhitespace,
+    OperatorOperandPosition, SourceScopeConstruct, SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::style_directives::DirectiveOccurrence;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
@@ -850,10 +850,10 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "A top-level template must end its line. Move the code after it to the next line.".to_string()
         }
         InvalidStatementPositionReason::FromOutsideTemplateHead => {
-            "`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop.".to_string()
+            invalid_expression_message(InvalidExpressionReason::FromOutsideTemplateHead)
         }
         InvalidStatementPositionReason::InOutsideTemplateHead => {
-            "`in` is only valid in a template head. Use `[in key: ...]` to fill a named slot.".to_string()
+            invalid_expression_message(InvalidExpressionReason::InOutsideTemplateHead)
         }
     }
 }

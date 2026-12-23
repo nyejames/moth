@@ -5,8 +5,8 @@
 
 use crate::compiler_frontend::ast::const_eval::{
     BindingFold, BindingFoldResult, ConstantFoldError, ConstantFoldOutcome,
-    ConstantFoldRefusalReason, FoldRequirement, FoldServices, constant_fold,
-    fold_expression_with_bindings,
+    ConstantFoldRefusalReason, ConstantValueFold, FoldRequirement, FoldServices, constant_fold,
+    fold_expression_with_bindings, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
     TirCollectionCapture, TirLiveItem, TirOrderedValue, reserve_fold_capacity,
@@ -23,7 +23,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template_control_flow::TemplateFoldBinding;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    TemplateBindingValue, TemplateFoldBinding,
+};
 use crate::compiler_frontend::ast::templates::tir::{
     FoldedConstTemplatePiece, TemplateIrNodeId, TemplateIrStore, TemplatePreparationMode,
     TemplateTirPhase, TirView, TirViewIdentity, prepare_tir_view,
@@ -37,7 +39,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
@@ -413,6 +415,18 @@ impl TirFoldContext<'_> {
         Ok(previous_len)
     }
 
+    /// The level of the open slot-loop item or capture bound to `path`.
+    pub(crate) fn open_item_level(&self, path: PathId) -> Option<u32> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|binding| binding.path == path)
+            .and_then(|binding| match binding.value {
+                TemplateBindingValue::LoopItem { level } => Some(level),
+                _ => None,
+            })
+    }
+
     pub(crate) fn restore_bindings(&mut self, previous_len: usize) {
         self.bindings.truncate(previous_len);
     }
@@ -522,17 +536,6 @@ pub(crate) fn resolve_fold_bindings_in_expression(
         )
         .map_err(ExpressionParseError::from)?
         .id();
-    }
-    // Rendering a coerced template enters that nested value's own exact context.
-    let view = fold_context.expression_builder.view(resolved.expression)?;
-    if resolved.expression == expression
-        && let ExpressionOperationView::Coerce { value, .. } = view.operation()
-        && matches!(value.operation(), ExpressionOperationView::Template(_))
-    {
-        return Ok(BindingFoldResult {
-            expression: value.id(),
-            refusal: resolved.refusal,
-        });
     }
     Ok(resolved)
 }
@@ -792,7 +795,7 @@ pub(crate) fn fold_condition_with_provenance(
     fold_context: &mut TirFoldContext<'_>,
 ) -> FoldStep<FoldedCondition> {
     let resolved = resolve_fold_bindings_in_expression(condition, fold_context)?;
-    let provenance =
+    let mut provenance =
         expression_provenance(fold_context.expression_builder.view(resolved.expression)?);
     if let Some(reason) = resolved.refusal {
         return Ok(FoldedCondition::Refused { reason, provenance });
@@ -821,7 +824,35 @@ pub(crate) fn fold_condition_with_provenance(
         Err(error) => return Err(error.into()),
     };
     let view = fold_context.expression_builder.view(folded)?;
-    let value = const_bool_value(view, fold_context.const_values)
+    // A condition which names a constant depends on whatever that constant was folded from.
+    if let ExpressionOperationView::Constant(id) = view.operation()
+        && let Some(metadata) = fold_context.const_values.metadata(id)
+    {
+        provenance.merge(&metadata.synthetic_interface_provenance);
+    }
+    let mut value = const_bool_value(view, fold_context.const_values);
+    // An operand such as a written choice variant only materializes as constant content.
+    if value.is_none()
+        && let Some(types) = fold_context.eager_ordered_types
+        && let ConstantValueFold::Value(content) = fold_value_with_constants(
+            folded,
+            fold_context.expression_builder,
+            fold_context.const_values,
+            FoldServices::new(
+                &mut *fold_context.string_table,
+                fold_context.source_scope,
+                fold_context.external_package_registry,
+            ),
+            types,
+            FoldRequirement::Opportunistic,
+            |_| None,
+        )?
+        && let Some(ConstValuePayload::Bool(content)) = fold_context.const_values.payload(content)
+    {
+        value = Some(*content);
+    }
+    let view = fold_context.expression_builder.view(folded)?;
+    let value = value
         .ok_or_else(|| invalid_template_structure(not_constant, view.span().or(fallback_span)))?;
     Ok(FoldedCondition::Selected { value, provenance })
 }

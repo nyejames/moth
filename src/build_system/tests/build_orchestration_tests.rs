@@ -252,11 +252,8 @@ fn html_build_reports_no_entry_for_an_empty_project_directory() {
     let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (name = \"empty\")\nhtml #= ()\n",
-    )
-    .expect("should write project config");
+    fs::write(root.join("@config.moth"), "[in project_name:empty]\n")
+        .expect("should write project config");
     let expected_root = fs::canonicalize(&root).expect("project root should resolve");
 
     let builder = HtmlProjectBuilder::new();
@@ -537,7 +534,7 @@ fn build_project_late_backend_infrastructure_discards_frontend_warnings() {
     fs::create_dir_all(&src).expect("should create project source root");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"late_failure\",\n)\nhtml #= ()\n",
+        "[in project_name:late_failure]\n",
     )
     .expect("should write project config");
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
@@ -615,11 +612,7 @@ fn project_compilation_selects_only_modules_with_entry_roots_as_entries() {
     let root = temp.path().to_path_buf();
     let src = root.join("src");
     fs::create_dir_all(src.join("api")).expect("should create module directories");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write active root");
     fs::write(src.join("api/@mod.moth"), "value #= 1\n").expect("should write API-only root");
 
@@ -658,11 +651,7 @@ fn diagnosed_module_prevents_project_compilation_from_reaching_backend() {
     let root = temp.path().to_path_buf();
     let src = root.join("src");
     fs::create_dir_all(src.join("broken")).expect("should create module directories");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write valid root");
     fs::write(src.join("broken/@entry.moth"), "value = missing_name\n")
         .expect("should write diagnosed root");
@@ -704,7 +693,7 @@ fn diagnosed_module_prevents_project_compilation_from_reaching_backend() {
     fs::create_dir_all(cutoff_src.join("second")).expect("should create second module directory");
     fs::write(
         cutoff_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n        max_errors_per_project = 1,\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in max_errors_per_project, 1]\n",
     )
     .expect("should write cutoff config");
     fs::write(
@@ -1605,13 +1594,13 @@ fn selected_package_facade_escape_retains_the_installed_source_excerpt() {
     fs::create_dir_all(&module).expect("renderer installation");
     fs::write(
         root.join("@config.moth"),
-        "@renderer::2027.2-debug as graphics\nproject #= (name = \"game\")\n",
+        "@renderer::2027.2-debug as graphics\n\n[in project_name:game]\n",
     )
     .expect("app config");
     fs::write(root.join("@entry.moth"), "[:app_source_only]\n").expect("app entry");
     fs::write(
         installation.join("@config.moth"),
-        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("package config");
     fs::write(
@@ -1711,7 +1700,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
     fs::write(
         root.join("@config.moth"),
         format!(
-            "@{name}::{version} as graphics\nproject #= (name = \"game\")\nhtml #= (dev_output = \"{output_name}\")\n"
+            "@{name}::{version} as graphics\n\n[in project_name:game]\n[in dev_output, \"{output_name}\"]\n"
         ),
     )
     .expect("app config");
@@ -1722,7 +1711,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
     .expect("app entry");
     fs::write(
         installation.join("@config.moth"),
-        format!("project #= (name = \"{name}\", version = \"{version}\")\n"),
+        format!("[in project_name, \"{name}\"]\n[in version, \"{version}\"]\n"),
     )
     .expect("package config");
     let stylesheet_name = format!("{}.css", "p".repeat(251));
@@ -1834,7 +1823,7 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     fs::create_dir_all(&installation).expect("renderer installation");
     fs::write(
         root.join("@config.moth"),
-        "@renderer::2027.2-debug\nproject #= (name = \"game\")\n",
+        "@renderer::2027.2-debug\n\n[in project_name:game]\n",
     )
     .expect("app config");
     fs::write(
@@ -1844,7 +1833,7 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     .expect("app entry");
     fs::write(
         installation.join("@config.moth"),
-        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("package config");
     let facade = installation.join("@package.moth");
@@ -1896,13 +1885,13 @@ fn selected_package_cannot_shadow_its_private_project_provider() {
         fs::write(claimant, "").expect("reserved source claim");
         fs::write(
             root.join("@config.moth"),
-            "@renderer::2027.2\nproject #= (name = \"game\")\n",
+            "@renderer::2027.2\n\n[in project_name:game]\n",
         )
         .expect("app config");
         fs::write(root.join("@entry.moth"), "[: Entry]\n").expect("app entry");
         fs::write(
             installation.join("@config.moth"),
-            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+            "[in project_name:renderer]\n[in version:2027.2]\n",
         )
         .expect("package config");
         fs::write(installation.join("@package.moth"), "").expect("package facade");
@@ -1927,7 +1916,7 @@ fn selected_package_alias_collisions_follow_config_declaration_order() {
     let first_declaration = "@first::2027.2 as zeta";
     fs::write(
         root.join("@config.moth"),
-        format!("{first_declaration}\n@second::2027.2 as alpha\nproject #= (name = \"game\")\n"),
+        format!("{first_declaration}\n@second::2027.2 as alpha\n\n[in project_name:game]\n"),
     )
     .expect("app config");
     fs::write(root.join("@entry.moth"), "[: Entry]\n").expect("app entry");
@@ -1937,7 +1926,7 @@ fn selected_package_alias_collisions_follow_config_declaration_order() {
         fs::create_dir_all(&installation).expect("installation directory");
         fs::write(
             installation.join("@config.moth"),
-            format!("project #= (name = \"{package}\", version = \"2027.2\")\n"),
+            format!("[in project_name, \"{package}\"]\n[in version:2027.2]\n"),
         )
         .expect("package config");
         fs::write(installation.join("@package.moth"), "").expect("package facade");
@@ -2055,13 +2044,9 @@ fn directory_frontend_skips_separator_normalized_output_roots() {
     fs::create_dir_all(&normalized_dev_root).expect("should create normalized output root");
     fs::write(
         root.join("@config.moth"),
-        r#"project #= (
-    name = "docs",
-)
-html #= (
-    dev_output = "generated\\_site",
-    release_output = "generated\\_release",
-)
+        r#"[in project_name:docs]
+[in dev_output, "generated\\_site"]
+[in release_output, "generated\\_release"]
 "#,
     )
     .expect("should write config");
@@ -2099,13 +2084,9 @@ fn directory_frontend_skips_symlink_ancestor_output_aliases() {
         .expect("should create output-root symlink alias");
     fs::write(
         root.join("@config.moth"),
-        r#"project #= (
-    name = "docs",
-)
-html #= (
-    dev_output = "generated\\_site",
-    release_output = "generated\\_release",
-)
+        r#"[in project_name:docs]
+[in dev_output, "generated\\_site"]
+[in release_output, "generated\\_release"]
 "#,
     )
     .expect("should write config");
@@ -2145,13 +2126,9 @@ fn directory_frontend_skips_symlink_aliases_to_output_descendants() {
         .expect("should create descendant output symlink alias");
     fs::write(
         root.join("@config.moth"),
-        r#"project #= (
-    name = "docs",
-)
-html #= (
-    dev_output = "generated\\_site",
-    release_output = "generated\\_release",
-)
+        r#"[in project_name:docs]
+[in dev_output, "generated\\_site"]
+[in release_output, "generated\\_release"]
 "#,
     )
     .expect("should write config");
@@ -2262,7 +2239,7 @@ fn build_project_routes_invalid_page_url_style_through_typed_config_diagnostic()
     fs::create_dir_all(&src).expect("should create source folder");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    page_url_style = \"slashy\",\n)\n",
+        "[in project_name:docs]\n[in page_url_style:slashy]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");
@@ -2929,7 +2906,7 @@ fn empty_directory_output_setting_is_rejected() {
     fs::create_dir_all(&src).expect("should create source folder");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"\",\n)\n",
+        "[in project_name:docs]\n[in dev_output, \"\"]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");
@@ -2956,7 +2933,7 @@ fn absolute_output_setting_is_rejected() {
     fs::create_dir_all(&src).expect("should create source folder");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"/absolute/path\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:/absolute/path]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");
@@ -2987,9 +2964,7 @@ fn hidden_output_inside_source_root_is_accepted_and_visible_output_is_rejected()
     let write_config = |dev_output: &str| {
         fs::write(
             root.join("@config.moth"),
-            format!(
-                "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"{dev_output}\",\n)\n"
-            ),
+            format!("[in project_name:docs]\n[in dev_output, \"{dev_output}\"]\n"),
         )
         .expect("should write config");
     };
@@ -3040,7 +3015,7 @@ fn identical_dev_and_release_folders_are_rejected() {
     fs::create_dir_all(&src).expect("should create source folder");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"output\",\n    release_output = \"output\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:output]\n[in release_output:output]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");
@@ -3065,7 +3040,7 @@ fn valid_distinct_output_folders_resolve_to_hidden_roots() {
     let root = _tmp_root.path().to_path_buf();
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:dev]\n[in release_output:release]\n",
     )
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");
@@ -3101,7 +3076,7 @@ fn late_output_failure_keeps_authored_setting_source_owner() {
     fs::create_dir_all(&root).expect("should create source root");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:dev]\n[in release_output:release]\n",
     )
     .expect("should write config");
     fs::write(
@@ -3242,7 +3217,7 @@ fn first_dev_and_release_builds_create_independent_owned_manifests() {
     let root = _tmp_root.path().to_path_buf();
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:dev]\n[in release_output:release]\n",
     )
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "[:<h1>Home</h1>]\n").expect("should write home page");

@@ -33,9 +33,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Value slots and typed root destinations](./plans/value-slots-and-typed-roots.md) - **Accepted design, queued after syntax and const qualification.** Deliver whole arguments, typed single values, optional output, predicates and captures. Publish checked static destinations and migrate project and builder configuration. This is the prerequisite for the Core HTML and CSS wrapper rework. Richer per-item slot loops, generated routes and the public SDK can follow independently of that rework.
-
-- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, queued after value slots and config migration.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
+- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, next in sequence.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
 
 - [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued after constraint contracts.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
 
@@ -135,8 +133,8 @@ on the Never return contracts row.
 
 ## Builder slot and template constraints
 
-The [slot design](../template-value-slots-design.md) governs the next
-cutover. Direct named inserts in entries and config stay const-required.
+The [slot design](../template-value-slots-design.md) owns the delivered
+contract. Direct named inserts in entries and config stay const-required.
 Runtime named root inserts remain deferred. HTML adds the first production
 nominal sequence, `routes`, after the shared receiving contract. Its page
 bodies still require rendered text. The public SDK follows that proof.
@@ -146,12 +144,8 @@ A stylesheet insert contributes one tracked CSS origin and head deduplication co
 contribution. Multiple resources per stylesheet insert and finer head
 deduplication remain open.
 
-For stored colon bodies, an imported insert declared with a collection type fills a matching ordered
-slot. An imported text insert still fills only character-text slots. Routing
-its operands into an ordered receiver needs receiver-dependent facts the public
-pattern does not carry, such as numeric intake and element versus splice roles.
-A stored whole argument already carries its operand type and needs no such reinterpretation. CSS utilities still target a
-text style slot even when another slot in the same wrapper collects strings.
+CSS utilities still target a text style slot even when another slot in the
+same wrapper collects strings.
 
 Value slots express required inputs and reject duplicate supplies. Keep
 collection deduplication, loop uniqueness and required accumulating content

@@ -24,12 +24,13 @@ use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
 use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
 use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_capacity_erasure;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotDefault, SlotReceiver,
+    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotReceiver, SlotValue,
     TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
     TemplateSlot,
 };
@@ -143,6 +144,34 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             );
         }
 
+        Ok(())
+    }
+
+    /// The types of the exports which direct root inserts receive.
+    ///
+    /// Header binding registered each under a local path, so the nominal and alias projections
+    /// have already published its type there.
+    pub(in crate::compiler_frontend::ast::module_ast::environment::builder) fn resolve_root_receiver_types(
+        &mut self,
+    ) -> Result<(), InfrastructureFailure> {
+        for (export, local_path) in &self.binding_environment.root_receivers {
+            let type_id = self
+                .nominal_type_ids_by_path
+                .get(local_path)
+                .copied()
+                .or_else(|| {
+                    self.resolved_type_aliases_by_path
+                        .get(local_path)
+                        .map(|alias| alias.target_type_id)
+                })
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        format!("Root receiver export '{}' was not projected", export.name()),
+                    )
+                })?;
+            self.root_receiver_types.push((export.clone(), type_id));
+        }
         Ok(())
     }
 
@@ -748,6 +777,30 @@ enum ImportParent<'a> {
         Option<(&'a TemplateSlot<PublicLeaves>, TypeId)>,
         ImportedAllocations,
     ),
+    InsertValue(
+        PieceList<'a>,
+        bool,
+        TypeId,
+        SyntheticInterfaceProvenance,
+        ImportedAllocations,
+    ),
+    /// A binding test's compared constant, whose body is materialized after it.
+    BindingConstant {
+        list: PieceList<'a>,
+        level: u32,
+        coerced: Option<TypeId>,
+        negated: bool,
+        type_id: TypeId,
+        provenance: SyntheticInterfaceProvenance,
+        body: &'a [TemplatePiece<PublicLeaves>],
+        outer: ImportedAllocations,
+    },
+    BindingBody(
+        PieceList<'a>,
+        u32,
+        Option<TypeId>,
+        BindingTest<TypeId, SlotValue<LocalLeaves>>,
+    ),
 }
 
 impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
@@ -883,7 +936,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 let piece = if let Some((slot, type_id)) = slot {
                     TemplatePiece::Slot(TemplateSlot {
                         key: self.key(&slot.key)?,
-                        default: Some(SlotDefault {
+                        default: Some(SlotValue {
                             type_id,
                             value: id,
                             provenance: slot
@@ -900,7 +953,48 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 self.budget.push(&mut list.built, piece)?;
                 Ok(ImportStep::Pieces(list))
             }
-            P::Template(..) | P::Nested(..) => {
+            P::InsertValue(mut list, whole, type_id, provenance, outer) => {
+                self.finish_root(id)?;
+                self.allocations = outer;
+                let piece = TemplatePiece::InsertValue {
+                    whole,
+                    value: SlotValue {
+                        type_id,
+                        value: id,
+                        provenance,
+                    },
+                };
+                self.budget.push(&mut list.built, piece)?;
+                Ok(ImportStep::Pieces(list))
+            }
+            P::BindingConstant {
+                list,
+                level,
+                coerced,
+                negated,
+                type_id,
+                provenance,
+                body,
+                outer,
+            } => {
+                self.finish_root(id)?;
+                self.allocations = outer;
+                let test = BindingTest::Equals {
+                    value: SlotValue {
+                        type_id,
+                        value: id,
+                        provenance,
+                    },
+                    negated,
+                };
+                let output = list.output;
+                self.budget.push(
+                    &mut self.parents,
+                    P::BindingBody(list, level, coerced, test),
+                )?;
+                Ok(ImportStep::Pieces(PieceList::new(body, output)))
+            }
+            P::Template(..) | P::Nested(..) | P::BindingBody(..) => {
                 unreachable!("template parent requires a piece list")
             }
         }
@@ -1475,11 +1569,22 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                         key: self.key(&receiver.key)?,
                         output: self.output(&receiver.output)?,
                         consumes_value: receiver.consumes_value,
+                        value: receiver
+                            .value
+                            .as_ref()
+                            .map(|value| {
+                                value.try_map(|identity| {
+                                    self.materialiser
+                                        .intern_canonical_type(identity, self.strings)
+                                })
+                            })
+                            .transpose()?,
                         replay_condition,
                     })
                 })
                 .collect::<Result<_, ConstValueStoreError>>()?,
             pieces,
+            formatted_insert: template.formatted_insert,
             folded_provenance: template.folded_provenance.clone(),
         };
         Ok((
@@ -1493,6 +1598,17 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 folded,
             },
         ))
+    }
+    fn optional_type(
+        &mut self,
+        identity: Option<&CanonicalTypeIdentity>,
+    ) -> Result<Option<TypeId>, ConstValueStoreError> {
+        identity
+            .map(|identity| {
+                self.materialiser
+                    .intern_canonical_type(identity, self.strings)
+            })
+            .transpose()
     }
     fn pieces(
         &mut self,
@@ -1544,6 +1660,28 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                         default.provenance.clone(),
                     ));
                 }
+                TemplatePiece::InsertValue { whole, value } => {
+                    self.budget
+                        .charge_scratch(value.provenance.cloned_allocation_bytes())?;
+                    let ty = self
+                        .materialiser
+                        .intern_canonical_type(&value.type_id, self.strings)?;
+                    self.budget.push(
+                        &mut self.parents,
+                        ImportParent::InsertValue(
+                            list,
+                            *whole,
+                            ty,
+                            value.provenance.clone(),
+                            std::mem::take(&mut self.allocations),
+                        ),
+                    )?;
+                    return Ok(ImportStep::Value(
+                        &value.value,
+                        ty,
+                        value.provenance.clone(),
+                    ));
+                }
                 TemplatePiece::Splice(value) => {
                     let ty = ConstructionOutput::from_pattern_output(&self.output(list.output)?)
                         .result_type();
@@ -1551,6 +1689,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     return self.child(ImportParent::Fallback(list, None, outer), value, ty);
                 }
                 TemplatePiece::InsertChild { body }
+                | TemplatePiece::InsertControl { body }
                 | TemplatePiece::SuppliedGuard { body, .. }
                 | TemplatePiece::Member { body, .. }
                 | TemplatePiece::Group { body, .. }
@@ -1565,13 +1704,69 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                         .push(&mut self.parents, ImportParent::Nested(list, piece, None))?;
                     return Ok(ImportStep::Pieces(PieceList::new(body, output)));
                 }
-                TemplatePiece::LoopItem { role, level } => TemplatePiece::LoopItem {
+                TemplatePiece::BindingTest {
+                    level,
+                    coerced,
+                    test,
+                    body,
+                } => {
+                    let coerced = self.optional_type(coerced.as_ref())?;
+                    let test = match test {
+                        BindingTest::Is(value) => BindingTest::Is(*value),
+                        BindingTest::Present(identity) => BindingTest::Present(
+                            self.materialiser
+                                .intern_canonical_type(identity, self.strings)?,
+                        ),
+                        BindingTest::Equals { value, negated } => {
+                            self.budget
+                                .charge_scratch(value.provenance.cloned_allocation_bytes())?;
+                            let type_id = self
+                                .materialiser
+                                .intern_canonical_type(&value.type_id, self.strings)?;
+                            self.budget.push(
+                                &mut self.parents,
+                                ImportParent::BindingConstant {
+                                    list,
+                                    level: *level,
+                                    coerced,
+                                    negated: *negated,
+                                    type_id,
+                                    provenance: value.provenance.clone(),
+                                    body,
+                                    outer: std::mem::take(&mut self.allocations),
+                                },
+                            )?;
+                            return Ok(ImportStep::Value(
+                                &value.value,
+                                type_id,
+                                value.provenance.clone(),
+                            ));
+                        }
+                    };
+                    let output = list.output;
+                    self.budget.push(
+                        &mut self.parents,
+                        ImportParent::BindingBody(list, *level, coerced, test),
+                    )?;
+                    return Ok(ImportStep::Pieces(PieceList::new(body, output)));
+                }
+                TemplatePiece::LoopItem {
+                    role,
+                    level,
+                    coerced,
+                } => TemplatePiece::LoopItem {
                     role: *role,
                     level: *level,
+                    coerced: self.optional_type(coerced.as_ref())?,
                 },
-                TemplatePiece::LoopIndex { role, level } => TemplatePiece::LoopIndex {
+                TemplatePiece::LoopIndex {
+                    role,
+                    level,
+                    coerced,
+                } => TemplatePiece::LoopIndex {
                     role: *role,
                     level: *level,
+                    coerced: self.optional_type(coerced.as_ref())?,
                 },
             };
             self.budget.push(&mut list.built, projected)?;
@@ -1590,10 +1785,21 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 return self.insert(metadata, payload);
             }
             ImportParent::Nested(list, piece, source) => (list, piece, source),
+            ImportParent::BindingBody(mut list, level, coerced, test) => {
+                let built = TemplatePiece::BindingTest {
+                    level,
+                    coerced,
+                    test,
+                    body: pieces,
+                };
+                self.budget.push(&mut list.built, built)?;
+                return Ok(ImportStep::Pieces(list));
+            }
             _ => unreachable!("a piece list belongs to a template or enclosing piece"),
         };
         let built = match piece {
             TemplatePiece::InsertChild { .. } => TemplatePiece::InsertChild { body: pieces },
+            TemplatePiece::InsertControl { .. } => TemplatePiece::InsertControl { body: pieces },
             TemplatePiece::SuppliedGuard { key, .. } => TemplatePiece::SuppliedGuard {
                 key: self.key(key)?,
                 body: pieces,
@@ -1611,6 +1817,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 key,
                 output,
                 bindings,
+                value_lane,
                 body,
                 ..
             } => {
@@ -1627,6 +1834,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     output: self.output(output)?,
                     source,
                     bindings: *bindings,
+                    value_lane: *value_lane,
                     body: pieces,
                 }
             }

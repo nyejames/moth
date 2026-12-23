@@ -1,0 +1,6 @@
+$export
+framed #String = [:<[from label [3 Char]]>]
+$export
+short #[3 Char] = [:[from]]
+$export
+numbers #[I32] = [:[from row [3 I32]]]

@@ -1,4 +1,2 @@
-project #= (
-    name = "widgets",
-    version = "2027.1",
-)
+[in project_name:widgets]
+[in version:2027.1]

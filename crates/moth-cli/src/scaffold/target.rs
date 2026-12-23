@@ -277,7 +277,7 @@ pub(super) fn normalize_path(path: &Path) -> PathBuf {
     result
 }
 
-/// Convert a directory basename into a proposed `project.name` package identifier.
+/// Convert a directory basename into a proposed `project_name` package identifier.
 ///
 /// WHAT: keeps ASCII letters, digits and underscores; every other run of characters
 /// becomes one underscore. Names that would start with a digit or be empty

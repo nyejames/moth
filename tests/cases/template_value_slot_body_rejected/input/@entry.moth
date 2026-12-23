@@ -1,0 +1,20 @@
+@lib Pub, stored
+
+wp #[Pub] = [:[from r Pub]]
+wm #[[String = I32]] = [:[from r [String = I32]]]
+
+typed_then_loop {:
+    wrapper #[I32] = [:[from r I32][loop from r [I32] |x|:[x]]]
+}
+typed_then_untyped {:
+    wrapper #[String] = [:[from title String][from title]]
+}
+record_body {:
+    value = [wp:[in r:[Pub(1)]]]
+}
+stored_record_body {:
+    value = [wp, stored]
+}
+map_body {table [String = I32]:
+    value = [wm:[in r:[table]]]
+}

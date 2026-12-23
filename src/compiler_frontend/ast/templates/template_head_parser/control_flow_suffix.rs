@@ -5,11 +5,16 @@
 //! WHY: the head parser must recognize control flow before body parsing, but
 //! body construction belongs to the body parser under the selected binding scope.
 
-use super::core_directives::{SlotKeyForm, parse_slot_key};
+use super::core_directives::{
+    PredicateSyntax, PredicateTestSyntax, imply_absent_default, value_slot_parameter,
+};
+use super::core_directives::{SlotKeyForm, parse_slot_key, parse_slot_type};
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
+use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
 use crate::compiler_frontend::ast::field_access::project_explicit_const_record_field;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, PendingOptionPattern, StatementExpression,
@@ -20,9 +25,13 @@ use crate::compiler_frontend::ast::statements::if_headers::{
 use crate::compiler_frontend::ast::statements::loop_headers::{
     ParsedLoopHeader, ParsedRangeHeader, parse_loop_header_cursor, parse_slot_loop_bindings_cursor,
 };
+use crate::compiler_frontend::ast::statements::match_headers::build_option_present_capture_scope_and_pattern;
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
+use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    BindingTest, SlotPredicate, constant_leaf,
+};
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBodyParseMode, TemplateBranchSelector, TemplateBranchSelectorDraft,
     TemplateControlFlowValidationMode, TemplateIfBodyParseInput, TemplateLoopBodyParseInput,
@@ -30,31 +39,29 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     inline_source_consts_for_const_required_expression,
     inline_source_consts_for_const_required_if_condition,
 };
-use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
+use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, TemplateIr, TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind,
-    TemplateTirPhase, TemplateViewContext, TirSlotPlaceholder, summarize_existing_root,
+    ConstructionOutput, TemplateIrNodeId, TirSlotLoopSource,
+};
+use crate::compiler_frontend::ast::templates::tir::{
+    TemplateConstructionContext, slot_item_binding,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
-use crate::compiler_frontend::ast::type_resolution::{
-    TypeResolutionContext, TypeResolutionContextInputs, resolve_parsed_type_annotation,
-};
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
-};
-use crate::compiler_frontend::headers::HeaderParseFailure;
+use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Template head control flow joins ordinary expression parsing with template construction. It
 /// preserves both authored diagnostics and retained-data infrastructure failures until the
@@ -217,6 +224,207 @@ pub(crate) fn parse_if_suffix(
             selector: condition,
             then_context,
             span: Some(SourceSpan::new(token_stream.source_id(), marker_span)),
+            slot_predicate: None,
+        },
+    )))
+}
+
+/// Lowers `[if from KEY TYPE? is TEST:]` to a selection over the key's one-member lane.
+///
+/// WHAT: the predicate reads the resolved value through the ordinary slot loop, so
+///       composition, single evaluation and both execution lanes need no new path.
+///
+/// The caller leaves the cursor on the boundary after the test.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "predicate lowering consumes the shared suffix parser inputs"
+)]
+pub(super) fn parse_slot_predicate_suffix(
+    token_stream: &mut AstCursor<'_>,
+    predicate: PredicateSyntax,
+    guard_span: SourceSpan,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+    construction_context: &mut TemplateConstructionContext,
+) -> ControlFlowSuffixResult<TemplateBodyParseMode> {
+    if token_stream.current_tag() != TokenTag::START_TEMPLATE_BODY {
+        return Err(templates::invalid_template_directive(
+            Some(string_table.intern(PRESENCE_GUARD_SPELLING)),
+            InvalidTemplateDirectiveReason::MissingSuppliedBody,
+            Some(guard_span),
+        )
+        .into());
+    }
+    token_stream.advance();
+
+    let PredicateSyntax {
+        key,
+        declared_type,
+        test,
+        test_span,
+    } = predicate;
+    let declared_type = match declared_type {
+        Some(type_id) => {
+            construction_context.declare_slot_type(key, type_id);
+            Some(type_id)
+        }
+        None => construction_context.declared_slot_type(key),
+    };
+    let rejected = |reason, string_table: &mut StringTable| {
+        templates::invalid_template_directive(
+            Some(string_table.intern(PRESENCE_GUARD_SPELLING)),
+            reason,
+            test_span,
+        )
+    };
+    let (element_type, implied_type) = match (declared_type, &test) {
+        (Some(type_id), _) => (type_id, false),
+        (None, PredicateTestSyntax::Boolean(_)) => (
+            type_interner
+                .environment_mut_for_derived_types()
+                .intern_option(builtin_type_ids::BOOL),
+            true,
+        ),
+        (None, _) => {
+            return Err(rejected(
+                InvalidTemplateDirectiveReason::PredicateNeedsOptionalType,
+                string_table,
+            )
+            .into());
+        }
+    };
+    let inner_type = type_interner.environment().option_inner_type(element_type);
+    match test {
+        PredicateTestSyntax::Boolean(_)
+            if inner_type.unwrap_or(element_type) != builtin_type_ids::BOOL =>
+        {
+            return Err(rejected(
+                InvalidTemplateDirectiveReason::PredicateNeedsBoolType,
+                string_table,
+            )
+            .into());
+        }
+        PredicateTestSyntax::Absent | PredicateTestSyntax::Present(_) if inner_type.is_none() => {
+            return Err(rejected(
+                InvalidTemplateDirectiveReason::PredicateNeedsOptionalType,
+                string_table,
+            )
+            .into());
+        }
+        _ => {}
+    }
+
+    let mut parameter = value_slot_parameter(element_type, type_interner);
+    parameter.implied_type = implied_type;
+    let default = imply_absent_default(&mut parameter, type_interner, const_values)?;
+    let ConstructionOutput::Ordered {
+        collection_type, ..
+    } = parameter.lane
+    else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "a value predicate's lane was not an ordered collection",
+        )
+        .into());
+    };
+    let source = context
+        .template_ir_store
+        .borrow_mut()
+        .push_slot_lane_source(
+            key,
+            Some(parameter),
+            default,
+            parameter.lane,
+            test_span,
+            Some(guard_span),
+        )?;
+
+    let item = TemplateIrStore::value_lane_item(
+        slot_item_binding(context, string_table, path_fork)?,
+        element_type,
+        test_span,
+    );
+    let (test, then_context) = match test {
+        PredicateTestSyntax::Present(binding) => {
+            let inner_type = inner_type.unwrap_or(element_type);
+            let (arm_scope, pattern) = build_option_present_capture_scope_and_pattern(
+                context,
+                binding,
+                inner_type,
+                string_table,
+                path_fork,
+            )?;
+            let MatchPattern::OptionPresentCapture { binding_path, .. } = pattern else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "a predicate capture built a different pattern",
+                )
+                .into());
+            };
+            let then_context =
+                arm_scope.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?;
+            (
+                BindingTest::Present((binding_path, inner_type)),
+                then_context,
+            )
+        }
+        PredicateTestSyntax::Boolean(value) => (
+            BindingTest::Is(value),
+            context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
+        ),
+        PredicateTestSyntax::Absent => {
+            let none = expression_builder.literal(
+                const_values,
+                ConstValuePayload::OptionNone,
+                element_type,
+                test_span,
+                ValueMode::ImmutableOwned,
+            )?;
+            let view = expression_builder.view(none.id())?;
+            let ExpressionOperationView::Constant(value) = view.operation() else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "a predicate's `none` did not build a constant",
+                )
+                .into());
+            };
+            (
+                BindingTest::Equals {
+                    value: constant_leaf(view, value, const_values)?,
+                    negated: false,
+                },
+                context.new_child_control_flow(ContextKind::Branch, string_table, path_fork)?,
+            )
+        }
+    };
+    let selector = TemplateBranchSelector::for_binding_test(
+        test,
+        (item.id, element_type),
+        None,
+        test_span,
+        expression_builder,
+        const_values,
+    )?;
+
+    Ok(TemplateBodyParseMode::If(Box::new(
+        TemplateIfBodyParseInput {
+            selector: TemplateBranchSelectorDraft::Concrete(selector),
+            then_context,
+            span: Some(guard_span),
+            slot_predicate: Some(Box::new(SlotPredicate {
+                item,
+                source: TirSlotLoopSource {
+                    key,
+                    source,
+                    collection_type,
+                    element_type,
+                    value_lane: true,
+                },
+            })),
         },
     )))
 }
@@ -571,7 +779,7 @@ fn token_tag_in_window(token_stream: &AstCursor<'_>, index: usize) -> Option<Tok
 }
 
 /// Exact span covering two short tokens when their local ranges are inline.
-fn inline_token_range_span(
+pub(super) fn inline_token_range_span(
     token_stream: &AstCursor<'_>,
     start_index: usize,
     end_index: usize,
@@ -700,79 +908,18 @@ fn parse_slot_loop_header(
         .into());
     }
 
-    let (parsed_type, type_end) = {
-        token_stream
-            .set_position(type_index)
-            .map_err(TemplateError::from)?;
-        let mut declaration = token_stream.declaration_cursor();
-        let parsed = parse_type_annotation_cursor(
-            &mut declaration,
-            TypeAnnotationContext::SignatureParameter,
-            string_table,
-            TypeLineBreaks::Whitespace,
-        )
-        .map_err(|failure| match failure {
-            HeaderParseFailure::Diagnostic(diagnostic) => TemplateError::Diagnostic(diagnostic),
-            HeaderParseFailure::Infrastructure(error) => TemplateError::from(error),
-        })?;
-        (parsed, declaration.position())
-    };
-    let mut type_end = type_end.min(header_end);
-    while type_end > type_index + 1
-        && token_tag_in_window(token_stream, type_end - 1) == Some(TokenTag::NEWLINE)
-    {
-        type_end -= 1;
-    }
-    let type_span = inline_token_range_span(token_stream, type_index, type_end.saturating_sub(1))
-        .or(Some(authored_type_span));
-    let collection_type = {
-        let mut type_resolution_context =
-            TypeResolutionContext::from_inputs(TypeResolutionContextInputs {
-                declaration_table: &context.top_level_declarations,
-                visible_declaration_ids: context.visible_declaration_ids.as_ref(),
-                visible_external_symbols: context
-                    .file_visibility
-                    .as_ref()
-                    .map(|fv| &fv.visible_external_symbols),
-                visible_source_bindings: context
-                    .file_visibility
-                    .as_ref()
-                    .map(|fv| &fv.visible_source_names),
-                visible_type_aliases: context
-                    .file_visibility
-                    .as_ref()
-                    .map(|fv| &fv.visible_type_alias_names),
-                resolved_type_aliases: context.resolved_type_aliases.as_deref(),
-                generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
-                type_environment: type_interner.environment_mut_for_derived_types(),
-                const_values: &*const_values,
-                visible_namespace_records: context
-                    .file_visibility
-                    .as_ref()
-                    .map(|fv| &fv.visible_namespace_records),
-                trait_environment: Some(context.trait_environment()),
-                trait_evidence_environment: Some(context.trait_evidence_environment()),
-                visible_trait_names: context
-                    .file_visibility
-                    .as_ref()
-                    .map(|fv| &fv.visible_trait_names),
-            })
-            .with_active_generic_type_context(context.active_generic_type_context());
-        resolve_parsed_type_annotation(
-            &parsed_type,
-            type_span,
-            &mut type_resolution_context,
-            string_table,
-            Some(context),
-        )?
-    };
-    let Some(collection_type) = collection_type.type_id else {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "slot loop collection type annotation resolved without a TypeId",
-        )
-        .into());
-    };
+    token_stream
+        .set_position(type_index)
+        .map_err(TemplateError::from)?;
+    let (collection_type, type_span) = parse_slot_type(
+        token_stream,
+        header_end,
+        context,
+        type_interner,
+        const_values,
+        string_table,
+    )?;
+    let type_end = token_stream.position();
     let element_type = {
         let environment = type_interner.environment();
         if environment.is_map_type(collection_type) {
@@ -863,42 +1010,11 @@ fn parse_slot_loop_header(
         collection_type,
         element_type,
     };
-    let source = {
-        let mut store = context.template_ir_store.borrow_mut();
-        let occurrence_id = store.next_slot_occurrence_id();
-        let placeholder = TirSlotPlaceholder::new(key, occurrence_id, None);
-        // The collection type is the receiving contract that diagnostics name.
-        let slot_node = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Slot { placeholder },
-            type_span,
-        ));
-        let root = store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::Sequence {
-                children: vec![slot_node],
-            },
-            Some(loop_span),
-        ));
-        let summary = summarize_existing_root(&store, root)?;
-        let mut template = TemplateIr::new(
-            root,
-            Style::default(),
-            TemplateType::String,
-            summary,
-            Some(loop_span),
-        );
-        template.output = output;
-        let template_id = store.push_template(template);
-        store.push_node(TemplateIrNode::new(
-            TemplateIrNodeKind::ChildTemplate {
-                reference: TemplateTirChildReference::new(
-                    template_id,
-                    TemplateTirPhase::Parsed,
-                    TemplateViewContext::default(),
-                ),
-            },
-            Some(loop_span),
-        ))
-    };
+    // The collection type is the receiving contract that diagnostics name.
+    let source = context
+        .template_ir_store
+        .borrow_mut()
+        .push_slot_lane_source(key, None, None, output, type_span, Some(loop_span))?;
 
     Ok((
         ParsedSlotLoopHeader {

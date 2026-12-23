@@ -1,0 +1,82 @@
+$export
+se #I32? = 5
+$export
+ss #String = "a"
+$export
+limit #I32 = 3
+$export
+twice #= [in r:[se][se]]
+$export
+plain #= [in r:[1][2]]
+$export
+chosen #= [in r:[if true:[5]]]
+$export
+words #= [in r:[ss][ss]]
+$export
+partly #= [in r:[se][if false:[se]]]
+$export
+looped #= [in r:[loop [1, 2] |x|:[se]]]
+$export
+numbers #= [:<[loop from r [I32] |x|:{[x]}]>]
+$export
+texts #= [:<[loop from r [String] |x|:{[x]}]>]
+$export
+text #String = [:<[from r String]>]
+$export
+equal #= [:<[if from s String? is |v|:[if v is "a":A][if v is not "b":nb]]>]
+$export
+flags #= [:<[if from f Bool? is |v|:[if v:T][if not v:F][if v is true:t][if v is not true:nt]]>]
+$export
+number #= [:<[if from n I32? is |v|:[if v is 3:A][if v is not 3:B][if 4 is v:C]]>]
+$export
+limited #= [:<[if from n I32? is |v|:[if v is limit:A]]>]
+$export
+inner #String = [:<[from s I32?]>]
+$export
+outer #String = [:[if from a I32? is |v|:[inner, [in s, v]]]]
+$export
+outer_body #String = [:[if from a I32? is |v|:[inner:[in s:[v]]]]]
+$export
+yes #= [:<[if from s is true:T][if from s is false:F]>]
+$export
+outer_yes #String = [:[if from a Bool? is |v|:[yes, [in s, v]]]]
+$export
+maybe #String = [:<[from s String?]>]
+$export
+outer_loop #String = [:[loop from a [String] |v|:[maybe, [in s, v]]]]
+$export
+deep #String = [:<[from a I32]>]
+$export
+mid #String = [:{[if from p I32? is |x|:[deep, [in a, x]]]}]
+$export
+mid_loop #String = [:{[loop from p [I32] |x|:[deep:[in a:[x]]]]}]
+$export
+stored_loop #= [in s:a[loop from b [String] |z|:z]]
+$export
+stored_read #= [in s:a[from b String?]]
+$export
+stored_predicate #= [in s:a[if from b is true:z]]
+$export
+forward #String = [:<[from s]>]
+$export
+loop_forward #String = [:{[forward:[stored_loop]]}]
+$export
+read_forward #String = [:{[forward:[stored_read]]}]
+$export
+predicate_forward #String = [:{[forward:[stored_predicate]]}]
+$export
+head_n #[I32] = [:[from]]
+$export
+head_w #[I32] = [:[from r]]
+$export
+headed_loop #= [in r:[head_n, loop [1, 2] |x|:[x]]]
+$export
+headed_range #= [in r:[head_n, loop 0 to 3 |x|:[x]]]
+$export
+headed_text #String = [:<[loop from r [I32] |q|:{[q]}]>]
+$export
+rows #[[I32]] = [:[from r]]
+$export
+absent_row #= [in r:[head_n, if false:[1]]]
+$export
+present_row #= [in r:[head_n, if true:[1]]]

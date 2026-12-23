@@ -119,6 +119,7 @@ pub(crate) fn create_test_module(entry_point: PathBuf, string_table: &mut String
             entry: Some(EntryRootMetadata {
                 entry_point,
                 const_top_level_fragments: vec![],
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
                     runtime_fragment_count: 1,
                 },

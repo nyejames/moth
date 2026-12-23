@@ -34,6 +34,7 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::ast::{
     AstChoiceDefinition, AstImportedFunctionContract, AstImportedStructDefinition,
 };
+use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
 use crate::compiler_frontend::builtins::error_type::builtin_error_type_path;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity, GenericDeclarationOrigin, intern_canonical_builtin,
@@ -410,6 +411,8 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     // Copy-on-write for the same reason as the side tables above.
     pub(crate) nominal_type_ids_by_path: Rc<FxHashMap<PathId, TypeId>>,
     pub(super) imported_type_ids_by_origin: FxHashMap<OriginTypeId, TypeId>,
+    /// Filled once imported nominals and aliases are projected.
+    pub(super) root_receiver_types: Vec<(PackageTypeExport, TypeId)>,
     pub(super) imported_nominal_consumer_spans:
         FxHashMap<OriginTypeId, crate::compiler_frontend::source::SourceSpan>,
     imported_generic_parameter_type_ids: FxHashMap<
@@ -471,6 +474,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             type_environment: TypeEnvironment::new(),
             nominal_type_ids_by_path: Rc::new(FxHashMap::default()),
             imported_type_ids_by_origin: FxHashMap::default(),
+            root_receiver_types: Vec::new(),
             imported_nominal_consumer_spans: FxHashMap::default(),
             imported_generic_parameter_type_ids: FxHashMap::default(),
             imported_generic_parameter_registrations: Vec::new(),
@@ -573,6 +577,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         ))?;
         prepare!(self.project_imported_nominal_declarations(string_table))?;
         prepare!(self.project_imported_alias_declarations())?;
+        prepare!(self.resolve_root_receiver_types())?;
         prepare!(self.project_imported_constant_declarations(string_table))?;
         prepare!(self.project_imported_function_declarations(string_table))?;
         prepare!(self.project_imported_receiver_method_declarations(string_table))?;
@@ -996,6 +1001,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
 
         AstModuleEnvironment {
+            root_receiver_types: self.root_receiver_types,
             lookups: Rc::new(AstModuleLookups {
                 module_symbols: self.module_symbols,
                 binding_environment: Rc::new(self.binding_environment),

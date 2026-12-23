@@ -122,7 +122,7 @@ fn value_receiver_context(context: TypeMismatchContext) -> ValueReceiverContext 
     }
 }
 
-fn should_wrap_in_option(
+pub(crate) fn should_wrap_in_option(
     actual_type_id: TypeId,
     declared_type_id: TypeId,
     type_environment: &TypeEnvironment,

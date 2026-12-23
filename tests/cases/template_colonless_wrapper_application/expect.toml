@@ -1,0 +1,34 @@
+entry = "."
+
+# Every line renders the form without a colon beside its colon form.
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "later runtime <3><6>\nmap <1><2><3><4>|<1><2><3><4>\nruntime <1><2><3><4>|<1><2><3><4> <1><2><3><4>|<1><2><3><4> <1><2><3><4>|<1><2><3><4> <1><2><3><1>1|<1><2><3><1>1 <1><2><3><4>\nnames <1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>|<1><2><3><4>\n<b>runtime</b>"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    "later <1><7><2><5>",
+    "module <1><2><3><4>|<1><2><3><4>",
+    "grouping <1><2><3><4><5><6>|<1><2><3><4><5><6>|<1><2><3><4><5>",
+    "prefix <9><1><2><3><4>|<9><1><2><3><4>",
+    "entry {<1><2><3><4>}{<1><2><3><5>}|{<1><2><3><4>}{<1><2><3><5>}",
+    "field <1><2><3><4>|<1><2><3><4>",
+    "loose <1><2><3><1><2><3><4><5>|<1><2><3><1><2><3><4><5>",
+    "child <1><2><3><4>|<1><2><3><4> <b><b>x</b></b>|<b><b>x</b></b>",
+    "const <1><2><3><4>|<1><2><3><4>",
+    "<b>fragment</b>\n<b>fragment</b>",
+    "slots <h>none</h>body|<h>none</h>body",
+    "slots a-b-c|a-b-c",
+    "slots a-d-|a-d-",
+    "slots <h>T</h>|<h>T</h>",
+    "slots <h>I</h>|<h>I</h>",
+    "slots p:<b>x</b>|p:<b>x</b>",
+    "slots <b>a text</b>|<b>a text</b>",
+    "slots <b>layout</b>|<b>layout</b>",
+    "options <none>|<none>",
+    "empty <1><2><3>|<1><2><3>",
+    "collections <4><5>",
+]

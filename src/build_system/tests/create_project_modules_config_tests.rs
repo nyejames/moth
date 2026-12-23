@@ -1,6 +1,7 @@
 use super::create_project_modules_tests::{diagnosed_reports, successful_compilation_value};
 use super::*;
 use crate::build_system::create_project_modules::ProjectFrontendCompilation;
+use crate::build_system::create_project_modules::config_boundary;
 use crate::build_system::project_config::{LoadedProjectConfig, compile_selected_package_config};
 use crate::compiler_frontend::build_config::{
     BuildCommandLocation, BuildConfigInputEntry, BuildConfigInputSet, BuildConfigValueLocation,
@@ -22,7 +23,7 @@ use std::num::NonZeroU32;
 ///
 /// The project name proves the selected config was loaded rather than defaulted from the
 /// containing directory name.
-const LINKED_CONFIG_SOURCE: &str = "project #= (\n    name = \"linked\",\n)\nhtml #= ()\n";
+const LINKED_CONFIG_SOURCE: &str = "[in project_name:linked]\n";
 
 fn assert_project_config_identity(
     result: CompilationResult<()>,
@@ -41,24 +42,6 @@ fn assert_project_config_identity(
     result
 }
 
-fn first_project_config_string(result: &CompilationResult<()>, index: usize) -> String {
-    let (report, diagnostic) = diagnosed_reports(result)
-        .iter_severity(DiagnosticSeverity::Error)
-        .next()
-        .expect("project config failure should contain an error diagnostic");
-    let facts = diagnostic
-        .family_view::<InvalidConfigView>()
-        .expect("project config diagnostic should retain typed config facts");
-    assert_eq!(facts.reason, InvalidConfigCode::InvalidConfigValueShape);
-    let value = *diagnostic
-        .string_ids()
-        .get(index)
-        .expect("project config diagnostic should retain its ordered string facts");
-    DiagnosticRenderContext::for_report(report)
-        .string_table
-        .resolve(value)
-        .to_owned()
-}
 #[test]
 fn parses_config_constant_declarations() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -68,7 +51,7 @@ fn parses_config_constant_declarations() {
 
     fs::write(
         &config_path,
-        "project #= (\n    name = \"docs\",\n    version = \"1.2.3\",\n    template_const_loop_iteration_limit = 10001,\n)\nhtml #= (\n    page_url_style = \"trailing_slash\",\n    redirect_index_html = true,\n)\n",
+        "[in project_name:docs]\n[in version:1.2.3]\n[in template_const_loop_iteration_limit, 10001]\n[in page_url_style:trailing_slash]\n[in redirect_index_html, true]\n",
     )
     .expect("should write config");
 
@@ -120,37 +103,37 @@ fn diagnostic_limits_reload_resets_state() {
     };
 
     write_config(
-        "project #= (\n    name = \"docs\",\n        max_errors_per_module = 7,\n    max_errors_per_project = 11,\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in max_errors_per_module, 7]\n[in max_errors_per_project, 11]\n",
     );
     load_config(&mut config);
     assert_eq!(config.max_errors_per_module, NonZeroU32::new(7));
     assert_eq!(config.max_errors_per_project, NonZeroU32::new(11));
 
     // Omitting both settings restores their defaults instead of keeping the reloaded values.
-    write_config("project #= (\n    name = \"docs\",\n)\nhtml #= ()\n");
+    write_config("[in project_name:docs]\n");
     load_config(&mut config);
     assert_eq!(config.max_errors_per_module, NonZeroU32::new(5));
     assert_eq!(config.max_errors_per_project, NonZeroU32::new(30));
 
-    // An explicit absence disables one count and leaves the other setting alone. The current
-    // grouped record has no field type context, so `none` arrives through a typed `I32?` constant.
+    // An explicit absence disables one count and leaves the other setting alone. Here `none`
+    // arrives through a typed `I32?` constant.
     write_config(
-        "module_error_limit #I32? = none\nproject #= (\n    name = \"docs\",\n        max_errors_per_module = module_error_limit,\n)\nhtml #= ()\n",
+        "module_error_limit #I32? = none\n\n[in project_name:docs]\n[in max_errors_per_module, module_error_limit]\n",
     );
     load_config(&mut config);
     assert_eq!(config.max_errors_per_module, None);
     assert_eq!(config.max_errors_per_project, NonZeroU32::new(30));
 
     write_config(
-        "project_error_limit #I32? = none\nproject #= (\n    name = \"docs\",\n        max_errors_per_project = project_error_limit,\n)\nhtml #= ()\n",
+        "project_error_limit #I32? = none\n\n[in project_name:docs]\n[in max_errors_per_project, project_error_limit]\n",
     );
     load_config(&mut config);
     assert_eq!(config.max_errors_per_module, NonZeroU32::new(5));
     assert_eq!(config.max_errors_per_project, None);
 
-    // A rejected reload installs neither limit, even though its other value is acceptable.
+    // A rejected setting keeps its default. The acceptable one still applies.
     write_config(
-        "project #= (\n    name = \"docs\",\n        max_errors_per_module = 0,\n    max_errors_per_project = 9,\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in max_errors_per_module, 0]\n[in max_errors_per_project, 9]\n",
     );
     let result =
         parse_project_config_for_test_with_html_keys(&mut config, &config_path, &style_directives);
@@ -165,10 +148,10 @@ fn diagnostic_limits_reload_resets_state() {
         "expected a rejected diagnostic limit, got {result:?}"
     );
     assert_eq!(config.max_errors_per_module, NonZeroU32::new(5));
-    assert_eq!(config.max_errors_per_project, NonZeroU32::new(30));
+    assert_eq!(config.max_errors_per_project, NonZeroU32::new(9));
 
     // The next valid reload starts from the defaults again.
-    write_config("project #= (\n    name = \"docs\",\n)\nhtml #= ()\n");
+    write_config("[in project_name:docs]\n");
     load_config(&mut config);
     assert_eq!(config.max_errors_per_module, NonZeroU32::new(5));
     assert_eq!(config.max_errors_per_project, NonZeroU32::new(30));
@@ -177,14 +160,10 @@ fn diagnostic_limits_reload_resets_state() {
 #[test]
 fn config_span_tables_finalize_for_success_and_diagnosed_results() {
     let cases = [
-        (
-            "successful",
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-            false,
-        ),
+        ("successful", "[in project_name:docs]\n", false),
         (
             "diagnosed",
-            "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    release_output = \"src/out\",\n)\n",
+            "[in project_name:docs]\n[in release_output:src/out]\n",
             true,
         ),
     ];
@@ -235,7 +214,7 @@ fn config_span_tables_finalize_for_success_and_diagnosed_results() {
                 "MOTH-CONFIG-0001",
                 Some("invalid_config.invalid_output_folder.visible_path"),
             );
-            assert_primary_span_text(&failure, &config_path, &format!("\"{long_output_folder}\""));
+            assert_primary_span_text(&failure, &config_path, &long_output_folder);
             None
         } else {
             assert!(result.is_ok(), "valid config should compile and apply");
@@ -277,7 +256,7 @@ fn persists_direct_project_config_resolution_records_in_live_config() {
     let config_path = root.join(settings::CONFIG_FILE_NAME);
     fs::write(
         &config_path,
-        "$config\nauthor #String?\nproject #= (\n    name = \"docs\",\n    author = author,\n)\n",
+        "$config\nauthor #String?\n\n[in project_name:docs]\n[in author, author]\n",
     )
     .expect("should write config");
 
@@ -302,7 +281,7 @@ fn loads_canonical_config_file_from_project_root() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::create_dir_all(root.join("alpha")).expect("should create first module directory");
@@ -445,7 +424,7 @@ fn loads_canonical_config_file_from_project_root() {
 }
 
 #[test]
-fn applies_grouped_project_record_to_config_fields() {
+fn applies_named_inserts_to_project_settings() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
 
@@ -453,14 +432,14 @@ fn applies_grouped_project_record_to_config_fields() {
 
     fs::write(
         &config_path,
-        "project #= (\n    name = \"docs\",\n    version = \"1.2.3\",\n    author = \"Ada\",\n)\n",
+        "[in project_name:docs]\n[in version:1.2.3]\n[in author:Ada]\n",
     )
     .expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
     parse_project_config_for_test(&mut config, &config_path, &style_directives)
-        .expect("a grouped project record should parse and apply");
+        .expect("named inserts should parse and apply");
 
     assert_eq!(config.project_name, "docs");
     assert_eq!(config.version.as_deref(), Some("1.2.3"));
@@ -468,7 +447,7 @@ fn applies_grouped_project_record_to_config_fields() {
 }
 
 #[test]
-fn grouped_project_record_accepts_a_field_from_an_earlier_helper_record() {
+fn a_project_setting_reads_a_field_of_an_earlier_helper_record() {
     // Project settings can use fields from private helper records in the same source.
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
@@ -477,14 +456,14 @@ fn grouped_project_record_accepts_a_field_from_an_earlier_helper_record() {
 
     fs::write(
         &config_path,
-        "project_metadata #= (\n    channel = \"alpha\",\n)\nproject #= (\n    name = \"docs\",\n    author = project_metadata.channel,\n)\n",
+        "project_metadata #= (\n    channel = \"alpha\",\n)\n\n[in project_name:docs]\n[in author, project_metadata.channel]\n",
     )
     .expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
     parse_project_config_for_test(&mut config, &config_path, &style_directives)
-        .expect("a declare-first helper record should fold into the grouped project record");
+        .expect("a declare-first helper record should supply a project setting");
 
     assert_eq!(config.project_name, "docs");
     assert_eq!(config.author.as_deref(), Some("alpha"));
@@ -534,11 +513,7 @@ fn directory_project_with_minimal_config_uses_directory_name_and_defaults() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().join("docs");
     fs::create_dir_all(&root).expect("should create a directory project root");
-    fs::write(
-        root.join(settings::CONFIG_FILE_NAME),
-        "project #= ()\nhtml #= ()\n",
-    )
-    .expect("should write minimal config");
+    fs::write(root.join(settings::CONFIG_FILE_NAME), "").expect("should write minimal config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -676,9 +651,7 @@ fn hidden_section_output_inside_source_root_is_accepted_and_visible_output_is_re
     let write_config = |release_output: &str| {
         fs::write(
             &config_path,
-            format!(
-                "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    release_output = \"{release_output}\",\n)\n"
-            ),
+            format!("[in project_name:docs]\n[in release_output, \"{release_output}\"]\n"),
         )
         .expect("should write config");
     };
@@ -756,7 +729,7 @@ fn parses_config_explicit_hash_binding_mode() {
 
     fs::write(
         &config_path,
-        "version #String = \"1.0\"\nproject #= (\n    name = \"docs\",\n    version = version,\n)\n",
+        "version #String = \"1.0\"\n\n[in project_name:docs]\n[in version, version]\n",
     )
     .expect("should write config");
 
@@ -798,11 +771,11 @@ fn rejects_config_named_support_type_declarations() {
     let cases = [
         (
             "struct",
-            "SupportType = (\n   value String,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "SupportType = (\n   value String,\n)\n\n[in project_name:docs]\n",
         ),
         (
             "choice",
-            "Mode = (:\n    Ready,\n)\nproject #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "Mode = (:\n    Ready,\n)\n\n[in project_name:docs]\n",
         ),
         (
             "alias",
@@ -898,17 +871,14 @@ fn config_loader_hands_off_exact_declarations_and_folded_package_libraries() {
     fs::write(
         &config_path,
         "\
-@renderer::2027.2-debug as graphics
-@assets::2026.32.0
-private_root #= \"private/dependencies\"
-$config
-release_version #String = \"internal version\"
-project #= (
-    name = \"game\",
-    version = release_version,
-    package_libraries = [private_root, \"vendor\"],
-)
-",
+@renderer::2027.2-debug as graphics\n\
+@assets::2026.32.0\n\
+private_root #= \"private/dependencies\"\n\
+$config\n\
+release_version #String = \"internal version\"\n\n\
+[in project_name:game]\n\
+[in version, release_version]\n\
+[in package_libraries, [private_root, \"vendor\"]]\n",
     )
     .expect("should write config");
 
@@ -943,7 +913,7 @@ project #= (
 
     fs::write(
         &config_path,
-        "nothing #[String] = []\nproject #= (name = \"game\", package_libraries = nothing)\n",
+        "nothing #[String] = []\n\n[in project_name:game]\n[in package_libraries, nothing]\n",
     )
     .expect("should write config with explicit empty roots");
     let (_, loaded) = load_config_for_path_test(temp.path());
@@ -959,11 +929,12 @@ fn selected_package_config_uses_its_own_source_and_ignores_consumer_inputs() {
     fs::create_dir_all(&root).expect("should create selected build directory");
     let path = root.join(settings::CONFIG_FILE_NAME);
     let source = "\
-@assets::2026.32
-$config
-credit #String = \"package default\"
-project #= (name = \"renderer\", version = \"2027.2-debug\", author = credit)
-";
+@assets::2026.32\n\
+$config\n\
+credit #String = \"package default\"\n\n\
+[in project_name:renderer]\n\
+[in version:2027.2-debug]\n\
+[in author, credit]\n";
     fs::write(&path, source).expect("should write selected package config");
 
     let mut config = Config::new(root);
@@ -1045,45 +1016,45 @@ fn selected_package_config_diagnoses_authored_identity_and_library_policy() {
     let project_root = fs::canonicalize(temp.path()).expect("invoking root should canonicalize");
     for (source, reason, span_text, mismatch) in [
         (
-            "project #= (name = \"renderer\", version = \"2027.2\")\n",
+            "[in project_name:renderer]\n[in version:2027.2]\n",
             "invalid_config.invalid_project_setting_value",
-            "\"2027.2\"",
+            "2027.2",
             Some(("2027.2", "2027.2-debug")),
         ),
         (
-            "project #= (name = \"renderer\", version = \"2027.2.0-debug\")\n",
+            "[in project_name:renderer]\n[in version:2027.2.0-debug]\n",
             "invalid_config.invalid_project_setting_value",
-            "\"2027.2.0-debug\"",
+            "2027.2.0-debug",
             Some(("2027.2.0-debug", "2027.2-debug")),
         ),
         (
-            "project #= (name = \"other\", version = \"2027.2-debug\")\n",
+            "[in project_name:other]\n[in version:2027.2-debug]\n",
             "invalid_config.invalid_project_setting_value",
-            "\"other\"",
+            "other",
             Some(("other", "renderer")),
         ),
         (
-            "project #= (name = \"renderer\")\n",
-            "invalid_config.missing_required_record_field",
-            "project",
+            "[in project_name:renderer]\n",
+            "invalid_config.missing_required_setting",
+            "",
             None,
         ),
         (
-            "project #= (version = \"2027.2-debug\")\n",
-            "invalid_config.missing_required_record_field",
-            "project",
+            "[in version:2027.2-debug]\n",
+            "invalid_config.missing_required_setting",
+            "",
             None,
         ),
         (
-            "$config\nrequested #String = \"2027.2-debug\"\nproject #= (name = \"renderer\", version = requested)\n",
+            "$config\nrequested #String = \"2027.2-debug\"\n\n[in project_name:renderer]\n[in version, requested]\n",
             "invalid_config.config_qualifier_fixed_field",
-            "\"2027.2-debug\"",
+            "requested",
             None,
         ),
         (
-            "empty_roots #[String] = []\nproject #= (name = \"renderer\", version = \"2027.2-debug\", package_libraries = empty_roots)\n",
-            "invalid_config.unknown_record_field",
-            "[",
+            "empty_roots #[String] = []\n\n[in project_name:renderer]\n[in version:2027.2-debug]\n[in package_libraries, empty_roots]\n",
+            "invalid_config.dependency_setting_unsupported",
+            "package_libraries",
             None,
         ),
     ] {
@@ -1137,32 +1108,36 @@ fn selected_package_config_diagnoses_authored_identity_and_library_policy() {
 fn package_libraries_reject_wrong_elements_and_indirect_config_inputs() {
     let temp = tempfile::tempdir().expect("should create temp dir");
     let path = temp.path().join(settings::CONFIG_FILE_NAME);
-    for (source, reason, span_text) in [
+    let fixed = (
+        "MOTH-CONFIG-0001",
+        Some("invalid_config.config_qualifier_fixed_field"),
+    );
+    for (source, (code, reason), span_text) in [
         (
-            "project #= (package_libraries = [42])\n",
-            "invalid_config.invalid_config_value_shape",
-            "[",
+            "[in package_libraries, [42]]\n",
+            ("MOTH-TYPE-0001", None),
+            "42",
         ),
         (
-            "empty_roots #[I32] = []\nproject #= (package_libraries = empty_roots)\n",
-            "invalid_config.invalid_config_value_shape",
-            "[",
+            "empty_roots #[I32] = []\n\n[in package_libraries, empty_roots]\n",
+            ("MOTH-TYPE-0001", None),
+            "empty_roots",
         ),
         (
-            "$config\nroot_name #String = \"vendor\"\nroots #= [root_name]\nproject #= (package_libraries = roots)\n",
-            "invalid_config.config_qualifier_fixed_field",
-            "[",
+            "$config\nroot_name #String = \"vendor\"\nroots #= [root_name]\n\n[in package_libraries, roots]\n",
+            fixed,
+            "roots",
         ),
         (
-            "$config\nflag #Bool = true\nlibraries #= if flag then [\"packages\"] else [\"vendor\"]\nproject #= (name = \"app\", package_libraries = libraries)\n",
-            "invalid_config.config_qualifier_fixed_field",
-            "[",
+            "$config\nflag #Bool = true\nlibraries #= if flag then [\"packages\"] else [\"vendor\"]\n\n[in project_name:app]\n[in package_libraries, libraries]\n",
+            fixed,
+            "libraries",
         ),
     ] {
         fs::write(&path, source).expect("should write config");
         let mut config = Config::new(temp.path().to_path_buf());
         let failure = parse_project_config_for_test(&mut config, &path, &test_style_directives());
-        let failure = assert_project_config_identity(failure, "MOTH-CONFIG-0001", Some(reason));
+        let failure = assert_project_config_identity(failure, code, reason);
         assert_primary_span_text(&failure, &path, span_text);
     }
 }
@@ -1241,11 +1216,7 @@ fn ordinary_package_folder_does_not_collide_with_source_packages() {
     fs::create_dir_all(root.join("lib/helper")).expect("should create lib/helper");
     fs::write(root.join("@entry.moth"), "x ~= 1\n").expect("should write entry");
     fs::write(root.join("lib/helper/@mod.moth"), "foo #= 1\n").expect("should write root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -1278,7 +1249,7 @@ fn accepts_config_const_record_field_projection() {
 
     fs::write(
         &config_path,
-        "defaults #= (\n    version = \"1.2.3\",\n)\n\nproject #= (\n    name = \"docs\",\n    version = defaults.version,\n)\n",
+        "defaults #= (\n    version = \"1.2.3\",\n)\n\n[in project_name:docs]\n[in version, defaults.version]\n",
     )
     .expect("should write config");
 
@@ -1300,7 +1271,7 @@ fn malformed_dependency_path_keeps_precise_location_during_module_discovery() {
     let root = _tmp_root.path().to_path_buf();
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "@core//math sin\n[:ok]\n")
@@ -1380,7 +1351,7 @@ fn accepts_folded_template_initializer_for_compile_time_config_binding() {
 
     let config_path = root.join(settings::CONFIG_FILE_NAME);
 
-    fs::write(&config_path, "project #= (\n    name = [:docs],\n)\n").expect("should write config");
+    fs::write(&config_path, "[in project_name, [:docs]]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -1402,7 +1373,7 @@ fn accepts_config_local_reference_to_earlier_private_const() {
 
     fs::write(
         &config_path,
-        "version #= \"0.2.0\"\nproject #= (\n    name = \"docs\",\n    version = version,\n    author = version,\n)\n",
+        "version #= \"0.2.0\"\n\n[in project_name:docs]\n[in version, version]\n[in author, version]\n",
     )
     .expect("should write config");
 
@@ -1490,14 +1461,14 @@ fn accepts_config_scalar_private_helper() {
 
     fs::write(
         &config_path,
-        "helper #= \"1.2.3\"\nproject #= (\n    name = \"docs\",\n    version = helper,\n)\n",
+        "helper #= \"1.2.3\"\n\n[in project_name:docs]\n[in version, helper]\n",
     )
     .expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
     parse_project_config_for_test(&mut config, &config_path, &style_directives)
-        .expect("scalar helpers should fold into the project record");
+        .expect("scalar helpers should fold into the settings they supply");
 
     assert_eq!(config.version, Some("1.2.3".to_owned()));
 }
@@ -1527,7 +1498,7 @@ fn rejects_config_runtime_call_in_value() {
     assert_eq!(facts.produced_count, 0);
 }
 
-// ── Config value shape enforcement tests ──────────────────────────────────────
+// ── Config setting type tests ──────────────────────────────────────
 
 #[test]
 fn accepts_valid_bool_config_keys() {
@@ -1538,7 +1509,7 @@ fn accepts_valid_bool_config_keys() {
 
     fs::write(
         &config_path,
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    redirect_index_html = false,\n    html_inject_core_css = true,\n)\n",
+        "[in project_name:docs]\n[in redirect_index_html, false]\n[in html_inject_core_css, true]\n",
     )
     .expect("should write config");
 
@@ -1564,24 +1535,13 @@ fn rejects_core_string_key_with_bool_value() {
 
     let config_path = root.join(settings::CONFIG_FILE_NAME);
 
-    fs::write(
-        &config_path,
-        "project #= (\n    name = \"docs\",\n    version = true,\n)\n",
-    )
-    .expect("should write config");
+    fs::write(&config_path, "[in project_name:docs]\n[in version, true]\n")
+        .expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
     let failure = parse_project_config_for_test(&mut config, &config_path, &style_directives);
-    let boundary = assert_project_config_identity(
-        failure,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.invalid_config_value_shape"),
-    );
-    assert_eq!(
-        first_project_config_string(&boundary, 0),
-        "a string value or none"
-    );
+    let _ = assert_project_config_identity(failure, "MOTH-TYPE-0001", None);
 }
 
 #[test]
@@ -1591,22 +1551,17 @@ fn rejects_backend_bool_key_with_string_value() {
 
     let config_path = root.join(settings::CONFIG_FILE_NAME);
 
-    fs::write(
-        &config_path,
-        "html #= (\n    redirect_index_html = \"false\",\n)\n",
-    )
-    .expect("should write config");
+    fs::write(&config_path, "[in redirect_index_html:false]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
     let failure =
         parse_project_config_for_test_with_html_keys(&mut config, &config_path, &style_directives);
-    let boundary = assert_project_config_identity(
+    let _ = assert_project_config_identity(
         failure,
-        "MOTH-CONFIG-0001",
-        Some("invalid_config.invalid_config_value_shape"),
+        "MOTH-RULE-0052",
+        Some("invalid_template_slot.value_body_not_one_expression"),
     );
-    assert_eq!(first_project_config_string(&boundary, 0), "a boolean value");
 }
 
 #[test]
@@ -1618,7 +1573,7 @@ fn accepts_config_local_reference_after_shape_enforcement() {
 
     fs::write(
         &config_path,
-        "version #= \"0.2.0\"\nproject #= (\n    name = \"docs\",\n    version = version,\n)\n",
+        "version #= \"0.2.0\"\n\n[in project_name:docs]\n[in version, version]\n",
     )
     .expect("should write config");
 
@@ -1641,11 +1596,8 @@ fn detects_duplicate_top_level_config_constants() {
 
     let config_path = root.join(settings::CONFIG_FILE_NAME);
 
-    fs::write(
-        &config_path,
-        "project #= (\n    name = \"docs\",\n)\nproject #= (\n    name = \"other\",\n)\n",
-    )
-    .expect("should write config");
+    fs::write(&config_path, "helper #= \"docs\"\nhelper #= \"other\"\n")
+        .expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -1671,7 +1623,7 @@ fn authored_config_keeps_non_canonical_spelling_in_duplicate_diagnostic() {
     let config_path = root.join("@config.moth");
     fs::write(
         &config_path,
-        "project #= (\n    name = \"docs\",\n)\nproject #= (\n    name = \"other\",\n)\n",
+        "[in project_name:docs]\n[in project_name:other]\n",
     )
     .expect("should write config");
 
@@ -1709,11 +1661,7 @@ fn authored_config_resolver_uses_canonical_parent_for_noncanonical_spelling() {
 
     fs::create_dir_all(root.join("sub")).expect("should create sub dir");
     let config_path = root.join("@config.moth");
-    fs::write(
-        &config_path,
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(&config_path, "[in project_name:docs]\n").expect("should write config");
 
     let non_canonical_config_path = root.join("sub").join("..").join("@config.moth");
 
@@ -1735,11 +1683,7 @@ fn project_local_lib_directory_is_ignored_as_source_package_root() {
     fs::write(root.join("src/@entry.moth"), "x ~= 1\n").expect("should write entry");
     fs::write(root.join("lib/helper/@mod.moth"), "foo #= 1\n").expect("should write root");
     fs::write(root.join("lib/helper/utils.moth"), "bar #= 2\n").expect("should write lib file");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let config = Config::new(root.clone());
     let mut string_table = StringTable::new();
@@ -1792,11 +1736,7 @@ fn builder_package_prefix_is_independent_of_ordinary_lib_directory() {
         "foo #= 1\n",
     )
     .expect("should write builder package root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let config = Config::new(root.clone());
     let mut string_table = StringTable::new();
@@ -1971,11 +1911,7 @@ fn config_symlink_outside_the_selected_root_diagnoses() {
     let root = _temp.path().join("docs");
     let outside = _temp.path().join("outside.moth");
     fs::create_dir_all(&root).expect("should create directory project root");
-    fs::write(
-        &outside,
-        "project #= (\n    name = \"outside\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write external config");
+    fs::write(&outside, "[in project_name:outside]\n").expect("should write external config");
     symlink(&outside, root.join(settings::CONFIG_FILE_NAME))
         .expect("should create external config symlink");
 
@@ -1999,11 +1935,7 @@ fn in_root_config_symlink_to_differently_named_source_loads() {
     let root = _temp.path().join("docs");
     fs::create_dir_all(&root).expect("should create directory project root");
     let target = root.join("actual_config.moth");
-    fs::write(
-        &target,
-        "project #= (\n    name = \"linked\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write in-root config target");
+    fs::write(&target, "[in project_name:linked]\n").expect("should write in-root config target");
     symlink("actual_config.moth", root.join(settings::CONFIG_FILE_NAME))
         .expect("should create in-root config symlink");
 
@@ -2241,8 +2173,7 @@ fn unreadable_config_diagnoses_when_permissions_are_enforced() {
     let root = _temp.path().join("docs");
     fs::create_dir_all(&root).expect("should create directory project root");
     let config_path = root.join(settings::CONFIG_FILE_NAME);
-    fs::write(&config_path, "project #= (name = \"docs\")\nhtml #= ()\n")
-        .expect("should write config");
+    fs::write(&config_path, "[in project_name:docs]\n").expect("should write config");
     fs::set_permissions(&config_path, fs::Permissions::from_mode(0o000))
         .expect("should remove config permissions");
 
@@ -2268,4 +2199,31 @@ fn unreadable_config_diagnoses_when_permissions_are_enforced() {
         "an unreadable config must diagnose"
     );
     assert_eq!(config.project_name, "");
+}
+
+#[test]
+fn equal_effective_values_publish_equal_fingerprints() {
+    let fingerprints = |source: &str| {
+        let temp = tempfile::tempdir().expect("should create temp dir");
+        let config_path = temp.path().join(settings::CONFIG_FILE_NAME);
+        fs::write(&config_path, source).expect("should write config");
+        let mut config = Config::new(temp.path().to_path_buf());
+        parse_project_config_for_test(&mut config, &config_path, &test_style_directives())
+            .expect("config should parse");
+        config_boundary::effective_project_fields(&config, &StringTable::new())
+            .expect("fixed settings should project")
+            .into_iter()
+            .map(|field| (field.name, field.fingerprint))
+            .collect::<Vec<_>>()
+    };
+
+    let direct = fingerprints("[in project_name:docs]\n[in version:1.0.0]\n");
+    let through_helpers = fingerprints(
+        "site #= \"docs\"\nmissing #String? = none\n\n\
+         [in project_name, site]\n[in version:1.0.0]\n[in author, missing]\n",
+    );
+
+    assert_eq!(direct, through_helpers);
+    let changed = fingerprints("[in project_name:docs]\n[in version:1.0.1]\n");
+    assert_ne!(direct, changed);
 }

@@ -1,3 +1,1 @@
-project #= (
-    name = "production_start_error_no_dev_dependency")
-html #= ()
+[in project_name:production_start_error_no_dev_dependency]

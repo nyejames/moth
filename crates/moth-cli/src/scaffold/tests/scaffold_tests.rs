@@ -585,7 +585,7 @@ fn end_to_end_force_overwrites_scaffold_owned_files_only() {
     assert!(result.is_ok(), "expected success, got: {result:?}");
 
     let config_content = fs::read_to_string(project_dir.join("@config.moth")).unwrap();
-    assert!(config_content.contains("name = \""));
+    assert!(config_content.contains("[in project_name:"));
 
     let user_content = fs::read_to_string(project_dir.join("user-file.txt")).unwrap();
     assert_eq!(user_content, "keep me");
@@ -625,7 +625,7 @@ fn generated_files_exactly_match_templates() {
     write_scaffold(&target, false, &mut prompt).unwrap();
 
     let config = fs::read_to_string(project_dir.join("@config.moth")).unwrap();
-    assert!(config.contains("name = \"Test_Site\""));
+    assert!(config.contains("[in project_name:Test_Site]"));
     assert!(!config.contains("version"));
     assert!(!config.contains("entry_root"));
     assert_eq!(

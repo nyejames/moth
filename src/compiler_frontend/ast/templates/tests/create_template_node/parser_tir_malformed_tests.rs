@@ -975,6 +975,7 @@ fn empty_body_uses_immutable_binding_initializer_evidence() {
 #[test]
 fn settled_receiver_heads_keep_their_base_defaults() {
     use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+    use crate::compiler_frontend::ast::templates::top_level_templates::ConstFragmentValue;
 
     let (ast, _, strings) = parse_single_file_ast(concat!(
         "card #= [:<p>[from = \"default\"]</p>]\n",
@@ -984,7 +985,7 @@ fn settled_receiver_heads_keep_their_base_defaults() {
         "[:local=[text]|conditional=[conditional]|projected=[pattern.card:]]\n",
     ));
     let fragment = &ast.const_top_level_fragments[0];
-    let ConstStringValue::Text(value) = fragment.value else {
+    let ConstFragmentValue::Text(ConstStringValue::Text(value)) = fragment.value else {
         panic!("expected plain folded text");
     };
     assert_eq!(
@@ -1026,7 +1027,7 @@ fn structural_templates_cannot_escape_at_storage_positions() {
         let reason = if insert {
             "invalid_template_structure.helper_outside_wrapper_slot"
         } else {
-            "invalid_template_structure.open_head_wrapper_requires_body"
+            "invalid_template_structure.open_head_wrapper_not_applied"
         };
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0022", Some(reason));
         let index = declarations.matches(name).count();
@@ -1037,6 +1038,170 @@ fn structural_templates_cannot_escape_at_storage_positions() {
             ast_error_primary_span(diagnostic),
             Some(LayoutSite::nth(name, index).span_in(&source)),
             "{body}",
+        );
+    }
+}
+
+#[test]
+fn whole_inserts_reject_the_exact_extra_or_unfinished_token() {
+    let declarations = concat!(
+        "rows #[I32] = [:[from r]]\n",
+        "open #[I32] = [:[from]]\n",
+        "stored #= [in r, 1]\n",
+        "held #= (wrapper = open)\n",
+        "Box type T = (v T)\n",
+    );
+    let directive = "MOTH-SYNTAX-0021";
+    let structure = "MOTH-SYNTAX-0022";
+    let alone = "invalid_template_directive.whole_insert_not_alone";
+    let operand = "invalid_template_directive.missing_insert_operand";
+    let escape = "invalid_template_structure.helper_outside_wrapper_slot";
+    for (value, code, reason, token) in [
+        ("[in r, ]", directive, operand, "]"),
+        ("[rows, [in r, ]]", directive, operand, "]"),
+        ("[rows, [in r, 7, 8]]", directive, alone, "8"),
+        ("[rows, [7, in r, 8]]", directive, alone, "in"),
+        (
+            "[in r]",
+            directive,
+            "invalid_template_directive.missing_directive_body",
+            "]",
+        ),
+        (
+            "[in, 7]",
+            directive,
+            "invalid_template_directive.missing_argument",
+            ",",
+        ),
+        (
+            "[in r, 7 8]",
+            directive,
+            "invalid_template_directive.unexpected_arguments",
+            "8",
+        ),
+        (
+            "[in r, open]",
+            structure,
+            "invalid_template_structure.open_head_wrapper_not_applied",
+            "open",
+        ),
+        ("[in r, stored]", structure, escape, "stored"),
+        (
+            "[in r, held]",
+            structure,
+            "invalid_template_structure.open_head_wrapper_not_applied",
+            "held",
+        ),
+        (
+            "[in r, Box(1).v]",
+            structure,
+            "invalid_template_structure.runtime_value_in_const_template_head",
+            "Box(1).v",
+        ),
+    ] {
+        let source = format!("{declarations}run {{:\nvalue #= {value}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+        let start = source.find(value).expect("authored value")
+            + value.find(token).expect("offending token");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth(token, source[..start].matches(token).count()).span_in(&source)),
+            "{value}",
+        );
+    }
+
+    // A wrong key outranks an operand that only a receiver could type.
+    for value in [
+        "[rows, [in q, none]]",
+        "[rows, [in q, []]]",
+        "[rows:[in q, []]]",
+    ] {
+        let source = format!("{declarations}run {{:\nvalue #= {value}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let unknown = "invalid_template_slot.insert_targets_unknown_named_slot";
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0052", Some(unknown));
+        let insert = source.find("[in q").expect("authored insert");
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth("[", source[..insert].matches('[').count()).span_in(&source)),
+            "{value}",
+        );
+    }
+
+    // A runtime binding can't hold an insert, whatever its operand's type.
+    for operand in ["n", "1", "1 + 1", "Box(1)", "[1, 2]"] {
+        let source = format!("{declarations}run {{ n I32:\nvalue = [in r, {operand}]\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, structure, Some(escape));
+    }
+}
+
+/// A runtime insert without a receiver reports what its colon form reports.
+#[test]
+fn whole_inserts_without_a_receiver_report_the_insert() {
+    let declarations = "card #= [:<b>[from r]</b>]\n";
+    let outside = (
+        "MOTH-RULE-0052",
+        "invalid_template_slot.insert_outside_parent_slot",
+    );
+    let unresolved = (
+        "MOTH-SYNTAX-0022",
+        "invalid_template_structure.runtime_control_flow_unresolved_insert",
+    );
+    for (value, (code, reason)) in [
+        ("[[in r, 4]:a]", outside),
+        ("[:a[in r, 4]]", outside),
+        ("[:a[in r:[4]]]", outside),
+        // The local's numeric type is still open here.
+        ("[:a[in r, count + 1]]", outside),
+        ("[card:[if flag:[in r, 1 + 1]]]", unresolved),
+        ("[card:[if flag:[in r:[1 + 1]]]]", unresolved),
+    ] {
+        let source =
+            format!("{declarations}run {{flag Bool -> String:\ncount = 3\nreturn {value}\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(&failure, code, Some(reason));
+    }
+}
+
+#[test]
+fn an_annotation_types_a_stored_whole_insert() {
+    for (annotation, operand, rejection) in [
+        ("[U64]", "5", None),
+        ("[U64]", "[5, 6]", None),
+        ("[U64]", "[]", None),
+        ("[I32?]", "none", None),
+        ("[Box of I32]", "Box(1)", None),
+        ("String", "5", None),
+        // The operand counts its members, not its rendered width.
+        ("[2 I32]", "3", None),
+        ("[2 I32]", "[1, 2]", None),
+        ("[2 String]", "\"abcdef\"", None),
+        // An empty operand can be one empty member, as it is with a receiver.
+        ("[[I32]]", "[]", None),
+        ("[String]", "[]", None),
+        ("[I32]", "\"x\"", Some(("MOTH-TYPE-0001", None))),
+        (
+            "String",
+            "[1]",
+            Some((
+                "MOTH-SYNTAX-0022",
+                Some("invalid_template_structure.unsupported_type_in_template_head"),
+            )),
+        ),
+    ] {
+        let source = format!("Box type T = (v T)\nstored #{annotation} = [in r, {operand}]\n");
+        let Some((code, reason)) = rejection else {
+            parse_single_file_ast(&source);
+            continue;
+        };
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, code, reason);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::nth(operand, source.matches(operand).count() - 1).span_in(&source)),
+            "{annotation} {operand}",
         );
     }
 }
@@ -1058,7 +1223,7 @@ fn open_template_rejection_precedes_default_and_const_return_type_checks() {
         let diagnostic = assert_ast_diagnostic(
             &failure,
             "MOTH-SYNTAX-0022",
-            Some("invalid_template_structure.open_head_wrapper_requires_body"),
+            Some("invalid_template_structure.open_head_wrapper_not_applied"),
         );
         let primary = if token == "card" {
             LayoutSite::nth("card", 1)
@@ -1393,7 +1558,10 @@ fn slot_loop_repair_prepares_values_in_an_ordinary_loop_before_routing() {
         "labels #[String] = [\"2 GBP\", \"3 GBP\"]\n",
         "[:[cells:[labels]][loop labels:!]]\n",
     ));
-    let ConstStringValue::Text(value) = ast.const_top_level_fragments[0].value else {
+    use crate::compiler_frontend::ast::templates::top_level_templates::ConstFragmentValue;
+    let ConstFragmentValue::Text(ConstStringValue::Text(value)) =
+        ast.const_top_level_fragments[0].value
+    else {
         panic!("expected the price list to fold to text");
     };
     assert_eq!(strings.resolve(value), "<li>2 GBP</li><li>3 GBP</li>!!");

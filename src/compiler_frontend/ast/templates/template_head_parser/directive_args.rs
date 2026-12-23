@@ -29,6 +29,8 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
+use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_initializer;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -233,6 +235,61 @@ pub(super) fn declaration_operand(
             resources.path_fork,
         )?,
     )
+}
+
+/// Complete an operand's numeric positions before the template around it.
+///
+/// WHAT: parses in a scope with its own numeric tables, then settles any fragment that waits
+/// for them, such as a generic constructor inferred from a literal.
+/// WHY: the enclosing template may still hold unfinished positions, which this can't complete.
+pub(super) fn parse_independent_operand(
+    resources: ExpressionParseResources<'_, '_, '_>,
+    parse: impl FnOnce(ExpressionParseResources<'_, '_, '_>) -> Result<OwnedExpr, ExpressionParseError>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let suspended = resources
+        .scope_context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericInitializer(..)));
+    let (scope, deferral) =
+        if let Some(DirectiveFrame::NumericInitializer(saved, position)) = suspended {
+            resources.token_stream.set_position(position)?;
+            (saved.resume(resources.scope_context), None)
+        } else {
+            let scope = resources.scope_context.new_independent_operand_context();
+            let parsed = parse(ExpressionParseResources {
+                scope_context: &scope,
+                token_stream: resources.token_stream,
+                type_interner: resources.type_interner,
+                expression_builder: resources.expression_builder,
+                const_values: resources.const_values,
+                string_table: resources.string_table,
+                path_fork: resources.path_fork,
+                ..resources
+            });
+            match parsed {
+                Err(error @ ExpressionParseError::NumericDeferral(_)) => (
+                    scope,
+                    Some(error.take_numeric_deferral("a stored insert's operand")?),
+                ),
+                parsed => return parsed,
+            }
+        };
+    let completed = complete_numeric_initializer(
+        deferral,
+        DeferredExpressionServices {
+            context: &scope,
+            type_interner: resources.type_interner,
+            expression_builder: resources.expression_builder,
+            const_values: resources.const_values,
+            string_table: resources.string_table,
+            path_fork: resources.path_fork,
+        },
+    );
+    DirectiveFrame::retain(completed, || {
+        DirectiveFrame::NumericInitializer(
+            Box::new(scope.suspend()),
+            resources.token_stream.position(),
+        )
+    })
 }
 
 /// Report an extra directive operand before expression parsing can mistake it for a missing operator.

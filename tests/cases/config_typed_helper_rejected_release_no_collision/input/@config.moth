@@ -1,5 +1,0 @@
-frame #[8 Char] = [:[from]]
-html #= (
-    dev_output = "_release",
-    release_output = frame,
-)

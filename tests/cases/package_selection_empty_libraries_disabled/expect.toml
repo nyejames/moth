@@ -6,7 +6,7 @@ warnings = "forbid"
 diagnostic_codes = ["MOTH-CONFIG-0001"]
 message_contains = [
     "'2027.2-debug' for config setting 'renderer'",
-    "project.package_libraries disables package lookup",
+    "package_libraries disables package lookup",
 ]
 
 [[backends.html.diagnostic_assertions]]

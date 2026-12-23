@@ -1,0 +1,18 @@
+-- A head without a colon holds the key and one complete value.
+values #[I32] = [2]
+
+extra_operand {:
+    value #= [in r, 1, 2]
+}
+formatter {:
+    value #= [in r, "x", $md]
+}
+spread {:
+    value #= [in r, ..values]
+}
+bare_none {:
+    value #= [in r, none]
+}
+bare_empty {:
+    value #= [in r, []]
+}

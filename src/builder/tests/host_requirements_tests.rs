@@ -21,8 +21,8 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
-/// The mandatory project configuration record.
-const CONFIG_SOURCE: &str = "project #= (\n    name = \"docs\",\n)\n";
+/// Supplies only the mandatory `project_name` setting.
+const CONFIG_SOURCE: &str = "[in project_name:docs]\n";
 
 /// The facade a native host import test compiles. `log` and `has_prefix` are both host bindings.
 const IMPORTING_FACADE_SOURCE: &str = "\

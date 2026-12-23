@@ -1417,7 +1417,7 @@ fn canonical_tail_retains_donor_only_package_identity() {
     fs::write(&donor_path, DONOR).expect("the donor should be written");
     fs::write(
         project_directory.path().join("@config.moth"),
-        "project #= (name = \"snapshots\", entry_root = \"src\")\nhtml #= ()\n",
+        "[in project_name:snapshots]\n[in entry_root:src]\n",
     )
     .expect("the project config should be written");
 
@@ -1899,11 +1899,8 @@ fn generated_sidecar_warning_frontend(
     let package_root = project_root.join("packages/builder/test/warnpkg");
     std::fs::create_dir_all(&source_root).expect("project source root should be created");
     std::fs::create_dir_all(&package_root).expect("source-package root should be created");
-    std::fs::write(
-        source_root.join("@config.moth"),
-        "project #= (name = \"docs\")\nhtml #= ()\n",
-    )
-    .expect("project config should be written");
+    std::fs::write(source_root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("project config should be written");
     std::fs::write(source_root.join("@entry.moth"), "value = 1\n")
         .expect("project page should be written");
     std::fs::write(
@@ -2005,6 +2002,7 @@ fn publish_generated_sidecar_boundary(
             crate::compiler_frontend::module_compilation::artefact::EntryRootMetadata {
                 entry_point: PathBuf::from(module_path),
                 const_top_level_fragments: Vec::new(),
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity::default(),
             },
         );

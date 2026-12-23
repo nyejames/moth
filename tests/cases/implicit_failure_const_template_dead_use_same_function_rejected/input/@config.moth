@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_const_template_dead_use_same_function_rejected")
-html #= ()
+[in project_name:implicit_failure_const_template_dead_use_same_function_rejected]

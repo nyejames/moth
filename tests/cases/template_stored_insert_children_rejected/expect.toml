@@ -1,0 +1,40 @@
+entry = "."
+
+# An imported stored insert is grouped and refused exactly as its local twin.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 9
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 3
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 15
+column = 22
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 4
+column = 25

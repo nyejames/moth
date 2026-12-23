@@ -33,12 +33,9 @@
 (choice_variant name: (identifier) @constant.enum)
 (field_declaration name: (identifier) @property)
 (field_declaration qualifier: "~" @operator)
-(qualified_type (identifier) @module . ".")
-(qualified_type (identifier) @type .)
 (generic_parameters "type" @keyword.type)
 (generic_parameter name: (identifier) @type.parameter)
 (generic_parameter ["is" "and"] @keyword.type)
-(generic_type "of" @keyword.type)
 (trait_declaration name: (identifier) @type.trait "must" @keyword.type)
 (trait_conformance type: (type_name) @type "must" @keyword.type)
 (trait_reference) @type.trait
@@ -61,7 +58,6 @@
  (#eq? @variable.builtin "this"))
 (receiver_parameter qualifier: "~" @operator)
 (return_contract "->" @operator)
-(optional_type operator: "?" @operator)
 (error_return_slot operator: "!" @operator)
 (never_return operator: "!" @operator)
 

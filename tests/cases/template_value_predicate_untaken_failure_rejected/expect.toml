@@ -1,0 +1,16 @@
+entry = "."
+
+# A constant failure inside a branch which no supply selects is still reported, as in an
+# ordinary `if`.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0053"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 48

@@ -297,7 +297,7 @@ project modules is deferred.
 The compiler's sole default library is `<project root>/packages/`. Each
 installation uses `<library>/<package name>/<canonical ObVer>/`. Its
 `@config.moth` must declare matching name and version metadata, and a directly
-contained `@package.moth` publishes the facade. Fixed `project.package_libraries`
+contained `@package.moth` publishes the facade. Fixed `package_libraries`
 settings replace the default. An explicit empty collection disables lookup:
 the compiler diagnoses declarations without probing for installations or
 falling back. There is no global library or automatic directory creation.

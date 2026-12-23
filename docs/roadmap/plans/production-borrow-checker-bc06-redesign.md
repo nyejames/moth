@@ -1698,7 +1698,7 @@ The candidate also rejects these unsafe accepts from the baseline. The first thr
 
 ## 2. Witness set
 
-Each witness below is a one-function scratch extraction with the fixture's spans preserved. The `@config.moth` is `project #= (name = "test_project")` and `html #= ()`. Run them with:
+Each witness below is a one-function scratch extraction with the fixture's spans preserved. The `@config.moth` is `[in project_name:test_project]`. Run them with:
 
 ```bash
 for d in tmp/bc06/witness/w*/; do bash tmp/bc06/witness/run.sh <moth-binary> "$d"; done

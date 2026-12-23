@@ -1,3 +1,1 @@
-project #= (
-    name = "template_const_loop_runtime_step_rejected")
-html #= ()
+[in project_name:template_const_loop_runtime_step_rejected]

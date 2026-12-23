@@ -9,6 +9,7 @@
 //! - Core directives encode language semantics and structural helpers, so their
 //!   control flow belongs in one dedicated module.
 
+use super::control_flow_suffix::inline_token_range_span;
 use super::directive_args::{declaration_operand, reject_directive_operand};
 use super::head_parser::parse_directive_operand_expression_with_resources;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -25,17 +26,26 @@ use crate::compiler_frontend::ast::expressions::eval_expression::ExpressionTypin
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOperationView, ExpressionView,
 };
+use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
+use crate::compiler_frontend::ast::statements::match_patterns::{
+    OptionCaptureBinding, parse_option_capture_binding,
+};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::styles::raw::configure_raw_style;
 use crate::compiler_frontend::ast::templates::template::{
-    BodyWhitespacePolicy, SlotDeclaration, SlotKey, Style, TemplateType,
+    BodyWhitespacePolicy, SlotDeclaration, SlotKey, SlotParameter, Style, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
-use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::tir::{
+    ConstructionOutput, collection_receiver_output,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
+use crate::compiler_frontend::ast::type_resolution::{
+    TypeResolutionContext, TypeResolutionContextInputs, resolve_parsed_type_annotation,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, templates,
@@ -44,12 +54,19 @@ use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, CompilerStage, InvalidTemplateDirectiveReason,
     InvalidTemplateStructureReason,
 };
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::declaration_syntax::type_syntax::{
+    TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor, token_can_start_type_atom,
+};
+use crate::compiler_frontend::headers::HeaderParseFailure;
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::CoreStyleDirectiveKind;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
 };
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRange, TokenTag};
+use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_declared_type;
 use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
@@ -61,7 +78,10 @@ use std::sync::Arc;
 /// Typed result for the connected core-directive family.
 type CoreDirectiveResult<T> = Result<T, TemplateError>;
 
-/// Parses a slot key and its optional compile-time default.
+/// Parses a slot key, its optional value type and its optional compile-time default.
+///
+/// A type makes the key take exactly one value. The type also types the default, so it
+/// never waits for the surrounding construction to choose a receiver.
 ///
 /// The caller leaves the cursor on the `from` keyword token. A successful return
 /// leaves it after the declaration so the head parser continues with the
@@ -90,12 +110,23 @@ pub(crate) fn parse_slot_declaration(
         SlotKeyForm::Declaration,
     )?;
 
+    let parameter = parse_slot_parameter(
+        directive_name,
+        &key,
+        token_stream,
+        context,
+        type_interner,
+        const_values,
+        string_table,
+    )?;
+
     let mut retained = None;
     token_stream.skip_newlines();
     let default = if token_stream.current_tag() == TokenTag::ASSIGN {
         token_stream.advance();
         token_stream.skip_newlines();
-        if let (None, Some(close)) = receiving
+        if parameter.is_none()
+            && let (None, Some(close)) = receiving
             && token_stream.position() < close
         {
             retained = Some(RetainedTemplateOperand::capture(
@@ -108,7 +139,9 @@ pub(crate) fn parse_slot_declaration(
         } else {
             parse_slot_default(
                 directive_name,
-                receiving.0,
+                parameter
+                    .map(SlotDefaultReceiver::Parameter)
+                    .or(receiving.0.map(SlotDefaultReceiver::Construction)),
                 token_stream,
                 DeferredExpressionServices {
                     context,
@@ -127,7 +160,179 @@ pub(crate) fn parse_slot_declaration(
     token_stream.skip_newlines();
     reject_slot_body(token_stream)?;
 
-    Ok((SlotDeclaration::new(key, default), retained))
+    let mut declaration = SlotDeclaration::new(key, default);
+    declaration.parameter = parameter;
+    if let Some(parameter) = &mut declaration.parameter
+        && default.is_none()
+    {
+        declaration.default = imply_absent_default(parameter, type_interner, const_values)?;
+    }
+    Ok((declaration, retained))
+}
+
+/// The contract of one value key of `type_id`.
+pub(in crate::compiler_frontend::ast::templates) fn value_slot_parameter(
+    type_id: TypeId,
+    type_interner: &mut AstTypeInterner<'_>,
+) -> SlotParameter {
+    let environment = type_interner.environment_mut_for_derived_types();
+    SlotParameter {
+        type_id,
+        lane: ConstructionOutput::for_parameter(type_id, environment),
+        body: collection_receiver_output(ExpectedType::Known(type_id), environment),
+        implied_default: false,
+        implied_type: false,
+    }
+}
+
+/// The `none` an optional value without an authored default falls back to.
+pub(super) fn imply_absent_default(
+    parameter: &mut SlotParameter,
+    type_interner: &AstTypeInterner<'_>,
+    const_values: &mut ConstValueStore,
+) -> CoreDirectiveResult<Option<ConstValueId>> {
+    if !type_interner.environment().is_option(parameter.type_id) {
+        return Ok(None);
+    }
+    let absent =
+        const_values.insert_resolved(parameter.type_id, ConstValuePayload::OptionNone, None)?;
+    parameter.implied_default = true;
+    Ok(Some(parameter_default(
+        parameter.lane,
+        absent,
+        const_values,
+    )?))
+}
+
+/// Parses the type which makes a declaration take one value.
+///
+/// A default key has no name for the type to follow, so `[from, T]` marks it with a comma.
+fn parse_slot_parameter(
+    directive_name: StringId,
+    key: &SlotKey,
+    token_stream: &mut AstCursor<'_>,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    const_values: &ConstValueStore,
+    string_table: &mut StringTable,
+) -> CoreDirectiveResult<Option<SlotParameter>> {
+    token_stream.skip_newlines();
+    let separator = token_stream.current_span();
+    if *key == SlotKey::Default {
+        if token_stream.current_tag() != TokenTag::COMMA {
+            return Ok(None);
+        }
+        token_stream.advance();
+        token_stream.skip_newlines();
+        if !token_can_start_type_atom(token_stream.current_tag()) {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::MissingSlotType,
+                Some(separator),
+            )
+            .into());
+        }
+    } else if !token_can_start_type_atom(token_stream.current_tag()) {
+        // The caller reports whatever follows the key as an extra head item.
+        return Ok(None);
+    }
+    let end = token_stream.length();
+    let (type_id, _) = parse_slot_type(
+        token_stream,
+        end,
+        context,
+        type_interner,
+        const_values,
+        string_table,
+    )?;
+    Ok(Some(value_slot_parameter(type_id, type_interner)))
+}
+
+/// Parses and resolves the type written in a slot declaration or slot-loop source.
+///
+/// WHAT: leaves the cursor after the type's last token, before any following newlines.
+///       `end` bounds the head the type belongs to.
+/// WHY: `[from key T]` and `[loop from key [T] |item|:...]` name their receiving type with
+///      the same syntax and visibility rules.
+pub(super) fn parse_slot_type(
+    token_stream: &mut AstCursor<'_>,
+    end: usize,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    const_values: &ConstValueStore,
+    string_table: &mut StringTable,
+) -> CoreDirectiveResult<(TypeId, Option<SourceSpan>)> {
+    let start = token_stream.position();
+    let authored_span = token_stream.current_span();
+    let mut declaration = token_stream.declaration_cursor();
+    let parsed_type = parse_type_annotation_cursor(
+        &mut declaration,
+        TypeAnnotationContext::SignatureParameter,
+        string_table,
+        TypeLineBreaks::Whitespace,
+    )
+    .map_err(|failure| match failure {
+        HeaderParseFailure::Diagnostic(diagnostic) => TemplateError::Diagnostic(diagnostic),
+        HeaderParseFailure::Infrastructure(error) => TemplateError::from(error),
+    })?;
+    let mut type_end = declaration.position().min(end);
+    while type_end > start + 1
+        && token_stream
+            .token_ref_at(type_end - 1)
+            .is_some_and(|token| token.tag() == TokenTag::NEWLINE)
+    {
+        type_end -= 1;
+    }
+    let type_span =
+        inline_token_range_span(token_stream, start, type_end - 1).or(Some(authored_span));
+    let mut type_resolution_context =
+        TypeResolutionContext::from_inputs(TypeResolutionContextInputs {
+            declaration_table: &context.top_level_declarations,
+            visible_declaration_ids: context.visible_declaration_ids.as_ref(),
+            visible_external_symbols: context
+                .file_visibility
+                .as_ref()
+                .map(|fv| &fv.visible_external_symbols),
+            visible_source_bindings: context
+                .file_visibility
+                .as_ref()
+                .map(|fv| &fv.visible_source_names),
+            visible_type_aliases: context
+                .file_visibility
+                .as_ref()
+                .map(|fv| &fv.visible_type_alias_names),
+            resolved_type_aliases: context.resolved_type_aliases.as_deref(),
+            generic_declarations_by_path: context.generic_declarations_by_path.as_deref(),
+            type_environment: type_interner.environment_mut_for_derived_types(),
+            const_values,
+            visible_namespace_records: context
+                .file_visibility
+                .as_ref()
+                .map(|fv| &fv.visible_namespace_records),
+            trait_environment: Some(context.trait_environment()),
+            trait_evidence_environment: Some(context.trait_evidence_environment()),
+            visible_trait_names: context
+                .file_visibility
+                .as_ref()
+                .map(|fv| &fv.visible_trait_names),
+        })
+        .with_active_generic_type_context(context.active_generic_type_context());
+    let resolved = resolve_parsed_type_annotation(
+        &parsed_type,
+        type_span,
+        &mut type_resolution_context,
+        string_table,
+        Some(context),
+    )?;
+    let Some(type_id) = resolved.type_id else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "a slot type annotation resolved without a TypeId",
+        )
+        .into());
+    };
+    token_stream.set_position(type_end)?;
+    Ok((type_id, type_span))
 }
 
 /// Which structural keyword owns one slot-key position.
@@ -159,7 +364,27 @@ impl SlotKeyForm {
     }
 }
 
-/// Parses `[if from ...]`'s optional slot target.
+/// The authored `[if from ...]` head: a routed presence test or a value predicate.
+pub(super) enum GuardDeclaration {
+    Presence(SlotKey),
+    Predicate(Box<PredicateSyntax>),
+}
+
+/// The parts of `[if from KEY TYPE? is TEST]` before the key's value contract is known.
+pub(super) struct PredicateSyntax {
+    pub(super) key: SlotKey,
+    pub(super) declared_type: Option<TypeId>,
+    pub(super) test: PredicateTestSyntax,
+    pub(super) test_span: Option<SourceSpan>,
+}
+
+pub(super) enum PredicateTestSyntax {
+    Boolean(bool),
+    Absent,
+    Present(OptionCaptureBinding),
+}
+
+/// Parses `[if from ...]`'s optional slot target, inline type and value test.
 ///
 /// The caller leaves the cursor on the `from` keyword token after consuming `if`.
 /// A successful return leaves it on a head boundary the head parser owns: the `:`
@@ -168,8 +393,11 @@ impl SlotKeyForm {
 pub(super) fn parse_presence_guard_declaration(
     directive_name: StringId,
     token_stream: &mut AstCursor<'_>,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    const_values: &ConstValueStore,
     string_table: &mut StringTable,
-) -> CoreDirectiveResult<SlotKey> {
+) -> CoreDirectiveResult<GuardDeclaration> {
     advance_past_slot_keyword(directive_name, token_stream)?;
 
     let key = parse_slot_key(
@@ -180,6 +408,121 @@ pub(super) fn parse_presence_guard_declaration(
     )?;
 
     token_stream.skip_newlines();
+    let type_span = token_stream.current_span();
+    // A comma before a type marks the default key, as in a declaration.
+    let declared_type = parse_slot_parameter(
+        directive_name,
+        &key,
+        token_stream,
+        context,
+        type_interner,
+        const_values,
+        string_table,
+    )?
+    .map(|parameter| parameter.type_id);
+    token_stream.skip_newlines();
+
+    if token_stream.current_tag() != TokenTag::IS {
+        if declared_type.is_some() {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::PredicateTypeWithoutTest,
+                Some(type_span),
+            )
+            .into());
+        }
+        reject_guard_suffix(directive_name, token_stream)?;
+        return Ok(GuardDeclaration::Presence(key));
+    }
+
+    token_stream.advance();
+    token_stream.skip_newlines();
+    let test_span = Some(token_stream.current_span());
+    let test = match token_stream.current_tag() {
+        TokenTag::BOOL_LITERAL => {
+            let value = token_stream
+                .current()
+                .and_then(|token| token.bool_value())
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "boolean literal token had no payload",
+                    )
+                })?;
+            token_stream.advance();
+            PredicateTestSyntax::Boolean(value)
+        }
+        TokenTag::NONE_LITERAL => {
+            token_stream.advance();
+            PredicateTestSyntax::Absent
+        }
+        TokenTag::TYPE_PARAMETER_BRACKET => {
+            let binding = parse_option_capture_binding(token_stream, string_table)?;
+            if binding.mutable {
+                return Err(templates::invalid_template_directive(
+                    Some(directive_name),
+                    InvalidTemplateDirectiveReason::MutablePredicateCapture,
+                    binding.binding_span,
+                )
+                .into());
+            }
+            PredicateTestSyntax::Present(binding)
+        }
+        TokenTag::MUTABLE => {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::MutablePredicateCapture,
+                test_span,
+            )
+            .into());
+        }
+        _ => {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::InvalidPredicateTest,
+                test_span,
+            )
+            .into());
+        }
+    };
+
+    token_stream.skip_newlines();
+    match token_stream.current_tag() {
+        TokenTag::START_TEMPLATE_BODY
+        | TokenTag::COMMA
+        | TokenTag::TEMPLATE_CLOSE
+        | TokenTag::EOF => {}
+        TokenTag::ASSIGN => {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::InvalidSuppliedDefault,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+        _ => {
+            return Err(templates::invalid_template_directive(
+                Some(directive_name),
+                InvalidTemplateDirectiveReason::InvalidPredicateTest,
+                Some(token_stream.current_span()),
+            )
+            .into());
+        }
+    }
+
+    Ok(GuardDeclaration::Predicate(Box::new(PredicateSyntax {
+        key,
+        declared_type,
+        test,
+        test_span,
+    })))
+}
+
+/// Accept only what may follow a bare presence guard.
+fn reject_guard_suffix(
+    directive_name: StringId,
+    token_stream: &AstCursor<'_>,
+) -> CoreDirectiveResult<()> {
     match token_stream.current_tag() {
         // The head parser owns these boundaries. A missing body is reported when the
         // head closes without reaching `:`, and a control-flow suffix keeps its own
@@ -189,7 +532,7 @@ pub(super) fn parse_presence_guard_declaration(
         | TokenTag::TEMPLATE_CLOSE
         | TokenTag::IF
         | TokenTag::LOOP
-        | TokenTag::EOF => Ok(key),
+        | TokenTag::EOF => Ok(()),
 
         TokenTag::ASSIGN => Err(templates::invalid_template_directive(
             Some(directive_name),
@@ -303,6 +646,8 @@ pub(crate) fn parse_slot_key(
         {
             Ok(SlotKey::Default)
         }
+
+        TokenTag::IS if form == SlotKeyForm::Guard => Ok(SlotKey::Default),
 
         TokenTag::TEMPLATE_HEAD if form == SlotKeyForm::Loop => Ok(SlotKey::Default),
 
@@ -438,7 +783,7 @@ impl RetainedTemplateOperand {
         let directive = services.string_table.intern("from");
         let value = parse_slot_default(
             directive,
-            output,
+            output.map(SlotDefaultReceiver::Construction),
             &mut cursor,
             DeferredExpressionServices {
                 context: &scope,
@@ -455,10 +800,53 @@ impl RetainedTemplateOperand {
     }
 }
 
-/// Parses one completed compile-time value of the receiving construction's type.
+/// The contract one slot default has to satisfy.
+#[derive(Clone, Copy)]
+enum SlotDefaultReceiver {
+    /// A collecting slot falls back to a value of its surrounding construction.
+    Construction(ConstructionOutput),
+    Parameter(SlotParameter),
+}
+
+impl SlotDefaultReceiver {
+    fn type_id(self) -> TypeId {
+        match self {
+            Self::Construction(output) => output.result_type(),
+            Self::Parameter(parameter) => parameter.type_id,
+        }
+    }
+}
+
+/// Stores a parameter's default in its lane under an ID of its own.
+///
+/// WHY: reads of one key share a default, so a key with two declarations of the same
+///      constant must still show two IDs. The copy keeps the value's provenance and site.
+fn parameter_default(
+    lane: ConstructionOutput,
+    value: ConstValueId,
+    const_values: &mut ConstValueStore,
+) -> CoreDirectiveResult<ConstValueId> {
+    let missing = || {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "a completed slot default has no stored value",
+        )
+    };
+    let mut metadata = const_values.metadata(value).ok_or_else(missing)?.clone();
+    let payload = if metadata.type_id == lane.result_type() {
+        ConstValuePayload::Coerced(value)
+    } else {
+        ConstValuePayload::Collection(vec![value])
+    };
+    metadata.type_id = lane.result_type();
+    metadata.value_kind = ConstValueKind::Composite;
+    Ok(const_values.insert_value(metadata, payload)?)
+}
+
+/// Parses one completed compile-time value of the receiving type.
 fn parse_slot_default(
     directive_name: StringId,
-    slot_output: Option<ConstructionOutput>,
+    receiver: Option<SlotDefaultReceiver>,
     token_stream: &mut AstCursor<'_>,
     services: DeferredExpressionServices<'_, '_>,
 ) -> CoreDirectiveResult<Option<ConstValueId>> {
@@ -471,8 +859,8 @@ fn parse_slot_default(
         path_fork,
     } = services;
     let (mut expected_type, mut cast_target_context) =
-        slot_output.map_or((ExpectedType::Infer, CastTargetContext::None), |output| {
-            let slot_type = output.result_type();
+        receiver.map_or((ExpectedType::Infer, CastTargetContext::None), |receiver| {
+            let slot_type = receiver.type_id();
             (
                 parse_expectation_for_type_id(slot_type, type_interner.environment()),
                 cast_target_context_for_type_id(
@@ -484,7 +872,7 @@ fn parse_slot_default(
             )
         });
     let invalid_default_reason =
-        if slot_output.is_some_and(ConstructionOutput::constructs_collection) {
+        if receiver.is_some_and(|receiver| receiver.type_id() != builtin_type_ids::STRING) {
             InvalidTemplateDirectiveReason::InvalidTypedSlotDefault
         } else {
             InvalidTemplateDirectiveReason::InvalidSlotDefault
@@ -527,15 +915,27 @@ fn parse_slot_default(
         }
         Err(error) => return Err(error.into()),
     };
-    let Some(slot_output) = slot_output else {
+    let Some(receiver) = receiver else {
         return Ok(None);
+    };
+    let slot_type = receiver.type_id();
+    let operand = if matches!(receiver, SlotDefaultReceiver::Parameter(_)) {
+        coerce_expression_to_declared_type(
+            operand,
+            slot_type,
+            type_interner.environment(),
+            expression_builder,
+        )
+        .map_err(ExpressionParseError::from)?
+    } else {
+        operand
     };
     let expression = expression_builder.view_owned(operand)?;
     let span = expression.span().or(Some(fallback_span));
     let invalid_default = || {
         templates::invalid_template_directive(Some(directive_name), invalid_default_reason, span)
     };
-    if expression.value_type_id()? != slot_output.result_type() {
+    if expression.value_type_id()? != slot_type {
         return Err(invalid_default().into());
     }
     let root = expression.id();
@@ -545,7 +945,7 @@ fn parse_slot_default(
     ) {
         let prepared = prepare_const_value_block(
             root,
-            slot_output.result_type(),
+            slot_type,
             expression_builder,
             ConstBodyReferenceScope {
                 scope: scope_context,
@@ -589,7 +989,7 @@ fn parse_slot_default(
         root
     };
     let expression = expression_builder.view(completed)?;
-    if slot_output.constructs_collection() {
+    let value = if slot_type != builtin_type_ids::STRING {
         let value =
             crate::compiler_frontend::ast::const_values::binding::resolve_const_expression_content(
                 expression.id(),
@@ -602,18 +1002,23 @@ fn parse_slot_default(
         if const_values.structural_template_kind(value).is_some() {
             return Err(invalid_default().into());
         }
-        return Ok(Some(value));
-    }
-    let Some(value) = constant_string_value_id(expression, const_values) else {
-        return Err(invalid_default().into());
+        value
+    } else {
+        let Some(value) = constant_string_value_id(expression, const_values) else {
+            return Err(invalid_default().into());
+        };
+        // A folded default expression (for example `[configured_label]`) carries synthetic-interface
+        // provenance on its occurrence, not on the constant it resolved to. Stage this use through
+        // the shared provenance-aware constant path so folding and public projection keep the
+        // project dependency instead of reporting a portable fallback.
+        const_values.with_occurrence_provenance(expression, value)?
     };
-    // A folded default expression (for example `[configured_label]`) carries synthetic-interface
-    // provenance on its occurrence, not on the constant it resolved to. Stage this use through
-    // the shared provenance-aware constant path so folding and public projection keep the
-    // project dependency instead of reporting a portable fallback.
-    Ok(Some(
-        const_values.with_occurrence_provenance(expression, value)?,
-    ))
+    Ok(Some(match receiver {
+        SlotDefaultReceiver::Construction(_) => value,
+        SlotDefaultReceiver::Parameter(parameter) => {
+            parameter_default(parameter.lane, value, const_values)?
+        }
+    }))
 }
 
 /// Reads the constant `String` id behind a compile-time expression.

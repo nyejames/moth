@@ -1,6 +1,4 @@
-project #= (
-    name = "test_project")
-html #= (
-    html_lang = "en",
-    html_favicon = "/configured.ico",
-    html_body_style = "margin: 0;")
+[in project_name:test_project]
+[in html_lang:en]
+[in html_favicon:/configured.ico]
+[in html_body_style:margin: 0;]

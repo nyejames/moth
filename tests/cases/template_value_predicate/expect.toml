@@ -1,0 +1,20 @@
+entry = "."
+
+# One predicate table for omitted, `none`, `false` and `true`, then captures, defaults, lone Boolean
+# tests, forwarding wrappers, evaluation order and optional reads into each receiver shape.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+const < N>< P N>< P F(v=false)>< P T(v=true+)>
+runtime < P N>< P F(v=false)>< P T(v=true+)>< N>
+imported < N>< P N>< P F(v=false)>< P T(v=true+)>
+defaulted < T(v=true)true>< P>< P(v=false)false>< Ttrue><false><false><true T><false>
+text <><>< title="" >< title="x" x>
+forwarded << P T(v=true+)>><< P N>><< P N>>|<< P F(v=false)>><< P N>>
+nested < P F(v=false)>< P T(v=true+)>
+pairs <a+bab><a>
+effects <1=A A|A|2=ABB>< yes> ba
+reads <>|<9>|N|<1>|<5>|<5><9>|<5>|<5><1>
+const_reads <><3>|<9>|<3><9>|N|<3>"""

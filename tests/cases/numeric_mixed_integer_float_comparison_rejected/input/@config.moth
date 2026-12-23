@@ -1,3 +1,1 @@
-project #= (
-    name = "int_promotion_to_float_receiver_rejected")
-html #= ()
+[in project_name:int_promotion_to_float_receiver_rejected]

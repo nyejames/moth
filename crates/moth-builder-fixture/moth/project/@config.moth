@@ -1,10 +1,5 @@
 @renderer::2027.2-debug as graphics
 
-project #= (
-    name = "native_handoff",
-)
-
-game #= (
-    title = "native handoff",
-    debug_overlay = true,
-)
+[in project_name:native_handoff]
+[in title:native handoff]
+[in debug_overlay, true]

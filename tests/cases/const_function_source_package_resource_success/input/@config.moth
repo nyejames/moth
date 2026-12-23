@@ -1,3 +1,1 @@
-project #= (
-    name = "resource")
-html #= ()
+[in project_name:resource]

@@ -14,7 +14,7 @@ fn deferred_generic_call_in_wrapper_keeps_its_request_across_public_routes() {
     let root = directory.path();
     fs::write(
         root.join("@config.moth"),
-        "project #= (name = \"generic_wrapper_request\")\nhtml #= ()\n",
+        "[in project_name:generic_wrapper_request]\n",
     )
     .expect("write project config");
     fs::create_dir_all(root.join("facade/provider")).expect("create generic provider");
@@ -101,7 +101,7 @@ fn second_head_receiver_covers_both_authored_operands() {
         let root = directory.path();
         fs::write(
             root.join("@config.moth"),
-            "project #= (name = \"head_operand_spans\")\nhtml #= ()\n",
+            "[in project_name:head_operand_spans]\n",
         )
         .expect("write project config");
         fs::write(root.join("@entry.moth"), source).expect("write receiver application");
@@ -165,7 +165,7 @@ fn typed_named_and_guarded_helpers_export_like_any_template() {
     let root = directory.path();
     fs::write(
         root.join("@config.moth"),
-        "project #= (name = \"ordered_helper_export\")\nhtml #= ()\n",
+        "[in project_name:ordered_helper_export]\n",
     )
     .expect("write project config");
     fs::write(root.join("@entry.moth"), "@typed helper\n").expect("write dependency");
@@ -215,7 +215,7 @@ fn a_reused_imported_insert_labels_only_the_rejecting_application() {
     let root = directory.path();
     fs::write(
         root.join("@config.moth"),
-        "project #= (name = \"imported_insert_span\")\nhtml #= ()\n",
+        "[in project_name:imported_insert_span]\n",
     )
     .expect("write project config");
     fs::create_dir(root.join("provider")).expect("create provider");
@@ -266,7 +266,7 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
     let root = directory.path();
     fs::write(
         root.join("@config.moth"),
-        "project #= (name = \"portable_insert_boundaries\")\nhtml #= ()\n",
+        "[in project_name:portable_insert_boundaries]\n",
     )
     .expect("write project config");
     fs::create_dir_all(root.join("facade/provider"))
@@ -276,44 +276,34 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
         "$export @provider\n@provider fill\n$export\nforwarded #= fill\n",
     )
     .expect("write re-export");
-    for (annotation, head, body, receiving, slot) in [
-        ("#=", "key", r#"[""]"#, "[I32]", "[if from key:[7]]"),
-        ("#=", "key", "[if from live:]", "[I32]", "[if from key:[7]]"),
+    for (head, body, receiving, slot, reason) in [
+        // Published as typed operands, so the receiver checks them as it does locally.
         (
-            "#=",
             "key",
-            "[if from live:\n    ]",
-            "[String]",
-            r#"[if from key:["G"]]"#,
-        ),
-        (
-            "#=",
-            "key",
-            r#"[if false:["bad"]]"#,
+            r#"[""]"#,
             "[I32]",
             "[if from key:[7]]",
+            "invalid_template_slot.argument_type_mismatch",
         ),
+        // A formatter must see its text, so only that text is published.
         (
-            "#=",
-            "key",
-            r#"[loop 0 to 0 |i|:["bad"]]"#,
-            "[I32]",
-            "[if from key:[7]]",
-        ),
-        (
-            "#=",
             "key, $raw",
             "[$note:ignored]",
             "[String]",
             r#"[if from key:["G"]]"#,
+            "invalid_template_slot.imported_insert_non_text_operand",
         ),
-        ("#=", "key, $html", "[$note:ignored]", "[I32]", "[from key]"),
-        ("#String =", "key", "[1]", "[3 I32]", "[from key]"),
-        ("#=", "key", "", "[String]", "[from key]"),
+        (
+            "key, $html",
+            "[$note:ignored]",
+            "[I32]",
+            "[from key]",
+            "invalid_template_slot.imported_insert_non_text_operand",
+        ),
     ] {
         fs::write(
             root.join("facade/provider/@mod.moth"),
-            format!("$export\nfill {annotation} [in {head}:{body}]\n"),
+            format!("$export\nfill #= [in {head}:{body}]\n"),
         )
         .expect("write exported insert");
         for (import, application) in [
@@ -344,11 +334,7 @@ fn imported_inserts_require_typed_publication_for_ordered_slots() {
                 "MOTH-RULE-0052",
                 "{application}: {body}"
             );
-            assert_eq!(
-                error.reason_key(),
-                Some("invalid_template_slot.imported_insert_non_text_operand"),
-                "{application}: {body}",
-            );
+            assert_eq!(error.reason_key(), Some(reason), "{application}: {body}",);
             assert!(errors.next().is_none(), "{application}: {body}");
         }
     }

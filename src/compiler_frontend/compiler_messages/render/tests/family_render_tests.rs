@@ -1671,7 +1671,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         ),
         project_config::invalid_config_reason(
             Some(config_key),
-            InvalidConfigReason::ValueCouldNotFold,
+            InvalidConfigReason::EmptyProjectSetting,
             None,
         ),
         calls_data::invalid_cast(
@@ -1702,7 +1702,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "compatible fallible function",
         "Inspect the optional value with an `if` present-value capture",
         "`!` propagates an `Error!` return, but this expression is not fallible",
-        "Config declarations cannot depend on runtime evaluation",
+        "cannot be empty",
         "User-defined cast evidence must be fully evaluable at compile time",
         "`value String? = none`",
         "Callback slots are not supported yet",
@@ -1739,7 +1739,7 @@ fn spread_diagnostics_keep_frozen_types_and_repairs_in_terminal_and_terse() {
         (
             Reason::SpreadInSlotArgument,
             "invalid_template_structure.spread_in_slot_argument",
-            "Pass the value as one argument, as in `[img, logo:Alt]`.",
+            "Pass the value as one argument, as in `[img, logo]`.",
         ),
         (
             Reason::SpreadRequiresCompletedValue,
@@ -2033,7 +2033,7 @@ fn render_boundary_smoke_coverage_hides_internal_debug_names_by_family() {
         imports::missing_import_target(import_path, None),
         project_config::invalid_config_reason(
             Some(config_key),
-            InvalidConfigReason::UnsupportedScalarValue,
+            InvalidConfigReason::EmptyProjectSetting,
             None,
         ),
         names_declarations::deferred_feature_reason(

@@ -18,7 +18,7 @@ fn stage0_reuses_scanned_moth_source_when_assembling_input_files() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@helper\n[:entry]\n").expect("should write entry");
@@ -71,7 +71,7 @@ fn stage0_parallel_owned_batch_is_speculative_and_deterministic() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@reachable\n@leaf\n[:entry]\n")
@@ -243,7 +243,7 @@ fn stage0_loads_asset_sources_and_preserves_deterministic_input_order() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@intro\n@notes\n[:entry]\n").expect("should write entry");
@@ -515,7 +515,7 @@ fn provider_backed_imports_are_resolved_without_becoming_source_inputs() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -566,7 +566,7 @@ fn synthetic_nested_module_provider_resolves_from_owning_module_root() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry root");
@@ -647,7 +647,7 @@ fn provider_import_canonicalization_failure_reports_portable_target_path() {
     fs::create_dir_all(&root).expect("should create root with a literal backslash");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -744,7 +744,7 @@ fn synthetic_nested_provider_keys_do_not_collide_with_entry_relative_spellings()
         fs::create_dir_all(feature.join("feature")).expect("should create nested provider folder");
         fs::write(
             root.join(settings::CONFIG_FILE_NAME),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write config");
         fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry root");
@@ -821,7 +821,7 @@ fn provider_import_from_a_literal_backslash_source_uses_native_key() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "[:entry]\n").expect("should write entry root");
@@ -918,7 +918,7 @@ fn canonical_multi_entry_discovery_is_deterministic_and_reads_each_source_once()
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1016,7 +1016,7 @@ fn canonical_multi_entry_discovery_calls_provider_once() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1080,7 +1080,7 @@ fn canonical_provider_discovery_reads_and_tokenizes_each_source_once() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1166,7 +1166,7 @@ fn unsupported_external_extension_in_multi_entry_preserves_diagnostic_shape() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1227,7 +1227,7 @@ fn directory_provider_dependency_calls_provider_once_for_repeated_physical_sourc
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     // The entry imports the same .js file twice under distinct local aliases, so the physical
@@ -1280,7 +1280,7 @@ fn directory_provider_dependency_rejects_cross_module_target() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1339,7 +1339,7 @@ fn directory_provider_dependency_missing_target_reports_structured_diagnostic_wi
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     // The imported .js file does not exist on disk, so it is absent from the source tree index.
@@ -1412,7 +1412,7 @@ fn canonical_discovery_preserves_cross_module_root_queuing() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1488,7 +1488,7 @@ fn scoped_support_package_is_visible_by_name_to_owner_and_sibling_descendant() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@markdown render\n[:site]\n")
@@ -1532,7 +1532,7 @@ fn recognized_source_stem_collision_is_ambiguous_without_extension_precedence() 
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@HELPER\n[:page]\n").expect("should write root");
@@ -1580,7 +1580,7 @@ fn reserved_core_module_claim_is_rejected_before_binding_collision() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@core/io input\n[:page]\n").expect("should write root");
@@ -1619,7 +1619,7 @@ fn reserved_core_case_variant_claim_is_rejected_before_binding_collision() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@core/IO\n[:[IO.value]]\n").expect("should write root");
@@ -1749,7 +1749,7 @@ fn reserved_package_root_claims_follow_importable_namespace_entries() {
         fs::create_dir_all(&src).expect("should create source root");
         fs::write(
             root.join(settings::CONFIG_FILE_NAME),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write config");
         fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry root");
@@ -1864,7 +1864,7 @@ fn reserved_package_root_directories_without_importable_claims_stay_legal() {
         fs::create_dir_all(&src).expect("should create source root");
         fs::write(
             root.join(settings::CONFIG_FILE_NAME),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write config");
         fs::write(src.join("@entry.moth"), entry).expect("should write entry root");
@@ -1903,7 +1903,7 @@ fn directory_source_dependency_rejects_obsolete_relative_form() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@./helper value\n[:page]\n").expect("should write root");
@@ -1936,7 +1936,7 @@ fn direct_child_private_path_bypass_is_rejected() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@child/private value\n[:page]\n")
@@ -1973,7 +1973,7 @@ fn module_import_through_hidden_directory_reports_hidden_reason() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@_private/child value\n[:page]\n")
@@ -2016,7 +2016,7 @@ fn single_component_hidden_import_remains_ambiguous_missing_target() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@_private value\n[:page]\n").expect("should write page");
@@ -2054,7 +2054,7 @@ fn underscore_prefixed_helper_file_remains_importable() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@_helper value\n[:page]\n").expect("should write page");
@@ -2085,7 +2085,7 @@ fn selected_hidden_root_can_import_its_visible_child_module() {
     fs::create_dir_all(&child).expect("should create visible child");
     fs::write(
         selected.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(selected.join("@entry.moth"), "@visible v\n[:site]\n").expect("should write root");
@@ -2117,7 +2117,7 @@ fn stage0_consumes_moth_tokens_into_retained_header_syntax() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "@helper\n@intro\n[:entry]\n").expect("should write entry");
@@ -2191,7 +2191,7 @@ fn canonical_discovery_consumes_moth_tokens_for_every_reachable_file() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -2259,7 +2259,7 @@ fn write_qualified_reference_probe_project(
     fs::create_dir_all(&src).expect("should create src");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), entry_body).expect("should write entry");
@@ -2375,7 +2375,7 @@ fn entry_only_child_qualified_occurrence_matches_the_clause_error_lane() {
         fs::create_dir_all(&src).expect("should create src");
         fs::write(
             root.join(settings::CONFIG_FILE_NAME),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write config");
         fs::write(src.join("@entry.moth"), body).expect("should write entry");
@@ -2467,7 +2467,7 @@ fn check_only_qualified_occurrence_reaches_the_same_provider_binding_as_a_clause
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -2568,7 +2568,7 @@ fn write_check_only_template_provider_fixture(root: &Path) -> PathBuf {
     fs::create_dir_all(child.join("forms")).expect("should create module directories");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(
@@ -3022,7 +3022,7 @@ fn check_only_nested_template_external_provider_state_stays_job_local() {
     let root = _tmp_root.path().to_path_buf();
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "value = 1\n")
@@ -3099,7 +3099,7 @@ fn check_only_nested_template_records_a_registered_source_package_dependency() {
     fs::create_dir_all(&project).expect("should create project root");
     fs::write(
         project.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(project.join("@entry.moth"), "value = 1\n")

@@ -88,6 +88,7 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
 
     let slot_sites = sites::RuntimeWrapperSitePlanBuilder {
         sources: &sources,
+        schema,
         slot_plan_id,
         store,
     }

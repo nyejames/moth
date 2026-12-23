@@ -412,6 +412,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         }
 
         let AstModuleEnvironment {
+            root_receiver_types: _,
             lookups,
             type_environment,
             resolved_public_type_roots,

@@ -1,0 +1,1 @@
+predicate #String = [:<[if from b is false:[10 // 0]]>]

@@ -13,5 +13,5 @@ message_contains = [
 code = "MOTH-CONFIG-0001"
 reason = "invalid_config.invalid_project_setting_value"
 path = "input/packages/renderer/2027.2-debug/@config.moth"
-line = 3
-column = 15
+line = 2
+column = 13

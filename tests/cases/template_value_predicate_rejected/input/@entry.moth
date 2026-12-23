@@ -1,0 +1,16 @@
+-- Predicates which the wrapper definition rejects.
+collecting {:
+    w #String = [:<[from k][if from k is true: x]>]
+}
+untyped_capture {:
+    w #String = [:<[if from k is |v|: [v]]>]
+}
+wrong_literal {:
+    w #String = [:<[if from k String? is true: x]>]
+}
+missing_body {:
+    w #String = [:<[if from k Bool? is true]>]
+}
+type_without_test {:
+    w #String = [:<[if from k Bool?: x]>]
+}

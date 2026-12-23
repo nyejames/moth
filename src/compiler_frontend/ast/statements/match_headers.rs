@@ -158,7 +158,7 @@ pub(crate) fn parse_scrutinee_until_is(
 /// binding so the matched branch can reference the unwrapped value.
 /// WHY: statement `if`, template `if`, full matches and value single predicates
 /// share one capture-scope construction rule.
-fn build_option_present_capture_scope_and_pattern(
+pub(crate) fn build_option_present_capture_scope_and_pattern(
     match_context: &ScopeContext,
     binding: OptionCaptureBinding,
     inner_type_id: TypeId,

@@ -1,0 +1,22 @@
+-- A captured slot value can be read or compared with a constant. A slot loop item keeps its
+-- own refusal.
+ordered {:
+    w #= [:<[if from n I32? is |v|:[if v > 1:A]]>]
+}
+added {:
+    w #= [:<[if from n I32? is |v|:[v + 1]]>]
+}
+either {:
+    w #= [:<[if from n I32? is |v|:[if v is 1 or v is 2:A]]>]
+}
+item {:
+    w #= [:<[loop from r [I32] |x|:{[if x is 3:A]}]>]
+}
+payload {:
+    w #= [:<[if from s Shade? is |x|:[if x is Blue |n|:B]]>]
+}
+Shade = (
+:
+    Dark,
+    Blue = (n I32),
+)

@@ -250,6 +250,7 @@ fn pending_typed_error_input<'a, 'env, 'tokens>(
     deferred_input.construction_receiver = input.construction_receiver;
     deferred_input.ordered_literal_receiver = input.ordered_literal_receiver;
     deferred_input.head_construction = input.head_construction;
+    deferred_input.structural_insert = input.structural_insert;
     deferred_input.stop_at_named_entry = input.stop_at_named_entry;
     deferred_input.stop_at_adjacent_operand = input.stop_at_adjacent_operand;
     deferred_input.stored_template_use = input.stored_template_use;

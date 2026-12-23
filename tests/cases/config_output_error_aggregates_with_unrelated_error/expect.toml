@@ -10,11 +10,11 @@ code = "MOTH-CONFIG-0001"
 occurrence = 1
 reason = "invalid_config.invalid_project_setting_value"
 path = "input/@config.moth"
-line = 2
+line = 1
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-CONFIG-0001"
 occurrence = 2
 reason = "invalid_config.invalid_output_folder.parent_directory_segment"
 path = "input/@config.moth"
-line = 5
+line = 2

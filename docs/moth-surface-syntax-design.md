@@ -9,24 +9,20 @@ defines how heads, bodies, slots and wrappers build values. The
 [task dashboard](moth-final-syntax-worked-example.md) brings these forms
 together with Custom Types, failure handling, traits, callbacks and regions.
 
-This document describes the coordinated syntax cutover. Sections 10-12 of
+Sections 10-12 of
 [Unified bracket construction](unified-bracket-construction-design.md#10-typed-slots)
-own the accepted template changes after typed publication. Write `[from]`,
-`[from title]` or `[from 1]` to read a slot and `[in title:Guide]` to fill
-one. Use `[if from title:...]` for presence. In
-`[loop from rows [String] |row|:...]` the collection type is required.
-Only the trailing capture introduces a binding. Ordinary reads infer their
-type from the receiving construction.
-
-The next [value slot and root design](template-value-slots-design.md)
-adds typed parameters, optional rendering and whole arguments after syntax
-qualification. It also replaces the named config records shown in this
-migration baseline. The ordinary collection grammar stays intact.
+and the [value slot and root design](template-value-slots-design.md) own the
+template forms. Write `[from]`, `[from title]` or `[from 1]` to collect slot
+content and `[in title:Guide]` to fill one. Those reads infer their type from
+the receiving construction. A type after the key, as in `[from title String?]`,
+declares one value and `[in title, value]` supplies it whole. Use
+`[if from title:...]` for presence and `[if from title is |text|:...]` to test
+a value. In `[loop from rows [String] |row|:...]` the collection type is
+required. Project config supplies each setting with a direct named insert.
 
 The [constraint and comment design](constraint-and-structured-comments-design.md)
-follows that cutover and the required frontend/const work. It does not
-expand the active migration. The current grammar remains the reference
-until each follow-up lands.
+is accepted but not implemented yet. The current grammar remains the
+reference until it lands.
 
 Use `String` for text in signatures and declarations. It is the predefined
 transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
@@ -234,7 +230,7 @@ check_empty_values {:
 }
 ```
 
-Contextual anonymous child construction remains available. Const empty values and config `html #= ()` remain valid, and a whole const anonymous value may still be materialised at runtime with its existing identity. `#` changes evaluation time, not type family.
+Contextual anonymous child construction remains available. Const empty values remain valid, and a whole const anonymous value may still be materialised at runtime with its existing identity. `#` changes evaluation time, not type family.
 
 [Custom Types](docs/custom-types/overview.mtf) owns mutation, field/payload access, default completion, equality and copy. [Constant custom values](docs/constants/constant-custom-values.mtf) owns graph publication and materialisation. The new callable surface does not change those contracts.
 
@@ -414,7 +410,8 @@ The grammar migration introduces `when` and keeps `select` available. The reusab
 | `Item = {}`, `Box of Item = (value Item)` and `box Box of String = Box("Moth")` | Reject `Item #= {}`, an omitted limit and inferring the applied type from constructor arguments alone |
 | `[first, second]`, `[..first, ..second]` and `[:[first][second]]` with text inputs | Two texts versus one joined text. Reject ordinary `[:]` and a trailing empty body on ordinary values |
 | `[img, logo:Alt]` and `[img, [..base, ..file]:Alt]` | Reject `[img, ..logo:Alt]` at the direct slot spread |
-| `[from title]` and `[if from title:...]` | Reject piped keys, ordinary slot type annotations and presence guards used as values |
+| `[from title]`, `[from title String?]`, `[from, U32]` and `[if from title:...]` | Reject piped keys, a comma with no type, typed and untyped reads of one key and presence guards used as values |
+| `[in title:Guide]`, `[in title, value]` and `[if from title String? is \|text\|:...]` | Reject several whole arguments, a predicate on a collecting slot and a type with no test |
 | `[loop from [String] \|cell\|:[cell]]` | Reject a missing collection type, an item-dependent call or a general expression starting with `from` |
 | `loop {}` and `loop true {}` | Captures without a source, malformed range or `[loop: ...]` |
 | Plain `{}` and `$region scratch` on an eligible following statement | Old `{scratch: ...}` regions, statement `{: ...}`, `into _`, unsuitable direct targets or ancestor placement across an intervening conditional/repeated/callable boundary |

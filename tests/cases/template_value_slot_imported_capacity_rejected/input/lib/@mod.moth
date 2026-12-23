@@ -1,0 +1,7 @@
+$export
+word #String = [:<[from, [3 Char]]>]
+$export
+numbers #[I32] = [:[from 1 [3 I32]]]
+held #[I32] = [:[from row [3 I32]]]
+$export
+forwarded #[I32] = [:[held:[in row:[1][from]]]]

@@ -190,7 +190,7 @@ impl AstExpressionBuilder {
         self.append_expression(ExpressionOp::Constant(value), span, type_id, value_mode)
     }
 
-    fn literal(
+    pub(crate) fn literal(
         &mut self,
         values: &mut ConstValueStore,
         payload: ConstValuePayload,

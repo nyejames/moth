@@ -154,7 +154,7 @@ statement match or readiness selection.
 `$infallible` placement, meanings, proof policy, trusted external evidence and
 the trap boundary. `docs/developer-docs/numeric-backend-contract/` owns the
 ordinary and fast numeric operation contract consumed by backends. Exact named
-`project` and active-builder configuration fields plus the `$config` input contract stay in the
+project and active-builder settings plus the `$config` input contract stay in the
 project-structure references. Root file roles are fixed at `@mod.moth`,
 `@package.moth` and `@entry.moth`. A source annotation never selects an entry.
 `$runtime` attaches to one direct entry body fragment. Capability-checked title mutation belongs to the `@core/io` contract.

@@ -29,8 +29,8 @@ pub(super) use choice::{
 pub(super) use literal::{
     ensure_pattern_compatible_with_subject, finish_retained_pattern, parse_non_choice_pattern,
 };
+pub(crate) use option::{OptionCaptureBinding, parse_option_capture_binding};
 pub(super) use option::{
-    OptionCaptureBinding, finish_pending_option_pattern, parse_option_capture_binding,
-    parse_option_value_pattern, wrap_option_present_value,
+    finish_pending_option_pattern, parse_option_value_pattern, wrap_option_present_value,
 };
 pub(crate) use types::MatchSubject;

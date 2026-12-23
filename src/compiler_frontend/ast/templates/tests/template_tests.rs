@@ -5,6 +5,7 @@ use super::*;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
 use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
 
+use crate::compiler_frontend::ast::templates::top_level_templates::ConstFragmentValue;
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::resource_identity::{
@@ -160,7 +161,9 @@ fn collects_const_top_level_fragments_from_tir_result_record() {
     results.insert(
         path,
         FoldedConstTemplateResult {
-            value: ConstStringValue::Text(value),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(ConstStringValue::Text(value)),
             destination: ConstFragmentDestination::Body,
         },
     );
@@ -169,6 +172,7 @@ fn collects_const_top_level_fragments_from_tir_result_record() {
         runtime_insertion_index: 0,
         header_path: path,
         span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+        root_insert: None,
     }];
 
     let collected = collect_const_top_level_fragments(&fragments, &mut results)
@@ -178,7 +182,10 @@ fn collects_const_top_level_fragments_from_tir_result_record() {
     assert_eq!(collected[0].runtime_insertion_index, 0);
     assert_eq!(collected[0].span, fragments[0].span);
     assert_eq!(collected[0].destination, ConstFragmentDestination::Body);
-    assert_eq!(collected[0].value, ConstStringValue::Text(value));
+    assert_eq!(
+        collected[0].value,
+        ConstFragmentValue::Text(ConstStringValue::Text(value))
+    );
 }
 
 #[test]
@@ -194,7 +201,9 @@ fn collects_const_top_level_fragments_from_folded_value() {
     results.insert(
         path,
         FoldedConstTemplateResult {
-            value: ConstStringValue::Text(value),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(ConstStringValue::Text(value)),
             destination: ConstFragmentDestination::Body,
         },
     );
@@ -203,6 +212,7 @@ fn collects_const_top_level_fragments_from_folded_value() {
         runtime_insertion_index: 2,
         header_path: path,
         span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+        root_insert: None,
     }];
 
     let collected = collect_const_top_level_fragments(&fragments, &mut results)
@@ -210,7 +220,10 @@ fn collects_const_top_level_fragments_from_folded_value() {
 
     assert_eq!(collected.len(), 1);
     assert_eq!(collected[0].runtime_insertion_index, 2);
-    assert_eq!(collected[0].value, ConstStringValue::Text(value));
+    assert_eq!(
+        collected[0].value,
+        ConstFragmentValue::Text(ConstStringValue::Text(value))
+    );
 }
 
 #[test]
@@ -231,14 +244,18 @@ fn collects_mixed_const_top_level_fragments_in_source_order() {
     results.insert(
         first_path,
         FoldedConstTemplateResult {
-            value: ConstStringValue::Text(first_value),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(ConstStringValue::Text(first_value)),
             destination: ConstFragmentDestination::Body,
         },
     );
     results.insert(
         second_path,
         FoldedConstTemplateResult {
-            value: ConstStringValue::Text(second_value),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(ConstStringValue::Text(second_value)),
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("sidebar")),
         },
     );
@@ -248,11 +265,13 @@ fn collects_mixed_const_top_level_fragments_in_source_order() {
             runtime_insertion_index: 1,
             header_path: first_path,
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            root_insert: None,
         },
         TopLevelConstFragment {
             runtime_insertion_index: 3,
             header_path: second_path,
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            root_insert: None,
         },
     ];
 
@@ -262,14 +281,20 @@ fn collects_mixed_const_top_level_fragments_in_source_order() {
     assert_eq!(collected.len(), 2);
     assert_eq!(collected[0].runtime_insertion_index, 1);
     assert_eq!(collected[0].destination, ConstFragmentDestination::Body);
-    assert_eq!(collected[0].value, ConstStringValue::Text(first_value));
+    assert_eq!(
+        collected[0].value,
+        ConstFragmentValue::Text(ConstStringValue::Text(first_value))
+    );
     assert_eq!(collected[1].runtime_insertion_index, 3);
     assert_eq!(
         collected[1].destination,
         ConstFragmentDestination::Named(BuilderRootSlotName::new("sidebar"))
     );
     assert_eq!(collected[1].span, fragments[1].span);
-    assert_eq!(collected[1].value, ConstStringValue::Text(second_value));
+    assert_eq!(
+        collected[1].value,
+        ConstFragmentValue::Text(ConstStringValue::Text(second_value))
+    );
 }
 
 /// Interns one fixture resource origin for a piece-bearing collection test.
@@ -326,21 +351,27 @@ fn collects_piece_bearing_and_plain_const_top_level_fragments_unchanged() {
     results.insert(
         piece_path,
         FoldedConstTemplateResult {
-            value: piece_value.clone(),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(piece_value.clone()),
             destination: ConstFragmentDestination::Body,
         },
     );
     results.insert(
         all_text_path,
         FoldedConstTemplateResult {
-            value: all_text_value.clone(),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(all_text_value.clone()),
             destination: ConstFragmentDestination::Body,
         },
     );
     results.insert(
         text_path,
         FoldedConstTemplateResult {
-            value: ConstStringValue::Text(plain_text),
+            value_span: None,
+            provenance: Default::default(),
+            value: ConstFragmentValue::Text(ConstStringValue::Text(plain_text)),
             destination: ConstFragmentDestination::Body,
         },
     );
@@ -350,16 +381,19 @@ fn collects_piece_bearing_and_plain_const_top_level_fragments_unchanged() {
             runtime_insertion_index: 1,
             header_path: piece_path,
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            root_insert: None,
         },
         TopLevelConstFragment {
             runtime_insertion_index: 2,
             header_path: all_text_path,
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            root_insert: None,
         },
         TopLevelConstFragment {
             runtime_insertion_index: 3,
             header_path: text_path,
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            root_insert: None,
         },
     ];
 
@@ -368,16 +402,17 @@ fn collects_piece_bearing_and_plain_const_top_level_fragments_unchanged() {
 
     assert_eq!(collected.len(), 3);
     assert_eq!(collected[0].runtime_insertion_index, 1);
-    assert_eq!(collected[0].value, piece_value);
+    assert_eq!(collected[0].value, ConstFragmentValue::Text(piece_value));
     assert_eq!(collected[1].runtime_insertion_index, 2);
     assert_eq!(
-        collected[1].value, all_text_value,
+        collected[1].value,
+        ConstFragmentValue::Text(all_text_value),
         "all-text structural fragments must remain Pieces with their exact ordered text runs"
     );
     assert_eq!(collected[2].runtime_insertion_index, 3);
     assert_eq!(
         collected[2].value,
-        ConstStringValue::Text(plain_text),
+        ConstFragmentValue::Text(ConstStringValue::Text(plain_text)),
         "ordinary text fragments must remain text values"
     );
 }
@@ -395,6 +430,7 @@ fn missing_const_top_level_fragment_result_returns_infrastructure_failure() {
         runtime_insertion_index: 0,
         header_path: path,
         span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+        root_insert: None,
     }];
 
     let error = collect_const_top_level_fragments(&fragments, &mut results)

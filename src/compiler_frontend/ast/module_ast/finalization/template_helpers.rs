@@ -6,13 +6,15 @@
 //! WHY: Consolidates duplicated template folding logic to ensure consistent
 //! behavior across all normalization contexts.
 
-use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::const_values::const_execution::publish_eager_ordered;
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstStringValue, ConstValueId, ConstValueMetadata, ConstValueStore,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::module_ast::finalization::normalize_ast::TemplateNormalizationError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template_folding::{
-    TemplateEmission, TirFoldContext,
+    OrderedTemplateItems, TemplateEmission, TirFoldContext,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     RuntimeTemplateReason, TemplateIrStore, TemplatePreparation, TemplatePreparationMode,
@@ -26,12 +28,15 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use crate::compiler_frontend::value_mode::ValueMode;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 /// A prepared template finishes as a folded value, runtime proof or structural helper.
 pub(super) enum FinalizedTemplateValue {
     Folded(Option<ConstStringValue>, SyntheticInterfaceProvenance),
+    /// An ordered construction, such as the body of an optional value.
+    FoldedCollection(ConstValueId, SyntheticInterfaceProvenance),
     Runtime(TemplatePreparation),
     Structural(InvalidTemplateStructureReason),
 }
@@ -107,14 +112,34 @@ pub(super) fn finalize_template_value(
         return Ok(FinalizedTemplateValue::Runtime(runtime_preparation));
     }
     let provenance = result.provenance;
-    let folded = match result.emission {
-        TemplateEmission::NoOutput => None,
-        TemplateEmission::Output(output) => Some(output),
+    let finalized = match result.emission {
+        TemplateEmission::NoOutput => FinalizedTemplateValue::Folded(None, provenance),
+        TemplateEmission::Output(output) => {
+            FinalizedTemplateValue::Folded(Some(output), provenance)
+        }
+        TemplateEmission::Collection {
+            items: OrderedTemplateItems::Folded(items),
+            collection_type,
+            ..
+        } => {
+            let metadata = ConstValueMetadata::resolved(
+                collection_type,
+                template.span,
+                ValueMode::ImmutableOwned,
+            );
+            let value = publish_eager_ordered(
+                fold_inputs.const_values,
+                fold_inputs.string_table,
+                metadata,
+                items,
+            )?;
+            FinalizedTemplateValue::FoldedCollection(value, provenance)
+        }
         TemplateEmission::Collection { .. } => {
             return Err(
                 crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
                     crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
-                    "ordered collection fold cannot finalize as rendered template text",
+                    "live ordered members reached template finalization",
                 )
                 .into(),
             );
@@ -122,7 +147,7 @@ pub(super) fn finalize_template_value(
     };
     increment_ast_counter(AstCounter::TemplatesFoldedDuringFinalization);
     increment_ast_counter(AstCounter::TirFinalizationFoldSuccesses);
-    Ok(FinalizedTemplateValue::Folded(folded, provenance))
+    Ok(finalized)
 }
 
 /// Inputs for finalization-time template folding.

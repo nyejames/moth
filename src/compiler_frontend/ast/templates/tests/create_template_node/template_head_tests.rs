@@ -1018,7 +1018,7 @@ fn repeated_comment_directive_uses_duplicate_wording() {
 fn repeated_slot_declaration_uses_duplicate_wording() {
     let style_directives = frontend_test_style_directives();
     let (diagnostic, string_table, _) =
-        parse_template_failure("[from, from: body]", &style_directives);
+        parse_template_failure("[from title, from: body]", &style_directives);
     let view = diagnostic
         .first()
         .expect("duplicate slot directive should compact to one record");

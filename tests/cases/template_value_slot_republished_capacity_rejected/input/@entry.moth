@@ -1,0 +1,18 @@
+@lib labelled, shortened, listed
+
+four_of #{ n I32 -> [I32]: return [n, n, n, n]}
+
+kept {n I32 -> I32: return n}
+
+label_text {:
+    value = [labelled:abcd]
+}
+short_text {:
+    value = [shortened:abcd]
+}
+listed_items {:
+    value = [listed:[1][2][3][4]]
+}
+called_items {:
+    value = [listed, loop four_of(1) |n|:[kept(n)]]
+}

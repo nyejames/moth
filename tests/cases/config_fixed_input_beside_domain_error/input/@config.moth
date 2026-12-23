@@ -1,0 +1,7 @@
+$config
+chosen #String = "docs"
+
+held #= (value = chosen)
+
+[in project_name, held.value]
+[in const_work_limit, 0]

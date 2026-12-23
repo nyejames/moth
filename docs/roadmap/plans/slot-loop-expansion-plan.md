@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Design and baseline | Qualified V1 templates, published value slots and captures, migrated callable constraints and settled head comments | Compare the portable representation with ordinary loop semantics |
+| Queued | Design and baseline | Migrated callable constraints and settled head comments | Compare the portable representation with ordinary loop semantics |
 
 A package author should be able to render a product's price and conditionally
 include a row without first building an array of strings. Keep the same
@@ -10,7 +10,7 @@ behaviour when the wrapper moves behind a module or package facade.
 
 Reuse the [value slot](../../template-value-slots-design.md) predicate and
 capture machinery. This plan adds computation over each collected element.
-Keep whole-value predicates and their publication in the earlier cutover.
+Whole-value predicates and their publication are already delivered.
 
 The [slot-loop reference](../../docs/templates/slot-loops.mtf) and
 [bracket design](../../unified-bracket-construction-design.md) define today's
@@ -134,12 +134,11 @@ values in an ordinary loop. Keep a targeted refusal until its proof is ready.
   second evaluator, executable duplication or unresolved ownership, keep the
   restriction and record the reason, prerequisite and reopening example in
   the roadmap before retirement. Do not silently widen the public pattern.
-- [ ] Keep receiver-dependent imported text inserts, runtime builder slots,
-  immutable results from statement loops and general Wasm collection lowering
-  with their existing owners. Constant applications must fold before target
-  lowering. Check the HTML-Wasm refusal for reachable unsupported runtime
-  collections, including empty input. Reassess the gate against actual target
-  capabilities at activation.
+- [ ] Keep runtime builder slots, immutable results from statement loops and
+  general Wasm collection lowering with their existing owners. Constant
+  applications must fold before target lowering. Check the HTML-Wasm refusal for
+  reachable unsupported runtime collections, including empty input. Reassess the
+  gate against actual target capabilities at activation.
 
 ## 6. Integration and retirement
 

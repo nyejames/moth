@@ -1,0 +1,11 @@
+entry = "."
+
+# The donor declaration decides the result of identical consumer source.
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+default <L><l><L><l>|<R><r>
+empty .|<><>.
+body <a><b><a><b>|<a><b><a><b>
+whole <c><c>|<c><c>"""

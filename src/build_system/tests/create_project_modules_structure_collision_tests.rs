@@ -110,11 +110,7 @@ fn assert_claims_reserved_project_name(claim: impl FnOnce(&Path), reason: &str) 
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
     fs::write(root.join("@entry.moth"), "x ~= 1\n").expect("should write entry");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     claim(&root);
 
     let mut config = Config::new(root.clone());
@@ -167,11 +163,7 @@ fn rejects_nested_reserved_project_globals_dependency() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
     fs::create_dir_all(root.join("src")).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -222,7 +214,7 @@ fn source_package_rejects_exact_reserved_project_globals_dependency() {
     fs::create_dir_all(&package_root).expect("should create helper package");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write project entry");
@@ -315,11 +307,7 @@ fn rejects_moth_file_and_folder_collision_in_same_directory() {
     fs::create_dir_all(root.join("src/UI")).expect("should create src/UI");
     fs::write(root.join("src/UI/@entry.moth"), "x ~= 1\n").expect("should write entry");
     fs::write(root.join("src/ui.moth"), "y ~= 2\n").expect("should write colliding file");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -353,11 +341,7 @@ fn rejects_template_file_and_folder_collision_in_same_directory() {
     fs::create_dir_all(root.join("src/ui")).expect("should create src/ui");
     fs::write(root.join("src/ui/@entry.moth"), "x ~= 1\n").expect("should write entry");
     fs::write(root.join("src/ui.mtf"), "template\n").expect("should write colliding file");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -389,11 +373,7 @@ fn allows_same_stem_in_different_directories() {
     fs::write(root.join("src/components/card.moth"), "x ~= 1\n").expect("should write card");
     fs::write(root.join("src/pages/card.moth"), "y ~= 2\n").expect("should write another card");
     fs::write(root.join("src/@entry.moth"), "z ~= 3\n").expect("should write entry");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -421,11 +401,7 @@ fn rejects_collision_with_empty_folder() {
     fs::create_dir_all(root.join("src/helper")).expect("should create src/helper");
     fs::write(root.join("src/helper.moth"), "x ~= 1\n").expect("should write colliding file");
     fs::write(root.join("src/@entry.moth"), "y ~= 2\n").expect("should write entry");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -459,11 +435,7 @@ fn js_file_with_same_stem_as_folder_does_not_trigger_collision() {
     fs::create_dir_all(root.join("src/helper")).expect("should create src/helper");
     fs::write(root.join("src/helper.js"), "// js\n").expect("should write js file");
     fs::write(root.join("src/@entry.moth"), "x ~= 1\n").expect("should write entry");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -493,7 +465,7 @@ fn unsupported_js_import_without_provider_reports_moth_import_0021() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -613,7 +585,7 @@ fn explicit_moth_extension_still_reports_moth_import_0020() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -658,7 +630,7 @@ fn direct_moth_template_extension_dependency_reports_moth_import_0024() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -700,7 +672,7 @@ fn moth_template_files_are_reachable_without_dependency_scanning() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -743,7 +715,7 @@ fn unreferenced_moth_template_file_under_entry_root_is_ignored() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -785,7 +757,7 @@ fn extensionless_moth_dependency_and_virtual_package_dependency_still_work() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -835,7 +807,7 @@ fn indexed_module_inventory_includes_referenced_markdown_without_scanning_its_bo
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -880,7 +852,7 @@ fn indexed_module_inventory_excludes_unrelated_module_root_from_markdown_owner()
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -928,7 +900,7 @@ fn indexed_module_inventory_ignores_unreferenced_markdown_file() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -971,7 +943,7 @@ fn indexed_module_inventory_rejects_direct_markdown_extension_dependency() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1029,7 +1001,7 @@ fn indexed_module_inventory_rejects_unsupported_markdown_dependency() {
 
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 
@@ -1235,7 +1207,7 @@ fn registered_source_package_rejects_importable_claims_below_reserved_package_ro
         fs::create_dir_all(&package_root).expect("should create package dir");
         fs::write(
             root.join(settings::CONFIG_FILE_NAME),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write config");
         fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry");
@@ -1282,7 +1254,7 @@ fn compiler_shipped_package_reserved_claim_reports_a_damaged_set() {
     fs::create_dir_all(&package_root).expect("should create package dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry");
@@ -1343,7 +1315,7 @@ fn registered_source_package_keeps_entry_only_reserved_directory_legal() {
         .expect("should create package asset directory");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry");
@@ -1439,7 +1411,7 @@ fn route_namespace_fixture(files: &[(&str, &str)]) -> RouteNamespaceFixture {
     fs::create_dir_all(&src).expect("should create src dir");
     fs::write(
         root.join(settings::CONFIG_FILE_NAME),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     for (relative_path, contents) in files {

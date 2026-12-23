@@ -3,9 +3,21 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-CONFIG-0001"]
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+path = "input/@config.moth"
+line = 2
+column = 27
 
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-CONFIG-0001"]
+diagnostic_codes = ["MOTH-RULE-0052"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+path = "input/@config.moth"
+line = 2
+column = 27

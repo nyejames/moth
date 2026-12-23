@@ -26,7 +26,7 @@ pub(crate) use output_path::{
 };
 pub(crate) use output_roots::{
     DEFAULT_DEV_OUTPUT, DEFAULT_RELEASE_OUTPUT, DEV_OUTPUT_FIELD, OutputRootSettings,
-    RELEASE_OUTPUT_FIELD, ensure_single_output_root_owner, register_output_root_fields,
+    RELEASE_OUTPUT_FIELD, output_root_settings,
 };
 pub(crate) use policy::ValidatedOutputFolder;
 pub(crate) use policy::canonical_output_root_for_identity;

@@ -268,6 +268,7 @@ fn remap_string_ids_routes_hir_and_link_fact_names_through_their_lanes() {
             entry: Some(EntryRootMetadata {
                 entry_point: entry_point.clone(),
                 const_top_level_fragments: vec![],
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity::default(),
             }),
             doc_fragments: vec![],
@@ -382,6 +383,7 @@ fn entry_assembly_rejects_reachable_external_function_without_package_owner() {
             entry: Some(EntryRootMetadata {
                 entry_point: PathBuf::from("@entry.moth"),
                 const_top_level_fragments: vec![],
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
                     runtime_fragment_count: 1,
                 },
@@ -396,7 +398,9 @@ fn entry_assembly_rejects_reachable_external_function_without_package_owner() {
     ) {
         Ok(_) => panic!("missing external package ownership should violate entry assembly"),
         Err(ProjectAssemblyError::Infrastructure(error)) => error,
-        Err(ProjectAssemblyError::Diagnostic { .. }) => {
+        Err(
+            ProjectAssemblyError::Diagnostic { .. } | ProjectAssemblyError::MissingRootSlots { .. },
+        ) => {
             panic!("entry assembly invariant must remain an infrastructure error")
         }
     };
@@ -1543,7 +1547,9 @@ fn package_cannot_resolve_an_unrelated_package_sidecar() {
     let error = match ProjectCompilation::from_frontend(frontend) {
         Ok(_) => panic!("a package must not resolve another package's sidecar"),
         Err(ProjectAssemblyError::Infrastructure(error)) => error,
-        Err(ProjectAssemblyError::Diagnostic { .. }) => {
+        Err(
+            ProjectAssemblyError::Diagnostic { .. } | ProjectAssemblyError::MissingRootSlots { .. },
+        ) => {
             panic!("sidecar owner resolution must remain an infrastructure error")
         }
     };
@@ -1786,6 +1792,7 @@ fn lane_module_with_generated_and_cross_module_calls(
             entry: active_root.then(|| EntryRootMetadata {
                 entry_point,
                 const_top_level_fragments: vec![],
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
                     runtime_fragment_count: 1,
                 },
@@ -1942,7 +1949,9 @@ fn mixed_outcomes_remain_valid_for_check_and_reject_success_only_compilation() {
     let error = match ProjectCompilation::from_frontend(frontend) {
         Ok(_) => panic!("diagnosed or blocked modules must reject success-only compilation"),
         Err(ProjectAssemblyError::Infrastructure(error)) => error,
-        Err(ProjectAssemblyError::Diagnostic { .. }) => {
+        Err(
+            ProjectAssemblyError::Diagnostic { .. } | ProjectAssemblyError::MissingRootSlots { .. },
+        ) => {
             panic!("diagnosed or blocked boundary rejection must remain infrastructure")
         }
     };
@@ -2038,6 +2047,7 @@ fn minimal_lane_module(entry_point: PathBuf, active_root: bool) -> Module {
             entry: active_root.then(|| EntryRootMetadata {
                 entry_point,
                 const_top_level_fragments: vec![],
+                missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
                     runtime_fragment_count: 1,
                 },
@@ -2583,7 +2593,9 @@ fn diagnostic_recovery_incomplete_graph_is_not_success() {
     let error = match ProjectCompilation::from_frontend(frontend) {
         Ok(_) => panic!("a stopped graph must never become a linkable project"),
         Err(ProjectAssemblyError::Infrastructure(error)) => error,
-        Err(ProjectAssemblyError::Diagnostic { .. }) => {
+        Err(
+            ProjectAssemblyError::Diagnostic { .. } | ProjectAssemblyError::MissingRootSlots { .. },
+        ) => {
             panic!("a stopped graph rejection must remain infrastructure")
         }
     };

@@ -1,0 +1,59 @@
+entry = "."
+
+# Absence is only suppressed where the payload could contribute. A scalar value slot's body,
+# a mismatched payload, a whole argument, a collection head and unprintable payloads keep
+# their ordinary diagnostics.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-TYPE-0001", "MOTH-RULE-0052", "MOTH-TYPE-0001", "MOTH-SYNTAX-0022"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 4
+column = 34
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+column = 28
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+occurrence = 1
+path = "input/@entry.moth"
+line = 7
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 11
+column = 27
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 9
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+occurrence = 2
+path = "input/@entry.moth"
+line = 14
+column = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.unsupported_type_in_template_head"
+path = "input/@entry.moth"
+line = 17
+column = 16

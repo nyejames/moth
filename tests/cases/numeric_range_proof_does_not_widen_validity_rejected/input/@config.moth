@@ -1,3 +1,1 @@
-project #= (
-    name = "numeric_range_proof_does_not_widen_validity_rejected")
-html #= ()
+[in project_name:numeric_range_proof_does_not_widen_validity_rejected]

@@ -1,16 +1,12 @@
 $config
 version #String = "0.1.0"
 
-project #= (
-    name = "html_project",
-    version = version,
-    author = "",
-    license = "MIT",
-)
-html #= (
-    page_url_style = "trailing_slash",
-    redirect_index_html = true,
-    origin = "/moth",
-    html_lang = "en",
-    html_title_postfix = " | Moth",
-)
+[in project_name:html_project]
+[in version, version]
+[in author, ""]
+[in license:MIT]
+[in page_url_style:trailing_slash]
+[in redirect_index_html, true]
+[in origin:/moth]
+[in html_lang:en]
+[in html_title_postfix: | Moth]

@@ -1,0 +1,12 @@
+@ui button as action, link as anchor, img as picture
+
+heavy #= [in style:font-weight:700;]
+red #= [in style:color:red;]
+
+[action:[in disabled, true]Save]
+[action:[in disabled, false]Save]
+[action:Plain]
+[anchor, "/docs":[in title:Read the guide]Docs]
+[anchor, "/docs":[in title, none]Docs]
+[anchor, "/docs":[in title:]Docs]
+[picture, @assets/logo.svg, heavy, red:Moth logo]

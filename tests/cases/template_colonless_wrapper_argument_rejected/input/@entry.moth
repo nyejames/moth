@@ -1,0 +1,19 @@
+numbers #[I32] = [:[from]]
+other #[I32] = [:[from]]
+card #= [:<[from]>]
+count #= 1
+values #[I32] = [2]
+
+-- Arguments without a colon are checked like those of a colon application.
+reject_second {:
+    value #= [numbers, other]
+}
+reject_spread_argument {:
+    value #= [numbers, ..values]
+}
+reject_formatter {:
+    value #= [card, "x", $md]
+}
+reject_wrong_element {:
+    value #= [numbers, "x"]
+}

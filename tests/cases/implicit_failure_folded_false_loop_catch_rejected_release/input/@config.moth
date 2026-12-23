@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_folded_false_loop_catch_rejected_release")
-html #= ()
+[in project_name:implicit_failure_folded_false_loop_catch_rejected_release]

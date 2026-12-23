@@ -248,6 +248,9 @@ page_wrapper #String = [:
 
 named_slot #= [from title]
 insert_block #= [in aside: sidebar text]
+typed_slots #= [:[from title String?][from, U32 = 0]]
+whole_insert #= [in title, value]
+predicates #= [:[if from on is true: x][if from t String? is |text|: x]]
 raw_block #= [$raw: <b>kept</b>]
 html_block #= [$html: <main class="content"></main>]
 css_block #= [$css: .card { border: 1px solid; }]
@@ -561,12 +564,8 @@ fraction_underscore #= 1_000.5
 exponent_underscore #= 1_0e6
 mixed_fraction #= 123.456e-7
 -- project modules and packages
-project #= (
-    name = "highlight-stress",
-    version = "0.1.0",
-    entry_root = "src",
-    builder = "html",
-)
+[in project_name:highlight_stress]
+[in version:0.1.0]
 
 config #= (
     theme = "dark",

@@ -22,9 +22,10 @@ pub(crate) use const_folding::{
     const_iteration_index, const_range_operand_value, constant_range_count,
 };
 pub(crate) use types::{
-    TemplateBodyParseMode, TemplateBranchSelector, TemplateBranchSelectorDraft,
-    TemplateControlFlowValidationMode, TemplateIfBodyParseInput, TemplateLoopBodyParseInput,
-    TemplateLoopHeader, TemplateLoopHeaderDraft,
+    AuthoredBindingTest, BindingTest, LocalBindingTest, SlotPredicate, TemplateBodyParseMode,
+    TemplateBranchSelector, TemplateBranchSelectorDraft, TemplateControlFlowValidationMode,
+    TemplateIfBodyParseInput, TemplateLoopBodyParseInput, TemplateLoopHeader,
+    TemplateLoopHeaderDraft, TestOperand, constant_leaf,
 };
 pub(crate) use validation::{
     first_escaped_insert_site, validate_runtime_template_control_flow_slot_artifacts,

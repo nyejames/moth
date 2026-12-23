@@ -1,0 +1,118 @@
+@lib Pub, C, record, maybe_record, choice, ihp, i1, i2
+@lib as lib
+
+-- A consumer type declared beside the donor types keeps their identities apart.
+Own = (flag Bool)
+
+record_local #[Pub] = [:[from r Pub]]
+maybe_record_local #[Pub?] = [:[from r Pub?]]
+choice_local #[C] = [:[from r C]]
+ihp_local #= [in r, Pub(7)]
+i2_local #[C] = [in r:[C::B(9)]]
+
+Count as I32
+数 as I32
+aliased #[I32] = [:[from r Count][from r I32]]
+qualified #[I32] = [:[from, lib.Count]]
+uncased #[I32] = [:[from, 数]]
+
+il #[[I32]] = [in r:[[1, 2]]]
+row_wrapper #[I32] = [:[from r [I32]]]
+k #= 'c'
+ic #= [in r:['c']]
+ik #= [in r:[k]]
+il_layout #= [in r:
+    ['d']
+]
+char_typed #[Char] = [:[from r Char]]
+char_text #String = [:<[from r]>]
+
+optional_text #[String?] = [:[from t String?]]
+defaulted_text #String = [:[from r I32 = 4]]
+
+forwarded #[Pub] = [:[record:[in r:[from q Pub]]]]
+forwarded_optional #[I32?] = [:[from t I32?]]
+forwarding_optional #[I32?] = [:[forwarded_optional:[in t:[from q I32?]]]]
+
+show_records { values [Pub] -> String :
+    return [loop values |v|:<[v.a],[v.b]>]
+}
+show_maybe_records { values [Pub?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present.a],[present.b]>]]
+        else:
+            ~rendered = [..rendered, .."<none>"]
+        }
+    }
+    return rendered
+}
+show_choices { values [C] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value {
+            case C::A: ~rendered = [..rendered, .."<A>"]
+            case C::B |n|: ~rendered = [..rendered, ..[:<B[n]>]]
+        }
+    }
+    return rendered
+}
+show_maybe_text { values [String?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."N"]
+        }
+    }
+    return rendered
+}
+show_maybe_numbers { values [I32?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."N"]
+        }
+    }
+    return rendered
+}
+
+gr type T { v T -> [T] :
+    wr #[T] = [:[from r T]]
+    return [wr:[in r:[v]]]
+}
+
+$runtime
+[:records [show_records([record, [in r, Pub(1)]])][show_records([record, [in r, Pub(3, 4)]])][show_records([record, ihp])]|[show_records([record_local, [in r, Pub(5)]])][show_records([record_local, ihp_local])][show_records([record_local, ihp])]
+]
+$runtime
+[:maybe [show_maybe_records([maybe_record, [in r, Pub(1)]])][show_maybe_records([maybe_record, ihp])][show_maybe_records([maybe_record:])]|[show_maybe_records([maybe_record_local, ihp_local])][show_maybe_records([maybe_record_local:])]
+]
+$runtime
+[:choices [show_choices([choice, [in r, C::B(1)]])][show_choices([choice, i1])][show_choices([choice, i2])]|[show_choices([choice_local, i1])][show_choices([choice_local, i2])][show_choices([choice_local, i2_local])]
+]
+$runtime
+[:aliases [loop [aliased, [in r, 5]] |v|:<[v]>]|[loop [qualified, 6] |v|:<[v]>]|[loop [uncased, 7] |v|:<[v]>]
+]
+$runtime
+[:rows [loop [row_wrapper, il] |v|:<[v]>]
+]
+$runtime
+[:chars [loop [char_typed, ic] |v|:<[v]>][loop [char_typed, ik] |v|:<[v]>][loop [char_typed, il_layout] |v|:<[v]>]|[char_text, ic][char_text, ik][char_text, il_layout]
+]
+$runtime
+[:optional [show_maybe_text([optional_text:[in t:]])][show_maybe_text([optional_text:[in t:ab [:c]]])][show_maybe_text([optional_text:])]
+]
+$runtime
+[:default [defaulted_text:]
+]
+$runtime
+[:forward [show_records([forwarded, [in q, Pub(8)]])][show_maybe_numbers([forwarding_optional, [in q, 3]])][show_maybe_numbers([forwarding_optional, [in q, none]])]
+]
+$runtime
+[:generic [show_records(gr(Pub(6)))]
+]

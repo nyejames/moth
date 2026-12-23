@@ -17,20 +17,22 @@ Use the configuration helper for builder-owned settings:
         .finish()?;
 ]
 
-The closure constructs a schema. It isn't a callback executed during Moth
-expression evaluation. The helper records field names, value types, required
-or optional status and defaults in the normal configuration contract.
+The closure describes settings. It isn't a callback executed during Moth
+expression evaluation. The helper records setting names, value types, required
+or optional status and defaults in the normal configuration contract. A
+project supplies each one directly, as in `["[in asset_root:assets]"]`.
 `finish` validates the definition. Authored values then use the compiler's
 configuration service and produce typed builder settings.
 
 A default satisfies an omitted permitted value. It doesn't replace malformed
-input or an explicitly supplied value. Missing required values, unknown fields,
+input or an explicitly supplied value. Missing required values, unknown settings,
 duplicate names and invalid value domains are errors. Optionality and omission
 are separate rules rather than an instruction to deep-merge nested values.
 
-`game` names a builder-owned configuration contract. This helper doesn't add
-arbitrary fields to the compiler-owned `project` schema or reinstate a separate
-configuration expression language. Configuration stays a
+`game` names the builder section which owns these settings. Its settings share
+one flat set of names with the compiler's project settings, so a collision makes
+the definition invalid. The helper doesn't reinstate a separate configuration
+expression language. Configuration stays a
 self-contained compile-time source. It doesn't run host functions, import
 application modules or perform runtime requests.
 
@@ -43,22 +45,38 @@ source evaluation.
 
 ### Keep root slot destinations builder-owned
 
-A builder surface may register statically known named destinations for direct
-top-level const contributions. The compiler treats that set as read-only input:
-it recognises a direct const `in` only when the insert is the whole root
-template, validates the destination, folds the contribution and records the
-name, authored span and structural value in the fragment handoff. It never
+A builder surface may register statically known typed destinations for direct
+top-level const contributions. Each registration gives a name, the type it
+receives, whether it collects content or takes one value and whether an entry
+selected for output must supply it. The compiler treats that mapping as
+read-only input. It recognises a direct const `in` only when the insert is the
+whole root template, then checks and constructs the contribution with the same
+rules as a template slot of that type. It folds the result and records the name,
+authored span and value in the fragment handoff. Text stays structural. Other
+types arrive as an owned constant with its canonical type. The compiler never
 interprets an HTML slot name or scans constant names for metadata.
+
+A receiving type is text, `Bool`, `Char`, a fixed scalar, a decimal or an
+optional or collection of a supported type. It can also name a record, choice or
+alias exported by a source package which the builder ships. A direct insert for
+that destination makes its module depend on the package. The author doesn't have
+to import it and gains no name from it.
+
 Each registered name must tokenize as a single source symbol after `in`.
-Builder-definition validation rejects invalid names. A unit test validates the built-in HTML
-surface.
+Builder-definition validation rejects invalid and repeated names, unsupported
+shapes and packages which the builder doesn't ship. A unit test validates the
+built-in HTML surface.
+
+Dormant entries still have their inserts checked. Only an entry selected for
+output reports a required destination which it doesn't supply, and only when a
+build assembles its output.
 
 Slot meaning stays with the builder. The HTML builder interprets its registered
 `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and
 `head` destinations and leaves the default body lane for ordinary fragments.
 These HTML destinations receive `String`. A package explicitly renders typed component data before passing it to one. Another builder may register unrelated names. Nested, aliased and runtime
 inserts remain ordinary template composition and do not route to a builder
-destination. Runtime named builder slots remain unsettled final design.
+destination. Runtime named builder slots aren't supported.
 
 This registration belongs to the builder capability surface, not to source
 packages or arbitrary callbacks. Keep slot-specific validation, escaping,

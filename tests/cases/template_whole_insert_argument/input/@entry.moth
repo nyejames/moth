@@ -1,0 +1,167 @@
+@lib Point, renamed, title, built_title, no_title, flagged
+@lib as lib
+
+named #[I32] = [1, 2, 3:[from r]]
+table #[[I32]] = [:[from r]]
+free_table #[[I32]] = [:[from]]
+wide #[U64] = [:[from r]]
+options #[I32?] = [:[from r]]
+points #[Point] = [:[from r]]
+Boxed type T = (value T)
+boxes #[Boxed of I32] = [:[from r]]
+pair #[I32] = [:[from a][from b][from]]
+defaulted #[I32] = [:[from r = [8]]]
+fixed #[4 I32] = [1, 2:[from r]]
+card #= [:<h>[from t = "D"]</h>]
+marked #= [:[if from flag:on]|[from]]
+
+one #= [in r, 4]
+many #= [in r, [4, 5]]
+row #= [in r, [1, 2]]
+wide_value #U64 = 7
+wide_one #= [in r, wide_value]
+-- An annotation types a stored operand, as it types an insert's body.
+wide_typed #[U64] = [in r, 8]
+no_wide #[U64] = [in r, []]
+no_row #[[I32]] = [in r, []]
+at_most_two #[2 I32] = [in r, [4, 5]]
+boxed #= [in r, Boxed(3)]
+missing #I32? = none
+maybe #= [in r, missing]
+no_values #[I32] = []
+nothing #= [in r, no_values]
+point #= [in r, Point(9)]
+title_local #= [in t, "T"]
+built_local #= [in t, [:<i>[:[3]]</i>]]
+no_title_local #= [in t, ""]
+sum #= [in r, 2 + 2]
+made #= [in r, make()]
+make #{ -> I32 : return late + 1 }
+late #= 3
+
+show #{ values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_fixed #{ values [4 I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+rows #{ values [[I32]] -> String :
+    return [loop values |values_row|:{[show(values_row)]}]
+}
+
+inline_one #[I32] = [named, [in r, 4]]
+inline_colon #[I32] = [named, [in r, 4]:]
+inline_child #[I32] = [named:[in r, 4]]
+inline_many #[I32] = [named, [in r, [4, 5]]]
+inline_several #[I32] = [named, [in r, 4], [in r, [5]]:[in r:[6]]]
+body_twin #[I32] = [named:[in r:[4]]]
+inline_row #[[I32]] = [table, [in r, [1, 2]]]
+inline_rows #[[I32]] = [table, [in r, [[1], [2, 3]]]]
+inline_wide #[U64] = [wide, [in r, 7], [in r, [8]]]
+inline_boxes #[Boxed of I32] = [boxes, [in r, Boxed(2)], boxed]
+inline_pair #[I32] = [pair, [in b, 2], 3, [in a, 1]]
+inline_fixed #[4 I32] = [fixed, [in r, [3, 4]]]
+kept_default #[I32] = [defaulted:]
+no_default #[I32] = [defaulted, [in r, []]]
+nested #[I32] = [named, [in r, [named, [in r, 4]]]]
+-- The insert's key gives an inline operand its receiver, even when an entry has no type
+-- of its own. The loose twins follow the same rule.
+lent #[[I32]] = [table, ([in r, [[], [7]]])]
+lent_loose #[[I32]] = [free_table, [[], [7]]]
+lent_empty #[[I32]] = [table, [in r, []]]
+lent_empty_loose #[[I32]] = [free_table, []]
+stored_empty #[[I32]] = [table, no_row]
+stored_fixed #[4 I32] = [fixed, at_most_two]
+imported_fixed #[4 I32] = [fixed, lib.at_most_two]
+
+stored_one #[I32] = [named, one]
+stored_child #[I32] = [named:[one]]
+stored_many #[I32] = [named, many, one]
+stored_row #[[I32]] = [table, row]
+stored_nothing #[I32] = [defaulted, nothing]
+stored_sum #[I32] = [named, sum, made]
+imported_one #[I32] = [named, renamed]
+imported_child #[I32] = [named:[lib.one]]
+imported_both #[I32] = [lib.named, lib.many, lib.one]
+imported_row #[[I32]] = [table, lib.row]
+imported_nothing #[I32] = [defaulted, lib.nothing]
+
+$runtime
+[:one [show(inline_one)]|[show(inline_colon)]|[show(inline_child)]|[show(body_twin)]|[show(stored_one)]|[show(stored_child)]|[show(imported_one)]|[show(imported_child)]
+]
+$runtime
+[:many [show(inline_many)]|[show(inline_several)]|[show(stored_many)]|[show(imported_both)]
+]
+$runtime
+[:rows [rows(inline_row)]|[rows(inline_rows)]|[rows(stored_row)]|[rows(imported_row)]
+]
+$runtime
+[:lent [rows(lent)]|[rows(lent_loose)]|[rows(lent_empty)]|[rows(lent_empty_loose)]|[rows(stored_empty)]|[rows([table, lib.no_row])]
+]
+$runtime
+[:pair [show(inline_pair)] nested [show(nested)] sum [show(stored_sum)]
+]
+$runtime
+[:default [show(kept_default)]|[show(no_default)]|[show(stored_nothing)]|[show(imported_nothing)]|
+]
+$runtime
+[:
+text [card, [in t, "T"]]|[card, title_local]|[card, title]
+built [card, [in t, [:<i>[:[3]]</i>]]]|[card, built_local]|[card, built_title]
+empty [card:]|[card, [in t, ""]]|[card, no_title_local]|[card, no_title]
+number [card, [in t, 5]]
+flag [marked, [in flag, 1]:body]|[marked, flagged:body]|[marked:body]
+layout [card, [in t,
+    "spaced", -- trailing comment
+]]
+]
+
+wide_total { values [U64] -> String :
+    return [loop values |value|:<[value]>]
+}
+option_total { values [I32?] -> String :
+    rendered ~= ""
+    loop values |value| {
+        if value is |present| {
+            ~rendered = [..rendered, ..[:<[present]>]]
+        else:
+            ~rendered = [..rendered, .."<none>"]
+        }
+    }
+    return rendered
+}
+point_total { values [Point] -> String :
+    return [loop values |value|:<[value.x]>]
+}
+box_total { values [Boxed of I32] -> String :
+    return [loop values |value|:<[value.value]>]
+}
+tick { count ~I32 -> I32 :
+    ~count += 1
+    return count
+}
+runtime_probe {-> String :
+    count ~= 0
+    value = [named, [in r, tick(~count)], [in r, [tick(~count), count]]]
+    ordered = [pair, [in b, tick(~count)], tick(~count), [in a, tick(~count)]:[tick(~count)]]
+    return [:[loop value |item|:<[item]>][loop ordered |item|:{[item]}][count]]
+}
+
+$runtime
+[:wide [wide_total(inline_wide)]|[wide_total([wide, wide_one, wide_typed, no_wide])]|[wide_total([wide, lib.wide])]
+]
+$runtime
+[:options [option_total([options, [in r, none]])]|[option_total([options, maybe])]|[option_total([options, lib.maybe])]
+]
+$runtime
+[:points [point_total([points, [in r, Point(9)]])]|[point_total([points, point])]|[point_total([points, lib.point])]
+]
+$runtime
+[:boxes [box_total(inline_boxes)]
+]
+$runtime
+[:fixed [inline_fixed.length()][inline_fixed.get(3)!]|[show_fixed(stored_fixed)]|[show_fixed(imported_fixed)]
+]
+$runtime
+[:runtime [runtime_probe()]
+]

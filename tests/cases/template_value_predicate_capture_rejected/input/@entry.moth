@@ -1,0 +1,17 @@
+-- A predicate takes no fallback and its capture is an immutable lexical binding.
+fallback {:
+    w #String = [:<[if from k Bool? is true = false: x]>]
+}
+mutable {:
+    w #String = [:<[if from k String? is |~v|: x]>]
+}
+shadow {:
+    taken = "t"
+    w #String = [:<[if from k String? is |taken|: [taken]]>]
+}
+escape {:
+    w #String = [:<[if from k String? is |v|: [v]][v]>]
+}
+computed {:
+    w #String = [:<[if from n I32? is |v|: [if v > 1: x]]>]
+}

@@ -17,7 +17,6 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstBodyPreparationError, ConstBodyReferenceScope, const_body_rejection_diagnostic,
     executable_for_const_declaration,
 };
-use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -49,10 +48,13 @@ use crate::compiler_frontend::ast::templates::template_folding::{
     TemplateEmission, TemplateFoldResult,
 };
 use crate::compiler_frontend::ast::templates::tir::{
-    TemplatePreparationOutcome, TemplateTirPhase, TirView, fold_prepared_root_slot,
-    fold_prepared_template,
+    RootDestinations, TemplatePreparation, TemplatePreparationMode, TemplatePreparationOutcome,
+    TemplateTirPhase, TemplateViewContext, TirView, fold_prepared_template,
+    prepare_tir_view_with_source_scope,
 };
-use crate::compiler_frontend::ast::templates::top_level_templates::FoldedConstTemplateResult;
+use crate::compiler_frontend::ast::templates::top_level_templates::{
+    ConstFragmentValue, FoldedConstTemplateResult,
+};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{
     AstConstraintBoundary, AstDocFragment, AstFastOperationWitness,
@@ -92,7 +94,7 @@ use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 use crate::projects::settings;
@@ -352,6 +354,8 @@ pub(in crate::compiler_frontend::ast) struct AstEmitter<'context, 'services, 'en
     environment: &'environment mut AstModuleEnvironment,
     source_token_owners: crate::compiler_frontend::headers::SourceTokenOwners,
     const_templates_by_path: FxHashMap<PathId, FoldedConstTemplateResult>,
+    /// Resolved on the first const template of a module whose builder registers destinations.
+    root_destinations: Option<RootDestinations>,
     compatibility_cache: TypeCompatibilityCache,
     generic_function_instantiation_requests: Rc<RefCell<Vec<GenericRequestSlot>>>,
     known_infallible_functions: Rc<RefCell<FxHashSet<PathId>>>,
@@ -386,6 +390,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             ast: Vec::with_capacity(header_count * settings::TOKEN_TO_NODE_RATIO),
             warnings,
             const_templates_by_path: FxHashMap::default(),
+            root_destinations: None,
             compatibility_cache: TypeCompatibilityCache::new(),
             generic_function_instantiation_requests: Rc::new(RefCell::new(Vec::new())),
             known_infallible_functions: Rc::new(RefCell::new(FxHashSet::default())),
@@ -1816,6 +1821,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        if self.root_destinations.is_none()
+            && let Some(slots) = self.context.builder_root_slots
+        {
+            match RootDestinations::new(
+                slots,
+                &self.environment.root_receiver_types,
+                &mut type_interner,
+                string_table,
+            ) {
+                Ok(destinations) => self.root_destinations = Some(destinations),
+                Err(error) => return Err(self.error_messages(error, string_table)),
+            }
+        }
         let receiving = match check_entry_bracket(
             &mut template_cursor,
             context,
@@ -1824,6 +1842,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.context.const_values,
             string_table,
             &mut *self.path_fork,
+            self.root_destinations.as_ref(),
         ) {
             Ok(receiving) => receiving,
             Err(error) => return Err(self.expression_error_messages(error, string_table)),
@@ -1863,6 +1882,25 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             ..
         } = construction;
         let reference = template.tir_reference;
+
+        // A direct active-root `[in name]` is a builder contribution, not an escaped
+        // template-composition helper. Recognise only this exact shallow shape before the
+        // ordinary helper rejection below; nested and stored helpers keep their existing paths.
+        let direct_root_name = self.context.builder_root_slots.and_then(|_| {
+            match context
+                .template_ir_store
+                .borrow()
+                .get_template(reference.root)?
+                .kind
+            {
+                TemplateType::SlotInsert(SlotKey::Named(name)) => Some(name),
+                _ => None,
+            }
+        });
+        if let Some(name) = direct_root_name {
+            return self.fold_root_insert(name, template, preparation, context, string_table);
+        }
+
         let store = context.template_ir_store.borrow();
         let view = TirView::with_minimum_phase(
             &store,
@@ -1903,93 +1941,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
 
-        // A direct active-root `[in name: ...]` is a builder contribution, not an escaped
-        // template-composition helper. Recognise only this exact shallow shape before the
-        // ordinary helper rejection below; nested and stored helpers keep their existing paths.
-        if let Some(schema) = self.context.builder_root_slots {
-            let direct_root_name = match root_kind {
-                TemplateType::SlotInsert(SlotKey::Named(name)) => Some(*name),
-                _ => None,
-            };
-            if let Some(name) = direct_root_name {
-                let authored_name = string_table.resolve(name);
-                let Some(slot_name) = schema.resolve(authored_name) else {
-                    let available_names = schema
-                        .names()
-                        .map(|available| string_table.intern(available))
-                        .collect();
-                    let diagnostic = templates::builder_root_slot_not_registered(
-                        name,
-                        available_names,
-                        template.span,
-                    );
-                    return Err(self.diagnostic_messages(diagnostic, string_table));
-                };
-                if preparation.facts.has_unfilled_slot_occurrences {
-                    return Err(self.diagnostic_messages(
-                        templates::invalid_template_structure(
-                            InvalidTemplateStructureReason::NonFoldableConstTemplate,
-                            template.span,
-                        ),
-                        string_table,
-                    ));
-                }
-                match preparation.outcome {
-                    TemplatePreparationOutcome::SlotInsertHelper => {}
-                    TemplatePreparationOutcome::Runtime(_) => {
-                        return Err(self.diagnostic_messages(
-                            templates::invalid_template_structure(
-                                InvalidTemplateStructureReason::NonFoldableConstTemplate,
-                                template.span,
-                            ),
-                            string_table,
-                        ));
-                    }
-                    TemplatePreparationOutcome::Foldable => crate::compiler_bug!(
-                        CompilerStage::AstConstruction,
-                        "a direct top-level slot insert prepared as an ordinary foldable template"
-                    ),
-                }
-                let mut fold_context = context
-                    .new_tir_fold_context(
-                        string_table,
-                        &mut self.context.expression_builder,
-                        &mut self.context.const_values,
-                    )
-                    .for_initializer(&self.environment.type_environment, self.path_fork);
-                let mut result =
-                    match fold_prepared_root_slot(&preparation, view, &mut fold_context) {
-                        Ok(result) => result,
-                        Err(error) => {
-                            drop(fold_context);
-                            return Err(self.template_error_messages(error, string_table));
-                        }
-                    };
-                if let Some(diagnostic) = result.take_required_diagnostic() {
-                    drop(fold_context);
-                    return Err(self.diagnostic_messages(diagnostic, string_table));
-                }
-                let value = match result.emission {
-                    TemplateEmission::Output(value) => value,
-                    TemplateEmission::NoOutput => {
-                        ConstStringValue::Text(fold_context.string_table.intern(""))
-                    }
-                    TemplateEmission::Collection { .. } => {
-                        drop(fold_context);
-                        return Err(self.error_messages(
-                            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                                crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
-                                "ordered collection fold cannot fill a named const fragment slot",
-                            ),
-                            string_table,
-                        ));
-                    }
-                };
-                return Ok(FoldedConstTemplateResult {
-                    value,
-                    destination: ConstFragmentDestination::Named(slot_name),
-                });
-            }
+        if let Some(kind) = preparation.stored_template_kind()
+            && preparation.outcome == TemplatePreparationOutcome::Foldable
+        {
+            return Err(self.diagnostic_messages(
+                templates::invalid_template_structure(kind.escape_reason(), template.span),
+                string_table,
+            ));
         }
 
         if !matches!(preparation.outcome, TemplatePreparationOutcome::Foldable) {
@@ -2022,8 +1980,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                 &mut self.context.const_values,
             )
             .for_initializer(&self.environment.type_environment, self.path_fork);
-        // Top-level const fragments are builder-facing rendered text metadata; no semantic or
-        // fingerprint consumer owns provenance at this boundary in the current milestone.
         let mut result = match fold_prepared_template(&preparation, view, &mut fold_context) {
             Ok(result) => result,
             Err(error) => {
@@ -2037,26 +1993,154 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             drop(fold_context);
             return Err(self.diagnostic_messages(diagnostic, string_table));
         }
-        let TemplateFoldResult { emission, .. } = result;
+        let TemplateFoldResult {
+            emission,
+            provenance,
+            ..
+        } = result;
         let value = match emission {
-            TemplateEmission::Output(value) => value,
-            TemplateEmission::NoOutput => {
-                ConstStringValue::Text(fold_context.string_table.intern(""))
-            }
-            TemplateEmission::Collection { .. } => {
-                return Err(self.error_messages(
-                    crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
-                        crate::compiler_frontend::compiler_messages::CompilerStage::AstConstruction,
-                        "ordered collection fold cannot fill a const fragment body",
-                    ),
-                    string_table,
-                ));
-            }
+            TemplateEmission::Output(value) => ConstFragmentValue::Text(value),
+            TemplateEmission::NoOutput => ConstFragmentValue::empty_text(fold_context.string_table),
+            TemplateEmission::Collection { .. } => crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a body const template has a text receiver, so it cannot fold a collection"
+            ),
         };
 
         Ok(FoldedConstTemplateResult {
             value,
             destination: ConstFragmentDestination::Body,
+            value_span: None,
+            provenance,
+        })
+    }
+
+    /// Folds one direct root insert into its registered destination.
+    fn fold_root_insert(
+        &mut self,
+        name: StringId,
+        template: Template,
+        preparation: TemplatePreparation,
+        context: &ScopeContext,
+        string_table: &mut StringTable,
+    ) -> Result<FoldedConstTemplateResult, PreparedFailure> {
+        let Some(schema) = self.context.builder_root_slots else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a root insert is only recognised for a builder with destinations"
+            );
+        };
+        let authored_name = string_table.resolve(name);
+        let Some(slot_name) = schema.resolve(authored_name) else {
+            let available_names = schema
+                .iter()
+                .map(|(available, _)| string_table.intern(available.as_str()))
+                .collect();
+            let diagnostic =
+                templates::builder_root_slot_not_registered(name, available_names, template.span);
+            return Err(self.diagnostic_messages(diagnostic, string_table));
+        };
+        let foldable_helper = !preparation.facts.has_unfilled_slot_occurrences
+            && match preparation.outcome {
+                TemplatePreparationOutcome::SlotInsertHelper => true,
+                TemplatePreparationOutcome::Runtime(_) => false,
+                TemplatePreparationOutcome::Foldable => crate::compiler_bug!(
+                    CompilerStage::AstConstruction,
+                    "a direct top-level slot insert prepared as an ordinary foldable template"
+                ),
+            };
+        if !foldable_helper {
+            return Err(self.diagnostic_messages(
+                templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::NonFoldableConstTemplate,
+                    template.span,
+                ),
+                string_table,
+            ));
+        }
+
+        let Some(destinations) = self.root_destinations.as_mut() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "root destinations are resolved before a root insert is parsed"
+            );
+        };
+        let supply = match destinations.route(
+            &mut context.template_ir_store.borrow_mut(),
+            template.tir_reference.root,
+            &mut self.context.expression_builder,
+            &mut self.environment.type_environment,
+            context,
+            string_table,
+        ) {
+            Ok(supply) => supply,
+            Err(error) => return Err(self.template_error_messages(error, string_table)),
+        };
+
+        let store = context.template_ir_store.borrow();
+        let view = TirView::with_minimum_phase(
+            &store,
+            supply.root,
+            TemplateTirPhase::Composed,
+            TemplateTirPhase::Composed,
+            TemplateViewContext::default(),
+        )
+        .map_err(|error| self.error_messages(error, string_table))?;
+        let preparation = match prepare_tir_view_with_source_scope(
+            &view,
+            &self.context.expression_builder,
+            &self.context.const_values,
+            TemplatePreparationMode::ConstRequired,
+            context,
+        ) {
+            Ok(preparation) => preparation,
+            Err(error) => return Err(self.template_error_messages(error, string_table)),
+        };
+        if preparation.outcome != TemplatePreparationOutcome::Foldable {
+            return Err(self.diagnostic_messages(
+                templates::invalid_template_structure(
+                    InvalidTemplateStructureReason::NonFoldableConstTemplate,
+                    template.span,
+                ),
+                string_table,
+            ));
+        }
+        let mut fold_context = context
+            .new_tir_fold_context(
+                string_table,
+                &mut self.context.expression_builder,
+                &mut self.context.const_values,
+            )
+            .for_initializer(&self.environment.type_environment, self.path_fork);
+        let mut result = match fold_prepared_template(&preparation, view, &mut fold_context) {
+            Ok(result) => result,
+            Err(error) => {
+                drop(fold_context);
+                return Err(self.template_error_messages(error, string_table));
+            }
+        };
+        if let Some(diagnostic) = result.take_required_diagnostic() {
+            drop(fold_context);
+            return Err(self.diagnostic_messages(diagnostic, string_table));
+        }
+        drop(fold_context);
+        let value_span = supply.value_span;
+        let provenance = result.provenance.clone();
+        let value = match supply.publish(
+            result,
+            template.span,
+            &mut self.context.const_values,
+            string_table,
+        ) {
+            Ok(value) => value,
+            Err(error) => return Err(self.template_error_messages(error, string_table)),
+        };
+
+        Ok(FoldedConstTemplateResult {
+            value,
+            destination: ConstFragmentDestination::Named(slot_name),
+            value_span,
+            provenance,
         })
     }
 

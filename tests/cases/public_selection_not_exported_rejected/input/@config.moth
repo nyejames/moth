@@ -1,3 +1,1 @@
-project #= (
-    name = "public_selection_not_exported_rejected")
-html #= ()
+[in project_name:public_selection_not_exported_rejected]

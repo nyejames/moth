@@ -274,11 +274,8 @@ fn check_only_template_input_binds_both_prelude_packages() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("config should be written");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("config should be written");
     fs::write(root.join("@entry.moth"), "value ~= 1\n").expect("entry should be written");
     fs::write(root.join("page.mtf"), "[p, center: Hello]").expect("template should be written");
     fs::write(root.join("orphan.moth"), "body #= @page.mtf\n")

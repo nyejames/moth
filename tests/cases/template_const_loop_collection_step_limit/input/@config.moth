@@ -1,4 +1,2 @@
-project #= (
-    name = "template_const_loop_collection_step_limit",
-    template_const_loop_iteration_limit = 3)
-html #= ()
+[in project_name:template_const_loop_collection_step_limit]
+[in template_const_loop_iteration_limit, 3]

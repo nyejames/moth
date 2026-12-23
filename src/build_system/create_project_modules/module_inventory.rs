@@ -13,6 +13,7 @@
 
 use crate::builder_surface::SourceFileKind;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
+use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotSchema, PackageTypeExport};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
@@ -28,7 +29,7 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootFiles, ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
 };
 use crate::compiler_frontend::source::{
-    SourceDatabase, SourceId as CompilerSourceId, SourceSpanBuilders,
+    SourceDatabase, SourceId as CompilerSourceId, SourceSpan, SourceSpanBuilders,
 };
 use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
@@ -508,6 +509,17 @@ impl ModuleCompilationSchedule {
                     .flat_map(|job| job.prepared.semantic.candidate_source_ids.iter().copied()),
             )
     }
+    /// The package exports which the canonical modules' direct root inserts receive.
+    pub(crate) fn demanded_exports<'schedule, 'slots: 'schedule>(
+        &'schedule self,
+        root_slots: &'slots BuilderRootSlotSchema,
+    ) -> impl Iterator<Item = (&'slots PackageTypeExport, SourceSpan)> + 'schedule {
+        self.waves
+            .iter()
+            .flatten()
+            .flat_map(move |job| job.prepared.demanded_exports(root_slots))
+    }
+
     pub(crate) fn canonical_source_package_dependencies(
         &self,
     ) -> &[ResolvedSourcePackageDependency] {

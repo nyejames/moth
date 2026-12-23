@@ -426,8 +426,6 @@ diagnostic_family! {
 
 unit_code! {
     pub(crate) enum InvalidConfigCode {
-        MissingKey = 1,
-        MissingActiveBuilderSection = 4,
         DuplicateKey = 5,
         FunctionUnsupported = 6,
         TraitDeclarationUnsupported = 7,
@@ -438,10 +436,6 @@ unit_code! {
         PlainBindingUnsupported = 12,
         UnsupportedStatement = 13,
         StandaloneTemplateUnsupported = 14,
-        MissingValue = 15,
-        UnsupportedScalarValue = 16,
-        NotCompileTimeConstant = 17,
-        ValueCouldNotFold = 18,
         EmptyProjectSetting = 19,
         ConfigQualifierFixedField = 20,
         ConfigContractNameInvalid = 21,
@@ -467,9 +461,10 @@ unit_code! {
         ConfigInputOutOfRangeInexactNumberScale = 41,
         MissingConfigInput = 42,
         UnknownKey = 43,
-        UnknownRecordField = 44,
-        MissingRequiredRecordField = 45,
-        InvalidConfigValueShape = 46,
+        MissingRequiredSetting = 44,
+        LegacyConfigRecord = 45,
+        DependencySettingUnsupported = 46,
+        SettingBindingUnsupported = 48,
         InvalidProjectSettingValue = 47,
         DuplicateHtmlOutputPath = 49,
         ResourceOutputPathCollision = 50,
@@ -518,10 +513,6 @@ impl InvalidConfigCode {
     /// Chooses the compact code that owns an invalid-config reason key.
     pub(crate) fn of(reason: &InvalidConfigReason) -> Self {
         match reason {
-            InvalidConfigReason::MissingKey => Self::MissingKey,
-            InvalidConfigReason::MissingActiveBuilderSection { .. } => {
-                Self::MissingActiveBuilderSection
-            }
             InvalidConfigReason::DuplicateKey => Self::DuplicateKey,
             InvalidConfigReason::FunctionUnsupported => Self::FunctionUnsupported,
             InvalidConfigReason::TraitDeclarationUnsupported => Self::TraitDeclarationUnsupported,
@@ -536,10 +527,6 @@ impl InvalidConfigCode {
             InvalidConfigReason::StandaloneTemplateUnsupported => {
                 Self::StandaloneTemplateUnsupported
             }
-            InvalidConfigReason::MissingValue => Self::MissingValue,
-            InvalidConfigReason::UnsupportedScalarValue => Self::UnsupportedScalarValue,
-            InvalidConfigReason::NotCompileTimeConstant => Self::NotCompileTimeConstant,
-            InvalidConfigReason::ValueCouldNotFold => Self::ValueCouldNotFold,
             InvalidConfigReason::EmptyProjectSetting => Self::EmptyProjectSetting,
             InvalidConfigReason::ConfigQualifierFixedField => Self::ConfigQualifierFixedField,
             InvalidConfigReason::ConfigContractNameInvalid => Self::ConfigContractNameInvalid,
@@ -558,11 +545,10 @@ impl InvalidConfigCode {
             }
             InvalidConfigReason::MissingConfigInput => Self::MissingConfigInput,
             InvalidConfigReason::UnknownKey { .. } => Self::UnknownKey,
-            InvalidConfigReason::UnknownRecordField { .. } => Self::UnknownRecordField,
-            InvalidConfigReason::MissingRequiredRecordField { .. } => {
-                Self::MissingRequiredRecordField
-            }
-            InvalidConfigReason::InvalidConfigValueShape { .. } => Self::InvalidConfigValueShape,
+            InvalidConfigReason::MissingRequiredSetting { .. } => Self::MissingRequiredSetting,
+            InvalidConfigReason::LegacyConfigRecord { .. } => Self::LegacyConfigRecord,
+            InvalidConfigReason::DependencySettingUnsupported => Self::DependencySettingUnsupported,
+            InvalidConfigReason::SettingBindingUnsupported => Self::SettingBindingUnsupported,
             InvalidConfigReason::InvalidProjectSettingValue { .. } => {
                 Self::InvalidProjectSettingValue
             }
@@ -841,10 +827,6 @@ impl InvalidConfigCode {
             self,
             Self::DuplicateKey
                 | Self::PlainBindingUnsupported
-                | Self::MissingValue
-                | Self::UnsupportedScalarValue
-                | Self::NotCompileTimeConstant
-                | Self::ValueCouldNotFold
                 | Self::EmptyProjectSetting
                 | Self::ConfigQualifierFixedField
                 | Self::ConfigContractNameInvalid
@@ -865,7 +847,8 @@ impl InvalidConfigCode {
                 | Self::ConfigInputOutOfRangeNonFiniteFixedFloat
                 | Self::ConfigInputOutOfRangeInexactNumberScale
                 | Self::MissingConfigInput
-                | Self::InvalidConfigValueShape
+                | Self::DependencySettingUnsupported
+                | Self::SettingBindingUnsupported
                 | Self::InvalidProjectSettingValue
                 | Self::InvalidOutputFolderEmpty
                 | Self::InvalidOutputFolderNonUtf8
@@ -960,7 +943,6 @@ fn invalid_config_string_ids(
 ) -> Vec<StringId> {
     let mut strings = Vec::new();
     match reason {
-        InvalidConfigReason::MissingActiveBuilderSection { section } => strings.push(*section),
         InvalidConfigReason::ConfigContractConflict { first, conflicting } => {
             strings.extend([*first, *conflicting])
         }
@@ -970,11 +952,8 @@ fn invalid_config_string_ids(
             provided, expected, ..
         } => strings.extend([*provided, *expected]),
         InvalidConfigReason::ConfigInputOutOfRange { literal, .. } => strings.push(*literal),
-        InvalidConfigReason::UnknownRecordField { record, field }
-        | InvalidConfigReason::MissingRequiredRecordField { record, field } => {
-            strings.extend([*record, *field]);
-        }
-        InvalidConfigReason::InvalidConfigValueShape { expected } => strings.push(*expected),
+        InvalidConfigReason::MissingRequiredSetting { setting: name }
+        | InvalidConfigReason::LegacyConfigRecord { record: name } => strings.push(*name),
         InvalidConfigReason::InvalidProjectSettingValue { value, expected } => {
             strings.extend([*value, *expected]);
         }
@@ -1161,12 +1140,6 @@ pub(crate) fn decode_invalid_config(
                 reason,
             }
         }
-        InvalidConfigCode::MissingKey => InvalidConfigReason::MissingKey,
-        InvalidConfigCode::MissingActiveBuilderSection => {
-            InvalidConfigReason::MissingActiveBuilderSection {
-                section: strings.take()?,
-            }
-        }
         InvalidConfigCode::DuplicateKey => InvalidConfigReason::DuplicateKey,
         InvalidConfigCode::FunctionUnsupported => InvalidConfigReason::FunctionUnsupported,
         InvalidConfigCode::TraitDeclarationUnsupported => {
@@ -1189,12 +1162,6 @@ pub(crate) fn decode_invalid_config(
         InvalidConfigCode::StandaloneTemplateUnsupported => {
             InvalidConfigReason::StandaloneTemplateUnsupported
         }
-        InvalidConfigCode::MissingValue => InvalidConfigReason::MissingValue,
-        InvalidConfigCode::UnsupportedScalarValue => InvalidConfigReason::UnsupportedScalarValue,
-        InvalidConfigCode::NotCompileTimeConstant => {
-            InvalidConfigReason::NotCompileTimeConstant
-        }
-        InvalidConfigCode::ValueCouldNotFold => InvalidConfigReason::ValueCouldNotFold,
         InvalidConfigCode::EmptyProjectSetting => InvalidConfigReason::EmptyProjectSetting,
         InvalidConfigCode::ConfigQualifierFixedField => {
             InvalidConfigReason::ConfigQualifierFixedField
@@ -1234,20 +1201,17 @@ pub(crate) fn decode_invalid_config(
         InvalidConfigCode::UnknownKey => InvalidConfigReason::UnknownKey {
             key: strings.take()?,
         },
-        InvalidConfigCode::UnknownRecordField => InvalidConfigReason::UnknownRecordField {
-            record: strings.take()?,
-            field: strings.take()?,
+        InvalidConfigCode::MissingRequiredSetting => InvalidConfigReason::MissingRequiredSetting {
+            setting: strings.take()?,
         },
-        InvalidConfigCode::MissingRequiredRecordField => {
-            InvalidConfigReason::MissingRequiredRecordField {
-                record: strings.take()?,
-                field: strings.take()?,
-            }
+        InvalidConfigCode::LegacyConfigRecord => InvalidConfigReason::LegacyConfigRecord {
+            record: strings.take()?,
+        },
+        InvalidConfigCode::DependencySettingUnsupported => {
+            InvalidConfigReason::DependencySettingUnsupported
         }
-        InvalidConfigCode::InvalidConfigValueShape => {
-            InvalidConfigReason::InvalidConfigValueShape {
-                expected: strings.take()?,
-            }
+        InvalidConfigCode::SettingBindingUnsupported => {
+            InvalidConfigReason::SettingBindingUnsupported
         }
         InvalidConfigCode::InvalidProjectSettingValue => {
             InvalidConfigReason::InvalidProjectSettingValue {

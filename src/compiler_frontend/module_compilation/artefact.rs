@@ -12,7 +12,8 @@ use crate::builder_surface::external_import_providers::provider::{
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
 use crate::compiler_frontend::ast::generic_functions::ModuleMaterialisationContext;
-use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
+use crate::compiler_frontend::builder_root_slots::{BuilderRootSlotName, ConstFragmentDestination};
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::environment::{
@@ -20,6 +21,7 @@ use crate::compiler_frontend::datatypes::environment::{
 };
 use crate::compiler_frontend::external_packages::{ExternalPackageId, ExternalPackageRegistry};
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::HirModuleLinkFacts;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
@@ -195,6 +197,9 @@ pub(crate) struct EntryRootMetadata {
     /// a synthetic single-file compilation.
     pub(crate) entry_point: PathBuf,
     pub(crate) const_top_level_fragments: Vec<ResolvedConstFragment>,
+    /// Required destinations this root leaves unsupplied. Only an entry selected for output
+    /// owes them, so a dormant root records the fact without reporting it.
+    pub(crate) missing_required_slots: Vec<BuilderRootSlotName>,
     pub(crate) root_activity: ModuleRootActivity,
 }
 
@@ -252,12 +257,12 @@ pub(crate) struct ModuleRootActivity {
     pub(crate) runtime_fragment_count: usize,
 }
 
-/// A resolved const top-level fragment: an owned folded string, its destination, its authored
-/// source span and runtime insertion index.
+/// A resolved const top-level fragment: an owned value, its destination, its authored source
+/// span and runtime insertion index.
 ///
-/// WHAT: carries the fully resolved module-local structural string value, the validated default
-///       body or named builder destination, the authored source span when available, and the
-///       count of runtime fragments that precede it in source order.
+/// WHAT: carries the fully resolved owned value, the validated default body or named builder
+///       destination, the authored source span when available, and the count of runtime
+///       fragments that precede it in source order.
 /// WHY: builders merge body fragments with the runtime fragment list using the insertion index
 ///      to reconstruct source-order interleaving. Named destinations stay out of body rendering
 ///      but remain in the module artefact for builder-specific interpretation and resource
@@ -269,8 +274,61 @@ pub(crate) struct ResolvedConstFragment {
     pub destination: ConstFragmentDestination,
     /// The authored source span of this const fragment, when available.
     pub span: Option<SourceSpan>,
-    /// The owned structural string value of this const fragment.
-    pub value: OwnedFoldedString,
+    /// The owned value this fragment supplies.
+    pub value: ResolvedConstFragmentValue,
+}
+
+/// The owned value of one const fragment.
+///
+/// WHY: text destinations, including the body, stay on the structural string path. Every other
+///      destination receives a typed constant which outlives the module's value store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedConstFragmentValue {
+    Text(OwnedFoldedString),
+    Typed(Box<ResolvedTypedConstant>),
+}
+
+impl ResolvedConstFragmentValue {
+    /// The structural text of a destination which was declared to receive text.
+    pub(crate) fn require_text(&self) -> Result<&OwnedFoldedString, InfrastructureFailure> {
+        match self {
+            Self::Text(text) => Ok(text),
+            Self::Typed(_) => Err(InfrastructureFailure::internal(
+                CompilerStage::ProjectBuildAssembly,
+                "a text destination received a typed const fragment",
+            )),
+        }
+    }
+}
+
+/// A typed destination constant with no module-local identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedTypedConstant {
+    pub(crate) value: PublicFoldedValue,
+    #[allow(dead_code)] // Read by the builders which declare typed destinations.
+    pub(crate) type_identity: CanonicalTypeIdentity,
+    /// The authored site of each element, when the value is a collection or an optional one. The
+    /// public value graph carries no source positions.
+    pub(crate) element_spans: Vec<Option<SourceSpan>>,
+}
+
+impl ResolvedTypedConstant {
+    /// Each element with its own site, when the value has sited elements.
+    pub(crate) fn sited_elements(
+        &self,
+    ) -> Option<impl Iterator<Item = (&PublicFoldedValue, Option<SourceSpan>)>> {
+        let mut value = &self.value;
+        let elements = loop {
+            value = match value {
+                PublicFoldedValue::Collection(elements) => break elements,
+                PublicFoldedValue::OptionSome(inner)
+                | PublicFoldedValue::AllocationCoercion { value: inner, .. } => inner,
+                _ => return None,
+            };
+        };
+        (elements.len() == self.element_spans.len())
+            .then(|| elements.iter().zip(self.element_spans.iter().copied()))
+    }
 }
 
 /// Backend-facing identity for one external import used by a compiled module.

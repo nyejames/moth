@@ -5,16 +5,22 @@
 //! Derived templates carry the resolved contract without rescanning source.
 
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::parse_expression_input::OrderedLiteralContext;
-use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
+use crate::compiler_frontend::ast::directive_wait::DirectiveWait;
+use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::{
+    OrderedLiteralContext, OrderedLiteralReceiver,
+};
+use crate::compiler_frontend::ast::module_ast::scope_context::{RequiredFact, ScopeContext};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template_head_parser::{
     TemplateHeadLookup, complete_head_operand,
 };
+use crate::compiler_frontend::ast::templates::template_renderability::validate_text_body_value;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, templates, types_borrows_targets,
+    choices_control_flow, templates, token_lexical, types_borrows_targets,
 };
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidTemplateStructureReason, TypeMismatchContext,
@@ -24,6 +30,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::TemplateOutput;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{StyleDirectiveSpec, TemplateOutputRequirement};
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -99,6 +106,33 @@ impl ConstructionOutput {
         }
     }
 
+    /// How one value of `type_id` is captured and replayed by a value slot.
+    pub(in crate::compiler_frontend::ast::templates) fn for_parameter(
+        type_id: TypeId,
+        environment: &mut TypeEnvironment,
+    ) -> Self {
+        Self::constructing(type_id, environment).unwrap_or_else(|| Self::Ordered {
+            collection_type: environment.intern_collection(type_id, None),
+            element_type: type_id,
+        })
+    }
+
+    /// The construction whose result is exactly `type_id`, when a body can build one.
+    fn constructing(type_id: TypeId, environment: &TypeEnvironment) -> Option<Self> {
+        let shape = environment.collection_shape(type_id)?;
+        if shape.element_type == environment.builtins().char {
+            return Some(if shape.fixed_capacity.is_some() {
+                Self::FixedText(type_id)
+            } else {
+                Self::Text
+            });
+        }
+        Some(Self::Ordered {
+            collection_type: type_id,
+            element_type: shape.element_type,
+        })
+    }
+
     pub(crate) fn is_text(self) -> bool {
         matches!(self, Self::Text | Self::FixedText(_))
     }
@@ -154,14 +188,68 @@ impl ConstructionOutput {
         }
     }
 
+    /// The receiver a whole argument's literal takes: one stored element or a splice.
+    pub(crate) fn literal_receiver(
+        self,
+        named_slot: bool,
+        environment: &mut TypeEnvironment,
+    ) -> Option<OrderedLiteralReceiver> {
+        let (store, splice) = match self {
+            Self::Ordered { element_type, .. } => {
+                (element_type, self.unbounded(environment).result_type())
+            }
+            Self::FixedText(_) => {
+                let chars = environment.intern_collection(environment.builtins().char, None);
+                (chars, chars)
+            }
+            Self::Text => return None,
+        };
+        Some(OrderedLiteralReceiver {
+            store,
+            splice,
+            named_slot,
+        })
+    }
+
+    /// The payload a direct `T?` interpolation contributes when present.
+    ///
+    /// `None` when the receiver takes the option exactly, or can't take a `T` either. The
+    /// ordinary role or text check then decides, including its diagnostic.
+    pub(crate) fn present_payload(
+        self,
+        contributed: TypeId,
+        environment: &TypeEnvironment,
+    ) -> Option<TypeId> {
+        let payload = environment.option_inner_type(contributed)?;
+        let accepts = match self {
+            Self::Ordered {
+                collection_type,
+                element_type,
+            } => {
+                contributed != element_type
+                    && (payload == element_type
+                        || payload == collection_type
+                        || environment.collection_element_type(payload) == Some(element_type))
+            }
+            Self::Text | Self::FixedText(_) => {
+                validate_text_body_value(payload, None, environment).is_ok()
+            }
+        };
+        accepts.then_some(payload)
+    }
+
     pub(crate) fn contribution_role(
         self,
         contributed: TypeId,
+        evidence: MemberEvidence,
         position: ContributionPosition,
         environment: &TypeEnvironment,
         context: &ScopeContext,
         span: Option<SourceSpan>,
     ) -> Result<OrderedContributionRole, TemplateError> {
+        if evidence == MemberEvidence::Value {
+            reject_const_map(contributed, environment, context, span)?;
+        }
         self.contribution_role_with_mismatch(
             contributed,
             position,
@@ -229,22 +317,63 @@ impl ConstructionOutput {
                 },
             ));
         };
-        // The const interpreter cannot fold maps; runtime values use ordinary storage.
-        if (context.kind.is_constant_context() || context.is_const_body())
-            && environment.is_map_type(contributed)
-        {
-            return Err(choices_control_flow::compile_time_evaluation_error(
-                CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
-                None,
-                span,
-            )
-            .into());
-        }
         if let Some(facts) = construction_facts {
             facts.record_role(span, role);
         }
         Ok(role)
     }
+}
+
+/// The reserved capture name of direct interpolations in `scope`. Its conditional body is
+/// one read of it, so one name per scope can't collide, and `$` keeps it out of source.
+pub(crate) fn interpolation_binding(
+    scope: &ScopeContext,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<PathId, DiagnosticDraft> {
+    path_fork
+        .try_intern_child(scope.scope, string_table.intern("$present"))
+        .ok_or_else(token_lexical::logical_path_capacity)
+}
+
+/// Reserved name of the hidden item a value predicate or optional read selects over.
+pub(crate) fn slot_item_binding(
+    scope: &ScopeContext,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<PathId, DiagnosticDraft> {
+    path_fork
+        .try_intern_child(scope.scope, string_table.intern("$item"))
+        .ok_or_else(token_lexical::logical_path_capacity)
+}
+
+/// What stands behind one member of an ordered construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberEvidence {
+    /// A value this construction evaluates.
+    Value,
+    /// A slot read, which stands for a value its application evaluates.
+    Read,
+}
+
+/// The const interpreter cannot fold maps. Runtime values use ordinary storage.
+pub(super) fn reject_const_map(
+    contributed: TypeId,
+    environment: &TypeEnvironment,
+    context: &ScopeContext,
+    span: Option<SourceSpan>,
+) -> Result<(), TemplateError> {
+    if (context.kind.is_constant_context() || context.is_const_body())
+        && environment.is_map_type(contributed)
+    {
+        return Err(choices_control_flow::compile_time_evaluation_error(
+            CompileTimeEvaluationErrorReason::ConstantInitializerNotFoldable,
+            None,
+            span,
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub(crate) fn spread_operand_error(
@@ -265,15 +394,20 @@ pub(crate) fn spread_operand_error(
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TemplateHeadForm {
-    pub(crate) has_body: bool,
+    /// The head composes its items: it opens a body or applies an open wrapper.
+    pub(crate) composes: bool,
     pub(crate) has_spread: bool,
+    /// The head opens a body with a colon. A colon keeps ordinary
+    /// construction-head rules, so a whole-operand insert needs its absence.
+    pub(crate) has_body: bool,
 }
 
 impl From<&BracketHead> for TemplateHeadForm {
     fn from(head: &BracketHead) -> Self {
         Self {
-            has_body: head.body_colon.is_some(),
+            composes: head.body_colon.is_some() || head.applies_wrapper,
             has_spread: head.head_spread.is_some(),
+            has_body: head.body_colon.is_some(),
         }
     }
 }
@@ -372,18 +506,7 @@ pub(crate) fn collection_receiver_output(
     environment: &TypeEnvironment,
 ) -> Option<ConstructionOutput> {
     let type_id = unwrap_option_layers(expected.known_type_id()?, environment);
-    let shape = environment.collection_shape(type_id)?;
-    if shape.element_type == environment.builtins().char {
-        return Some(if shape.fixed_capacity.is_some() {
-            ConstructionOutput::FixedText(type_id)
-        } else {
-            ConstructionOutput::Text
-        });
-    }
-    Some(ConstructionOutput::Ordered {
-        collection_type: type_id,
-        element_type: shape.element_type,
-    })
+    ConstructionOutput::constructing(type_id, environment)
 }
 
 /// Check the entire receiving body for raw text before parsing its interpolations.
@@ -460,14 +583,16 @@ pub(crate) fn construction_establishes_text(
                             classify_ast_bracket_at(token_stream, token_stream.position())
                                 .control_body
                                 .map_or(head_prefix_end, |control| control.prefix_end);
-                        return head_items_share_receiver(
+                        return Ok(scan_head_items(
                             token_stream,
                             token_stream.position() + 1,
                             prefix_end,
                             string_table,
                             lookup,
-                            true,
-                        );
+                            HeadScan::Receiver,
+                        )?
+                        .opens
+                        .is_none());
                     }
                 }
             }
@@ -486,14 +611,73 @@ pub(crate) fn control_shares_receiver(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
 ) -> Result<bool, InfrastructureFailure> {
-    head_items_share_receiver(
+    Ok(scan_head_items(
         cursor,
         opening + 1,
         control.prefix_end,
         strings,
         lookup,
-        false,
-    )
+        HeadScan::Shaping,
+    )?
+    .opens
+    .is_none())
+}
+
+/// A head whose wrapper may be a constant that hasn't been folded yet. Choosing
+/// its construction has to wait for that declaration, as a colon application does.
+#[must_use]
+pub(crate) struct PendingWrapper {
+    declaration: PathId,
+    site: Option<SourceSpan>,
+}
+
+impl PendingWrapper {
+    pub(crate) fn into_error(self) -> ExpressionParseError {
+        DirectiveWait::for_fact(RequiredFact::Declaration(self.declaration), self.site)
+    }
+}
+
+/// Decide whether a bodyless head applies an open wrapper: a retained receiver
+/// role followed by at least one more item. Every choice between a collection
+/// and a template construction reads the fact set here.
+pub(crate) fn resolve_wrapper_application(
+    head: &mut BracketHead,
+    cursor: &AstCursor<'_>,
+    opening: usize,
+    strings: &mut StringTable,
+    lookup: TemplateHeadLookup<'_>,
+) -> Result<Option<PendingWrapper>, InfrastructureFailure> {
+    let (None, Some(argument_start)) = (head.body_colon, head.argument_start) else {
+        return Ok(None);
+    };
+    if let Some(&applies) = cursor.head_applications().borrow().get(&opening) {
+        head.applies_wrapper = applies;
+        return Ok(None);
+    }
+    let scan = scan_head_items(
+        cursor,
+        opening + 1,
+        argument_start,
+        strings,
+        lookup,
+        HeadScan::ProvenReceiver,
+    )?;
+    head.applies_wrapper = scan.opens.is_some();
+    let Some((position, declaration)) = scan.pending.filter(|_| !head.applies_wrapper) else {
+        cursor
+            .head_applications()
+            .borrow_mut()
+            .insert(opening, head.applies_wrapper);
+        return Ok(None);
+    };
+    let context = lookup.context;
+    if context.lookups.is_some() || !context.has_active_declaration_schedule() {
+        return Ok(None);
+    }
+    Ok(Some(PendingWrapper {
+        declaration,
+        site: cursor.span_at(position),
+    }))
 }
 
 /// A nested payload with its own open receiver chooses its result before its
@@ -505,26 +689,50 @@ pub(crate) fn head_opens_own_receiver(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
 ) -> Result<bool, InfrastructureFailure> {
-    Ok(!head_items_share_receiver(
+    Ok(scan_head_items(
         cursor,
         opening + 1,
         body_colon,
         strings,
         lookup,
-        true,
-    )?)
+        HeadScan::Receiver,
+    )?
+    .opens
+    .is_some())
 }
 
-fn head_items_share_receiver(
+/// What a head item has to show before it counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeadScan {
+    /// A receiver or a structural form which keeps body text from the parent.
+    Shaping,
+    /// A receiver, judging an inline template by its authored slot layout.
+    Receiver,
+    /// A receiver which makes a bodyless head an application. An inline template
+    /// counts only when retained facts show that it stays open.
+    ProvenReceiver,
+}
+
+#[derive(Clone, Copy, Default)]
+struct HeadScanResult {
+    /// The first item which counts.
+    opens: Option<usize>,
+    /// The first item met whose declaration hasn't been folded yet.
+    pending: Option<(usize, PathId)>,
+}
+
+fn scan_head_items(
     cursor: &AstCursor<'_>,
     mut position: usize,
     end: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-    receiver_only: bool,
-) -> Result<bool, InfrastructureFailure> {
+    scan: HeadScan,
+) -> Result<HeadScanResult, InfrastructureFailure> {
     let mut depth = NestingDepth::default();
     let mut item_start = true;
+    let mut result = HeadScanResult::default();
+    let shaping = scan == HeadScan::Shaping;
     while position < end {
         let Some(token) = cursor.token_ref_at(position) else {
             break;
@@ -534,37 +742,35 @@ fn head_items_share_receiver(
             if tag == TokenTag::COMMA {
                 item_start = true;
             } else if item_start && tag != TokenTag::NEWLINE {
-                let opens_receiver = match tag {
+                let item = match tag {
                     TokenTag::SYMBOL | TokenTag::OPEN_PARENTHESIS | TokenTag::PATH => {
-                        grouped_or_reference_prefix_opens_receiver(
-                            cursor,
-                            position,
-                            strings,
-                            lookup,
-                            receiver_only,
-                        )?
+                        scan_grouped_or_reference(cursor, position, strings, lookup, scan)?
                     }
-                    TokenTag::TEMPLATE_HEAD => inline_template_opens_receiver(
-                        cursor,
-                        position,
-                        strings,
-                        lookup,
-                        receiver_only,
-                    )?,
+                    TokenTag::TEMPLATE_HEAD => {
+                        scan_inline_template(cursor, position, strings, lookup, scan)?
+                    }
                     // Structural keyword forms shape the control's own output, but they
                     // never open the receiver that a nested payload must resolve first.
-                    TokenTag::FROM | TokenTag::IN => !receiver_only,
-                    TokenTag::IF if !receiver_only => {
+                    TokenTag::FROM | TokenTag::IN | TokenTag::STYLE_DIRECTIVE if shaping => {
+                        HeadScanResult::open(position)
+                    }
+                    TokenTag::IF if shaping => {
                         let next = cursor.after_newlines(position + 1);
-                        next < end
+                        if next < end
                             && cursor.token_ref_at(next).map(|token| token.tag())
                                 == Some(TokenTag::FROM)
+                        {
+                            HeadScanResult::open(position)
+                        } else {
+                            HeadScanResult::default()
+                        }
                     }
-                    TokenTag::STYLE_DIRECTIVE => !receiver_only,
-                    _ => false,
+                    _ => HeadScanResult::default(),
                 };
-                if opens_receiver {
-                    return Ok(false);
+                result.pending = result.pending.or(item.pending);
+                if item.opens.is_some() {
+                    result.opens = item.opens;
+                    break;
                 }
                 item_start = false;
             }
@@ -578,70 +784,120 @@ fn head_items_share_receiver(
             position += 1;
         }
     }
-    Ok(true)
+    Ok(result)
 }
 
-fn grouped_or_reference_prefix_opens_receiver(
+impl HeadScanResult {
+    fn open(position: usize) -> Self {
+        Self {
+            opens: Some(position),
+            pending: None,
+        }
+    }
+}
+
+fn scan_grouped_or_reference(
     cursor: &AstCursor<'_>,
     position: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-    receiver_only: bool,
-) -> Result<bool, InfrastructureFailure> {
+    scan: HeadScan,
+) -> Result<HeadScanResult, InfrastructureFailure> {
     let Some((operand, end)) = complete_head_operand(cursor, position) else {
-        return Ok(false);
+        return Ok(HeadScanResult::default());
     };
     let operand_start = *operand.start();
     if cursor
         .token_ref_at(operand_start)
         .is_some_and(|token| token.tag() == TokenTag::TEMPLATE_HEAD)
     {
-        return inline_template_opens_receiver(
-            cursor,
-            operand_start,
-            strings,
-            lookup,
-            receiver_only,
-        );
+        return scan_inline_template(cursor, operand_start, strings, lookup, scan);
     }
-    lookup.head_reference_blocks_body_text(cursor, position..=end, operand, strings, receiver_only)
+    let (blocks, pending) = lookup.head_reference_blocks_body_text(
+        cursor,
+        position..=end,
+        operand,
+        strings,
+        scan != HeadScan::Shaping,
+    )?;
+    Ok(HeadScanResult {
+        opens: blocks.then_some(position),
+        pending: pending.map(|declaration| (position, declaration)),
+    })
 }
 
 /// A completed inline value is ordinary unless its authored slot layout still
 /// exposes a receiver, including slots in its nested body children.
-fn inline_template_opens_receiver(
+fn scan_inline_template(
     cursor: &AstCursor<'_>,
     opening: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-    receiver_only: bool,
-) -> Result<bool, InfrastructureFailure> {
-    let head = classify_ast_bracket_at(cursor, opening);
+    scan: HeadScan,
+) -> Result<HeadScanResult, InfrastructureFailure> {
+    let closed = HeadScanResult::default();
+    let mut head = classify_ast_bracket_at(cursor, opening);
     let Some(close) = head.closing_position else {
-        return Ok(false);
+        return Ok(closed);
     };
-    if !head.uses_template_construction() {
-        return Ok(false);
+    if scan == HeadScan::ProvenReceiver {
+        // Only a body can declare a slot which outlives the inline value, and
+        // that slot stays open only if every head receiver keeps its argument.
+        let Some(body_start) = head.body_start else {
+            return Ok(closed);
+        };
+        if body_receiver_evidence(cursor, body_start, close)? != Some(BodyReceiverEvidence::Direct)
+        {
+            return Ok(closed);
+        }
+        let own = scan_head_items(
+            cursor,
+            opening + 1,
+            body_start,
+            strings,
+            lookup,
+            HeadScan::Receiver,
+        )?;
+        let open = match own.opens {
+            Some(receiver) => lookup.receiver_keeps_every_argument(cursor, receiver),
+            None => own.pending.is_none(),
+        };
+        return Ok(HeadScanResult {
+            opens: open.then_some(opening),
+            pending: own.pending,
+        });
     }
+    // This is only evidence. The child's own parse waits for a pending wrapper.
+    let _pending = resolve_wrapper_application(&mut head, cursor, opening, strings, lookup)?;
+    if !head.uses_template_construction() {
+        return Ok(closed);
+    }
+    let shaping = scan == HeadScan::Shaping;
     let head_end = head.body_start.unwrap_or(close);
     if find_head_structural_keyword(cursor, opening + 1, head_end, |tag| {
-        tag == TokenTag::FROM || !receiver_only && tag == TokenTag::IN
+        tag == TokenTag::FROM || shaping && tag == TokenTag::IN
     })
     .is_some()
     {
-        return Ok(true);
+        return Ok(HeadScanResult::open(opening));
     }
     if let Some(body_start) = head.body_start {
-        return Ok(body_receiver_evidence(cursor, body_start, close)?.is_some());
+        let open = body_receiver_evidence(cursor, body_start, close)?.is_some();
+        return Ok(if open {
+            HeadScanResult::open(opening)
+        } else {
+            closed
+        });
     }
-    Ok(!head_items_share_receiver(
-        cursor,
-        opening + 1,
-        close,
-        strings,
-        lookup,
-        receiver_only,
-    )?)
+    // An application settles its receiver, as its empty-body colon form does.
+    if head.applies_wrapper {
+        return Ok(closed);
+    }
+    let own = scan_head_items(cursor, opening + 1, close, strings, lookup, scan)?;
+    Ok(HeadScanResult {
+        opens: own.opens.map(|_| opening),
+        pending: own.pending,
+    })
 }
 
 /// Where a receiving body's slot marker becomes available to the receiver.
@@ -910,7 +1166,7 @@ fn is_string_cast_target(cast_target: CastTargetContext, environment: &TypeEnvir
     unwrap_option_layers(type_id, environment) == environment.builtins().string
 }
 
-fn unwrap_option_layers(mut type_id: TypeId, environment: &TypeEnvironment) -> TypeId {
+pub(crate) fn unwrap_option_layers(mut type_id: TypeId, environment: &TypeEnvironment) -> TypeId {
     while let Some(inner) = environment.option_inner_type(type_id) {
         type_id = inner;
     }

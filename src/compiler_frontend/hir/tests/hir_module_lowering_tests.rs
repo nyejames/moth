@@ -118,6 +118,7 @@ fn fold_test_module_constant(
                     output: TemplateOutput::Text,
                     receivers: Vec::new(),
                     pieces: Vec::new(),
+                    formatted_insert: false,
                     folded_provenance: Default::default(),
                 }),
                 sites: Box::new(crate::compiler_frontend::folded_template::TemplateSites {

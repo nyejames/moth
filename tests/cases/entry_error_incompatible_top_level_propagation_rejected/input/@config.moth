@@ -1,3 +1,1 @@
-project #= (
-    name = "entry_error_incompatible_top_level_propagation_rejected")
-html #= ()
+[in project_name:entry_error_incompatible_top_level_propagation_rejected]

@@ -20,15 +20,14 @@ use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 
-/// Declares only the mandatory `project` section because the test builder adds no config sections.
-const CONFIG_SOURCE: &str = "project #= (\n    name = \"docs\",\n)\n";
+/// Supplies only the mandatory `project_name` setting because the test builder registers no others.
+const CONFIG_SOURCE: &str = "[in project_name:docs]\n";
 
 /// The smallest page that compiles without diagnostics.
 const PAGE_SOURCE: &str = "[:<h1>About</h1>]\n";
 
 /// Config that limits diagnostic discovery to one retained error per module.
-const MODULE_LIMIT_CONFIG_SOURCE: &str =
-    "project #= (\n    name = \"docs\",\n        max_errors_per_module = 1,\n)\n";
+const MODULE_LIMIT_CONFIG_SOURCE: &str = "[in project_name:docs]\n[in max_errors_per_module, 1]\n";
 
 /// Two independent ordinary bodies, so the first retained error ends discovery early.
 const TWO_FAILING_BODIES_PAGE_SOURCE: &str = "\

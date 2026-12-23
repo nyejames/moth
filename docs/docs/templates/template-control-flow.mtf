@@ -61,9 +61,11 @@ data. The compiler still checks the body and completes mandatory slot
 defaults. When only runtime data can decide whether
 the body runs, its const calls must fold during compilation.
 
-`if from` is not a runtime condition. It tests routed slot presence during
+A bare `if from` is not a runtime condition. It tests routed slot presence during
 composition. If a contribution reaches a slot, a runtime condition inside
-its payload may produce no text and the slot still counts as supplied. See
+its payload may produce no text and the slot still counts as supplied. A
+predicate such as `["[if from on is true: ...]"]` tests the slot's value, which
+can depend on runtime data. See @../templates/#predicates (Predicates) and
 @#template-slots (Template slots).
 
 For richer decisions in `.moth` code, choose a value with ordinary

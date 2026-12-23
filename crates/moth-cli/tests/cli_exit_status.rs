@@ -42,8 +42,7 @@ second {  -> I32:
 ";
 
 /// Directory-project config retaining one module error before discovery stops.
-const MODULE_LIMIT_CONFIG_SOURCE: &str =
-    "project #= (\n    name = \"docs\",\n    max_errors_per_module = 1,\n)\nhtml #= ()\n";
+const MODULE_LIMIT_CONFIG_SOURCE: &str = "[in project_name:docs]\n[in max_errors_per_module, 1]\n";
 
 fn run_moth(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_moth"))
@@ -77,18 +76,15 @@ fn write_source(root: &std::path::Path, name: &str, source: &str) -> std::path::
 }
 
 fn write_directory_html_project(root: &Path, page_source: &str) {
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("config should be written");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("config should be written");
     fs::write(root.join("@entry.moth"), page_source).expect("page source should be written");
 }
 
 fn write_directory_html_config_input_project(root: &Path) {
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"preview\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:preview]\n[in release_output:release]\n",
     )
     .expect("config should be written");
     fs::write(
@@ -146,11 +142,7 @@ fn cross_directory_root_alias_is_a_typed_diagnostic_not_a_compiler_bug() {
 
 fn write_support_scope_project(project: &Path) {
     fs::create_dir_all(project.join("pages/extras")).expect("pages extras should be created");
-    write_source(
-        project,
-        "@config.moth",
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    );
+    write_source(project, "@config.moth", "[in project_name:docs]\n");
     write_source(project, "@mod.moth", "");
     write_source(project, "pages/@mod.moth", "");
     write_source(
@@ -228,11 +220,7 @@ fn paired_provider_check_only_uses_the_selected_surface() {
     fs::create_dir_all(project.join("consumer")).expect("consumer directory should be created");
     fs::create_dir_all(project.join("pkg")).expect("provider directory should be created");
 
-    write_source(
-        &project,
-        "@config.moth",
-        "project #= (name = \"check_only\")\nhtml #= ()\n",
-    );
+    write_source(&project, "@config.moth", "[in project_name:check_only]\n");
     write_source(&project, "@entry.moth", "@consumer run\n[:run]\n");
     write_source(&project, "consumer/@mod.moth", "$export\nrun #= \"ok\"\n");
     write_source(
@@ -865,7 +853,7 @@ fn scaffolded_project_checks_and_builds_with_generated_config() {
     let config = fs::read_to_string(project.join("@config.moth"))
         .expect("generated config should be readable");
     assert!(
-        config.contains("name = \"my_site\""),
+        config.contains("[in project_name:my_site]"),
         "invalid generated config: {config}"
     );
     assert!(!config.contains("entry_root"));
@@ -906,11 +894,7 @@ fn check_only_shared_helper_rejects_lateral_support_import() {
     let project = root.path().join("project");
     fs::create_dir_all(project.join("pkg")).expect("provider directory should be created");
 
-    write_source(
-        &project,
-        "@config.moth",
-        "project #= (name = \"check_only\")\nhtml #= ()\n",
-    );
+    write_source(&project, "@config.moth", "[in project_name:check_only]\n");
     write_source(&project, "@entry.moth", "[:ok]\n");
     write_source(
         &project,

@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
+use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
 use crate::compiler_frontend::compiler_messages::DiagnosticDraft;
 
 use super::resolved_public_trait_roots::ResolvedPublicTraitRoot;
@@ -163,6 +164,9 @@ pub(crate) struct AstModuleEnvironment {
     // Frontend semantic type identity owned by this module.
     // WHY: AST nodes carry compact TypeIds; the environment carries the canonical table.
     pub(crate) type_environment: TypeEnvironment,
+
+    /// Exported types which direct root inserts receive, as this module's own types.
+    pub(crate) root_receiver_types: Vec<(PackageTypeExport, TypeId)>,
 
     // Transient AST-owned resolved public type-root table (type-only).
     // WHY: carried immediately before HIR lowering so semantic orchestration can project

@@ -1,3 +1,1 @@
-project #= (
-    name = "loop_collection_step_rejected")
-html #= ()
+[in project_name:loop_collection_step_rejected]

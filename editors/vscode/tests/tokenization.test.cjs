@@ -219,6 +219,31 @@ test("insert and presence guard keys keep their slot roles in template heads", a
     }
 });
 
+test("typed reads, predicates and whole inserts keep key, type, test and capture scopes", async () => {
+    const head = "meta.template.head.moth";
+    for (const scope of ["source.moth", "source.mtf"]) {
+        const [read, empty, predicate, unkeyed, keyed, insert] = await tokenize(scope, [
+            "[:[from title String? = none]]", "[:[from, Title]]", "[:[if from title String? is |text|:x]]",
+            "[:[if from is true:x]]", "[:[if from island is true:x]]", "[card:[in title, value]]",
+        ]);
+        assertToken(read, 8, "title", "variable.parameter.template.slot.moth");
+        assertToken(read, 14, "String", "support.type.primitive.moth");
+        assertToken(read, 20, "?", "support.type.option.moth");
+        assertToken(read, 24, "none", "constant.language.none.moth");
+        assertToken(empty, 9, "Title", "entity.name.type.moth");
+        assertToken(predicate, 11, "title", "variable.parameter.template.slot.target.moth");
+        assertToken(predicate, 17, "String", "support.type.primitive.moth");
+        assertToken(predicate, 25, "is", "keyword.control.logical.moth", head);
+        assertToken(predicate, 29, "text", "variable.other.moth", head);
+        assertToken(predicate, 34, ":", "punctuation.separator.template.head-body.moth");
+        assertToken(unkeyed, 11, "is", "keyword.control.logical.moth", head);
+        assertToken(unkeyed, 14, "true", "constant.language.boolean.moth");
+        assertToken(keyed, 11, "island", "variable.parameter.template.slot.target.moth");
+        assertToken(insert, 10, "title", "variable.parameter.template.slot.target.moth");
+        assertToken(insert, 17, "value", "variable.other.moth", head);
+    }
+});
+
 test("retired template directives are unknown in heads", async () => {
     const [line] = await tokenize("source.moth", ["[:[$slot title][$supplied title:x][$fresh:x]]"]);
     for (const [start, text] of [[3, "$slot"], [16, "$supplied"], [35, "$fresh"]]) {

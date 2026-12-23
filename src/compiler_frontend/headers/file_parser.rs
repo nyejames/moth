@@ -1068,7 +1068,7 @@ fn handle_direct_bracket_fragment(
         path_fork: context.path_fork,
         file_role: context.file_role,
     };
-    let header =
+    let (header, root_insert) =
         crate::compiler_frontend::headers::const_fragments::create_top_level_const_template(
             source_file,
             opening,
@@ -1101,6 +1101,7 @@ fn handle_direct_bracket_fragment(
             .name_span
             .expect("authored const-template headers carry a source span"),
         header_path: fragment_path,
+        root_insert,
     };
     state.register_top_level_const_fragment(fragment, header);
 

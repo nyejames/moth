@@ -185,7 +185,7 @@ fn materialised_diagnostic_renders_owned_requester_and_donor_snapshots_after_ser
     fs::write(&donor_path, DONOR).expect("the donor should be written");
     fs::write(
         project_directory.path().join("@config.moth"),
-        "project #= (name = \"snapshots\", entry_root = \"src\")\nhtml #= ()\n",
+        "[in project_name:snapshots]\n[in entry_root:src]\n",
     )
     .expect("the config should be written");
     let requester_path =

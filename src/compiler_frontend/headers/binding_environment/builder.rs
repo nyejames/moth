@@ -11,6 +11,7 @@ use crate::builder_surface::external_import_providers::resolution_table::Externa
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ImportPublicSurfaceType;
+use crate::compiler_frontend::compiler_messages::InvalidGenericInstantiationReason;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::InvalidReceiverDeclarationReason;
 use crate::compiler_frontend::compiler_messages::NameNamespace;
@@ -694,6 +695,105 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             )?;
         }
 
+        Ok(())
+    }
+
+    /// Bind the exported types which the module's direct root inserts receive.
+    ///
+    /// WHAT: resolves each export on its provider facade and records the declaration under a
+    ///       local path for AST projection. No file gains a name for it.
+    /// WHY: the builder names the receiving type, not the author, so it must not become
+    ///      visible to authored code.
+    pub(super) fn bind_root_receivers(&mut self) -> BuilderResult<()> {
+        let provided = self.source_provider_dependencies;
+        for receiver in provided.root_receivers() {
+            let export = &receiver.export;
+            self.register_provider_semantics_once(receiver.provider, Some(receiver.span))?;
+            let view = provided.binding_view(receiver.provider)?;
+
+            let mut local_path = self
+                .path_fork
+                .try_intern_portable_path(&export.package_prefix(), self.string_table)
+                .map_err(|_| token_lexical::logical_path_capacity())?;
+            for component in export.route().as_str().split('/') {
+                if component.is_empty() {
+                    continue;
+                }
+                let component = self.string_table.intern(component);
+                local_path = self
+                    .path_fork
+                    .try_intern_child(local_path, component)
+                    .ok_or_else(token_lexical::logical_path_capacity)?;
+            }
+            let name = self.string_table.intern(export.name());
+            local_path = self
+                .path_fork
+                .try_intern_child(local_path, name)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+
+            let Some(origin) = view.exported_origin(export.route(), export.name()).cloned() else {
+                return Err(super::provider_public_surface_diagnostic(
+                    &local_path,
+                    provided.interface(receiver.provider)?,
+                    Some(receiver.span),
+                    self.string_table,
+                )
+                .into());
+            };
+            let declaration = view.declaration(&origin).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::HeaderParsing,
+                    format!(
+                        "provider interface {:?} has no declaration record for exported origin {:?}",
+                        receiver.provider, origin
+                    ),
+                )
+            })?;
+            match &declaration.semantics {
+                PublicDeclarationSemantics::TransparentAlias(_) => {}
+                PublicDeclarationSemantics::Custom(custom)
+                    if custom.generic_parameters.is_empty() => {}
+                PublicDeclarationSemantics::Custom(_) => {
+                    return Err(generics_traits_api::invalid_generic_instantiation(
+                        Some(name),
+                        InvalidGenericInstantiationReason::MissingTypeArguments,
+                        Some(receiver.span),
+                    )
+                    .into());
+                }
+                PublicDeclarationSemantics::Trait(_) => {
+                    return Err(generics_traits_api::trait_name_used_as_type(
+                        name,
+                        Some(receiver.span),
+                    )
+                    .into());
+                }
+                PublicDeclarationSemantics::Function(_)
+                | PublicDeclarationSemantics::Constant(_) => {
+                    return Err(names_declarations::namespace_misuse(
+                        name,
+                        NameNamespace::Type,
+                        NameNamespace::Value,
+                        Some(receiver.span),
+                    )
+                    .into());
+                }
+            }
+
+            insert_agreed(
+                &mut self.environment.imported_declarations_by_local_path,
+                local_path,
+                &origin,
+                "root receiver declaration path",
+            )?;
+            self.environment
+                .imported_declaration_spans_by_local_path
+                .entry(local_path)
+                .or_insert(receiver.span);
+            self.environment
+                .root_receivers
+                .push((export.clone(), local_path));
+        }
         Ok(())
     }
 

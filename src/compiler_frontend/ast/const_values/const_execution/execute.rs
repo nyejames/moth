@@ -1760,6 +1760,11 @@ impl TirOrderedValue {
     pub(crate) fn folded_scalar(id: ConstValueId) -> Self {
         Self(LiveValue::leaf(id, Permission::Writable))
     }
+
+    /// The stored value this member currently holds.
+    pub(crate) fn shape(self) -> ConstValueId {
+        self.0.shape
+    }
 }
 
 fn reserve_live_binding_charge(

@@ -24,20 +24,28 @@ mod slot_plans;
 mod store_support;
 
 use crate::compiler_frontend::arena::capacity::FrontendArenaCapacityEstimate;
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, LoopBindings};
 use crate::compiler_frontend::ast::const_values::ConstValueId;
-use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
+use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    StoredTemplateKind, TemplateSegmentOrigin, TemplateType,
+    SlotKey, SlotParameter, StoredTemplateKind, Style, TemplateSegmentOrigin, TemplateType,
 };
-use crate::compiler_frontend::ast::templates::template_control_flow::TemplateLoopHeader;
-use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+use crate::compiler_frontend::ast::templates::template_control_flow::{
+    TemplateBranchSelector, TemplateLoopHeader,
+};
+use crate::compiler_frontend::ast::templates::template_control_flow::{TestOperand, constant_leaf};
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
     TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     TemplateIr, TemplateIrNode, TemplateIrNodeKind, TemplateLoopHeaderExpressionSites,
+    TirSlotLoopSource, TirSlotPlaceholder,
 };
 use crate::compiler_frontend::ast::templates::tir::numeric_intake::{
     NumericTemplateIntakeIndex, NumericTemplateIntakeRecord, RetainedCollectionHeaderRecord,
@@ -52,10 +60,16 @@ use crate::compiler_frontend::ast::templates::tir::refs::{
 use crate::compiler_frontend::ast::templates::tir::summary::{
     TemplateIrSummary, summarize_existing_root, summarize_runtime_slot_representation,
 };
+use crate::compiler_frontend::ast::templates::tir::{
+    ConstructionOutput, TemplateTirPhase, TemplateViewContext,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -108,6 +122,9 @@ pub(crate) struct TemplateIrStore {
     next_slot_occurrence: u32,
     next_expression_site: u32,
     next_numeric_template_intake: u32,
+    next_wrapper: u32,
+    /// Value types declared by each wrapper's slots so far, in authored order.
+    declared_slot_types: FxHashMap<(u32, SlotKey), TypeId>,
 
     templates: Vec<TemplateIr>,
     completed_slot_schemas: FxHashMap<
@@ -205,6 +222,8 @@ impl TemplateIrStore {
             next_slot_occurrence: 0,
             next_expression_site: 0,
             next_numeric_template_intake: 0,
+            next_wrapper: 0,
+            declared_slot_types: FxHashMap::default(),
             templates: Vec::new(),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::new(),
@@ -241,6 +260,8 @@ impl TemplateIrStore {
             next_slot_occurrence: 0,
             next_expression_site: 0,
             next_numeric_template_intake: 0,
+            next_wrapper: 0,
+            declared_slot_types: FxHashMap::default(),
             templates: Vec::with_capacity(template_capacity),
             completed_slot_schemas: FxHashMap::default(),
             nodes: Vec::with_capacity(node_capacity),
@@ -347,6 +368,34 @@ impl TemplateIrStore {
         root: TemplateIrId,
     ) {
         self.rebuilt_const_template_roots.insert(value, root);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn next_wrapper_id(&mut self) -> u32 {
+        let id = self.next_wrapper;
+        self.next_wrapper = self
+            .next_wrapper
+            .checked_add(1)
+            .expect("template wrapper counter overflow; this is a compiler bug");
+        id
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn declare_slot_type(
+        &mut self,
+        wrapper: u32,
+        key: SlotKey,
+        type_id: TypeId,
+    ) {
+        self.declared_slot_types
+            .entry((wrapper, key))
+            .or_insert(type_id);
+    }
+
+    pub(in crate::compiler_frontend::ast::templates) fn declared_slot_type(
+        &self,
+        wrapper: u32,
+        key: SlotKey,
+    ) -> Option<TypeId> {
+        self.declared_slot_types.get(&(wrapper, key)).copied()
     }
 
     pub(crate) fn next_slot_occurrence_id(&mut self) -> SlotOccurrenceId {
@@ -943,6 +992,375 @@ impl TemplateIrStore {
         role: OrderedContributionRole,
     ) -> Result<(), InfrastructureFailure> {
         self.node_mut(node_id)?.ordered_role = Some(role);
+        Ok(())
+    }
+
+    /// The one occurrence inside a value lane's source construction.
+    fn lane_slot_node(&self, source: TemplateIrNodeId) -> Option<TemplateIrNodeId> {
+        let TemplateIrNodeKind::ChildTemplate { reference } = &self.get_node(source)?.kind else {
+            return None;
+        };
+        let root = self.get_template(reference.root)?.root;
+        match &self.get_node(root)?.kind {
+            TemplateIrNodeKind::Sequence { children } => children.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// Whether a lane loop's value type is only what its lone predicate implied.
+    pub(in crate::compiler_frontend::ast::templates) fn implies_predicate_type(
+        &self,
+        source: &TirSlotLoopSource,
+    ) -> bool {
+        source.value_lane
+            && self
+                .lane_slot_node(source.source)
+                .and_then(|node| self.get_node(node))
+                .is_some_and(|node| {
+                    matches!(
+                        &node.kind,
+                        TemplateIrNodeKind::Slot { placeholder }
+                            if placeholder.parameter.is_some_and(|parameter| parameter.implied_type)
+                    )
+                })
+    }
+
+    /// Rebuilds one lone predicate's loop for the explicit contract its wrapper declared.
+    pub(in crate::compiler_frontend::ast::templates) fn narrow_predicate(
+        &mut self,
+        loop_id: TemplateIrNodeId,
+        parameter: SlotParameter,
+        expressions: &mut AstExpressionBuilder,
+        const_values: &mut ConstValueStore,
+    ) -> Result<(), TemplateError> {
+        let broken = || {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A lone predicate lost the shape of its lane loop.",
+            )
+        };
+        let ConstructionOutput::Ordered {
+            collection_type, ..
+        } = parameter.lane
+        else {
+            return Err(broken().into());
+        };
+        let TemplateIrNodeKind::Loop {
+            header: TemplateLoopHeader::SlotCollection { bindings },
+            body,
+            slot_source: Some(source),
+            ..
+        } = &self.get_node(loop_id).ok_or_else(broken)?.kind
+        else {
+            return Err(broken().into());
+        };
+        let item = bindings.item.as_ref().ok_or_else(broken)?.id;
+        let (body, source_id) = (*body, source.source);
+        let slot_id = self.lane_slot_node(source_id).ok_or_else(broken)?;
+        let conditional_id = match &self.get_node(body).ok_or_else(broken)?.kind {
+            TemplateIrNodeKind::Sequence { children } => {
+                children.first().copied().ok_or_else(broken)?
+            }
+            _ => return Err(broken().into()),
+        };
+        let conditional = self.get_node(conditional_id).ok_or_else(broken)?;
+        let TemplateIrNodeKind::Conditional { selector, .. } = &conditional.kind else {
+            return Err(broken().into());
+        };
+        let span = conditional.span;
+        let (_, coerced, test) = selector
+            .binding_test(selector.condition_expression(), expressions, const_values)?
+            .ok_or_else(broken)?;
+        // A predicate's constants are the completed literals its parser built.
+        let test = test.try_map(
+            |capture| Ok::<_, TemplateError>(*capture),
+            |&operand| {
+                let TestOperand::Expression(operand) = operand else {
+                    return Err(broken().into());
+                };
+                let view = expressions.view(operand)?;
+                let ExpressionOperationView::Constant(value) = view.operation() else {
+                    return Err(broken().into());
+                };
+                Ok(constant_leaf(view, value, const_values)?)
+            },
+        )?;
+        let selector = TemplateBranchSelector::for_binding_test(
+            test,
+            (item, parameter.type_id),
+            coerced,
+            span,
+            expressions,
+            const_values,
+        )?;
+
+        let TemplateIrNodeKind::ChildTemplate { reference } =
+            &self.get_node(source_id).ok_or_else(broken)?.kind
+        else {
+            return Err(broken().into());
+        };
+        let template_id = reference.root;
+        self.template_mut(template_id)?.output = parameter.lane;
+        let TemplateIrNodeKind::Slot { placeholder } = &mut self.node_mut(slot_id)?.kind else {
+            return Err(broken().into());
+        };
+        placeholder.parameter = Some(parameter);
+        // The dropped `none` belonged to the implied option.
+        placeholder.default = None;
+        let TemplateIrNodeKind::Conditional {
+            selector: installed,
+            ..
+        } = &mut self.node_mut(conditional_id)?.kind
+        else {
+            return Err(broken().into());
+        };
+        **installed = selector;
+        let TemplateIrNodeKind::Loop {
+            header: TemplateLoopHeader::SlotCollection { bindings },
+            slot_source: Some(source),
+            ..
+        } = &mut self.node_mut(loop_id)?.kind
+        else {
+            return Err(broken().into());
+        };
+        source.collection_type = collection_type;
+        source.element_type = parameter.type_id;
+        bindings.item.as_mut().ok_or_else(broken)?.type_id = parameter.type_id;
+        Ok(())
+    }
+
+    /// Pushes a loop which reads one value slot's lane or a `from` collection.
+    pub(in crate::compiler_frontend::ast::templates) fn push_slot_loop(
+        &mut self,
+        bindings: Box<LoopBindings>,
+        source: TirSlotLoopSource,
+        body: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
+        let header = TemplateLoopHeader::SlotCollection { bindings };
+        let header_sites = self.allocate_loop_header_expression_sites(&header);
+        self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Loop {
+                header,
+                header_sites,
+                body,
+                aggregate_wrapper: None,
+                slot_source: Some(source),
+            },
+            span,
+        ))
+    }
+
+    /// The hidden item of a value lane loop, which only its selection reads.
+    pub(in crate::compiler_frontend::ast::templates) fn value_lane_item(
+        id: PathId,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+    ) -> Declaration {
+        Declaration {
+            id,
+            type_id,
+            type_syntax: None,
+            value_mode: ValueMode::ImmutableOwned,
+            value: DeclarationValue::Absent,
+            binding_span: span,
+            config_contract: None,
+        }
+    }
+
+    /// Pushes the loop over one value slot's lane, which runs `conditional` over its item.
+    pub(in crate::compiler_frontend::ast::templates) fn push_value_lane_loop(
+        &mut self,
+        item: Declaration,
+        source: TirSlotLoopSource,
+        conditional: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> TemplateIrNodeId {
+        let body = self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: vec![conditional],
+            },
+            span,
+        ));
+        let bindings = Box::new(LoopBindings {
+            item: Some(item),
+            index: None,
+        });
+        self.push_slot_loop(bindings, source, body, span)
+    }
+
+    /// Pushes the child template which reads one key's supply as a collection.
+    pub(in crate::compiler_frontend::ast::templates) fn push_slot_lane_source(
+        &mut self,
+        key: SlotKey,
+        parameter: Option<SlotParameter>,
+        default: Option<ConstValueId>,
+        output: ConstructionOutput,
+        slot_span: Option<SourceSpan>,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, InfrastructureFailure> {
+        let occurrence_id = self.next_slot_occurrence_id();
+        let mut placeholder = TirSlotPlaceholder::new(key, occurrence_id, default);
+        placeholder.parameter = parameter;
+        let slot_node = self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Slot { placeholder },
+            slot_span,
+        ));
+        let root = self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: vec![slot_node],
+            },
+            span,
+        ));
+        let summary = summarize_existing_root(self, root)?;
+        let mut template =
+            TemplateIr::new(root, Style::default(), TemplateType::String, summary, span);
+        template.output = output;
+        let template_id = self.push_template(template);
+        Ok(self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::ChildTemplate {
+                reference: TemplateTirChildReference::new(
+                    template_id,
+                    TemplateTirPhase::Parsed,
+                    TemplateViewContext::default(),
+                ),
+            },
+            span,
+        )))
+    }
+
+    /// Builds what `[if value is |payload|:[payload]]` builds for one direct interpolation,
+    /// so the present payload contributes once and an absent value contributes nothing.
+    ///
+    /// The source node stays unchanged, since each receiver of a stored insert decides again.
+    pub(crate) fn derive_present_payload(
+        &mut self,
+        node_id: TemplateIrNodeId,
+        payload: TypeId,
+        expressions: &mut AstExpressionBuilder,
+    ) -> Result<TemplateIrNodeId, TemplateError> {
+        let not_direct = || {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "Only a direct interpolation can contribute its present payload.",
+            )
+        };
+        let mut read = self.get_node(node_id).ok_or_else(not_direct)?.clone();
+        let binding_path = read.present_payload_binding.take().ok_or_else(not_direct)?;
+        let span = read.span;
+        match &read.kind {
+            TemplateIrNodeKind::DynamicExpression {
+                expression, origin, ..
+            } => {
+                let (scrutinee, origin) = (*expression, *origin);
+                self.present_selection(
+                    read,
+                    origin,
+                    scrutinee,
+                    (binding_path, payload),
+                    expressions,
+                )
+            }
+            // A read of an optional slot selects over the key's one-member lane, as a
+            // value predicate does.
+            TemplateIrNodeKind::Slot { placeholder } => {
+                let mut placeholder = placeholder.clone();
+                let item_path = placeholder.read_item.take().ok_or_else(not_direct)?;
+                let key = placeholder.key;
+                let parameter = placeholder.parameter.ok_or_else(not_direct)?;
+                let ConstructionOutput::Ordered {
+                    collection_type, ..
+                } = parameter.lane
+                else {
+                    return Err(not_direct().into());
+                };
+                let source = self.push_slot_lane_source(
+                    key,
+                    Some(parameter),
+                    placeholder.default,
+                    parameter.lane,
+                    span,
+                    span,
+                )?;
+                let item = expressions.reference_with_type_id(
+                    item_path,
+                    parameter.type_id,
+                    span,
+                    ValueMode::ImmutableReference,
+                )?;
+                let conditional = self.present_selection(
+                    read,
+                    TemplateSegmentOrigin::Body,
+                    item.id(),
+                    (binding_path, payload),
+                    expressions,
+                )?;
+                Ok(self.push_value_lane_loop(
+                    Self::value_lane_item(item_path, parameter.type_id, span),
+                    TirSlotLoopSource {
+                        key,
+                        source,
+                        collection_type,
+                        element_type: parameter.type_id,
+                        value_lane: true,
+                    },
+                    conditional,
+                    span,
+                ))
+            }
+            _ => Err(not_direct().into()),
+        }
+    }
+
+    /// `[if scrutinee is |binding|:[binding]]`, with `read`'s contribution role.
+    fn present_selection(
+        &mut self,
+        mut read: TemplateIrNode,
+        origin: TemplateSegmentOrigin,
+        scrutinee: ExprId,
+        (binding_path, payload): (PathId, TypeId),
+        expressions: &mut AstExpressionBuilder,
+    ) -> Result<TemplateIrNodeId, TemplateError> {
+        let span = read.span;
+        let value = expressions
+            .reference_with_type_id(binding_path, payload, span, ValueMode::ImmutableReference)?
+            .id();
+        read.kind = TemplateIrNodeKind::DynamicExpression {
+            expression: value,
+            origin,
+            site_id: self.next_expression_site_id(),
+        };
+        let body = self.push_node(read);
+        let selector_site_id = self.next_expression_site_id();
+        Ok(self.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Conditional {
+                selector: Box::new(TemplateBranchSelector::Pattern {
+                    scrutinee,
+                    pattern: Box::new(MatchPattern::OptionPresentCapture {
+                        binding_path,
+                        inner_type_id: payload,
+                        mutable: false,
+                        span,
+                        binding_span: span,
+                    }),
+                }),
+                selector_site_id,
+                body,
+            },
+            span,
+        )))
+    }
+
+    /// Applies the present-payload rule in the body which owns a direct interpolation.
+    pub(crate) fn contribute_present_payload(
+        &mut self,
+        node_id: TemplateIrNodeId,
+        payload: TypeId,
+        expressions: &mut AstExpressionBuilder,
+    ) -> Result<(), TemplateError> {
+        let conditional = self.derive_present_payload(node_id, payload, expressions)?;
+        let conditional = self.node_mut(conditional)?.clone();
+        *self.node_mut(node_id)? = conditional;
         Ok(())
     }
 }

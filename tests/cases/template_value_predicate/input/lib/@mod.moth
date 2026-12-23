@@ -1,0 +1,2 @@
+$export
+flags #String = [:<[if from on: P][if from on Bool? is true: T][if from on is false: F][if from on is none: N][if from on is |v|:(v=[v][if v:+])]>]

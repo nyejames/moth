@@ -103,7 +103,7 @@ pub(crate) struct ConstantResolutionSessionInput {
     pub trait_environment: Rc<TraitEnvironment>,
     pub external_package_registry: Arc<ExternalPackageRegistry>,
     pub style_directives: StyleDirectiveRegistry,
-    /// Compiler-owned config resolution services for grouped-project fields.
+    /// Compiler-owned config resolution services for `@config.moth` constants.
     pub config_resolution: Option<Rc<ConfigResolutionServices>>,
     /// Immutable project/package source `$config` values for source-header materialization.
     pub build_config_values: Arc<ResolvedBuildConfigMap>,

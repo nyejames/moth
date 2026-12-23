@@ -114,8 +114,6 @@ None.
   - `Redundancy` | `build.project_config`
 - [AUD-0041-F02: Config bootstrap failures are finalised by two paths with divergent policies](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f02-config-bootstrap-failures-are-finalised-by-two-paths-with-divergent-policies)
   - `Redundancy` | `build.project_config`
-- [AUD-0041-F03: The no-config defaults path duplicates the authored-config section policy](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f03-the-no-config-defaults-path-duplicates-the-authored-config-section-policy)
-  - `Redundancy` | `build.project_config`
 - [AUD-0041-F07: Execution owner maps are discarded after assembly and rebuilt for native requirements](./audits/open_audits/AUD-0041-build-project-config-redundancy.md#aud-0041-f07-execution-owner-maps-are-discarded-after-assembly-and-rebuilt-for-native-requirements)
   - `Redundancy` | `build.project_config`
 

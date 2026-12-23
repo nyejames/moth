@@ -1471,6 +1471,7 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
             output: TemplateOutput::Text,
             receivers,
             pieces,
+            formatted_insert: false,
             folded_provenance,
         }),
         folded: None,
@@ -1493,6 +1494,7 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
                 output: TemplateOutput::Text,
                 consumes_value: true,
                 replay_condition: Some(vec![vec![PublicTemplateSlotKey::Named(large)]]),
+                value: None,
             }],
             SyntheticInterfaceProvenance::empty(),
         ),
@@ -1649,7 +1651,7 @@ fn imported_graph_counts_template_fallbacks_and_options_in_one_depth_limit() {
     let mut constants = ConstValueStore::default();
     let mut pieces = vec![TemplatePiece::Slot(TemplateSlot {
         key: PublicTemplateSlotKey::Default,
-        default: Some(SlotDefault {
+        default: Some(SlotValue {
             type_id: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
             value: PublicFoldedValue::Bool(true),
             provenance: SyntheticInterfaceProvenance::empty(),
@@ -1665,6 +1667,7 @@ fn imported_graph_counts_template_fallbacks_and_options_in_one_depth_limit() {
             output: TemplateOutput::Text,
             receivers: Vec::new(),
             pieces,
+            formatted_insert: false,
             folded_provenance: SyntheticInterfaceProvenance::empty(),
         }),
         folded: None,

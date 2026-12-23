@@ -44,7 +44,8 @@ appears. The guard can test a name even when no slot prints its value.
 
 Both buttons read `Save`. Only the second has the `disabled` attribute.
 Its empty insert still counts. The guard body supplies the leading space
-before the attribute name.
+before the attribute name. To decide by the value itself, such as `true` or
+`false`, use a predicate. See @../templates/#predicates (Predicates).
 
 ### Supply an HTML page title
 

@@ -227,3 +227,78 @@ Slot loop source rejects a map type
 ==================
 [loop from [String = I32] |row|:[row]]
 ---
+
+==================
+Typed reads, predicates and whole inserts share the source tree
+==================
+[$html:<a href="[from 1 String]"[if from title String? is |text|: title="[text]"]>[from, String = "x"]</a>]
+[if from on Flag is true:[from rows [String]]][if from on is none:[from pair [cap I32]]]
+[from node html.Node = fallback][from box Boxed of I32, Card = fallback]
+[card:[in title, value][in title, none,][in title, "a", $md:b]]
+---
+
+(template_file
+  (construction
+    head: (construction_head formatter: (formatter_directive))
+    body: (template_body
+      (template_text)
+      (construction head: (construction_head (slot_read target: (number) type: (type_name (builtin_type)))))
+      (template_text)
+      (construction
+        head: (construction_head
+          (slot_guard
+            target: (identifier)
+            type: (optional_type type: (type_name (builtin_type)))
+            name: (identifier)))
+        body: (template_body
+          (template_text)
+          (construction head: (construction_head (identifier)))
+          (template_text)))
+      (template_text)
+      (construction
+        head: (construction_head (slot_read type: (type_name (builtin_type)) default: (string))))
+      (template_text)))
+  (template_text)
+  (construction
+    head: (construction_head
+      (slot_guard target: (identifier) type: (type_name (identifier)) test: (boolean)))
+    body: (template_body
+      (construction
+        head: (construction_head
+          (slot_read target: (identifier) type: (collection_type element: (type_name (builtin_type))))))))
+  (construction
+    head: (construction_head (slot_guard target: (identifier) test: (none)))
+    body: (template_body
+      (construction
+        head: (construction_head
+          (slot_read
+            target: (identifier)
+            type: (fixed_collection_type capacity: (identifier) element: (type_name (builtin_type))))))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (slot_read
+        target: (identifier)
+        type: (qualified_type (identifier) (identifier))
+        default: (identifier))))
+  (construction
+    head: (construction_head
+      (slot_read
+        target: (identifier)
+        type: (generic_type
+          constructor: (type_name (identifier))
+          argument: (type_name (builtin_type))
+          argument: (type_name (identifier)))
+        default: (identifier))))
+  (template_text)
+  (construction
+    head: (construction_head (identifier))
+    body: (template_body
+      (construction head: (construction_head (slot_insert target: (identifier)) value: (identifier)))
+      (construction head: (construction_head (slot_insert target: (identifier)) value: (none)))
+      (construction
+        head: (construction_head
+          (slot_insert target: (identifier))
+          (string)
+          formatter: (formatter_directive))
+        body: (template_body (template_text))))))

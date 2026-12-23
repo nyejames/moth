@@ -237,7 +237,7 @@ pub(crate) fn reject_project_package_prefix_collision(
             prefix: diagnostic_strings.intern(&package.package_prefix),
             package_root: diagnostic_strings.intern_path(root),
         };
-        let diagnostic = config.config_diagnostic("name", reason, &mut diagnostic_strings);
+        let diagnostic = config.config_diagnostic("project_name", reason, &mut diagnostic_strings);
         return Err(capture_structure_diagnostic(diagnostic, string_table));
     }
     Ok(())

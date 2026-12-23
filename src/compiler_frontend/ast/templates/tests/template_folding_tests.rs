@@ -428,7 +428,7 @@ fn coerced_expression_with_no_bindings_reuses_root() {
 }
 
 #[test]
-fn coerced_template_with_no_bindings_returns_exact_inner_template() {
+fn coerced_template_with_no_bindings_keeps_its_receiving_type() {
     let mut strings = StringTable::new();
     let text = strings.intern("nested");
     let mut store = TemplateIrStore::new();
@@ -465,7 +465,7 @@ fn coerced_template_with_no_bindings_returns_exact_inner_template() {
         resolve_fold_bindings_in_expression(root, &mut context)
             .expect("resolution")
             .expression,
-        inner
+        root
     );
     let ExpressionOperationView::Template(template) = context
         .expression_builder

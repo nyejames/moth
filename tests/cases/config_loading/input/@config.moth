@@ -1,8 +1,6 @@
-project #= (
-    name = "test_project",
-    version = "1.0.0",
-    author = "Test Author",
-    license = "MIT")
-html #= (
-    dev_output = "dev",
-    release_output = "release")
+[in project_name:test_project]
+[in version:1.0.0]
+[in author:Test Author]
+[in license:MIT]
+[in dev_output:dev]
+[in release_output:release]

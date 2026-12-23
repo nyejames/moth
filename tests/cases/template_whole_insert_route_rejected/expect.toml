@@ -1,0 +1,47 @@
+entry = "."
+
+# A stored operand keeps the type it had at its definition, local or imported.
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 1
+reason = "invalid_template_structure.open_head_wrapper_not_applied"
+path = "input/@entry.moth"
+line = 9
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.insert_targets_unknown_named_slot"
+path = "input/@entry.moth"
+line = 12
+column = 20
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 15
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 6
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 21
+column = 20

@@ -1131,7 +1131,7 @@ fn note_directive_rejects_arguments() {
 fn slot_declaration_must_be_alone_in_template_head() {
     let expected = "`from` cannot be combined with an expression because a `[from ...]` slot declaration must be the template head's only meaningful item.";
     let before_error = template_parse_error("[\"prefix\", from]");
-    let after_error = template_parse_error("[from, \"suffix\"]");
+    let after_error = template_parse_error("[from title, \"suffix\"]");
 
     assert!(
         before_error.contains(expected),
@@ -1142,13 +1142,29 @@ fn slot_declaration_must_be_alone_in_template_head() {
         "expected the slot-exclusivity reason for an earlier from, got: {after_error}"
     );
 
-    let directive_error = template_parse_error("[from, $md]");
+    let directive_error = template_parse_error("[from title, $md]");
     assert!(
         directive_error.contains(
             "`from` cannot be combined with `$md` because a `[from ...]` slot declaration must be the template head's only meaningful item."
         ),
         "expected the slot-exclusivity reason for a later directive, got: {directive_error}"
     );
+}
+
+#[test]
+fn a_comma_after_from_requires_a_type() {
+    for source in [
+        "[from,]",
+        "[from, \"suffix\"]",
+        "[from, $md]",
+        "[from, = 1]",
+    ] {
+        let error = template_parse_error(source);
+        assert!(
+            error.contains("Write its type after the comma, as in `[from, I32]`"),
+            "expected the missing slot type for {source}, got: {error}"
+        );
+    }
 }
 
 #[test]

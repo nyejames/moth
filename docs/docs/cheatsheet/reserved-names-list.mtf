@@ -44,7 +44,7 @@ project configuration.
 ### Template heads
 
 - `from` declares a default, named or positional slot. `in` fills a named slot.
-- `if from` tests whether a slot was supplied, even if empty. `loop from` visits its elements.
+- A bare `if from` tests whether a slot was supplied, even if empty, and `if from name is ...` tests its value. `loop from` visits its elements.
 - `$md`, `$html`, `$css`, `$escape_html`, `$raw` and `$code` format text.
   Use `$css "inline"` for inline styles or `$code "moth"` for highlighting.
 

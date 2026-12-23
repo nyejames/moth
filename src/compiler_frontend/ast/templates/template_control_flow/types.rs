@@ -6,16 +6,37 @@
 //! parser inputs and validation modes that multiple stages genuinely share.
 
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::ast_nodes::{LoopBindings, RangeLoopSpec};
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, LoopBindings, RangeLoopSpec};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore,
+};
+use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ResolvedComparisonOperation, ResolvedOperation, ResolvedOperationKind,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
+use crate::compiler_frontend::ast::expressions::expression_store::{
+    AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOperationView, ExpressionView,
+};
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
     NumericConstructionDomainId, StatementExpression,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchPattern;
 use crate::compiler_frontend::ast::templates::template::SlotKey;
+use crate::compiler_frontend::ast::templates::tir::TirSlotLoopSource;
 use crate::compiler_frontend::ast::templates::tir::{ConstructionOutput, TemplateIrNodeId};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::numeric_operators::comparison_domain;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::folded_template::{LocalLeaves, SlotValue};
+use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::value_mode::ValueMode;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 /// Supported template branch selectors.
 #[derive(Clone, Debug)]
 pub(crate) enum TemplateBranchSelector {
@@ -190,6 +211,7 @@ impl<S> TemplateBodyParseMode<S> {
             Self::If(input) => TemplateBodyParseMode::If(Box::new(TemplateIfBodyParseInput {
                 selector: input.selector,
                 then_context: map(input.then_context),
+                slot_predicate: input.slot_predicate,
                 span: input.span,
             })),
             Self::Loop(input) => {
@@ -216,12 +238,342 @@ pub(crate) enum TemplateControlFlowValidationMode {
     ConstRequired,
 }
 
+/// The direct test a value predicate or capture body applies to one lexical slot binding.
+///
+/// `C` is what a present capture carries: the authored binding locally, its payload type
+/// once published. `V` is the compared constant: its authored operand as read from a
+/// selector, its completed value in a pattern.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BindingTest<C, V> {
+    /// The Boolean binding itself, or its negation.
+    Is(bool),
+    /// `is` or `is not` against a constant. `true`, `false` and `none` are constants too.
+    Equals {
+        value: V,
+        negated: bool,
+    },
+    Present(C),
+}
+
+impl<C, V> BindingTest<C, V> {
+    pub(crate) fn try_map<D, W, E>(
+        &self,
+        capture: impl FnOnce(&C) -> Result<D, E>,
+        constant: impl FnOnce(&V) -> Result<W, E>,
+    ) -> Result<BindingTest<D, W>, E> {
+        Ok(match self {
+            Self::Is(value) => BindingTest::Is(*value),
+            Self::Equals { value, negated } => BindingTest::Equals {
+                value: constant(value)?,
+                negated: *negated,
+            },
+            Self::Present(present) => BindingTest::Present(capture(present)?),
+        })
+    }
+
+    /// The constant this test compares with.
+    pub(crate) fn constant(&self) -> Option<&V> {
+        match self {
+            Self::Equals { value, .. } => Some(value),
+            Self::Is(_) | Self::Present(_) => None,
+        }
+    }
+}
+
+/// A capture's binding and payload type before publication.
+pub(crate) type LocalCapture = (PathId, TypeId);
+
+pub(crate) type LocalBindingTest = BindingTest<LocalCapture, SlotValue<LocalLeaves>>;
+
+/// A test as a selector spells it, before its compared constant is completed.
+pub(crate) type AuthoredBindingTest = BindingTest<LocalCapture, TestOperand>;
+
+/// The constant a selector compares its binding with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TestOperand {
+    /// A constant expression the author wrote.
+    Expression(ExprId),
+    /// The variant a choice pattern without captures names, which equals that variant's value.
+    Variant { type_id: TypeId, tag: usize },
+}
+
+/// Reads the constant leaf of a completed constant operand.
+pub(crate) fn constant_leaf(
+    view: ExpressionView<'_>,
+    value: ConstValueId,
+    const_values: &ConstValueStore,
+) -> Result<SlotValue<LocalLeaves>, InfrastructureFailure> {
+    let (_, _, mut provenance) = resolve_const_value(const_values, value)?;
+    if let Some(facts) = view.occurrence_facts() {
+        provenance.merge(&facts.provenance);
+    }
+    Ok(SlotValue {
+        type_id: view.value_type_id()?,
+        value,
+        provenance,
+    })
+}
+
+impl TemplateBranchSelector {
+    /// Builds the selection which applies `test` to the binding `subject`.
+    pub(crate) fn for_binding_test(
+        test: LocalBindingTest,
+        (subject, subject_type): (PathId, TypeId),
+        coerced: Option<TypeId>,
+        span: Option<SourceSpan>,
+        expressions: &mut AstExpressionBuilder,
+        const_values: &mut ConstValueStore,
+    ) -> Result<Self, ExpressionConstructionFailure> {
+        let mut subject = expressions.reference_with_type_id(
+            subject,
+            subject_type,
+            span,
+            ValueMode::ImmutableReference,
+        )?;
+        if let Some(coerced) = coerced {
+            subject = expressions.coerced(subject, coerced)?;
+        }
+        let subject_type = coerced.unwrap_or(subject_type);
+        let (constant, constant_type, operator) = match test {
+            BindingTest::Present((binding_path, inner_type_id)) => {
+                return Ok(Self::Pattern {
+                    scrutinee: subject.id(),
+                    pattern: Box::new(MatchPattern::OptionPresentCapture {
+                        binding_path,
+                        inner_type_id,
+                        mutable: false,
+                        span,
+                        binding_span: span,
+                    }),
+                });
+            }
+            BindingTest::Is(value) => (
+                expressions.bool(const_values, value, span, ValueMode::ImmutableOwned)?,
+                builtin_type_ids::BOOL,
+                Operator::Equality,
+            ),
+            BindingTest::Equals { value, negated } => {
+                // `none` takes the type of whatever binding it is compared with.
+                let constant_type = if matches!(
+                    const_values.payload(value.value),
+                    Some(ConstValuePayload::OptionNone)
+                ) {
+                    subject_type
+                } else {
+                    value.type_id
+                };
+                (
+                    expressions.constant(
+                        value.value,
+                        constant_type,
+                        span,
+                        ValueMode::ImmutableOwned,
+                    )?,
+                    constant_type,
+                    if negated {
+                        Operator::NotEqual
+                    } else {
+                        Operator::Equality
+                    },
+                )
+            }
+        };
+        let equality = ResolvedOperation {
+            operator,
+            span,
+            result_type: builtin_type_ids::BOOL,
+            left_type: subject_type,
+            right_type: Some(constant_type),
+            kind: equality_kind(
+                subject_type,
+                constant_type,
+                constant.id(),
+                expressions,
+                const_values,
+            )?,
+            failure: None,
+        };
+        let condition = expressions.resolved_operation(
+            subject,
+            Some(constant),
+            equality,
+            ValueMode::ImmutableOwned,
+        )?;
+        Ok(Self::Bool(condition.id()))
+    }
+
+    /// Reads a selection which tests one binding directly: the binding itself, its equality
+    /// or inequality with a constant of its type, their negations, or its present capture.
+    ///
+    /// `condition` is this selector's effective condition or scrutinee. The second result
+    /// is the type the binding is coerced to before the test reads it.
+    pub(crate) fn binding_test(
+        &self,
+        condition: ExprId,
+        expressions: &AstExpressionBuilder,
+        const_values: &ConstValueStore,
+    ) -> Result<Option<(PathId, Option<TypeId>, AuthoredBindingTest)>, InfrastructureFailure> {
+        fn uncoerced(mut view: ExpressionView<'_>) -> ExpressionView<'_> {
+            while let ExpressionOperationView::Coerce { value, .. } = view.operation() {
+                view = value;
+            }
+            view
+        }
+        let authored = expressions.view(condition)?;
+        let mut condition = uncoerced(authored);
+        if let Self::Pattern { pattern, .. } = self {
+            let test = match pattern.as_ref() {
+                MatchPattern::OptionPresentCapture {
+                    binding_path,
+                    inner_type_id,
+                    ..
+                } => BindingTest::Present((*binding_path, *inner_type_id)),
+                MatchPattern::Custom {
+                    tag: Some(tag),
+                    captures,
+                    ..
+                } if captures.is_empty() => BindingTest::Equals {
+                    value: TestOperand::Variant {
+                        type_id: authored.value_type_id()?,
+                        tag: *tag,
+                    },
+                    negated: false,
+                },
+                _ => return Ok(None),
+            };
+            return Ok(binding_read(authored)?.map(|(subject, coerced)| (subject, coerced, test)));
+        }
+        let mut negated = false;
+        while let ExpressionOperationView::LogicalNot { operand } = condition.operation() {
+            negated = !negated;
+            condition = uncoerced(operand);
+        }
+        let (left, right, operator) = match condition.operation() {
+            ExpressionOperationView::Reference(subject) => {
+                return Ok(Some((subject, None, BindingTest::Is(!negated))));
+            }
+            ExpressionOperationView::Compare { left, right, facts }
+                if matches!(facts.operator, Operator::Equality | Operator::NotEqual) =>
+            {
+                (left, right, &facts.operator)
+            }
+            _ => return Ok(None),
+        };
+        let is_constant = |view| is_constant_operand(view, const_values);
+        let (subject_view, constant_view) = match (is_constant(left), is_constant(right)) {
+            (false, true) => (left, right),
+            (true, false) => (right, left),
+            _ => return Ok(None),
+        };
+        let Some((subject, coerced)) = binding_read(subject_view)? else {
+            return Ok(None);
+        };
+        let constant_view = uncoerced(constant_view);
+        // A rebuilt test compares values of one type, or an option with its payload.
+        let constant = match constant_view.operation() {
+            ExpressionOperationView::Constant(value) => Some(value),
+            ExpressionOperationView::Reference(path) => const_values.value_for_path(&path),
+            _ => None,
+        };
+        let comparable = constant_view.value_type_id()? == subject_view.value_type_id()?
+            || matches!(
+                constant.and_then(|value| const_values.payload(value)),
+                Some(ConstValuePayload::Bool(_) | ConstValuePayload::OptionNone)
+            );
+        if !comparable {
+            return Ok(None);
+        }
+        Ok(Some((
+            subject,
+            coerced,
+            BindingTest::Equals {
+                value: TestOperand::Expression(constant_view.id()),
+                negated: negated != (*operator == Operator::NotEqual),
+            },
+        )))
+    }
+}
+
+/// Whether `view` is a constant, or a record or choice built only from constants.
+fn is_constant_operand(view: ExpressionView<'_>, const_values: &ConstValueStore) -> bool {
+    match view.operation() {
+        ExpressionOperationView::Constant(_) => true,
+        ExpressionOperationView::Reference(path) => const_values.value_for_path(&path).is_some(),
+        ExpressionOperationView::Coerce { value, .. } => is_constant_operand(value, const_values),
+        ExpressionOperationView::Struct { fields }
+        | ExpressionOperationView::Choice { fields, .. } => fields
+            .iter()
+            .all(|field| is_constant_operand(field.value(), const_values)),
+        _ => false,
+    }
+}
+
+/// A read of one binding, with the type it is coerced to when that isn't the binding's own.
+fn binding_read(
+    mut view: ExpressionView<'_>,
+) -> Result<Option<(PathId, Option<TypeId>)>, InfrastructureFailure> {
+    let mut coerced = None;
+    loop {
+        match view.operation() {
+            ExpressionOperationView::Reference(path) => return Ok(Some((path, coerced))),
+            ExpressionOperationView::Coerce { value, .. } => {
+                if coerced.is_none() {
+                    coerced = Some(view.value_type_id()?);
+                }
+                view = value;
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// The comparison facts equality needs: numbers of one type compare in their own domain.
+fn equality_kind(
+    subject_type: TypeId,
+    constant_type: TypeId,
+    constant: ExprId,
+    expressions: &AstExpressionBuilder,
+    const_values: &ConstValueStore,
+) -> Result<ResolvedOperationKind, InfrastructureFailure> {
+    let ExpressionOperationView::Constant(value) = expressions.view(constant)?.operation() else {
+        return Ok(ResolvedOperationKind::NonNumeric);
+    };
+    let scalar = match const_values.payload(value) {
+        Some(ConstValuePayload::FixedScalar(value)) if value.scalar() != FixedScalar::Byte => {
+            NumericScalar::Fixed(value.scalar())
+        }
+        Some(ConstValuePayload::Number(value)) => NumericScalar::Number(value.scale()),
+        _ => return Ok(ResolvedOperationKind::NonNumeric),
+    };
+    Ok(match comparison_domain(scalar, scalar) {
+        Some(domain) if subject_type == constant_type => {
+            ResolvedOperationKind::Comparison(ResolvedComparisonOperation {
+                left_domain: scalar,
+                right_domain: scalar,
+                domain,
+                left_conversion: None,
+                right_conversion: None,
+            })
+        }
+        _ => ResolvedOperationKind::NonNumeric,
+    })
+}
+
 /// Parsed `if` suffix state needed by the body parser.
 #[derive(Clone)]
 pub(crate) struct TemplateIfBodyParseInput<S = ScopeContext> {
     pub(crate) selector: TemplateBranchSelectorDraft,
     pub(crate) then_context: S,
     pub(crate) span: Option<SourceSpan>,
+    /// Set when the selection is a value predicate over one slot's lane.
+    pub(crate) slot_predicate: Option<Box<SlotPredicate>>,
+}
+
+/// The hidden slot loop which gives a value predicate its item.
+#[derive(Clone)]
+pub(crate) struct SlotPredicate {
+    pub(crate) item: Declaration,
+    pub(crate) source: TirSlotLoopSource,
 }
 
 /// Parsed `loop` suffix state needed by the body parser.

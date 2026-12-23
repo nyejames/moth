@@ -1,0 +1,28 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016", "MOTH-RULE-0052"]
+
+# Text runs around a note build one bounded value. A guard beside them is a second supply.
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 4
+column = 22
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 7
+column = 26
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 22

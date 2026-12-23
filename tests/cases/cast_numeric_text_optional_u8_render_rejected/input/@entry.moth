@@ -1,4 +1,0 @@
-maybe U8? = 200
-
-$runtime
-[:optional value=[maybe]]

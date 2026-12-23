@@ -1,0 +1,6 @@
+$export
+button #String = [$html:<button[if from disabled is true: disabled]>[from]</button>]
+$export
+link #String = [$html:<a href="[from 1 String]"[if from title String? is |text|: title="[text]"]>[from]</a>]
+$export
+img #String = [$html:<img src="[from 1 String]" style="[from style]" alt="[from]">]

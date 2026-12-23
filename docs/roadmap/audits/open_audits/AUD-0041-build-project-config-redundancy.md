@@ -37,7 +37,7 @@ Read as caller or context evidence (not audited):
 - `docs/roadmap/audit-guide.md`, `docs/roadmap/audits/README.md`, `docs/roadmap/audit-kinds/redundancy.md`
 - `docs/compiler-design-overview.md`: opening authority text and `Architectural invariants`
 - `docs/build-system-design.md`: opening text, `Task-reading guide`, `Architectural invariants`, `Selected command and capability surface`, `Project bootstrap` (all subsections) and `Entry and package link planning` (all subsections)
-- `docs/docs/project-structure/project-config.mtf` > `Project record` (to check the retired-key and `entry_root` paths)
+- `docs/docs/project-structure/project-config.mtf` > `Project record`, now `Project settings` (to check the retired-key and `entry_root` paths)
 
 ## Existing findings and active plans checked
 
@@ -133,8 +133,9 @@ AUD-0041-F05 (the same freeze sequence duplicated for output failures).
 
 ### AUD-0041-F03: The no-config defaults path duplicates the authored-config section policy
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Redundancy`
+- Resolution: direct config settings replaced the section records and deleted both functions. `apply_config_settings` in `src/build_system/project_config/validation.rs` now applies settings, defaults and required checks for an authored config and for no config. The flat setting namespace in `src/builder_surface/config_schema.rs` rejects a second output-root owner at registration.
 - Verification: confirmed (2026-12, independent verifier) - `apply_defaults_without_config` re-applies the single-owner, omitted-default and missing-required rules of `validate_and_apply_config_declarations` with an interleaved diagnostic order.
 
 #### Evidence

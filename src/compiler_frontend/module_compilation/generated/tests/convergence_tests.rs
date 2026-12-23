@@ -2524,7 +2524,7 @@ fn compile_owned_service_fixture(
     fs::write(&source_path, source).expect("the retained-fact fixture should be written");
     fs::write(
         directory.path().join("@config.moth"),
-        "project #= (name = \"release\", entry_root = \"src\")\nhtml #= ()\n",
+        "[in project_name:release]\n[in entry_root:src]\n",
     )
     .expect("the directory fixture config should be written");
     for (path, contents) in external_sources {

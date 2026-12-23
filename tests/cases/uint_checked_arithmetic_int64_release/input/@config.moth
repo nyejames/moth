@@ -1,3 +1,1 @@
-project #= (
-    name = "uint_checked_arithmetic_int64_release")
-html #= ()
+[in project_name:uint_checked_arithmetic_int64_release]

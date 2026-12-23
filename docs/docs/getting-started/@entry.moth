@@ -87,10 +87,6 @@ listed = sync_navigation(sidebar_id)!
     Put any other value after a comma. Every setting here is optional and
     keeps its default until you supply one.
 
-    Support for this form is on its way. Until it arrives, keep the
-    `project` and `html` records that `moth new` writes for you.
-    @../progress/ (Compiler support) tracks the change.
-
     Even an empty `@entry.moth` produces a page. Add another entry in
     `about/` to give your site a second page. See @../project-structure/
     (Project structure) for modules, build inputs and routes.

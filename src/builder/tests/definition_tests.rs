@@ -600,10 +600,6 @@ fn finish_registers_the_builder_config_section_with_output_roots() {
     assert_eq!(sections.len(), 1, "one definition registers one section");
     let section = &sections[0];
     assert_eq!(section.name.as_ref(), "game");
-    assert!(
-        section.required,
-        "a required field makes the whole section required"
-    );
     let mut field_names = section_field_names(section);
     field_names.sort_unstable();
     assert_eq!(
@@ -617,13 +613,12 @@ fn finish_registers_the_builder_config_section_with_output_roots() {
         ]
     );
 
-    let root = section.schema.node(section.schema.root());
     let field = |name: &str| {
-        root.field_ids()
+        section
+            .fields
             .iter()
-            .map(|field_id| section.schema.field(*field_id))
             .find(|field| field.name.as_ref() == name)
-            .unwrap_or_else(|| panic!("declared field '{name}' should register"))
+            .unwrap_or_else(|| panic!("declared setting '{name}' should register"))
     };
     assert!(field("level").required);
     assert!(!field("asset_root").required);
@@ -765,9 +760,9 @@ fn independent_definitions_do_not_share_config_sections() {
 fn section_field_names(
     section: &crate::builder_surface::config_schema::NamedConfigSectionSchema,
 ) -> Vec<&str> {
-    let root = section.schema.node(section.schema.root());
-    root.field_ids()
+    section
+        .fields
         .iter()
-        .map(|field_id| section.schema.field(*field_id).name.as_ref())
+        .map(|field| field.name.as_ref())
         .collect()
 }

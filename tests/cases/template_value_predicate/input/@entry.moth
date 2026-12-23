@@ -1,0 +1,93 @@
+@lib flags
+
+-- Presence, `is true`, `is false`, `is none` and capture for one optional Bool.
+table #String = [:<[if from on: P][if from on Bool? is true: T][if from on is false: F][if from on is none: N][if from on is |v|:(v=[v][if v:+])]>]
+defaulted #String = [:<[if from on: P][if from on Bool? is true: T][if from on is |v|:(v=[v])][from on Bool? = true]>]
+later #String = [:<[if from on is true: T][from on Bool = false]>]
+before #String = [:<[from on Bool = false][if from on is true: T]>]
+titled #String = [:<[if from title String? is |text|: title="[text]" [text]]>]
+forwarded #String = [:<[if from on Bool? is |v|:[table:[in on, v]]][if from on is none:[table:[in on, none]]]>]
+
+-- A capture inside a capture, each read from the body of the other.
+pair #String = [:<[if from a String? is |x|:[if from b String? is |y|:[x]+[y]]][from a String?][from b String?]>]
+
+flags_of { on Bool? -> String :
+    return [table:[in on, on]]
+}
+forward_of { on Bool? -> String :
+    return [forwarded:[in on, on]]
+}
+
+$runtime
+[:const [table:][table:[in on, none]][table:[in on, false]][table:[in on, true]]
+]
+$runtime
+[:runtime [flags_of(none)][flags_of(false)][flags_of(true)][table:]
+]
+$runtime
+[:imported [flags:][flags:[in on, none]][flags:[in on, false]][flags:[in on, true]]
+]
+$runtime
+[:defaulted [defaulted:][defaulted:[in on, none]][defaulted:[in on, false]][later:[in on, true]][later:[in on, false]][later:][before:[in on, true]][before:]
+]
+$runtime
+[:text [titled:][titled:[in title, none]][titled:[in title:]][titled:[in title:x]]
+]
+$runtime
+[:forwarded [forwarded:[in on, true]][forwarded:[in on, none]][forwarded:]|[forward_of(false)][forward_of(none)]
+]
+$runtime
+[:nested [flags:[in on, false]][flags:[in on, true]]
+]
+
+tick { log ~String, name String, value String? -> String? :
+    ~log = [..log, ..name]
+    return value
+}
+twice #String = [:<[if from a String? is |x|:1=[x] ][from a String?]|[from a String?]|[if from a is |y|:2=[y]][if from b String? is |z|:[z]][from b String?]>]
+guard_only #String = [:<[if from used: yes]>]
+untaken { log ~String -> String :
+    ~log = [..log, .."u"]
+    return "U"
+}
+probe {-> String:
+    log ~= ""
+    text = [twice:[in b, tick(~log, "b", "B")][in a, tick(~log, "a", "A")]]
+    unused = [guard_only:[in used, untaken(~log)]]
+    return [:[text][unused] [log]]
+}
+$runtime
+[:pairs [pair:[in a, "a"][in b, "b"]][pair:[in a, "a"]]
+]
+$runtime
+[:effects [probe()]
+]
+
+keep #[I32?] = [:[from k I32?]]
+flat #[I32] = [:[from k I32?][9]]
+exact #[2 I32] = [:[from k I32?][1]]
+txt #String = [:<[from k I32?]>]
+show { values [I32] -> String :
+    return [loop values |value|:<[value]>]
+}
+show_opt { values [I32?] -> String :
+    r ~= ""
+    loop values |value| {
+        if value is |p| {
+            ~r = [..r, ..[:<[p]>]]
+        else:
+            ~r = [..r, .."N"]
+        }
+    }
+    return r
+}
+reads { k I32? -> String :
+    exact_values = [exact:[in k, k]]
+    return [:[txt:[in k, k]]|[show([flat:[in k, k]])]|[show_opt([keep:[in k, k]])]|[loop exact_values |v|:<[v]>]]
+}
+$runtime
+[:reads [reads(none)]|[reads(5)]
+]
+$runtime
+[:const_reads [txt:][txt:[in k, 3]]|[show([flat:])]|[show([flat:[in k, 3]])]|[show_opt([keep:])]|[show_opt([keep:[in k, 3]])]
+]

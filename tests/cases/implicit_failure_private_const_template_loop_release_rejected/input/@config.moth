@@ -1,3 +1,1 @@
-project #= (
-    name = "implicit_failure_private_const_template_loop_release_rejected")
-html #= ()
+[in project_name:implicit_failure_private_const_template_loop_release_rejected]

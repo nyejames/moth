@@ -5,12 +5,8 @@
 //! WHY: builders provide both binding-backed package metadata and source-backed package roots;
 //!      the compiler needs both during different stages.
 
-use crate::build_system::output::{
-    DEV_OUTPUT_FIELD, RELEASE_OUTPUT_FIELD, ensure_single_output_root_owner,
-};
-use crate::builder_surface::config_schema::{
-    ConfigFieldShape, ConfigSchema, ConfigSchemaField, ConfigSchemas, UnknownFieldPolicy,
-};
+use crate::build_system::output::{DEV_OUTPUT_FIELD, RELEASE_OUTPUT_FIELD};
+use crate::builder_surface::config_schema::{ConfigSchemaField, ConfigSchemas};
 use crate::builder_surface::external_import_providers::cache::ExternalImportProviderCache;
 use crate::builder_surface::external_import_providers::provider::BuilderRuntimePackageMetadata;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
@@ -22,13 +18,13 @@ use crate::builder_surface::{PackageOrigin, SourcePackageRegistry};
 use crate::compiler_frontend::build_config::{
     BuildInputName, BuilderConfigGlobalError, BuilderConfigGlobalSet, PrimitiveBuildValue,
 };
-use crate::compiler_frontend::builder_root_slots::BuilderRootSlotSchema;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::builder_root_slots::{
+    BuilderRootSlotSchema, RootSlotContract, RootSlotType,
+};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
-use moth_lexical::identifier::is_identifier;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
-use moth_lexical::words::classify_source_word;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -53,15 +49,14 @@ pub struct BuilderSurface {
     /// Statically known named destinations for direct top-level const contributions.
     ///
     /// WHAT: read-only builder input to frontend root-fragment routing.
-    /// WHY: the compiler validates `[in name: ...]` targets and assigns the destination without
-    ///      knowing any builder's slot names.
+    /// WHY: the compiler validates `[in name: ...]` and `[in name, value]` targets and assigns the
+    ///      destination without knowing any builder's slot names.
     builder_root_slots: BuilderRootSlotSchema,
 }
-/// Validation failures for a complete builder surface.
+/// An invalid definition of a complete builder surface.
 #[derive(Debug)]
 pub(crate) enum BuilderSurfaceValidationError {
     InvalidDefinition(String),
-    Infrastructure(InfrastructureFailure),
 }
 
 const BUILTIN_PACKAGES_DIR: &str = "packages";
@@ -139,7 +134,7 @@ impl BuilderSurface {
         Self {
             binding_packages: ExternalPackageRegistry::new(),
             source_packages,
-            config_schemas: ConfigSchemas::new(compiler_project_record_schema()),
+            config_schemas: ConfigSchemas::new(compiler_project_settings()),
             config_globals: BuilderConfigGlobalSet::new(),
             external_import_providers: ExternalImportProviderRegistry::empty(),
             external_import_cache: ExternalImportProviderCache::new(),
@@ -152,54 +147,49 @@ impl BuilderSurface {
 
     /// Validates the complete surface after the selected builder finishes registering.
     ///
-    /// WHAT: checks root-slot spellings, project-section storage and output ownership, then rejects
-    /// overlapping source-backed and binding-backed package paths.
+    /// WHAT: checks root-slot spellings, the config setting namespace and section storage, then
+    /// rejects overlapping source-backed and binding-backed package paths.
     /// WHY: definition errors must fail before authored config or project source is compiled.
     pub(crate) fn validate(&self) -> Result<(), BuilderSurfaceValidationError> {
-        // `_` is a wildcard token. `in` accepts symbols even when declaration naming policy
-        // reserves their spelling, so use exact source-word classification rather than that policy.
-        for name in self.builder_root_slots.names() {
-            if name == "_" || !is_identifier(name) || classify_source_word(name).is_some() {
+        self.builder_root_slots
+            .validate()
+            .map_err(BuilderSurfaceValidationError::InvalidDefinition)?;
+        for (name, contract) in self.builder_root_slots.iter() {
+            let Some(export) = contract.received.exported_type() else {
+                continue;
+            };
+            let prefix = export.package_prefix();
+            let shipped = self.source_packages.get_root(&prefix).is_some_and(|root| {
+                &StablePackageIdentity::source_package(root.metadata.origin, &prefix)
+                    == export.package()
+            });
+            if !shipped {
                 return Err(BuilderSurfaceValidationError::InvalidDefinition(format!(
-                    "Builder root slot {name:?} is not an addressable source symbol."
+                    "Builder root slot {:?} receives a type from source package '@{prefix}', \
+                     which the builder does not ship.",
+                    name.as_str()
                 )));
             }
         }
         self.config_schemas
             .validate()
-            .map_err(BuilderSurfaceValidationError::Infrastructure)?;
-        let sections = self.config_schemas.project_sections();
-        ensure_single_output_root_owner(sections).map_err(|error| {
-            BuilderSurfaceValidationError::InvalidDefinition(error.message.into())
-        })?;
-        // The generic project-section store retains only one optional layer around strings/bools.
-        // Entry and compiler-owned project schemas have different consumers and stay recursive.
-        for section in sections {
-            let schema = &section.schema;
-            let root = schema.node(schema.root());
-            if root.unknown_fields == UnknownFieldPolicy::Preserve {
-                return Err(BuilderSurfaceValidationError::InvalidDefinition(format!(
-                    "Builder section '{}' cannot preserve unknown fields in the settings store.",
-                    section.name
-                )));
-            }
-            for field_id in root.field_ids() {
-                let field = schema.field(*field_id);
+            .map_err(BuilderSurfaceValidationError::InvalidDefinition)?;
+        // The builder settings store retains only one optional layer around strings and bools.
+        for section in self.config_schemas.project_sections() {
+            for field in &section.fields {
                 let is_output =
                     matches!(field.name.as_ref(), DEV_OUTPUT_FIELD | RELEASE_OUTPUT_FIELD);
                 // Output roots have shared string storage, not optional generic settings.
                 let mut shape = &field.shape;
-                if !is_output && let ConfigFieldShape::Optional(inner) = shape {
+                if !is_output && let RootSlotType::Optional(inner) = shape {
                     shape = inner;
                 }
-                if !matches!(shape, ConfigFieldShape::String)
-                    && (is_output || !matches!(shape, ConfigFieldShape::Bool))
+                if !matches!(shape, RootSlotType::Text)
+                    && (is_output || !matches!(shape, RootSlotType::Bool))
                 {
                     return Err(BuilderSurfaceValidationError::InvalidDefinition(format!(
-                        "Builder section '{}' field '{}' has an unstorable shape: {}.",
-                        section.name,
-                        field.name,
-                        field.shape.describe()
+                        "Builder section '{}' setting '{}' has an unstorable type: {:?}.",
+                        section.name, field.name, field.shape
                     )));
                 }
             }
@@ -237,11 +227,11 @@ impl BuilderSurface {
         Ok(())
     }
 
-    /// Register one statically known named destination for direct top-level const contributions.
+    /// Register one statically known typed destination for direct top-level const contributions.
     ///
-    /// The name must tokenize as a source symbol. Surface validation rejects invalid names.
-    pub fn register_root_slot(&mut self, name: impl Into<Arc<str>>) {
-        self.builder_root_slots.register(name);
+    /// Surface validation rejects unaddressable or repeated names and unsupported shapes.
+    pub fn register_root_slot(&mut self, name: impl Into<Arc<str>>, contract: RootSlotContract) {
+        self.builder_root_slots.register(name, contract);
     }
 
     /// Read-only named destination schema handed to frontend module compilation.
@@ -280,84 +270,30 @@ impl BuilderSurface {
     }
 }
 
-/// The grouped `project #= (...)` record schema with compiler-owned fields only.
+/// The compiler-owned project settings.
 ///
-/// WHAT: `name` and the remaining compiler-owned project fields are optional. An omitted name
-///       defaults to the selected directory name. Version absence stays optional.
+/// WHAT: every setting is optional. An omitted `project_name` defaults to the selected directory
+///       name and version absence stays optional.
 /// WHY: project settings and their publication through `@project` are compiler-owned.
-fn compiler_project_record_schema() -> ConfigSchema {
-    let mut schema = ConfigSchema::new("project record", UnknownFieldPolicy::Reject);
-    let root = schema.root();
+fn compiler_project_settings() -> Vec<ConfigSchemaField> {
+    use RootSlotType::{Collection, FixedScalar as Scalar, Optional, Text};
 
-    schema
-        .register_field(root, ConfigSchemaField::string("name"))
-        .expect("project schema is under construction");
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::optional("version", ConfigFieldShape::String).configurable(),
-        )
-        .expect("project schema is under construction");
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::string_collection("package_libraries"),
-        )
-        .expect("project schema is under construction");
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::optional("author", ConfigFieldShape::String).configurable(),
-        )
-        .expect("project schema is under construction");
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::optional("license", ConfigFieldShape::String).configurable(),
-        )
-        .expect("project schema is under construction");
-    // Keep the template-loop limit fixed-only: it controls compiler expansion work rather than
-    // ordinary project metadata, so configuration must not alter compilation topology/resources.
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::fixed_scalar(
-                "template_const_loop_iteration_limit",
-                FixedScalar::I32,
-            ),
-        )
-        .expect("project schema is under construction");
-    // Const execution limits are compiler controls, so they stay fixed-only and bounded.
-    for name in ["const_work_limit", "const_memory_limit_mb"] {
-        schema
-            .register_field(
-                root,
-                ConfigSchemaField::fixed_scalar(name, FixedScalar::I32),
-            )
-            .expect("project schema is under construction");
-    }
-    // Diagnostic limits are compiler controls, so they stay fixed-only like the loop limit.
-    // No schema default: an omitted setting must stay distinguishable from an authored `none`.
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::optional(
-                "max_errors_per_module",
-                ConfigFieldShape::FixedScalar(FixedScalar::I32),
-            ),
-        )
-        .expect("project schema is under construction");
-    schema
-        .register_field(
-            root,
-            ConfigSchemaField::optional(
-                "max_errors_per_project",
-                ConfigFieldShape::FixedScalar(FixedScalar::I32),
-            ),
-        )
-        .expect("project schema is under construction");
-    schema
-        .validate_and_freeze()
-        .expect("project schema is valid");
-    schema
+    let optional_text = || Optional(Box::new(Text));
+    let fixed_i32 = || Scalar(FixedScalar::I32);
+    // Diagnostic limits have no default here: an omitted setting must stay distinguishable from
+    // an authored `none`.
+    let optional_i32 = || Optional(Box::new(fixed_i32()));
+    vec![
+        ConfigSchemaField::new("project_name", Text),
+        ConfigSchemaField::new("version", optional_text()).configurable(),
+        ConfigSchemaField::new("package_libraries", Collection(Box::new(Text))),
+        ConfigSchemaField::new("author", optional_text()).configurable(),
+        ConfigSchemaField::new("license", optional_text()).configurable(),
+        // Resource limits stay fixed so configuration can't alter how much work compilation does.
+        ConfigSchemaField::new("template_const_loop_iteration_limit", fixed_i32()),
+        ConfigSchemaField::new("const_work_limit", fixed_i32()),
+        ConfigSchemaField::new("const_memory_limit_mb", fixed_i32()),
+        ConfigSchemaField::new("max_errors_per_module", optional_i32()),
+        ConfigSchemaField::new("max_errors_per_project", optional_i32()),
+    ]
 }

@@ -1,4 +1,2 @@
-project #= (
-    name = "test_project",
-    max_errors_per_module = 2)
-html #= ()
+[in project_name:test_project]
+[in max_errors_per_module, 2]

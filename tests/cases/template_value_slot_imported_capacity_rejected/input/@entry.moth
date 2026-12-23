@@ -1,0 +1,17 @@
+@lib word, numbers, forwarded
+
+text_loop {:
+    value = [word, loop 0 to 4 |i|:a]
+}
+number_loop {:
+    value = [numbers, loop 0 to 4 |i|:[i]]
+}
+unproven_loop {count I32:
+    value = [numbers, loop 0 to count |i|:[i]]
+}
+loose_text {:
+    value = [word:abcd]
+}
+forwarded_items {:
+    value = [forwarded:[2][3][4]]
+}

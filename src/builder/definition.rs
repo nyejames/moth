@@ -128,18 +128,17 @@ impl BuilderDefinitionDraft {
         self
     }
 
-    /// Describes the project configuration section this builder reads.
+    /// Describes the project settings this builder reads.
     ///
-    /// `name` is the record name a project authors in `@config.moth`, so it must be a Moth
-    /// identifier that is not `project`, not a first-party builder identity and not a reserved
-    /// Moth name. The closure declares string and bool fields with [`ConfigSection::string`] and
-    /// [`ConfigSection::bool`]. Field names follow the same rules and must stay unique. A
-    /// definition has at most one section, and `finish` also adds the automatic `dev_output`
-    /// and `release_output` fields.
+    /// `name` owns the stored values, so it must be a Moth identifier that is not `project`, not a
+    /// first-party builder identity and not a reserved Moth name. The closure declares string and
+    /// bool settings with [`ConfigSection::string`] and [`ConfigSection::bool`]. A project supplies
+    /// each one as `[in <setting> ...]`, so names share one flat namespace with the compiler's
+    /// settings. A definition has at most one section, and `finish` also adds the automatic
+    /// `dev_output` and `release_output` settings.
     ///
-    /// A section whose fields are all optional may be omitted by the project, which then reads
-    /// the declared defaults. `finish` rejects the definition when a section declares a required
-    /// field and a default on the same field.
+    /// An omitted setting reads its declared default. `finish` rejects the definition when one
+    /// setting is both required and defaulted.
     pub fn config(
         mut self,
         name: impl Into<String>,
@@ -243,9 +242,6 @@ impl BuilderDefinitionDraft {
             Ok(()) => {}
             Err(BuilderSurfaceValidationError::InvalidDefinition(message)) => {
                 return Err(Error::invalid_definition(message));
-            }
-            Err(BuilderSurfaceValidationError::Infrastructure(failure)) => {
-                return Err(Error::from_infrastructure_errors(failure.into()));
             }
         }
         Ok(BuilderDefinition { identity, surface })

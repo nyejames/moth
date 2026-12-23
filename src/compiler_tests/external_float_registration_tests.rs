@@ -51,12 +51,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 /// Fixture project config: the entry root the fixture module is written into.
-const CONFIG_SOURCE: &str = concat!(
-    "project #= (\n",
-    "    name = \"raw_fixed_f64_registration\",\n",
-    ")\n",
-    "html #= ()\n",
-);
+const CONFIG_SOURCE: &str = "[in project_name:raw_fixed_f64_registration]\n";
 
 /// Infallible lane: the raw boundary carries no declared error slot, so its finite guard must trap.
 const FINITE_SOURCE: &str = concat!(

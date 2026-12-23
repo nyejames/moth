@@ -29,7 +29,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueId;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::ast::templates::template::{
-    SlotKey, Style, TemplateSegmentOrigin, TemplateType,
+    SlotKey, SlotParameter, Style, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
@@ -42,9 +42,13 @@ use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
 };
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
+use crate::compiler_frontend::ast::templates::tir::slot_layout::{
+    TemplateSite, TirSlotReceivingType,
+};
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
@@ -101,13 +105,18 @@ pub(crate) struct TemplateIr {
     pub(crate) capacity_bound: Option<usize>,
 }
 
-/// A projected text insert carries folded text for character receivers. Only same-module
-/// projections can recover its original operands for a selected ordered slot. A typed insert
-/// keeps its completed contributions, so its rebuilt template routes directly.
+/// How one insert template supplies its slot, recorded once on its TIR root.
+///
+/// A projected text body carries folded text for character receivers. Only same-module
+/// projections can recover its original operands for a selected ordered slot. A typed body
+/// keeps its completed contributions and a whole operand keeps its value, so their rebuilt
+/// templates route directly.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) enum InsertRouteSource {
     #[default]
     Authored,
+    /// `[in key, value]` supplies its one operand as a whole argument, in every module.
+    WholeOperand,
     LocalProjection {
         authored: TemplateIrId,
     },
@@ -115,6 +124,11 @@ pub(crate) enum InsertRouteSource {
 }
 
 impl InsertRouteSource {
+    /// Whether this insert supplies exactly one whole operand rather than body content.
+    pub(crate) fn whole_operand(self) -> bool {
+        matches!(self, Self::WholeOperand)
+    }
+
     /// Text uses the folded projection. Ordered arguments require local
     /// operands; imported text has no such retained representation.
     pub(super) fn for_receiver(self, id: TemplateIrId, ordered: bool) -> Option<TemplateIrId> {
@@ -127,6 +141,14 @@ impl InsertRouteSource {
 }
 
 impl TemplateIr {
+    /// Whether this insert supplies text only a character receiver can read: a formatter
+    /// must see it, or it was published as that text.
+    pub(crate) fn supplies_formatted_text(&self) -> bool {
+        !self.insert_route_source.whole_operand()
+            && (matches!(self.insert_route_source, InsertRouteSource::ImportedText)
+                || self.style.ordered_output_restriction().is_some())
+    }
+
     /// Creates a top-level TIR template with no slot plan attached.
     ///
     /// WHAT: stores the root node, style, kind, summary, and source span.
@@ -184,7 +206,13 @@ pub(crate) struct TemplateIrNode {
     pub(crate) inherits_slot_contract: bool,
     /// One authored ordered payload, independent of the node versions that replay it.
     pub(crate) ordered_slot_capture: Option<(TemplateIrNodeId, ConstructionOutput)>,
+    /// Set on the expression of a direct interpolation: the hidden capture its present
+    /// payload binds if the receiver can't take the option itself.
+    pub(crate) present_payload_binding: Option<PathId>,
 }
+
+// Every text run and expression of a template is one node.
+const _: () = assert!(size_of::<TemplateIrNode>() <= 128);
 
 impl TemplateIrNode {
     /// Creates a TIR node with the given structural kind and source span.
@@ -199,6 +227,7 @@ impl TemplateIrNode {
             is_head_receiver_application: false,
             inherits_slot_contract: false,
             ordered_slot_capture: None,
+            present_payload_binding: None,
         }
     }
 }
@@ -211,6 +240,9 @@ pub(crate) struct TirSlotLoopSource {
     pub(crate) source: TemplateIrNodeId,
     pub(crate) collection_type: TypeId,
     pub(crate) element_type: TypeId,
+    /// The source is one value slot's lane, so the body runs at most once over a
+    /// hidden item which only its predicate reads.
+    pub(crate) value_lane: bool,
 }
 
 // -------------------------
@@ -426,14 +458,15 @@ pub(crate) enum RetainedControlFlowRenderUnit {
 ///      position needs no type and no expression while it waits for completion; whatever the
 ///      completed node cannot be built without travels here instead of in a payload.
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum RetainedNumericIntakeRole {
     /// An expression waiting on body-root completion and its authored receiving contract.
     Expression {
         expression_site: ExpressionSiteId,
         origin: TemplateSegmentOrigin,
         output: Option<ConstructionOutput>,
-        routed_argument: Option<super::RoutedSlotArgument>,
+        /// Boxed because few positions have one and every node pays for the largest kind.
+        routed_argument: Option<Box<super::RoutedSlotArgument>>,
         receiver_witness: Option<SourceSpan>,
         text_body_interpolation: bool,
     },
@@ -616,6 +649,10 @@ impl TemplateIrNodeKind {
 /// One authored slot occurrence with its own fallback.
 #[derive(Clone, Debug)]
 pub(crate) struct TirSlotPlaceholder {
+    /// The hidden item of an optional read which contributes its present payload. It
+    /// accompanies the node's `present_payload_binding`.
+    pub(crate) read_item: Option<PathId>,
+
     /// Routing key shared by occurrences with the same name or position.
     pub(crate) key: SlotKey,
 
@@ -633,7 +670,11 @@ pub(crate) struct TirSlotPlaceholder {
     /// before the module's constant store is released.
     /// WHY: defaults belong to occurrences, not slot keys. Repeated occurrences of one
     /// key may carry different fallbacks, so the value cannot live on `TirSlotSchema`.
+    /// Reads of one typed value share a default instead, which the schema collects.
     pub(crate) default: Option<ConstValueId>,
+
+    /// The typed value this occurrence reads. A collecting occurrence has none.
+    pub(crate) parameter: Option<SlotParameter>,
 
     /// Whether this exact occurrence is fixed by the application that composed it.
     ///
@@ -649,10 +690,35 @@ pub(crate) struct TirSlotPlaceholder {
 }
 
 impl TirSlotPlaceholder {
+    /// The contract this occurrence records for its key.
+    ///
+    /// `output` is what surrounds the occurrence. A published insert keeps its donor's
+    /// contract, and a typed read declares its own.
+    pub(super) fn receiver<T: From<ConstructionOutput>>(
+        &self,
+        store: &super::TemplateIrStore,
+        output: T,
+        span: Option<SourceSpan>,
+    ) -> TirSlotReceivingType<T> {
+        if let Some(receiver) = self.published_receiver(store) {
+            return receiver.map_output(T::from);
+        }
+        let site = TemplateSite { span, owner: None };
+        match self.parameter {
+            None => TirSlotReceivingType::new(output, site, true),
+            Some(parameter) => TirSlotReceivingType::for_value(
+                parameter.lane.into(),
+                parameter,
+                self.default,
+                site,
+            ),
+        }
+    }
+
     pub(super) fn published_receiver(
         &self,
         store: &super::TemplateIrStore,
-    ) -> Option<super::slot_layout::TirSlotReceivingType> {
+    ) -> Option<TirSlotReceivingType> {
         let root = store.rebuilt_const_template_root(self.published_insert?)?;
         store
             .completed_slot_schema(root, Default::default())?
@@ -669,7 +735,9 @@ impl TirSlotPlaceholder {
             key,
             occurrence_id,
             published_insert: None,
+            read_item: None,
             default,
+            parameter: None,
             closed: false,
         }
     }

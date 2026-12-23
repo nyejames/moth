@@ -1,0 +1,6 @@
+$export
+plain #= [in r:[1][2]]
+$export
+se #I32? = 5
+$export
+guarded #= [in r:[if true:[se]]]

@@ -1,0 +1,6 @@
+$export
+Pub = (a I32, b I32 = 2)
+
+-- A stored body cannot build a record, even one that holds a single constructor.
+$export
+stored #[Pub] = [in r:[Pub(1)]]

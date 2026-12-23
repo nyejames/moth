@@ -1,2 +1,1 @@
-project #= (name = "template_donor")
-html #= ()
+[in project_name:template_donor]

@@ -1,0 +1,8 @@
+bounded #String = [:<[from, [3 Char]]>]
+
+over_capacity {:
+    value = [bounded:ab[$note: x]cd]
+}
+forwarded {:
+    value = [:([bounded:a[if from:x]b])]
+}

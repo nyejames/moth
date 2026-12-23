@@ -1,0 +1,28 @@
+entry = "."
+
+# A body builds the value inside the option, so the option can't hide the value's bound.
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 1
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 2
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 8
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 3
+reason = "invalid_collection_type.unproven_fixed_capacity"
+path = "input/@entry.moth"
+line = 11

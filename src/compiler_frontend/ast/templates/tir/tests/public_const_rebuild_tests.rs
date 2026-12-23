@@ -5,6 +5,7 @@
 //! WHY: head composition and slot routing only attach their semantics to rebuilt template
 //!      expressions, so the projection-to-TIR conversion is its own invariant boundary.
 
+use crate::compiler_frontend::ast::templates::tir::TirSlotSchema;
 use std::path::Path;
 
 use super::super::FoldedConstTemplatePiece;
@@ -61,7 +62,7 @@ use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId, builtin_ty
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, SlotDefault, SlotReceiver, TemplateOutput,
+    ConstTemplatePattern, LocalLeaves, SlotReceiver, SlotValue, TemplateOutput,
     TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
 };
 use crate::compiler_frontend::folded_value::{
@@ -105,10 +106,11 @@ fn public_slot_default_with_provenance(
             output: TemplateOutput::Text,
             consumes_value: true,
             replay_condition: None,
+            value: None,
         }],
         pieces: vec![PublicConstTemplatePiece::Slot(PublicConstTemplateSlot {
             key: PublicTemplateSlotKey::Default,
-            default: default.map(|text| SlotDefault {
+            default: default.map(|text| SlotValue {
                 type_id: CanonicalTypeIdentity::Collection {
                     element: Box::new(CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)),
                     fixed_capacity: None,
@@ -117,6 +119,7 @@ fn public_slot_default_with_provenance(
                 provenance,
             }),
         })],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     }
 }
@@ -274,6 +277,7 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
             output: output.clone(),
             consumes_value: true,
             replay_condition: Some(vec![vec![PublicTemplateSlotKey::Named("show".to_owned())]]),
+            value: None,
         }],
         pieces: vec![PublicConstTemplatePiece::SuppliedGuard {
             key: PublicTemplateSlotKey::Named("show".to_owned()),
@@ -282,6 +286,7 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
                 default: None,
             })],
         }],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let value = ImportFixture::new().import(template, &mut const_values, &mut string_table);
@@ -372,11 +377,13 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
             output: TemplateOutput::FixedText(fixed_type),
             consumes_value: true,
             replay_condition: None,
+            value: None,
         }],
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: flag,
             body: vec![TemplatePiece::Text(body)],
         }],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let sites = TemplateSites {
@@ -455,8 +462,10 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
             output: TemplateOutput::Text,
             consumes_value: true,
             replay_condition: None,
+            value: None,
         }],
         pieces: Vec::new(),
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let sites = TemplateSites {
@@ -695,6 +704,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
             output: TemplateOutput::Text,
             consumes_value: false,
             replay_condition: None,
+            value: None,
         }],
         pieces: vec![
             PublicConstTemplatePiece::Text(OwnedFoldedString::Text("before".to_owned())),
@@ -706,6 +716,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
             },
             PublicConstTemplatePiece::Text(OwnedFoldedString::Text("after".to_owned())),
         ],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let value = ImportFixture::new().import(template, &mut const_values, &mut string_table);
@@ -772,7 +783,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
     let (absent, _) = expand_tir_slot_placeholders_into(
         &mut store,
         rebuilt.tir_reference.root,
-        &TirSlotContributions::default().replay_buckets(),
+        &TirSlotContributions::default().replay_buckets(&TirSlotSchema::default()),
     )
     .expect("an unrouted application should expand the rebuilt wrapper");
     let absent_children = match &store.get_node(absent).expect("expanded root exists").kind {
@@ -790,7 +801,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
     let (present, _) = expand_tir_slot_placeholders_into(
         &mut store,
         rebuilt.tir_reference.root,
-        &routed.replay_buckets(),
+        &routed.replay_buckets(&TirSlotSchema::default()),
     )
     .expect("a routed application should expand the rebuilt wrapper");
     let present_children = match &store.get_node(present).expect("expanded root exists").kind {
@@ -1401,11 +1412,13 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
             output: TemplateOutput::Text,
             consumes_value: true,
             replay_condition: Some(vec![vec![show]]),
+            value: None,
         }],
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: show,
             body: Vec::new(),
         }],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let mut donor_values = ConstValueStore::default();
@@ -1497,11 +1510,13 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_replay() {
             output: TemplateOutput::Text,
             consumes_value: true,
             replay_condition: Some(vec![vec![show]]),
+            value: None,
         }],
         pieces: vec![TemplatePiece::SuppliedGuard {
             key: show,
             body: Vec::new(),
         }],
+        formatted_insert: false,
         folded_provenance: Default::default(),
     };
     let value = store_projected(&mut const_values, pattern, None);
@@ -1633,6 +1648,7 @@ fn local_rebuild_keeps_a_selected_away_guarded_occurrence_inert() {
         output: TemplateOutput::Text,
         consumes_value: true,
         replay_condition: Some(vec![vec![show]]),
+        value: None,
     }];
     let rebuilt = rebuild_local_pattern(
         &mut store,

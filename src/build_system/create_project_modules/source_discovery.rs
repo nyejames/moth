@@ -48,7 +48,7 @@ use crate::compiler_frontend::source::{
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use crate::counter_observation;
@@ -126,6 +126,7 @@ pub(super) struct ReachableSourceFile {
 
 /// Private source ownership retained across every discovery exit.
 struct ReachableSourceInventory {
+    root_insert_keys: Vec<StringId>,
     reachable: BTreeSet<ReachableSourceFile>,
     queue: VecDeque<ReachableSourceFile>,
     local_source_cache: FxHashMap<PathBuf, PreparedDiscoverySource>,
@@ -161,6 +162,8 @@ pub(super) struct CollectedReachableInputs {
     pub(super) input_files: Vec<PreparedSourceInput>,
     pub(super) resolved_file_references: Vec<SingleFileResolvedReference>,
     pub(super) source_package_dependencies: Vec<ResolvedSourcePackageDependency>,
+    /// Keys of the direct root inserts, which may demand a package no clause names.
+    pub(super) root_insert_keys: Vec<StringId>,
 }
 /// Stage 0 boundary error for the single-file tail: the failure plus the finished source
 /// database when finalization had already produced one. See `FinalizedDiscoveryFailure`.
@@ -305,12 +308,14 @@ pub(super) fn collect_reachable_input_files(
         input_files,
         resolved_file_references,
         source_package_dependencies,
+        root_insert_keys,
     } = discovery;
     Ok(CollectedReachableInputs {
         source_files,
         input_files,
         resolved_file_references,
         source_package_dependencies,
+        root_insert_keys,
     })
 }
 

@@ -1,0 +1,39 @@
+$export
+Point = (x I32)
+
+-- A stored whole insert keeps its checked operand across the module boundary.
+$export
+one #= [in r, 4]
+$export
+many #= [in r, [4, 5]]
+$export
+row #= [in r, [1, 2]]
+wide_value #U64 = 7
+$export
+wide #= [in r, wide_value]
+missing #I32? = none
+$export
+maybe #= [in r, missing]
+no_values #[I32] = []
+$export
+nothing #= [in r, no_values]
+$export
+no_row #[[I32]] = [in r, []]
+$export
+at_most_two #[2 I32] = [in r, [4, 5]]
+$export
+point #= [in r, Point(9)]
+-- The operand's anonymous type is published with the insert.
+$export
+settings #= [in r, (size = 1)]
+$export
+title #= [in t, "T"]
+$export
+built_title #= [in t, [:<i>[:[3]]</i>]]
+$export
+no_title #= [in t, ""]
+$export
+flagged #= [in flag, 1]
+
+$export
+named #[I32] = [1, 2, 3:[from r]]

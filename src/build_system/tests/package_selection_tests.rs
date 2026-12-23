@@ -91,12 +91,12 @@ fn selecting_a_package_keeps_the_application_config_source_name_and_outputs() {
     let package_config = renderer.join(CONFIG_FILE_NAME);
     fs::write(
         &app_config,
-        "@renderer::2027.2.0-debug as graphics\nproject #= (name = \"game\")\nhtml #= (release_output = \"_game_site\")\n",
+        "@renderer::2027.2.0-debug as graphics\n\n[in project_name:game]\n[in release_output:_game_site]\n",
     )
     .expect("app config");
     fs::write(
         &package_config,
-        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("package config");
     fs::write(renderer.join("@package.moth"), "").expect("renderer facade");
@@ -177,20 +177,20 @@ fn invalid_and_ambiguous_installations_are_diagnosed_independently_of_library_or
         write_renderer_request(&root, roots);
         selection_error_facts(&root, "invalid_config.invalid_project_setting_value")
     };
-    let invalid = select(r#"package_libraries = ["first", "second", "malformed"]"#);
+    let invalid = select(r#"[in package_libraries, ["first", "second", "malformed"]]"#);
     assert!(invalid.contains(&portable_path_text(&malformed)));
     assert_eq!(
         invalid,
-        select(r#"package_libraries = ["malformed", "second", "first"]"#)
+        select(r#"[in package_libraries, ["malformed", "second", "first"]]"#)
     );
 
-    let ambiguous = select(r#"package_libraries = ["first", "second"]"#);
+    let ambiguous = select(r#"[in package_libraries, ["first", "second"]]"#);
     assert!(ambiguous.contains(&portable_path_text(&first)));
     let second = portable_path_text(&second);
     assert!(ambiguous.iter().any(|fact| fact.contains(&second)));
     assert_eq!(
         ambiguous,
-        select(r#"package_libraries = ["second", "first"]"#)
+        select(r#"[in package_libraries, ["second", "first"]]"#)
     );
 }
 
@@ -207,7 +207,7 @@ fn escaping_package_directory_is_invalid_even_when_the_build_exists_only_in_anot
     fs::create_dir(root.join("escaped")).expect("second library");
     let escaping = root.join("escaped/renderer");
     symlink(&unrelated, &escaping).expect("escaping package directory alias");
-    write_renderer_request(&root, r#"package_libraries = ["available", "escaped"]"#);
+    write_renderer_request(&root, r#"[in package_libraries, ["available", "escaped"]]"#);
 
     let facts = selection_error_facts(&root, "invalid_config.invalid_project_setting_value");
     assert!(facts.contains(&portable_path_text(&escaping)));
@@ -238,7 +238,7 @@ fn overlapping_selected_alias_roots_are_diagnosed_in_both_authored_orders() {
     ] {
         fs::write(
             &config,
-            format!("{first_line}\n{second_line}\nproject #= (name = \"game\")\n"),
+            format!("{first_line}\n{second_line}\n\n[in project_name:game]\n"),
         )
         .expect("project config with overlapping dependencies");
         assert_selected_root_overlap(&root, &config, second_line, second_root, first_root);
@@ -257,7 +257,7 @@ fn transitive_alias_root_cannot_overlap_an_already_selected_build() {
     fs::write(
         &config,
         format!(
-            "-- Private dependencies\n{declaration}\nproject #= (name = \"renderer\", version = \"2027.2-debug\")\n"
+            "-- Private dependencies\n{declaration}\n\n[in project_name:renderer]\n[in version:2027.2-debug]\n"
         ),
     )
     .expect("package config with an overlapping dependency");
@@ -273,7 +273,7 @@ fn non_overlapping_build_directory_alias_is_selected_at_its_canonical_root() {
     let audio = install_audio_alias(&root, &root.join("packages/relocated"));
     fs::write(
         root.join(CONFIG_FILE_NAME),
-        "@renderer::2027.2-debug\n@audio::2027.1\nproject #= (name = \"game\")\n",
+        "@renderer::2027.2-debug\n@audio::2027.1\n\n[in project_name:game]\n",
     )
     .expect("project config with non-overlapping dependencies");
     let Ok(bootstrap) = bootstrap_project_build(
@@ -302,7 +302,7 @@ fn filesystem_rejected_obver_label_is_diagnosed_at_the_authored_request() {
     let config = root.join(CONFIG_FILE_NAME);
     fs::write(
         &config,
-        format!("-- Exact dependency\n{declaration}\nproject #= (name = \"game\")\n"),
+        format!("-- Exact dependency\n{declaration}\n\n[in project_name:game]\n"),
     )
     .expect("project config with an oversized installation component");
 
@@ -339,7 +339,7 @@ fn selected_facade_must_be_an_exact_regular_file_before_following_config_depende
     fs::remove_file(wrong_case).expect("remove the case variant");
 
     fs::create_dir(&facade).expect("non-regular facade");
-    fs::write(renderer.join(CONFIG_FILE_NAME), "project #= (name = 1)\n")
+    fs::write(renderer.join(CONFIG_FILE_NAME), "[in project_name, 1]\n")
         .expect("invalid config must not mask the invalid facade");
     let facts = selection_error_facts(&root, "invalid_config.module_root_file_not_regular_file");
     assert!(facts.contains(&portable_path_text(&facade)));
@@ -437,10 +437,10 @@ fn selected_config_cannot_double_as_the_facade_before_dependency_resolution() {
     assert!(facts.contains(&portable_path_text(&config)));
 }
 
-fn write_renderer_request(root: &Path, project_fields: &str) {
+fn write_renderer_request(root: &Path, settings: &str) {
     fs::write(
         root.join(CONFIG_FILE_NAME),
-        format!("@renderer::2027.2-debug\nproject #= (name = \"game\", {project_fields})\n"),
+        format!("@renderer::2027.2-debug\n\n[in project_name:game]\n{settings}\n"),
     )
     .expect("project config");
 }
@@ -450,7 +450,7 @@ fn install_renderer(root: &Path, library: &str) -> PathBuf {
     fs::create_dir_all(&renderer).expect("renderer installation");
     fs::write(
         renderer.join(CONFIG_FILE_NAME),
-        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("renderer config");
     fs::write(renderer.join(SUPPORT_ROOT_FILE_NAME), "").expect("renderer facade");
@@ -458,11 +458,11 @@ fn install_renderer(root: &Path, library: &str) -> PathBuf {
 }
 
 fn install_renderer_with_missing_dependency(root: &Path) -> PathBuf {
-    write_renderer_request(root, r#"package_libraries = ["packages"]"#);
+    write_renderer_request(root, r#"[in package_libraries, ["packages"]]"#);
     let renderer = install_renderer(root, "packages");
     fs::write(
         renderer.join(CONFIG_FILE_NAME),
-        "@audio::2027.1\nproject #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "@audio::2027.1\n\n[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("renderer config declaring a missing dependency");
     renderer
@@ -476,7 +476,7 @@ fn install_audio_alias(root: &Path, installation_parent: &Path) -> PathBuf {
     fs::create_dir_all(&target).expect("audio installation");
     fs::write(
         target.join(CONFIG_FILE_NAME),
-        "project #= (name = \"audio\", version = \"2027.1\")\n",
+        "[in project_name:audio]\n[in version:2027.1]\n",
     )
     .expect("audio config");
     fs::write(target.join(SUPPORT_ROOT_FILE_NAME), "").expect("audio facade");

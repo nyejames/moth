@@ -5,6 +5,7 @@
 //!      compilation internals live in private child modules.
 use std::path::Path;
 
+use crate::compiler_frontend::builder_root_slots::BuilderRootSlotSchema;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::{timing_scope, timing_scope_attributed};
 
@@ -1114,6 +1115,7 @@ pub(crate) fn build_module_package_dependency_index(
     source_package_dependencies: &[ResolvedSourcePackageDependency],
     module_waves: &[Vec<module_inventory::ModuleCompilationJob>],
     completed_packages: &CompletedSourcePackageRegistry,
+    root_slots: &BuilderRootSlotSchema,
 ) -> Result<FxHashMap<ModuleId, Vec<PackageBoundaryId>>, InfrastructureFailure> {
     let mut dependencies: FxHashMap<ModuleId, Vec<PackageBoundaryId>> = FxHashMap::default();
 
@@ -1133,6 +1135,25 @@ pub(crate) fn build_module_package_dependency_index(
             .entry(package_dependency.consumer_module_id)
             .or_default()
             .push(package_id);
+    }
+
+    // Root inserts demand their receiver's package without an authored clause.
+    for job in module_waves.iter().flatten() {
+        for (export, _) in job.prepared.demanded_exports(root_slots) {
+            let prefix = export.package_prefix();
+            let package_id = completed_packages.by_prefix(&prefix).unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "ModuleId {} demands unindexed source package @{}",
+                    job.module_id.index(),
+                    prefix
+                )
+            });
+            dependencies
+                .entry(job.module_id)
+                .or_default()
+                .push(package_id);
+        }
     }
 
     // Implicit prelude dependencies come from compiler policy, not the authored dependency vector.
@@ -1266,6 +1287,7 @@ pub(crate) fn add_template_prelude_ordering_dependencies(
 
 fn order_source_package_inventories(
     inventories: Vec<SourcePackageModuleInventory>,
+    root_slots: &BuilderRootSlotSchema,
 ) -> Result<Vec<SourcePackageModuleInventory>, BoundaryPremergeFailure> {
     let package_prefixes = inventories
         .iter()
@@ -1288,6 +1310,12 @@ fn order_source_package_inventories(
                     .iter()
                     .map(|declaration| declaration.boundary_key.clone()),
             );
+            dependencies.extend(
+                inventory
+                    .schedule
+                    .demanded_exports(root_slots)
+                    .map(|(export, _)| export.package_prefix().into_owned()),
+            );
             dependencies.sort();
             dependencies.dedup();
             dependencies
@@ -1306,7 +1334,7 @@ fn order_source_package_inventories(
     let order = match order_packages_by_dependency(&package_prefixes, &dependency_prefixes) {
         Ok(order) => order,
         Err(cycle) => {
-            let failure = package_cycle_failure(cycle, &inventories);
+            let failure = package_cycle_failure(cycle, &inventories, root_slots);
             return Err(finalize_remaining_source_package_inventories(
                 failure,
                 inventories,
@@ -1329,6 +1357,7 @@ fn order_source_package_inventories(
 fn package_cycle_failure(
     cycle: PackageDependencyCycle,
     inventories: &[SourcePackageModuleInventory],
+    root_slots: &BuilderRootSlotSchema,
 ) -> BoundaryPremergeFailure {
     let consumer = &inventories[cycle.consumer];
     let provider = &inventories[cycle.provider];
@@ -1336,10 +1365,16 @@ fn package_cycle_failure(
         .declared_package_dependencies
         .iter()
         .find(|declaration| declaration.boundary_key == provider.dependency_prefix);
-    let (path_spelling, span) = declaration
-        .map_or((consumer.dependency_prefix.as_str(), None), |declaration| {
-            (declaration.visible_root.as_str(), Some(declaration.span))
-        });
+    // An edge without a declaration may come from a root insert, whose key is the site.
+    let demand = consumer
+        .schedule
+        .demanded_exports(root_slots)
+        .find(|(export, _)| export.package_prefix() == provider.dependency_prefix.as_str());
+    let (path_spelling, span) = match (declaration, demand) {
+        (Some(declaration), _) => (declaration.visible_root.as_str(), Some(declaration.span)),
+        (None, Some((_, span))) => (provider.dependency_prefix.as_str(), Some(span)),
+        (None, None) => (consumer.dependency_prefix.as_str(), None),
+    };
 
     let mut strings = StringTable::new();
     let mut fork = PathInternerFork::empty();
@@ -2765,7 +2800,8 @@ pub(super) fn compile_source_package_inventories(
     mut warning_sink: Option<&mut SuccessfulWarningSink<'_>>,
 ) -> Result<(CompletedSourcePackageRegistry, Vec<TransientPreparedBatch>), BoundaryPremergeFailure>
 {
-    let inventories = order_source_package_inventories(inventories)?;
+    let root_slots = builder_surface.builder_root_slots();
+    let inventories = order_source_package_inventories(inventories, root_slots)?;
     let config_globals = builder_surface.config_globals().clone();
     let mut completed_source_packages = CompletedSourcePackageRegistry::new();
     let mut transient_batches = Vec::new();
@@ -2797,6 +2833,10 @@ pub(super) fn compile_source_package_inventories(
             timing_boundary,
             ..
         } = inventory;
+        let demanded_prefixes = schedule
+            .demanded_exports(root_slots)
+            .map(|(export, _)| export.package_prefix().into_owned())
+            .collect::<Vec<_>>();
         let (module_waves, provider_bindings, source_package_dependencies, check_only_jobs) =
             schedule.into_parts();
         let boundary_config = selected_config.as_ref().unwrap_or(config);
@@ -2872,11 +2912,15 @@ pub(super) fn compile_source_package_inventories(
                 )?;
             let mut dependency_prefixes = Vec::new();
             let mut seen_dependency_prefixes = FxHashSet::default();
-            for dependency in &source_package_dependencies {
+            for prefix in source_package_dependencies
+                .iter()
+                .map(|dependency| &dependency.dependency_prefix)
+                .chain(&demanded_prefixes)
+            {
                 // Several modules may depend on the same provider. Publication records one direct
                 // package edge, while module-level bindings retain every consumer binding.
-                if seen_dependency_prefixes.insert(dependency.dependency_prefix.clone()) {
-                    dependency_prefixes.push(dependency.dependency_prefix.clone());
+                if seen_dependency_prefixes.insert(prefix.clone()) {
+                    dependency_prefixes.push(prefix.clone());
                 }
             }
             // The package boundary owns its identity pair from here on: canonical publications

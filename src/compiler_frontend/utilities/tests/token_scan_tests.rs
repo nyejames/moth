@@ -884,6 +884,50 @@ fn scanned_references_skip_multiline_structural_keys_but_keep_defaults_and_capac
     assert_eq!(names, ["fallback", "shown", "cap"]);
 }
 
+#[test]
+fn scanned_references_keep_only_the_capacity_and_default_of_a_typed_slot() {
+    // `[:[from key [cap Row] = fallback]]`
+    let mut string_table = StringTable::new();
+    let symbol = |name: &str, strings: &mut StringTable| FixturePart::Symbol(strings.intern(name));
+    let owner = source_tokens_from_parts(
+        SourceId::COMPILATION_ROOT,
+        vec![
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::START_TEMPLATE_BODY),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            FixturePart::Static(TokenTag::FROM),
+            symbol("key", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_HEAD),
+            symbol("cap", &mut string_table),
+            symbol("Row", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::ASSIGN),
+            symbol("fallback", &mut string_table),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::TEMPLATE_CLOSE),
+            FixturePart::Static(TokenTag::EOF),
+        ],
+    );
+    let view = collect_scanned_symbol_references(
+        TokenFactView::from_source(&owner),
+        SourceId::COMPILATION_ROOT,
+        &string_table,
+    );
+    let cursor = collect_cursor_symbol_references(
+        full_cursor(&owner),
+        SourceId::COMPILATION_ROOT,
+        &string_table,
+    );
+
+    for references in [view, cursor] {
+        let names: Vec<_> = references
+            .iter()
+            .map(|reference| string_table.resolve(reference.name))
+            .collect();
+        assert_eq!(names, ["cap", "fallback"]);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Declaration-initializer EOF delimiter reporting
 // ---------------------------------------------------------------------------

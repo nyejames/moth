@@ -1,0 +1,24 @@
+entry = "."
+
+# A predicate body controlling a value slot's one value is rejected like an ordinary `if`.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 5
+column = 30
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 8
+column = 32

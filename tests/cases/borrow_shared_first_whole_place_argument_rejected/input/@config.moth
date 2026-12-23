@@ -1,3 +1,1 @@
-project #= (
-    name = "borrow_shared_first_whole_place_argument_rejected")
-html #= ()
+[in project_name:borrow_shared_first_whole_place_argument_rejected]

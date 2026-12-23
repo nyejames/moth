@@ -246,6 +246,9 @@ positive use, negative type/namespace/visibility cases, duplicates,
 cross-file behavior and target rejection. Add only missing distinct contracts,
 and place precise negative cases near their existing owners.
 
+Prove a published wrapper from another module as well as its own. Syntax that
+only works when the wrapper and its use share a module isn't ready to publish.
+
 ### Successful backend intent
 
 Every successful HTML and HTML-Wasm backend run applies its universal backend baseline. The

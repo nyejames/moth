@@ -178,7 +178,7 @@ fn diagnosed_package_facade_is_prepared_once_and_reported_by_the_walk() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -285,7 +285,7 @@ fn unreferenced_descendant_local_provider_collides_with_package_route() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -385,11 +385,8 @@ fn route_collision_canonicalises_a_symlink_spelled_display_root() {
     fs::create_dir_all(real_root.join("src/client/vendor/lib/published"))
         .expect("should create descendant local provider folder");
     fs::create_dir_all(real_root.join("packages/vendor/lib")).expect("should create package root");
-    fs::write(
-        real_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write project config");
+    fs::write(real_root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("should write project config");
     fs::write(real_root.join("src/@entry.moth"), "[:entry]\n").expect("should write project entry");
     fs::write(
         real_root.join("src/client/@mod.moth"),
@@ -478,7 +475,7 @@ fn registered_source_package_route_selects_root_facade_and_internal_child_route(
     fs::create_dir_all(&package_root).expect("should create routed package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(
@@ -674,7 +671,7 @@ fn ambiguous_base_route_colliding_with_registered_binding_prefix_is_rejected() {
         .expect("should create second support facade folder");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -757,7 +754,7 @@ fn paired_support_alias_collision_names_the_support_facade() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -1150,7 +1147,7 @@ fn consumed_prepass_infrastructure_survives_route_collision_cleanup() {
     fs::create_dir_all(project_root.join("src")).expect("should create source root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -1274,7 +1271,7 @@ fn package_internal_route_colliding_with_binding_package_is_rejected() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -2414,7 +2411,7 @@ fn published_package_route_colliding_with_local_provider_is_rejected_eagerly() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -2483,7 +2480,7 @@ fn local_facade_route_overlapping_registered_prefix_reports_package_facade() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -2538,7 +2535,7 @@ fn local_facade_route_colliding_with_package_route_reports_operand() {
     fs::create_dir_all(&package_root).expect("should create package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -2608,7 +2605,7 @@ fn ancestor_package_prefix_collision_reports_same_site_in_both_registration_orde
         fs::create_dir_all(&other_root).expect("should create second package root");
         fs::write(
             project_root.join("@config.moth"),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+            "[in project_name:docs]\n",
         )
         .expect("should write project config");
         fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")
@@ -2696,7 +2693,7 @@ fn package_route_collision_reports_both_sites_after_an_unrelated_package_boundar
     fs::create_dir_all(&unrelated_root).expect("should create unrelated package root");
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write project config");
     fs::write(project_root.join("src/@entry.moth"), "[:entry]\n")

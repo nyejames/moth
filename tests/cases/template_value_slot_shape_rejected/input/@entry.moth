@@ -1,0 +1,19 @@
+single #[I32] = [:[from number I32]]
+defaulted #[I32] = [:[from, I32 = 0]]
+fixed #[I32] = [:[from pair [2 I32]]]
+
+branch {flag Bool:
+    value = [single:[in number:[if flag:[1]]]]
+}
+empty_body {:
+    value = [single:[in number:]]
+}
+loose_named {:
+    value = [single, 1]
+}
+second_loose {:
+    value = [defaulted, 1, 2]
+}
+capacity {:
+    value = [fixed:[in pair:[1][2][3]]]
+}

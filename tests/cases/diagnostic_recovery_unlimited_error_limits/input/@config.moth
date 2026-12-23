@@ -1,7 +1,6 @@
 module_error_limit #I32? = none
 project_error_limit #I32? = none
-project #= (
-    name = "test_project",
-    max_errors_per_module = module_error_limit,
-    max_errors_per_project = project_error_limit)
-html #= ()
+
+[in project_name:test_project]
+[in max_errors_per_module, module_error_limit]
+[in max_errors_per_project, project_error_limit]

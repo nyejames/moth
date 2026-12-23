@@ -238,11 +238,7 @@ fn directory_project_discovers_multiple_entry_modules() {
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("page")).expect("should create page dir");
     fs::create_dir_all(dir.join("layout")).expect("should create layout dir");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("page/@entry.moth"), "x ~= 10\n").expect("should write page");
     fs::write(dir.join("layout/@entry.moth"), "y ~= 20\n").expect("should write layout");
 
@@ -284,11 +280,7 @@ fn directory_project_remaps_delta_collisions_across_modules() {
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("first")).expect("should create first module dir");
     fs::create_dir_all(dir.join("second")).expect("should create second module dir");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         dir.join("first/@entry.moth"),
         "Item = (\n    shared I32,\n    first_only String,\n)\nitem = Item(1, \"first\")\n",
@@ -496,11 +488,7 @@ fn check_project_with_root_entry_only_publishes_no_interface() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "value ~= 1\n").expect("should write the entry root");
 
     let mut config = Config::new(dir);

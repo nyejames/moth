@@ -1,0 +1,35 @@
+$export
+Color = (
+:
+    Red,
+    Blue,
+)
+$export
+Shade = (
+:
+    Dark,
+    Blue = (n I32),
+)
+$export
+P = (
+    a I32,
+)
+zero #P = P(0)
+$export
+paint #String = [:<[if from c Color? is |x|:[if x is Color::Red:R][if x is not Color::Red:n][if Color::Blue is x:B]]>]
+$export
+shade #String = [:<[if from s Shade? is |x|:[if x is Shade::Blue(1):E]]>]
+$export
+point #String = [:<[if from p P? is |x|:[if x is zero:Z][if x is P(0):z]]>]
+$export
+items #String = [:<[loop from x [String?] |i|:{[i]}]>]
+$export
+optional_items #[String?] = ["a", none, "b"]
+$export
+item_insert #= [in x, optional_items]
+$export
+flagged_chars #[5 Char] = [:[if from b is true:z]]
+$export
+optional_char #[3 Char] = [:a[from b Char?]]
+$export
+captured_char #[3 Char] = [:a[if from b Char? is |x|:[x]]]

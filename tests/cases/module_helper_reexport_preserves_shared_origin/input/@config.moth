@@ -1,2 +1,1 @@
-project #= (name = "helper_reexport")
-html #= ()
+[in project_name:helper_reexport]

@@ -1,0 +1,4 @@
+$export
+numbers #[I32] = [1, 2, 3:[from]]
+$export
+tag #= [:<b>[from]</b>]

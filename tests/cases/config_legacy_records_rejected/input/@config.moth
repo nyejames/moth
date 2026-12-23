@@ -1,0 +1,4 @@
+project #= (name = "docs")
+web_settings #= (origin = "/docs")
+html #= web_settings
+defaults #= (theme = "plain")

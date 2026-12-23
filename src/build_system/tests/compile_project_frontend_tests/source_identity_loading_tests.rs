@@ -19,11 +19,7 @@ fn directory_graph_retains_independent_diagnostics_without_blocked_consumer_casc
     fs::create_dir_all(dir.join("provider")).expect("should create provider module");
     fs::create_dir_all(dir.join("consumer")).expect("should create second consumer module");
     fs::create_dir_all(dir.join("independent")).expect("should create independent module");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "@provider run\nvalue = run()\n")
         .expect("should write blocked consumer");
     fs::write(
@@ -94,11 +90,8 @@ fn registered_source_database_retains_exact_text_for_multiple_compiled_sources()
     let _temp = tempfile::tempdir().expect("should create temporary project");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src/about")).expect("should create nested module");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"snapshot\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:snapshot]\n")
+        .expect("should write config");
     let root_source = "title String = \"home\"\n";
     let nested_source = "title String = \"about\"\n";
     fs::write(dir.join("src/@entry.moth"), root_source).expect("should write root source");
@@ -156,7 +149,7 @@ fn selected_preload_invalid_utf8_is_a_source_diagnostic() {
     fs::create_dir_all(dir.join("src")).expect("should create source root");
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"selected_failure\",\n)\nhtml #= ()\n",
+        "[in project_name:selected_failure]\n",
     )
     .expect("should write config");
     let selected_path = dir.join("src/@entry.moth");
@@ -201,7 +194,7 @@ fn unselected_preload_read_failure_stays_inert() {
     fs::create_dir_all(dir.join("src")).expect("should create source root");
     fs::write(
         dir.join("@config.moth"),
-        "project #= (\n    name = \"unselected_failure\",\n)\nhtml #= ()\n",
+        "[in project_name:unselected_failure]\n",
     )
     .expect("should write config");
     fs::write(dir.join("src/@entry.moth"), "title String = \"home\"\n")
@@ -267,11 +260,7 @@ fn project_facade_rejects_own_project_globals_dependency_before_semantic_use() {
     let _temp = tempfile::tempdir().expect("should create temporary project");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src")).expect("should create entry root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("src/@entry.moth"), "value = 1\n").expect("should write project entry");
     // Keep the dependency unused so declaration-time validation cannot rely on binding or
     // reachability analysis to reject the facade's self-dependency.
@@ -328,11 +317,7 @@ fn project_facade_rejects_own_project_globals_dependency_for_paired_root_surface
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temporary project");
     let dir = _temp.path().to_path_buf();
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project entry");
     fs::write(
         dir.join("@package.moth"),
@@ -405,11 +390,7 @@ fn failed_directory_preparation_keeps_unfinished_module_metadata_out_of_completi
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "@core/math sin,\n[:ok]\n")
         .expect("should write malformed entry");
 
@@ -491,11 +472,7 @@ fn directory_frontend_registers_package_and_project_boundaries() {
     const PROJECT_NAME: &str = "phase4_demo_project";
     fs::create_dir_all(&dir).expect("should create project directory");
     fs::create_dir_all(&package_root).expect("should create package directory");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package_root.join("@package.moth"),
@@ -701,11 +678,7 @@ fn directory_frontend_records_incremental_file_prepare_with_module_attribution()
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
 
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(dir.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::create_dir_all(dir.join("child")).expect("should create child module dir");
     fs::write(dir.join("child").join("@mod.moth"), "$export\nvalue #= 2\n")
@@ -1009,7 +982,7 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
     let unrelated_project_name = "unrelated_active_timing_fixture";
     fs::write(
         dir_a.join("@config.moth"),
-        format!("project #= (\n    name = \"{project_a_name}\",\n)\nhtml #= ()\n"),
+        format!("[in project_name, \"{project_a_name}\"]\n"),
     )
     .expect("should write config");
     fs::write(dir_a.join("@entry.moth"), "@core/math sin,\n[:ok]\n")
@@ -1019,7 +992,7 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
     fs::create_dir_all(dir_b.join("src")).expect("should create source root");
     fs::write(
         dir_b.join("@config.moth"),
-        format!("project #= (\n    name = \"{project_b_name}\",\n)\nhtml #= ()\n"),
+        format!("[in project_name, \"{project_b_name}\"]\n"),
     )
     .expect("should write config");
     fs::write(dir_b.join("src/@entry.moth"), [b'o', b'k', 0xff, b'\n'])
@@ -1029,7 +1002,7 @@ fn unguarded_parallel_compile_registers_into_an_active_timing_session() {
     fs::create_dir_all(dir_unrelated.join("src")).expect("should create unrelated source root");
     fs::write(
         dir_unrelated.join("@config.moth"),
-        format!("project #= (\n    name = \"{unrelated_project_name}\",\n)\nhtml #= ()\n"),
+        format!("[in project_name, \"{unrelated_project_name}\"]\n"),
     )
     .expect("should write unrelated config");
     fs::write(
@@ -1198,11 +1171,7 @@ fn dormant_dependency_root_grouped_delimiters_report_eof_in_child_source() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let dir = _temp.path().to_path_buf();
     fs::create_dir_all(dir.join("src/components")).expect("should create dependency module root");
-    fs::write(
-        dir.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(dir.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     // The entry is HTML-selected by its authored root fragment and imports the public value.
     fs::write(
         dir.join("src/@entry.moth"),

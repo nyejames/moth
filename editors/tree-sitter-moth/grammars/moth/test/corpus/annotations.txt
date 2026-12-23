@@ -294,7 +294,7 @@ créée #String?
 
 (source_file
   (annotated_declaration (invalid_source_annotations (configuration_directive)))
-  (ERROR (identifier))
+  (ERROR (identifier) (UNEXPECTED '\n'))
   (ERROR (identifier) (type_annotation (type_name (builtin_type))))
   (annotated_declaration
     (configuration_directive)

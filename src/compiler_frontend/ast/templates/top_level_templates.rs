@@ -1,17 +1,20 @@
 //! Top-level const fragment collection.
 //!
-//! WHAT: collects folded top-level const string fragments.
+//! WHAT: collects folded top-level const fragments.
 //! WHY: builders consume ordered const fragments with runtime insertion indices. Declaration
 //! documentation is source metadata owned by the AST result, not template output. Runtime
 //! template handling stays in the compiler-owned entry body via PushStartRuntimeFragment nodes.
 
-use crate::compiler_frontend::ast::const_values::store::ConstStringValue;
+use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, ConstValueId};
 use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 use rustc_hash::FxHashMap;
 
@@ -19,11 +22,29 @@ use rustc_hash::FxHashMap;
 //  Fragment Types
 // -------------------------
 
-/// A top-level const template that has been folded to a string at compile time.
+/// What one top-level const template supplies to its destination.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConstFragmentValue {
+    /// Structural text, including any unresolved resource or site-root pieces.
+    Text(ConstStringValue),
+    /// The constant of a destination which receives any other type.
+    Typed {
+        value: ConstValueId,
+        type_id: TypeId,
+    },
+}
+
+impl ConstFragmentValue {
+    /// The text of a fold which selected no output.
+    pub(crate) fn empty_text(strings: &mut StringTable) -> Self {
+        Self::Text(ConstStringValue::Text(strings.intern("")))
+    }
+}
+
+/// A top-level const template that has been folded at compile time.
 ///
-/// WHAT: carries the folded string value, including any unresolved structural pieces, its
-///       insertion index relative to runtime fragments, its authored span and its builder
-///       destination.
+/// WHAT: carries the folded value, its insertion index relative to runtime fragments, its
+///       authored span and its builder destination.
 /// WHY: builders merge const fragments with the runtime fragment list using the insertion index
 ///      to reconstruct source-order interleaving, while named builder contributions stay out of
 ///      the body lane and retain their authored provenance for builder interpretation.
@@ -35,19 +56,26 @@ pub struct AstConstTopLevelFragment {
     pub span: SourceSpan,
     /// Default body lane or one builder-registered named destination.
     pub destination: ConstFragmentDestination,
-    pub value: ConstStringValue,
+    pub value: ConstFragmentValue,
+    /// Where a named destination's authored value starts. The body lane has no single value and
+    /// an empty named body has no authored one.
+    pub value_span: Option<SourceSpan>,
+    /// The synthetic interfaces, such as `$config` inputs, which the folded value depends on.
+    pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
 /// What a top-level const template folded into.
 ///
-/// WHAT: carries the already-folded string value and its validated builder destination.
+/// WHAT: carries the folded value, its validated builder destination and its dependencies.
 /// WHY: fragment collection pairs these two facts with the header's authored span and runtime
 ///      insertion index; folding produces nothing else a const fragment needs. Root `$note` and
 ///      `if from` templates never reach this record because placement validation rejects them
 ///      before folding.
 pub(crate) struct FoldedConstTemplateResult {
-    pub(crate) value: ConstStringValue,
+    pub(crate) value: ConstFragmentValue,
     pub(crate) destination: ConstFragmentDestination,
+    pub(crate) value_span: Option<SourceSpan>,
+    pub(crate) provenance: SyntheticInterfaceProvenance,
 }
 
 // -------------------------
@@ -60,9 +88,9 @@ pub(crate) struct FoldedConstTemplateResult {
 /// returns the ordered `AstConstTopLevelFragment` list.
 /// WHY: const fragments are folded during emit; this function transfers their owned values into
 /// the ordered list. HIR never consumes fragments: module compilation converts each one into an
-/// owned structural string on the module metadata, which builders read to render entry fragments.
+/// owned value on the module metadata, which builders read to render entry fragments.
 /// The map has no later consumer on this path, so removing an entry moves its value instead of
-/// cloning the string pieces and destination.
+/// cloning it.
 pub(crate) fn collect_const_top_level_fragments(
     top_level_const_fragments: &[TopLevelConstFragment],
     const_templates_by_path: &mut FxHashMap<PathId, FoldedConstTemplateResult>,
@@ -83,6 +111,8 @@ pub(crate) fn collect_const_top_level_fragments(
             span: fragment.span,
             destination: folded.destination,
             value: folded.value,
+            value_span: folded.value_span,
+            provenance: folded.provenance,
         });
     }
 

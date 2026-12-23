@@ -1,3 +1,1 @@
-project #= (
-    name = "numeric_failure_runtime_error_fn_recovered")
-html #= ()
+[in project_name:numeric_failure_runtime_error_fn_recovered]

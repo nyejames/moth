@@ -31,7 +31,7 @@ pub(crate) fn invalid_template_slot_message(
 
     match reason {
         InvalidTemplateSlotReason::InsertOutsideParentSlot => {
-            "`[in name: ...]` can only be used while filling an immediate parent template that defines matching `[from ...]` targets.".to_string()
+            "`[in name: ...]` and `[in name, value]` can only be used while filling an immediate parent template that defines matching `[from ...]` targets.".to_string()
         }
         InvalidTemplateSlotReason::NamedInsertOutsideParentSlot => {
             named_insert_outside_parent_slot_message(slot_name, insert_name, string_table)
@@ -40,13 +40,13 @@ pub(crate) fn invalid_template_slot_message(
             "This template defines positional `[from n]` targets but no default `[from]`. There is more loose content than positional slots available.".to_string()
         }
         InvalidTemplateSlotReason::LooseContentWithoutDefaultSlot => {
-            "This template defines named `[from name]` targets without a default `[from]`. Loose content is not allowed here. Use `[in name: ...]`.".to_string()
+            "This template defines named `[from name]` targets without a default `[from]`. Loose content is not allowed here. Use `[in name: ...]` or `[in name, value]`.".to_string()
         }
         InvalidTemplateSlotReason::InsertCannotTargetDefaultSlot => {
             "`[in ...]` cannot target the default slot because the parent template does not define `[from]`.".to_string()
         }
         InvalidTemplateSlotReason::InsertTargetsUnknownNamedSlot => {
-            format!("`[in {slot_text}: ...]` targets a named slot that does not exist on the immediate parent template.")
+            format!("`in` targets {slot_text}, which is not a named slot on the immediate parent template.")
         }
         InvalidTemplateSlotReason::InsertTargetsUnknownPositionalSlot => {
             "`[in ...]` targets a positional slot that does not exist on the immediate parent template.".to_string()
@@ -64,8 +64,32 @@ pub(crate) fn invalid_template_slot_message(
         InvalidTemplateSlotReason::ConflictingReceivingTypes => {
             "Occurrences of one slot key must agree on the receiving type.".to_owned()
         }
+        InvalidTemplateSlotReason::ConflictingSlotModes => {
+            format!("One key cannot both collect content and take a single value. Write the same type on every read of {slot_text}, including slot loops, or on none of them.")
+        }
+        InvalidTemplateSlotReason::DuplicateValueDefault => {
+            format!("Every read of {slot_text} shares one value, so only one of them can declare its default.")
+        }
+        InvalidTemplateSlotReason::MissingValue => {
+            format!("This application supplies no value for {slot_text}, which has no default.")
+        }
+        InvalidTemplateSlotReason::DuplicateValue => {
+            format!("This application already supplied {slot_text}, which takes exactly one value.")
+        }
+        InvalidTemplateSlotReason::ValueBodyNotOneExpression => {
+            format!("A body for {slot_text} needs exactly one bracketed expression, as in `[in key:[value]]`. Text is never parsed as a value.")
+        }
+        InvalidTemplateSlotReason::ControlledValue => {
+            format!("A branch or loop cannot decide whether {slot_text} is supplied. Pass an optional value, move the control inside a collection body or control the whole application.")
+        }
+        InvalidTemplateSlotReason::ValueNeedsWholeArgument => {
+            format!("A map or record can't come from a body. Pass {slot_text} as a whole argument, as in `[in key, value]`.")
+        }
+        InvalidTemplateSlotReason::OptionalBodyReadsSlot => {
+            format!("The body for {slot_text} builds a present optional value, so it can't read a slot which is still open. Remove `?` from the type of {slot_text}, or supply a completed value.")
+        }
         InvalidTemplateSlotReason::ImportedInsertNonTextOperand => {
-            "An imported text insert only fills character-text slots. Declare the insert with the receiving collection type, such as `#[I32]`, or apply it in its defining module.".to_owned()
+            "This imported insert has a formatter, so it supplies finished text and only fills character-text slots. Remove the formatter, or format inside the receiving wrapper.".to_owned()
         }
     }
 }
@@ -519,7 +543,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             "Entry fragments require String; an ordinary bracket builds a collection or map. Use a text body such as `[:[42]]` or `[:[page]]`, or `[:[\"\"]]` for empty text.".to_owned()
         }
         InvalidTemplateStructureReason::SpreadInSlotArgument => {
-            "A slot argument cannot start with `..`. Pass the value as one argument, as in `[img, logo:Alt]`.".to_owned()
+            "A slot argument cannot start with `..`. Pass the value as one argument, as in `[img, logo]`.".to_owned()
         }
         InvalidTemplateStructureReason::SpreadRequiresCollection { .. } => {
             spread_operand_requirement(false).to_owned()
@@ -533,8 +557,8 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SecondHeadReceiver => {
             "A template head can apply only one receiving wrapper. Nest the second application in the body, as in `[outer:[inner:Body]]`.".to_owned()
         }
-        InvalidTemplateStructureReason::OpenHeadWrapperRequiresBody => {
-            "An open wrapper cannot be stored or rendered as a value. Apply it with a colon, as in `[card:]`, or nest an explicit application.".to_owned()
+        InvalidTemplateStructureReason::OpenHeadWrapperNotApplied => {
+            "An open wrapper can't be stored or rendered as a value. Apply it to arguments, as in `[card, value]`, or with no arguments, as in `[card:]`.".to_owned()
         }
         InvalidTemplateStructureReason::MissingClosingBracket => {
             "This template is not closed before the end of the file. Add `]`.".to_string()
@@ -554,7 +578,7 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
 
         // Template-head values and compile-time requirements.
         InvalidTemplateStructureReason::HelperInConstTemplate => {
-            "Top-level const templates cannot evaluate to `[in name: ...]` helpers.".to_string()
+            "Top-level const templates cannot evaluate to `[in name: ...]` or `[in name, value]` helpers.".to_string()
         }
         InvalidTemplateStructureReason::NonFoldableConstTemplate => {
             "Top-level const templates must be fully foldable at compile time.".to_string()
@@ -586,10 +610,10 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             )
         }
         InvalidTemplateStructureReason::HelperOutsideWrapperSlot => {
-            "`[in name: ...]` and other structural template directives resolve during compilation and cannot be stored or rendered as values.".to_string()
+            "`[in name: ...]`, `[in name, value]` and other structural template directives resolve during compilation and cannot be stored or rendered as values.".to_string()
         }
         InvalidTemplateStructureReason::RuntimeControlFlowUnresolvedInsert => {
-            "Runtime template control-flow bodies cannot leave unresolved `[in name: ...]` helpers.".to_string()
+            "Runtime template control-flow bodies cannot leave unresolved `[in name: ...]` or `[in name, value]` helpers.".to_string()
         }
 
         // Control-flow suffix syntax.
@@ -654,7 +678,11 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
             )
         }
         InvalidTemplateStructureReason::BuilderRootSlotNotRegistered => {
-            "A direct top-level `[in name: ...]` contribution targets a builder destination that the active builder does not register.".to_string()
+            "A direct top-level `in` insert targets a builder destination that the active builder does not register.".to_string()
+        }
+        InvalidTemplateStructureReason::MissingRequiredBuilderRootSlot => {
+            "A selected entry does not supply a destination which the active builder requires."
+                .to_string()
         }
         InvalidTemplateStructureReason::InvalidMarkdownSectionMarker => {
             "A Markdown section marker does not follow the `@#id` grammar.".to_string()
@@ -700,6 +728,18 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
                 SlotLoopOperation::Other => "perform this operation on",
             };
             format!("A slot loop cannot {action} its item or index yet. Prepare the values in an ordinary loop first, then supply the collection to the wrapper.")
+        }
+        InvalidTemplateStructureReason::SlotCaptureUnsupportedOperation { operation } => {
+            let action = match operation {
+                SlotLoopOperation::Field => "read a field of",
+                SlotLoopOperation::Call => "call a function or method with",
+                SlotLoopOperation::Arithmetic => "perform arithmetic on",
+                SlotLoopOperation::Condition => "test this condition on",
+                SlotLoopOperation::Source => "loop over",
+                SlotLoopOperation::Step => "compute a loop step from",
+                SlotLoopOperation::Other => "perform this operation on",
+            };
+            format!("A template cannot {action} a slot's captured value yet. Read it directly, or compare it with a constant using `is` or `is not`. Prepare any other value before supplying it to the wrapper.")
         }
         InvalidTemplateStructureReason::SlotLoopTextSource => {
             "A slot loop cannot iterate the characters of text yet. Take a `[String]` source, or loop over a `String` value with an ordinary loop.".to_string()
@@ -790,6 +830,23 @@ pub(crate) fn render_invalid_template_structure(
                 builder_root_slot_not_registered_message(diagnostic, context.string_table);
             (message, guidance)
         }
+        InvalidTemplateStructureCode::MissingRequiredBuilderRootSlot => {
+            let missing = diagnostic
+                .string_ids()
+                .iter()
+                .map(|name| format!("`{}`", context.string_table.resolve(*name)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!(
+                    "This entry does not supply every destination which the active builder requires. Missing: {missing}."
+                ),
+                vec![
+                    "Supply each one at the top level of the entry file, with `[in name, value]` for one whole value or `[in name: ...]` for a body."
+                        .to_string(),
+                ],
+            )
+        }
         InvalidTemplateStructureCode::InvalidMarkdownSectionMarker => (
             "A Markdown section marker does not follow the `@#id` grammar.".to_string(),
             vec![
@@ -809,7 +866,7 @@ pub(crate) fn render_invalid_template_structure(
                 InvalidTemplateStructureReason::HelperOutsideWrapperSlot,
             ),
             vec![
-                "Place the insert in the receiving template application: use a direct `[in name: ...]` for a named slot."
+                "Place the insert in the receiving template application: use a direct `[in name: ...]` or `[in name, value]` for a named slot."
                     .to_string(),
                 "Loose body content fills positional slots in order, then the default slot."
                     .to_string(),
@@ -852,7 +909,7 @@ fn builder_root_slot_not_registered_message(
         .expect("the builder-root-slot code stores its authored target");
     let target = string_table.resolve(*target);
     let message = format!(
-        "`[in {target}: ...]` targets a builder destination that the active builder does not register."
+        "`in {target}` targets a builder destination that the active builder does not register."
     );
     let guidance = if available.is_empty() {
         "This builder registers no named root destinations. Use an ordinary top-level const template for the default body destination.".to_string()

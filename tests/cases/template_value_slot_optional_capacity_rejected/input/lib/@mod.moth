@@ -1,0 +1,2 @@
+$export
+pair #[I32] = [:[from row [2 I32]?]]

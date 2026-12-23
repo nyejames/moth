@@ -360,7 +360,8 @@
           }
         },
         {
-          "match": "(?<![\\p{L}\\p{N}_])(if)([ \\t]+)(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|([\\p{L}_][\\p{L}\\p{N}_]*)))?",
+          "comment": "A predicate on the default slot has no key before `is`.",
+          "match": "(?<![\\p{L}\\p{N}_])(if)([ \\t]+)(from)(?![\\p{L}\\p{N}_])(?:([ \\t]+)(?:([1-9][0-9]*)|((?!is(?![\\p{L}\\p{N}_]))[\\p{L}_][\\p{L}\\p{N}_]*)))?",
           "captures": {
             "1": {
               "name": "keyword.control.flow.template.moth"

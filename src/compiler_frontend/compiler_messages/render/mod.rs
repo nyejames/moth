@@ -448,7 +448,7 @@ pub(crate) fn invalid_template_directive_message(
         }
         InvalidTemplateDirectiveReason::MissingArgument => match name {
             "region" => "`$region` requires a bare label, such as `$region scratch`.".to_owned(),
-            "in" => "`in` needs a bare slot name. Write `[in title: ...]`.".to_owned(),
+            "in" => "`in` needs a bare slot name. Write `[in title: ...]` or `[in title, value]`.".to_owned(),
             "from" => "Supply a compile-time default after `=` or remove `=` to leave the slot without a default.".to_owned(),
             "doc" | "todo" => {
                 format!("`${name}` requires exactly one compile-time `String` operand.")
@@ -463,7 +463,7 @@ pub(crate) fn invalid_template_directive_message(
                 "Retired directive `$supplied`. Write `[if from title: ...]` instead.".to_owned()
             }
             RetiredTemplateDirective::In => {
-                "Retired directive `$in`. Write `[in title: ...]` instead.".to_owned()
+                "Retired directive `$in`. Write `[in title: ...]` or `[in title, value]` instead.".to_owned()
             }
             RetiredTemplateDirective::Before => {
                 "Retired directive `$before`. Child decorators were removed. Write the markup in the wrapper body or use `loop from` to repeat it for each supplied item.".to_owned()
@@ -479,7 +479,7 @@ pub(crate) fn invalid_template_directive_message(
             "Slot keys are bare names. Write `[from title]` without pipes.".to_owned()
         }
         InvalidTemplateDirectiveReason::PipedInsertKey => {
-            "Slot keys are bare names. Write `[in title: ...]` without pipes.".to_owned()
+            "Slot keys are bare names. Write `[in title: ...]` or `[in title, value]` without pipes.".to_owned()
         }
         InvalidTemplateDirectiveReason::PipedGuardKey => {
             "Slot keys are bare names. Write `[if from title: ...]` without pipes.".to_owned()
@@ -526,13 +526,13 @@ pub(crate) fn invalid_template_directive_message(
                 )
             }
             "from" => {
-                "`from` takes one optional slot name or position and at most one compile-time default.\n                 Use `[from]`, `[from title]`, `[from title = \"Untitled\"]` or `[from 1]`. Remove parentheses or a second value.".to_owned()
+                "`from` takes one optional slot name or position, an optional type and at most one compile-time default.\n                 Use `[from]`, `[from title = \"Untitled\"]`, `[from 1 String]` or `[from, I32]`. Remove parentheses or a second value.".to_owned()
             }
             "in" => {
-                "`in` takes one bare slot name and no other value.\n                 Use `[in title: ...]`. Remove parentheses or an extra value.".to_owned()
+                "`in` takes one bare slot name, then a `:` body or one value. Write `[in title: ...]` or `[in title, value]`. Remove parentheses or an extra value.".to_owned()
             }
             "if from" => {
-                "`if from` takes one optional slot target followed by a `:` body.\n                 Use `[if from: ...]`, `[if from title: ...]` or `[if from 1: ...]`. Remove parentheses or the extra value.".to_owned()
+                "`if from` takes one optional slot target and at most one `is` test, followed by a `:` body.\n                 Use `[if from title: ...]`, `[if from disabled is true: ...]` or `[if from, String? is none: ...]`. Remove parentheses or the extra value.".to_owned()
             }
             "code" => {
                 "`$code` takes at most one bare language operand.\n                 Write `$code \"rust\": ...`, never `$code(\"rust\")` or a second value.".to_owned()
@@ -568,7 +568,7 @@ pub(crate) fn invalid_template_directive_message(
             "After `loop from`, omit the key or use a bare name or positive whole-number position before the collection type, as in `loop from 1 [I32]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidSlotTarget => {
-            "`from` accepts no target, a name or a positive whole-number position.\n                 Use `[from]`, `[from title]` or `[from 1]`.".to_owned()
+            "`from` accepts no target, a name or a positive whole-number position.\n                 Use `[from]`, `[from title]` or `[from 1]`. A type for the default slot follows a comma, as in `[from, I32]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::InvalidSlotDefault => {
             "A `from` default must be a compile-time `String` value.\n                 Use `[from title = \"Untitled\"]`.".to_owned()
@@ -576,27 +576,59 @@ pub(crate) fn invalid_template_directive_message(
         InvalidTemplateDirectiveReason::InvalidTypedSlotDefault => {
             "A `from` default must be a completed compile-time value of the slot's receiving type.".to_owned()
         }
+        InvalidTemplateDirectiveReason::MissingSlotType => {
+            "`from,` declares one typed value for the default slot. Write its type after the comma, as in `[from, I32]`, or write `[from]` to collect content.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSuppliedTarget => {
             "`if from` accepts no target, a name or a positive whole-number position.\n                 Use `[if from: ...]`, `[if from title: ...]` or `[if from 1: ...]`.".to_owned()
         }
+        InvalidTemplateDirectiveReason::PredicateTypeWithoutTest => {
+            "`if from` takes a type only with a test. Add `is true`, `is false`, `is none` or `is |name|`, or remove the type to test whether the slot was supplied.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::InvalidPredicateTest => {
+            "`if from KEY is` takes exactly `true`, `false`, `none` or `|name|` followed by `:`.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::MutablePredicateCapture => {
+            "A slot capture is immutable. Remove `~` from the capture.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::PredicateNeedsOptionalType => {
+            "`is none` and `is |name|` need an optional slot type. Write it in the test, as in `[if from title String? is |text|:]`, or declare it earlier in this template.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::PredicateNeedsBoolType => {
+            "`is true` and `is false` need a `Bool` or `Bool?` slot.".to_owned()
+        }
         InvalidTemplateDirectiveReason::InvalidSuppliedDefault => {
-            "`if from` does not accept a slot default. Remove the `= ...` assignment. The guard's body is selected by routed presence.".to_owned()
+            "`if from` does not accept a slot default. Remove the `= ...` assignment. Declare a fallback on a `[from]` read of the same slot.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingSuppliedBody => {
             "`if from` requires a `:` body. Add `:` before `]`, as in `[if from title:]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::MissingDirectiveBody => match name {
-            "in" => "`in` requires a `:` body. Add `:` before `]`, as in `[in title:]`.".to_owned(),
+            "in" => "`in` needs a `:` body or one whole value. Write `[in title:]` or `[in title, value]`.".to_owned(),
             _ => format!("`${name}` requires a `:` body. Add `:` before `]`, as in `[${name} x:]`."),
         },
+        InvalidTemplateDirectiveReason::MissingInsertOperand => {
+            "`in` needs one value after the comma. Write `[in title, value]` or `[in title:]`.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::WholeInsertNotAlone => {
+            "`[in title, value]` takes exactly one whole value and nothing else in its head. Remove the extra item, or write `[in title: ...]` for a body.".to_owned()
+        }
+        InvalidTemplateDirectiveReason::UnconstrainedStoredInsertOperand => {
+            "A stored `[in title, value]` helper needs a complete operand type at its definition. Annotate the declaration, as in `#[T]`, name a typed value first or write the insert inline where the receiving slot supplies the type.".to_owned()
+        }
         InvalidTemplateDirectiveReason::MissingFormatterBody => {
             format!("`${name}` requires a `:` body. Use `\"\"` for empty text.")
+        }
+        InvalidTemplateDirectiveReason::MissingAppliedFormatterBody => {
+            format!(
+                "`${name}` requires a `:` body. Add `:` before `]`, as in `[card, value, ${name}:]`."
+            )
         }
         InvalidTemplateDirectiveReason::MissingEntryFormatterBody => {
             format!("`${name}` requires a `:` body. Use `[:[\"\"]]` for an empty entry fragment.")
         }
         InvalidTemplateDirectiveReason::InvalidInsertTarget => {
-            "`in` requires a slot name.\n                 Use `[in title: ...]`.".to_owned()
+            "`in` requires a slot name.\n                 Use `[in title: ...]` or `[in title, value]`.".to_owned()
         }
         InvalidTemplateDirectiveReason::WrongContext => match name {
             "runtime" => {
@@ -621,7 +653,7 @@ pub(crate) fn invalid_template_directive_message(
                 "`$note` is only allowed as a child template in a template body. Use `--` for comments in Moth code.".to_owned()
             }
             "in" => {
-                "Move `[in title: ...]` into a template body that applies the receiving wrapper.".to_owned()
+                "Move `[in title: ...]` or `[in title, value]` into a template body that applies the receiving wrapper.".to_owned()
             }
             "if from" => {
                 "`if from` is only allowed as a child template in a template body. Write `[if from title: ...]` inside the template body.".to_owned()
@@ -1379,7 +1411,7 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
             "`from` is only valid in a template head. Use `[from]` to declare a slot, `[if from key: ...]` to test one or `[loop from key [Type] ...]` for a slot loop.".to_owned()
         }
         InvalidExpressionReason::InOutsideTemplateHead => {
-            "`in` is only valid in a template head. Use `[in key: ...]` to fill a named slot.".to_owned()
+            "`in` is only valid in a template head. Use `[in key: ...]` or `[in key, value]` to fill a named slot.".to_owned()
         }
     }
 }

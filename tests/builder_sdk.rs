@@ -176,7 +176,7 @@ impl ProjectBuilder for PackageFacadeBuilder {
 fn write_config(project_root: &Path) {
     fs::write(
         project_root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\n",
+        "[in project_name:docs]\n",
     )
     .expect("should write config");
 }
@@ -970,20 +970,19 @@ impl ProjectBuilder for RequiredSectionBuilder {
     }
 }
 
-/// Writes a one-page project whose config authors the builder section `section_name`.
-fn write_project_with_builder_section(project_root: &Path, section_name: &str, fields: &str) {
-    write_project_with_builder_section_and_source(project_root, section_name, fields, PAGE_SOURCE);
+/// Writes a one-page project whose config supplies the builder `settings`.
+fn write_project_with_builder_settings(project_root: &Path, settings: &str) {
+    write_project_with_builder_settings_and_source(project_root, settings, PAGE_SOURCE);
 }
 
-fn write_project_with_builder_section_and_source(
+fn write_project_with_builder_settings_and_source(
     project_root: &Path,
-    section_name: &str,
-    fields: &str,
+    settings: &str,
     page_source: &str,
 ) {
     fs::write(
         project_root.join("@config.moth"),
-        format!("project #= (\n    name = \"docs\",\n)\n{section_name} #= (\n{fields})\n"),
+        format!("[in project_name:docs]\n{settings}"),
     )
     .expect("should write config");
     fs::write(project_root.join("@entry.moth"), page_source).expect("should write page");
@@ -1014,7 +1013,7 @@ fn builder_section_defaults_apply_when_the_project_omits_the_section() {
 #[test]
 fn builder_reads_authored_section_values_and_declared_defaults() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(project_dir.path(), "game", "    debug_overlay = false,\n");
+    write_project_with_builder_settings(project_dir.path(), "[in debug_overlay, false]\n");
     let builder = SettingsRecordingBuilder::default();
 
     build_project(&builder, BuildRequest::new(project_dir.path()))
@@ -1049,10 +1048,9 @@ fn builder_reads_authored_section_values_and_declared_defaults() {
 #[test]
 fn builder_section_accepts_the_builder_own_output_roots() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(
+    write_project_with_builder_settings(
         project_dir.path(),
-        "game",
-        "    dev_output = \"_custom/dev\",\n    release_output = \"_custom/release\",\n    asset_root = \"content\",\n",
+        "[in dev_output:_custom/dev]\n[in release_output:_custom/release]\n[in asset_root:content]\n",
     );
     let builder = SettingsRecordingBuilder::default();
 
@@ -1091,7 +1089,7 @@ fn builder_without_a_section_reads_no_settings() {
 #[test]
 fn builder_section_missing_required_field_is_a_compilation_error() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(project_dir.path(), "game", "");
+    write_project_with_builder_settings(project_dir.path(), "");
     let builder = RequiredSectionBuilder {
         build_ran: Cell::new(false),
     };
@@ -1104,11 +1102,46 @@ fn builder_section_missing_required_field_is_a_compilation_error() {
         !builder.build_ran.get(),
         "the builder must not run when config validation fails"
     );
-    let rendered = error.messages().join("\n");
-    assert!(rendered.contains("mode"), "{error}");
     assert!(
-        rendered.contains("game section"),
-        "the diagnostic must name the authored section: {error}"
+        error
+            .messages()
+            .join("\n")
+            .contains("requires the setting 'mode'"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_dependency_missing_a_required_setting_is_located_in_its_own_config() {
+    let project_dir = tempfile::tempdir().expect("should create project directory");
+    write_project(project_dir.path(), PAGE_SOURCE, false);
+    let package = project_dir.path().join("packages/dep/2027.1");
+    fs::create_dir_all(&package).expect("should create package directory");
+    for (path, source) in [
+        (
+            project_dir.path().join("@config.moth"),
+            "@dep::2027.1\n\n[in project_name:app]\n[in mode:fast]\n",
+        ),
+        (
+            package.join("@config.moth"),
+            "[in project_name:dep]\n[in version:2027.1]\n",
+        ),
+        (package.join("@package.moth"), "$export\nname #= \"dep\"\n"),
+    ] {
+        fs::write(path, source).expect("should write source");
+    }
+    let builder = RequiredSectionBuilder {
+        build_ran: Cell::new(false),
+    };
+
+    let error = build_project(&builder, BuildRequest::new(project_dir.path()))
+        .expect_err("the dependency omits a required setting");
+
+    let messages = error.messages().join("\n");
+    assert!(
+        messages.contains("packages/dep/2027.1/@config.moth")
+            && messages.contains("requires the setting 'mode'"),
+        "{messages}"
     );
 }
 
@@ -1128,21 +1161,19 @@ fn omitted_required_builder_section_is_a_compilation_error() {
         !builder.build_ran.get(),
         "the builder must not run when config validation fails"
     );
-    let rendered = error.messages().join("\n");
     assert!(
-        rendered.contains("requires the active builder section 'game'"),
+        error
+            .messages()
+            .join("\n")
+            .contains("requires the setting 'mode'"),
         "{error}"
-    );
-    assert!(
-        !rendered.contains("even when it is empty"),
-        "an empty record does not satisfy a section with a required field: {error}"
     );
 }
 
 #[test]
 fn builder_section_unknown_field_is_a_compilation_error() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(project_dir.path(), "game", "    font = \"serif\",\n");
+    write_project_with_builder_settings(project_dir.path(), "[in font:serif]\n");
     let builder = SettingsRecordingBuilder::default();
 
     let error = build_project(&builder, BuildRequest::new(project_dir.path()))
@@ -1153,18 +1184,19 @@ fn builder_section_unknown_field_is_a_compilation_error() {
         builder.observed.borrow().is_none(),
         "the builder must not run when config validation fails"
     );
-    let rendered = error.messages().join("\n");
-    assert!(rendered.contains("font"), "{error}");
     assert!(
-        rendered.contains("game section"),
-        "the diagnostic must name the authored section: {error}"
+        error
+            .messages()
+            .join("\n")
+            .contains("Unknown setting 'font'"),
+        "{error}"
     );
 }
 
 #[test]
 fn builder_section_wrong_value_type_is_a_compilation_error() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(project_dir.path(), "game", "    asset_root = 3,\n");
+    write_project_with_builder_settings(project_dir.path(), "[in asset_root, 3]\n");
     let builder = SettingsRecordingBuilder::default();
 
     let error = build_project(&builder, BuildRequest::new(project_dir.path()))
@@ -1176,7 +1208,7 @@ fn builder_section_wrong_value_type_is_a_compilation_error() {
         "the builder must not run when config validation fails"
     );
     assert!(
-        error.messages().join("\n").contains("asset_root"),
+        error.messages().join("\n").contains("Expected `String`"),
         "{error}"
     );
 }
@@ -1345,10 +1377,9 @@ fn normalize_project_paths(rendered: &str, project_root: &Path) -> String {
 /// manifest forces the second publication to fail against that retained output.
 fn ownership_conflict_message(page_source: &str) -> String {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section_and_source(
+    write_project_with_builder_settings_and_source(
         project_dir.path(),
-        "game",
-        "    dev_output = \"_custom/dev\",\n",
+        "[in dev_output:_custom/dev]\n",
         page_source,
     );
     let builder = ArtefactBuilder::new(&[("game.wasm", b"bytes")]);
@@ -1514,11 +1545,7 @@ fn external_builder_publishes_under_the_release_root_for_a_release_request() {
 #[test]
 fn builder_authored_output_root_is_honoured() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(
-        project_dir.path(),
-        "game",
-        "    dev_output = \"_custom/dev\",\n",
-    );
+    write_project_with_builder_settings(project_dir.path(), "[in dev_output:_custom/dev]\n");
     let builder = ArtefactBuilder::new(&[("game.wasm", b"custom-root-bytes")]);
 
     let built = build_project(&builder, BuildRequest::new(project_dir.path()))
@@ -1776,11 +1803,7 @@ fn conflicting_manifest_owner_is_a_build_error() {
 #[test]
 fn conflicting_manifest_owner_reports_the_authored_output_root() {
     let project_dir = tempfile::tempdir().expect("should create project directory");
-    write_project_with_builder_section(
-        project_dir.path(),
-        "game",
-        "    dev_output = \"_custom/dev\",\n",
-    );
+    write_project_with_builder_settings(project_dir.path(), "[in dev_output:_custom/dev]\n");
     let builder = ArtefactBuilder::new(&[("old.bin", b"old")]);
 
     let first = build_project(&builder, BuildRequest::new(project_dir.path()))

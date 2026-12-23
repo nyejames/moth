@@ -568,11 +568,7 @@ fn build_html_project_local_js_import_emits_generated_glue() {
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@drawing.js draw\nvalue = draw()\n",
@@ -877,15 +873,11 @@ fn exact_package_install_cannot_overlap_a_registered_sdk_source_tree() {
     fs::write(marker_root.join("@package.moth"), "").expect("registered marker facade");
     let config = project_root.join("@config.moth");
     let request = "@renderer::2027.2-debug";
-    fs::write(
-        &config,
-        format!("{request}\nproject #= (name = \"game\")\n"),
-    )
-    .expect("project config");
+    fs::write(&config, format!("{request}\n\n[in project_name:game]\n")).expect("project config");
     fs::write(project_root.join("@entry.moth"), "[: home]\n").expect("project entry");
     fs::write(
         installation.join("@config.moth"),
-        "project #= (name = \"renderer\", version = \"2027.2-debug\")\n",
+        "[in project_name:renderer]\n[in version:2027.2-debug]\n",
     )
     .expect("selected config");
     fs::write(installation.join("@package.moth"), "").expect("selected facade");
@@ -963,7 +955,7 @@ fn build_html_registered_source_package_preserves_provider_identity_and_order() 
             let mut sources = vec![
                 (
                     project_root.join("@config.moth"),
-                    "project #= (\n    name = \"package_campaign\",\n)\nhtml #= ()\n",
+                    "[in project_name:package_campaign]\n",
                 ),
                 (
                     project_root.join("@entry.moth"),
@@ -1143,10 +1135,7 @@ fn build_html_normal_sibling_name_is_not_visible_from_child_module() {
             .path()
             .join(if reversed { "reverse" } else { "forward" });
         let mut sources = [
-            (
-                "@config.moth",
-                "project #= (\n    name = \"sibling_boundary\",\n)\nhtml #= ()\n",
-            ),
+            ("@config.moth", "[in project_name:sibling_boundary]\n"),
             ("src/@entry.moth", "@consumer value\n$runtime\n[:[value]]\n"),
             ("src/consumer/@mod.moth", "$export\n@provider value\n"),
             (
@@ -1197,7 +1186,7 @@ fn build_html_project_shared_support_provider_keeps_page_wrappers_isolated() {
     fs::create_dir_all(&about).expect("should create second page");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"shared_pages\",\n)\nhtml #= ()\n",
+        "[in project_name:shared_pages]\n",
     )
     .expect("should write config");
     fs::write(
@@ -1360,11 +1349,7 @@ fn build_html_project_fallible_js_with_runtime_helper_emits_runtime_import_map()
     let src = root.to_path_buf();
     let facade = src.join("drawing");
     fs::create_dir_all(&facade).expect("should create facade");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@drawing get_number\nvalue = get_number() catch {\n    then 0\n}\n",
@@ -1442,11 +1427,7 @@ fn build_html_project_non_fallible_js_with_runtime_helper_emits_runtime_module()
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@drawing.js get_number\nvalue = get_number()\nio.line([: [value]])\n",
@@ -1486,11 +1467,7 @@ fn build_html_project_fallible_js_without_runtime_import_does_not_emit_runtime_m
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@drawing.js get_number\nvalue = get_number() catch {\n    then 0\n}\n",
@@ -1528,11 +1505,7 @@ fn build_html_project_unreachable_provider_js_import_does_not_emit_runtime_artif
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@drawing.js get_number\nunused {  -> I32, Error!:\n    return get_number()!\n}\nvalue = 1\n",
@@ -1589,11 +1562,7 @@ fn build_html_project_unused_routed_js_reexport_does_not_emit_runtime_artifacts(
     let root = _temp.path().to_path_buf();
     let src = root.join("src");
     fs::create_dir_all(src.join("api")).expect("should create api module directory");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@api/tools get_number\n\nvalue = 1\n$runtime\n[: value=[value] ]\n",
@@ -1664,11 +1633,7 @@ fn build_html_project_unused_html_canvas_markup_does_not_emit_runtime_artifacts(
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         r#"@core/html canvas
@@ -1730,11 +1695,7 @@ fn build_html_project_pure_core_source_package_imports_emit_no_javascript_artifa
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
 
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         root.join("@entry.moth"),
         "@core/html p\n@core/css center\n\n[p, center: official constants only]\n",
@@ -1793,11 +1754,7 @@ fn build_html_project_web_canvas_emits_builtin_js_asset_and_glue() {
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@builder/web/canvas\nrun {id String  -> String, Error!:\n    canvas_ref = canvas.get_canvas(id)!\n    ctx ~= canvas.context_2d(canvas_ref)!\n    canvas.set_line_width(~ctx, 2.0)\n    gradient ~= canvas.create_linear_gradient(ctx, 0.0, 0.0, 10.0, 0.0)!\n    canvas.add_color_stop(~gradient, 0.0, \"red\")!\n    canvas.set_fill_gradient(~ctx, gradient)\n    canvas.fill_rect(~ctx, 0.0, 0.0, 10.0, 10.0)\n    return \"ok\"\n}\nresult = run(\"game\") catch {\n    then \"error\"\n}\nio.line([: [result]])\n",
@@ -1872,11 +1829,7 @@ fn build_html_project_web_canvas_free_function_import_emits_builtin_js_asset_and
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@builder/web/canvas get_canvas, context_2d\ndraw {  -> String, Error!:\n    element = get_canvas(\"game_canvas\")!\n    context = context_2d(element)!\n    return \"ok\"\n}\nresult = draw() catch {\n    then \"error\"\n}\nio.line([: [result]])\n",
@@ -1935,11 +1888,7 @@ fn build_project_discards_backend_warnings_when_multimodule_diagnostics_fail() {
     let src_dir = root.to_path_buf();
     let docs_dir = src_dir.join("docs");
     fs::create_dir_all(&docs_dir).expect("should create docs directory");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(src_dir.join("@entry.moth"), "value = 1\n").expect("should write homepage");
     fs::write(docs_dir.join("@entry.moth"), "value = 2\n").expect("should write docs page");
 
@@ -1975,11 +1924,7 @@ fn build_html_project_literal_const_change_reaches_next_build_without_asset() {
     let src = root.to_path_buf();
     let helper = src.join("helper");
     fs::create_dir_all(&helper).expect("should create helper dir");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@helper as helper_ns\n[:constant=[helper_ns.triangles_ns is 4]]\n",
@@ -2062,11 +2007,7 @@ fn build_html_project_mixed_const_and_function_emits_single_glue_module() {
 
     let src = root.to_path_buf();
     fs::create_dir_all(&src).expect("should create src");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(
         src.join("@entry.moth"),
         "@gl_mixed.js primitive_triangles, u32_max, double_u32\n\ndoubled U32 = double_u32(primitive_triangles)\ndoubled_again U32 = double_u32(doubled)\n$runtime\n[:mixed doubled=[doubled]/[doubled_again] const=[primitive_triangles is 4]]\n",
@@ -2134,11 +2075,8 @@ fn build_html_project_mixed_const_and_function_emits_single_glue_module() {
 fn write_shared_glue_project(root: &Path, page_dirs: &[&str], page_export: &str) {
     let shared = root.join("shared");
     fs::create_dir_all(&shared).expect("should create provider facade");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"shared_glue\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:shared_glue]\n")
+        .expect("should write config");
     fs::write(
         shared.join("@package.moth"),
         "$export\n@provider.js get_number, get_other\n",

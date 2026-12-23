@@ -1,0 +1,18 @@
+-- An optional value only suppresses absence where its payload could contribute.
+value_wrapper #String = [:<[from k I32]>]
+scalar { m I32? -> String :
+    return [value_wrapper:[in k:[m]]]
+}
+mismatched { m String? -> [I32] :
+    return [:[m]]
+}
+word_wrapper #String = [:<[from 1 String]>]
+whole { m I32? -> String :
+    return [word_wrapper, m]
+}
+heads { m I32? -> [I32] :
+    return [m, m]
+}
+unprintable { m [I32]? -> String :
+    return [:<[m]>]
+}

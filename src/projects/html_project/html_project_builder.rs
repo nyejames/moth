@@ -16,12 +16,11 @@ use crate::build_system::build::{
     Project, ProjectCompilation, ProjectEntry,
 };
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
-use crate::build_system::output::{BuilderIdentity, CleanupPolicy, register_output_root_fields};
-use crate::builder_surface::config_schema::{
-    ConfigSchema, ConfigSchemaField, NamedConfigSectionSchema, UnknownFieldPolicy,
-};
+use crate::build_system::output::{BuilderIdentity, CleanupPolicy, output_root_settings};
+use crate::builder_surface::config_schema::{ConfigSchemaField, NamedConfigSectionSchema};
 use crate::builder_surface::{BuilderSurface, OptionalSourceKind};
 use crate::compiler_frontend::Flag;
+use crate::compiler_frontend::builder_root_slots::{RootSlotContract, RootSlotType};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
@@ -425,7 +424,7 @@ impl BackendBuilder for HtmlProjectBuilder {
             "stylesheets",
             "head",
         ] {
-            builder_surface.register_root_slot(root_slot);
+            builder_surface.register_root_slot(root_slot, RootSlotContract::collected_text());
         }
 
         // `.mtf` is compiler-supported under every builder. The HTML builder only selects the
@@ -452,67 +451,37 @@ impl BackendBuilder for HtmlProjectBuilder {
 }
 
 impl HtmlProjectBuilder {
+    /// Every HTML setting is optional. The routing and document parsers own their defaults and
+    /// domain checks.
     fn register_html_config_keys(builder_surface: &mut BuilderSurface) {
-        let mut html_schema = ConfigSchema::new("html section", UnknownFieldPolicy::Reject);
-        Self::register_html_fields(&mut html_schema);
-
-        let html_root = html_schema.root();
-        register_output_root_fields(&mut html_schema, html_root)
-            .expect("html schema is under construction");
-        html_schema
-            .validate_and_freeze()
-            .expect("html schema is valid");
+        let fields = [
+            ("origin", RootSlotType::Text),
+            ("page_url_style", RootSlotType::Text),
+            ("redirect_index_html", RootSlotType::Bool),
+            ("html_lang", RootSlotType::Text),
+            ("html_title_prefix", RootSlotType::Text),
+            ("html_title_postfix", RootSlotType::Text),
+            (
+                "html_favicon",
+                RootSlotType::Optional(Box::new(RootSlotType::Text)),
+            ),
+            ("html_inject_charset", RootSlotType::Bool),
+            ("html_inject_viewport", RootSlotType::Bool),
+            ("html_inject_color_scheme", RootSlotType::Bool),
+            ("html_inject_core_css", RootSlotType::Bool),
+            ("html_body_style", RootSlotType::Text),
+        ]
+        .map(|(name, shape)| ConfigSchemaField::new(name, shape))
+        .into_iter()
+        .chain(output_root_settings())
+        .collect();
 
         builder_surface
             .config_schemas
             .register_project_section(NamedConfigSectionSchema {
                 name: "html".into(),
-                schema: html_schema,
-                // Directory compilation accepts missing or minimal config; an omitted section
-                // applies its schema defaults instead of requiring an authored record.
-                required: false,
+                fields,
             });
-    }
-
-    fn register_html_fields(schema: &mut ConfigSchema) {
-        let root = schema.root();
-
-        schema
-            .register_field(root, ConfigSchemaField::string("origin"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("page_url_style"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::bool("redirect_index_html"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("html_lang"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("html_title_prefix"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("html_title_postfix"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("html_favicon"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::bool("html_inject_charset"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::bool("html_inject_viewport"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::bool("html_inject_color_scheme"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::bool("html_inject_core_css"))
-            .expect("html schema is under construction");
-        schema
-            .register_field(root, ConfigSchemaField::string("html_body_style"))
-            .expect("html schema is under construction");
     }
 
     /// Compile one module through the appropriate builder path (JS-only or HTML+Wasm).

@@ -57,6 +57,9 @@ pub(crate) enum LabelDraftMessage {
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
     SlotLoopStartsHere,
+    SlotValueCapturedHere,
+    /// The first supply of a slot value which a later one repeats.
+    EarlierSlotValue,
     TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,
@@ -137,6 +140,8 @@ impl LabelMessageCode {
     pub(super) const TEMPLATE_INSERT_APPLICATION: Self = Self(39);
     pub(super) const EARLIER_MAP_KEY: Self = Self(40);
     pub(super) const SLOT_LOOP_STARTS_HERE: Self = Self(41);
+    pub(super) const EARLIER_SLOT_VALUE: Self = Self(42);
+    pub(super) const SLOT_VALUE_CAPTURED_HERE: Self = Self(43);
     pub(super) const EXPECTED_TYPE_ORIGIN: Self = Self(50);
     pub(super) const FOUND_TYPE_ORIGIN: Self = Self(51);
 
@@ -192,6 +197,8 @@ impl LabelMessageCode {
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
             Self::SLOT_LOOP_STARTS_HERE => "SLOT_LOOP_STARTS_HERE",
+            Self::SLOT_VALUE_CAPTURED_HERE => "SLOT_VALUE_CAPTURED_HERE",
+            Self::EARLIER_SLOT_VALUE => "EARLIER_SLOT_VALUE",
             Self::TEMPLATE_INSERT_APPLICATION => "TEMPLATE_INSERT_APPLICATION",
             Self::EARLIER_MAP_KEY => "EARLIER_MAP_KEY",
             Self::UNCLOSED_SCOPE_STARTS_HERE => "UNCLOSED_SCOPE_STARTS_HERE",
@@ -286,6 +293,7 @@ pub(super) fn encode_label(
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
         LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
         LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
+        LabelDraftMessage::EarlierSlotValue => plain(LabelMessageCode::EARLIER_SLOT_VALUE),
         LabelDraftMessage::ConstReferenceAcquired => {
             plain(LabelMessageCode::CONST_REFERENCE_ACQUIRED)
         }
@@ -313,6 +321,9 @@ pub(super) fn encode_label(
         }
         LabelDraftMessage::TemplateStartsHere => plain(LabelMessageCode::TEMPLATE_STARTS_HERE),
         LabelDraftMessage::SlotLoopStartsHere => plain(LabelMessageCode::SLOT_LOOP_STARTS_HERE),
+        LabelDraftMessage::SlotValueCapturedHere => {
+            plain(LabelMessageCode::SLOT_VALUE_CAPTURED_HERE)
+        }
         LabelDraftMessage::TemplateInsertApplication => {
             plain(LabelMessageCode::TEMPLATE_INSERT_APPLICATION)
         }
@@ -474,6 +485,7 @@ impl LabelWord {
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
             LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
             LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
+            LabelMessageCode::EARLIER_SLOT_VALUE => DurableLabelMessage::EarlierSlotValue,
             LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
                 DurableLabelMessage::ConstReferenceAcquired
             }
@@ -542,6 +554,9 @@ impl LabelWord {
             }
             LabelMessageCode::TEMPLATE_STARTS_HERE => DurableLabelMessage::TemplateStartsHere,
             LabelMessageCode::SLOT_LOOP_STARTS_HERE => DurableLabelMessage::SlotLoopStartsHere,
+            LabelMessageCode::SLOT_VALUE_CAPTURED_HERE => {
+                DurableLabelMessage::SlotValueCapturedHere
+            }
             LabelMessageCode::TEMPLATE_INSERT_APPLICATION => {
                 DurableLabelMessage::TemplateInsertApplication
             }
@@ -636,6 +651,9 @@ pub(crate) enum DurableLabelMessage<'a> {
     ConflictsWithEarlierHeadItem,
     TemplateStartsHere,
     SlotLoopStartsHere,
+    SlotValueCapturedHere,
+    /// The first supply of a slot value which a later one repeats.
+    EarlierSlotValue,
     TemplateInsertApplication,
     /// The innermost source scope that the file ended without closing.
     UnclosedScopeStartsHere,

@@ -127,7 +127,7 @@ fn config_only_package_cycle_points_to_its_installed_declaration() {
         .expect("canonical project root");
     fs::write(
         root.join("@config.moth"),
-        "@a_bystander::2027.2\nproject #= (name = \"cycle_app\")\n",
+        "@a_bystander::2027.2\n\n[in project_name:cycle_app]\n",
     )
     .expect("write app config");
     fs::write(root.join("@entry.moth"), "[:site]\n").expect("write a dependency-free entry");
@@ -146,7 +146,7 @@ fn config_only_package_cycle_points_to_its_installed_declaration() {
         fs::create_dir_all(&package).expect("create installed package");
         fs::write(
             package.join("@config.moth"),
-            format!("{declaration}\nproject #= (name = \"{name}\", version = \"2027.2\")\n"),
+            format!("{declaration}\n\n[in project_name, \"{name}\"]\n[in version:2027.2]\n"),
         )
         .expect("write package config");
         fs::write(package.join("@package.moth"), "$export\nvalue #= 1\n")
@@ -337,9 +337,13 @@ fn module_package_dependency_index_walks_only_direct_dependencies() {
         route: crate::compiler_frontend::semantic_identity::PublicExportRoute::ROOT,
     }];
 
-    let index =
-        super::compilation::build_module_package_dependency_index(&dependencies, &[], &registry)
-            .expect("an authored dependency over a completed package must index");
+    let index = super::compilation::build_module_package_dependency_index(
+        &dependencies,
+        &[],
+        &registry,
+        &Default::default(),
+    )
+    .expect("an authored dependency over a completed package must index");
     assert_eq!(
         index.len(),
         1,

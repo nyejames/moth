@@ -1,650 +1,216 @@
-//! Recursive project-config schema.
+//! Project-config setting catalogue.
 //!
-//! WHAT: describes the record-shaped value surface a project config accepts as one schema of
-//!       densely identified nodes and fields: scalar leaves, nested record nodes, collections,
-//!       optionals, required and default facts, closed string domains and a per-node
-//!       unknown-field policy.
-//! WHY: build-side Stage 0 validation walks folded config values against this schema instead of
-//!      a flat key registry, so grouped `project` records, builder sections and entry-local
-//!      config can be validated recursively as they are introduced.
+//! WHAT: the flat set of named settings one builder surface accepts in `@config.moth`: the
+//!       compiler's project settings plus the settings of each registered builder section.
+//! WHY: the config service types every direct named insert through the ordinary receiving slot
+//!      rules, so a setting only declares its receiving type and the facts the build owner applies
+//!      after folding.
 
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
-use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use crate::compiler_frontend::builder_root_slots::{
+    BuilderRootSlotSchema, RootSlotContract, RootSlotSupply, RootSlotType,
+};
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-/// Dense identifier of one schema node (a record surface) inside a [`ConfigSchema`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ConfigSchemaNodeId(pub(crate) usize);
+/// The reserved name of the record which used to hold the compiler's project settings.
+const LEGACY_PROJECT_RECORD: &str = "project";
 
-/// Dense identifier of one schema field inside a [`ConfigSchema`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ConfigSchemaFieldId(pub(crate) usize);
-
-/// Whether a schema node accepts field names it does not itself declare.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum UnknownFieldPolicy {
-    /// Retain undeclared fields in the authored record after validating their folded shape.
-    Preserve,
-    /// Undeclared field names are rejected (closed record, e.g. active builder sections).
-    Reject,
-}
-
-/// Whether a field of the grouped `project` record accepts declaration-owned input values.
-///
-/// Structural fields that affect project identity or source discovery stay fixed-only. Fields
-/// marked configurable accept values folded from earlier explicitly typed top-level `$config`
-/// declarations through the declaration-boundary resolution path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ProjectFieldConfigPolicy {
-    FixedOnly,
-    Configurable,
-}
-
-/// The value shape one schema field accepts.
-///
-/// WHAT: scalar leaves are named directly; record-valued fields point at the schema node whose
-///       fields validate the record's contents; collections and optionals wrap an inner shape
-///       recursively.
-/// WHY: one recursive shape vocabulary lets validation descend into nested records, collection
-///       elements and option payloads without a second value model.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConfigFieldShape {
-    String,
-    FixedScalar(FixedScalar),
-    Bool,
-    Char,
-    Record(ConfigSchemaNodeId),
-    /// A collection whose elements each validate against the inner shape. A scalar value
-    /// is not promoted to a one-element collection.
-    Collection(Box<ConfigFieldShape>),
-    /// An optional value: `none` is accepted and present values validate against the inner shape.
-    Optional(Box<ConfigFieldShape>),
-}
-
-/// One field declared by a schema node.
+/// One setting `@config.moth` may supply.
 #[derive(Clone, Debug)]
 pub struct ConfigSchemaField {
     pub name: Cow<'static, str>,
-    pub shape: ConfigFieldShape,
-    /// Closed string domain: string values must belong to this fixed set when present.
-    pub allowed_strings: Option<&'static [&'static str]>,
-    /// Whether an authored record must declare this field.
+    /// The type the setting's insert receives.
+    pub shape: RootSlotType,
+    /// Whether the project must supply this setting.
     pub required: bool,
-    /// Value used when an authored record omits this optional field.
+    /// Value applied when the project omits this setting.
     pub(crate) default: Option<PublicFoldedValue>,
-    /// Grouped-project input policy. Non-project section fields remain fixed-only in the
-    /// compiler config service regardless of this value.
-    pub config_policy: ProjectFieldConfigPolicy,
+    /// Whether a compiler setting may depend on `$config` inputs. Builder settings always may.
+    pub configurable: bool,
 }
 
-/// One schema node: a record surface with its declared fields and unknown-field policy.
-#[derive(Clone, Debug)]
-pub struct ConfigSchemaNode {
-    /// Diagnostic identity of the record surface, e.g. `"project record"`. Builder sections
-    /// choose their name at build time, so the label may be owned.
-    pub name: Cow<'static, str>,
-    pub unknown_fields: UnknownFieldPolicy,
-    fields: Vec<ConfigSchemaFieldId>,
-}
-
-impl ConfigSchemaNode {
-    /// Dense field identifiers on this node, in registration order.
-    pub fn field_ids(&self) -> &[ConfigSchemaFieldId] {
-        &self.fields
-    }
-}
-
-/// A complete recursive schema: deterministic vectors of nodes and fields with dense IDs.
-#[derive(Clone, Debug)]
-pub struct ConfigSchema {
-    nodes: Vec<ConfigSchemaNode>,
-    fields: Vec<ConfigSchemaField>,
-    root: ConfigSchemaNodeId,
-    frozen: bool,
-}
-
-/// One builder or tooling section schema registered on a builder surface.
-///
-/// WHAT: a named recursive schema plus whether the selected command requires the section.
-/// WHY: the validator walks this vector generically; required membership is an explicit
-///      fact rather than "the schema happens to contain fields".
-#[derive(Clone, Debug)]
-pub struct NamedConfigSectionSchema {
-    pub name: Cow<'static, str>,
-    pub schema: ConfigSchema,
-    pub required: bool,
-}
-
-/// The config schema roots one builder surface exposes.
-///
-/// WHAT: the compiler-owned grouped `project` record plus named project and entry section
-///       schemas registered by the selected builder and tooling overlays.
-/// WHY: project and entry schemas stay distinct, and generic validation must not hard-code
-///      a builder section name.
-#[derive(Clone, Debug)]
-pub struct ConfigSchemas {
-    project: ConfigSchema,
-    project_sections: Vec<NamedConfigSectionSchema>,
-    entry_sections: Vec<NamedConfigSectionSchema>,
-}
-
-impl ConfigSchemas {
-    pub fn new(project: ConfigSchema) -> Self {
+impl ConfigSchemaField {
+    pub fn new(name: impl Into<Cow<'static, str>>, shape: RootSlotType) -> Self {
         Self {
-            project,
-            project_sections: Vec::new(),
-            entry_sections: Vec::new(),
+            name: name.into(),
+            shape,
+            required: false,
+            default: None,
+            configurable: false,
         }
     }
 
-    pub fn project(&self) -> &ConfigSchema {
-        &self.project
+    pub fn configurable(mut self) -> Self {
+        self.configurable = true;
+        self
+    }
+
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
+    pub(crate) fn default(mut self, value: PublicFoldedValue) -> Self {
+        self.default = Some(value);
+        self
+    }
+}
+
+/// The settings one builder registers. The name owns the stored values and stays reserved so that
+/// a legacy `name #= (...)` record is diagnosed.
+#[derive(Clone, Debug)]
+pub struct NamedConfigSectionSchema {
+    pub name: Cow<'static, str>,
+    pub fields: Vec<ConfigSchemaField>,
+}
+
+/// Every setting one builder surface accepts.
+#[derive(Clone, Debug)]
+pub struct ConfigSchemas {
+    project: Vec<ConfigSchemaField>,
+    project_sections: Vec<NamedConfigSectionSchema>,
+    /// The flat namespace of all settings as typed config destinations.
+    destinations: BuilderRootSlotSchema,
+}
+
+impl ConfigSchemas {
+    pub fn new(project: Vec<ConfigSchemaField>) -> Self {
+        let mut destinations = BuilderRootSlotSchema::default();
+        register_destinations(&mut destinations, &project);
+        Self {
+            project,
+            project_sections: Vec::new(),
+            destinations,
+        }
     }
 
     pub fn project_sections(&self) -> &[NamedConfigSectionSchema] {
         &self.project_sections
     }
 
-    pub fn entry_sections(&self) -> &[NamedConfigSectionSchema] {
-        &self.entry_sections
-    }
-
-    pub fn project_section(&self, name: &str) -> Option<&NamedConfigSectionSchema> {
-        self.project_sections
-            .iter()
-            .find(|section| section.name == name)
-    }
-
     pub fn register_project_section(&mut self, section: NamedConfigSectionSchema) {
+        register_destinations(&mut self.destinations, &section.fields);
         self.project_sections.push(section);
     }
 
-    pub fn register_entry_section(&mut self, section: NamedConfigSectionSchema) {
-        self.entry_sections.push(section);
+    pub(crate) fn destinations(&self) -> &BuilderRootSlotSchema {
+        &self.destinations
     }
 
-    /// Checks that every schema is frozen and that each registry has unique non-reserved names.
-    pub fn validate(&self) -> Result<(), InfrastructureFailure> {
-        if !self.project.is_frozen() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "the project config schema must be frozen before use",
-            ));
-        }
-
-        validate_section_registry("project", &self.project_sections)?;
-        validate_section_registry("entry", &self.entry_sections)?;
-        Ok(())
-    }
-}
-
-fn validate_section_registry(
-    registry: &str,
-    sections: &[NamedConfigSectionSchema],
-) -> Result<(), InfrastructureFailure> {
-    let mut names: HashSet<&str> = HashSet::new();
-    for section in sections {
-        if !section.schema.is_frozen() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "{registry} config schema section '{}' must be frozen before use",
-                    section.name
-                ),
-            ));
-        }
-
-        if section.name == "project" {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                format!("{registry} config section name 'project' is reserved"),
-            ));
-        }
-
-        if !names.insert(section.name.as_ref()) {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "{registry} config section name '{}' is registered more than once",
-                    section.name
-                ),
-            ));
-        }
-    }
-
-    Ok(())
-}
-
-impl ConfigSchema {
-    /// Creates a schema whose root is the first registered node.
-    pub fn new(
-        root_name: impl Into<Cow<'static, str>>,
-        unknown_fields: UnknownFieldPolicy,
-    ) -> Self {
-        let mut schema = Self {
-            nodes: Vec::new(),
-            fields: Vec::new(),
-            root: ConfigSchemaNodeId(0),
-            frozen: false,
-        };
-        schema.root = schema
-            .add_node(root_name, unknown_fields)
-            .expect("a new schema is unfrozen");
-        schema
-    }
-
-    pub fn root(&self) -> ConfigSchemaNodeId {
-        self.root
-    }
-
-    pub fn nodes(&self) -> &[ConfigSchemaNode] {
-        &self.nodes
-    }
-
-    /// Validates construction invariants and seals the schema against further registration.
-    pub fn validate_and_freeze(&mut self) -> Result<(), InfrastructureFailure> {
-        self.ensure_mutable()?;
-        self.validate_construction()?;
-        self.frozen = true;
-        Ok(())
-    }
-
-    pub fn is_frozen(&self) -> bool {
-        self.frozen
-    }
-
-    /// Registers a new record node and returns its dense identifier.
-    pub fn add_node(
-        &mut self,
-        name: impl Into<Cow<'static, str>>,
-        unknown_fields: UnknownFieldPolicy,
-    ) -> Result<ConfigSchemaNodeId, InfrastructureFailure> {
-        self.ensure_mutable()?;
-        let node_id = ConfigSchemaNodeId(self.nodes.len());
-        self.nodes.push(ConfigSchemaNode {
-            name: name.into(),
-            unknown_fields,
-            fields: Vec::new(),
-        });
-        Ok(node_id)
-    }
-
-    /// Registers one field on a node and returns its dense identifier.
-    pub fn register_field(
-        &mut self,
-        node: ConfigSchemaNodeId,
-        field: ConfigSchemaField,
-    ) -> Result<ConfigSchemaFieldId, InfrastructureFailure> {
-        self.ensure_mutable()?;
-        if node.0 >= self.nodes.len() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "config schema cannot register a field on unknown node {}",
-                    node.0
-                ),
-            ));
-        }
-
-        let field_id = ConfigSchemaFieldId(self.fields.len());
-        self.fields.push(field);
-        self.nodes[node.0].fields.push(field_id);
-        Ok(field_id)
-    }
-
-    pub fn node(&self, id: ConfigSchemaNodeId) -> &ConfigSchemaNode {
-        &self.nodes[id.0]
-    }
-
-    pub fn field(&self, id: ConfigSchemaFieldId) -> &ConfigSchemaField {
-        &self.fields[id.0]
-    }
-
-    fn validate_construction(&self) -> Result<(), InfrastructureFailure> {
-        if self.root.0 >= self.nodes.len() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "config schema root references an unknown node",
-            ));
-        }
-
-        for node in &self.nodes {
-            let mut seen_names: HashSet<&str> = HashSet::new();
-            for field_id in &node.fields {
-                if field_id.0 >= self.fields.len() {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!(
-                            "config schema node '{}' references an unknown field",
-                            node.name
-                        ),
-                    ));
-                }
-
-                let field = &self.fields[field_id.0];
-                if !seen_names.insert(field.name.as_ref()) {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!(
-                            "config schema node '{}' declares duplicate field name '{}'",
-                            node.name, field.name
-                        ),
-                    ));
-                }
-
-                validate_schema_field(self, field)?;
-            }
-        }
-
-        Ok(())
-    }
-
-    fn ensure_mutable(&self) -> Result<(), InfrastructureFailure> {
-        if self.frozen {
-            Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "a frozen config schema cannot register more nodes or fields",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-fn validate_schema_field(
-    schema: &ConfigSchema,
-    field: &ConfigSchemaField,
-) -> Result<(), InfrastructureFailure> {
-    if field.required && field.default.is_some() {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ProjectBuildAssembly,
-            format!(
-                "config schema field '{}' cannot be both required and have a default",
-                field.name
-            ),
-        ));
-    }
-
-    if field.allowed_strings.is_some() && !shape_accepts_closed_strings(&field.shape) {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ProjectBuildAssembly,
-            format!(
-                "config schema field '{}' declares a closed string domain on a non-string shape",
-                field.name
-            ),
-        ));
-    }
-
-    validate_shape_node_references(&field.shape, schema.nodes.len(), field.name.as_ref())?;
-
-    if let Some(default) = &field.default
-        && !default_matches_shape(schema, default, &field.shape, field.allowed_strings)
-    {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::ProjectBuildAssembly,
-            format!(
-                "config schema field '{}' default does not match its declared shape",
-                field.name
-            ),
-        ));
-    }
-
-    Ok(())
-}
-
-fn shape_accepts_closed_strings(shape: &ConfigFieldShape) -> bool {
-    match shape {
-        ConfigFieldShape::String => true,
-        ConfigFieldShape::Optional(inner) => shape_accepts_closed_strings(inner),
-        ConfigFieldShape::FixedScalar(_)
-        | ConfigFieldShape::Bool
-        | ConfigFieldShape::Char
-        | ConfigFieldShape::Record(_)
-        | ConfigFieldShape::Collection(_) => false,
-    }
-}
-
-fn validate_shape_node_references(
-    shape: &ConfigFieldShape,
-    node_count: usize,
-    field_name: &str,
-) -> Result<(), InfrastructureFailure> {
-    match shape {
-        ConfigFieldShape::Record(node_id) => {
-            if node_id.0 >= node_count {
-                Err(InfrastructureFailure::internal(
-                    CompilerStage::ProjectBuildAssembly,
-                    format!(
-                        "config schema field '{}' references an unknown record node",
-                        field_name
-                    ),
-                ))
-            } else {
-                Ok(())
-            }
-        }
-
-        ConfigFieldShape::Collection(inner) | ConfigFieldShape::Optional(inner) => {
-            validate_shape_node_references(inner, node_count, field_name)
-        }
-
-        ConfigFieldShape::String
-        | ConfigFieldShape::FixedScalar(_)
-        | ConfigFieldShape::Bool
-        | ConfigFieldShape::Char => Ok(()),
-    }
-}
-
-fn default_matches_shape(
-    schema: &ConfigSchema,
-    value: &PublicFoldedValue,
-    shape: &ConfigFieldShape,
-    allowed_strings: Option<&'static [&'static str]>,
-) -> bool {
-    match shape {
-        ConfigFieldShape::String => match value {
-            PublicFoldedValue::String(OwnedFoldedString::Text(text)) => {
-                string_in_closed_domain(text, allowed_strings)
-            }
-            _ => false,
-        },
-
-        ConfigFieldShape::FixedScalar(expected) => matches!(
-            value,
-            PublicFoldedValue::FixedScalar(scalar) if scalar.scalar() == *expected
-        ),
-        ConfigFieldShape::Bool => matches!(value, PublicFoldedValue::Bool(_)),
-        ConfigFieldShape::Char => matches!(value, PublicFoldedValue::Char(_)),
-        ConfigFieldShape::Record(node_id) => default_matches_record(schema, *node_id, value),
-
-        ConfigFieldShape::Collection(element) => match value {
-            PublicFoldedValue::Collection(items) => items
+    /// Names which held settings records before every setting became its own insert.
+    pub(crate) fn reserved_record_names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(LEGACY_PROJECT_RECORD).chain(
+            self.project_sections
                 .iter()
-                .all(|item| default_matches_shape(schema, item, element, allowed_strings)),
-            _ => false,
-        },
-
-        ConfigFieldShape::Optional(inner) => match value {
-            PublicFoldedValue::OptionNone => true,
-            PublicFoldedValue::OptionSome(inner_value) => {
-                default_matches_shape(schema, inner_value, inner, allowed_strings)
-            }
-            other => default_matches_shape(schema, other, inner, allowed_strings),
-        },
-    }
-}
-
-fn default_matches_record(
-    schema: &ConfigSchema,
-    node_id: ConfigSchemaNodeId,
-    value: &PublicFoldedValue,
-) -> bool {
-    let PublicFoldedValue::Record(fields) = value else {
-        return false;
-    };
-    let Some(node) = schema.nodes().get(node_id.0) else {
-        return false;
-    };
-
-    let mut seen_names = HashSet::new();
-    for field in fields {
-        if !seen_names.insert(field.name.as_str()) {
-            return false;
-        }
-
-        match node
-            .field_ids()
-            .iter()
-            .map(|field_id| schema.field(*field_id))
-            .find(|declared| declared.name == field.name)
-        {
-            Some(declared) => {
-                if !default_matches_shape(
-                    schema,
-                    &field.value,
-                    &declared.shape,
-                    declared.allowed_strings,
-                ) {
-                    return false;
-                }
-            }
-            None => {
-                if node.unknown_fields == UnknownFieldPolicy::Reject {
-                    return false;
-                }
-            }
-        }
-    }
-
-    node.field_ids().iter().all(|field_id| {
-        let declared = schema.field(*field_id);
-        !declared.required || fields.iter().any(|field| field.name == declared.name)
-    })
-}
-
-fn string_in_closed_domain(text: &str, allowed_strings: Option<&'static [&'static str]>) -> bool {
-    match allowed_strings {
-        Some(allowed) => allowed.contains(&text),
-        None => true,
-    }
-}
-
-impl ConfigSchemaField {
-    pub fn string(name: impl Into<Cow<'static, str>>) -> Self {
-        Self::leaf(name, ConfigFieldShape::String)
-    }
-
-    pub fn fixed_scalar(name: impl Into<Cow<'static, str>>, scalar: FixedScalar) -> Self {
-        Self::leaf(name, ConfigFieldShape::FixedScalar(scalar))
-    }
-
-    pub fn bool(name: impl Into<Cow<'static, str>>) -> Self {
-        Self::leaf(name, ConfigFieldShape::Bool)
-    }
-
-    pub fn char(name: impl Into<Cow<'static, str>>) -> Self {
-        Self::leaf(name, ConfigFieldShape::Char)
-    }
-
-    /// A string field whose values must belong to one closed set of allowed strings.
-    pub fn closed_string(
-        name: impl Into<Cow<'static, str>>,
-        allowed: &'static [&'static str],
-    ) -> Self {
-        let mut field = Self::leaf(name, ConfigFieldShape::String);
-        field.allowed_strings = Some(allowed);
-        field
-    }
-
-    /// A collection of strings. A scalar string is not promoted to a one-element collection.
-    pub fn string_collection(name: impl Into<Cow<'static, str>>) -> Self {
-        Self::leaf(
-            name,
-            ConfigFieldShape::Collection(Box::new(ConfigFieldShape::String)),
+                .map(|section| section.name.as_ref()),
         )
     }
 
-    /// A collection whose elements validate against `element`.
-    pub fn collection(name: impl Into<Cow<'static, str>>, element: ConfigFieldShape) -> Self {
-        Self::leaf(name, ConfigFieldShape::Collection(Box::new(element)))
+    /// Finds one setting and the builder section which owns it, if any.
+    pub(crate) fn setting(&self, name: &str) -> Option<(Option<&str>, &ConfigSchemaField)> {
+        self.settings().find(|(_, field)| field.name == name)
     }
 
-    /// A record-valued field whose contents validate against the referenced node.
-    pub fn record(name: impl Into<Cow<'static, str>>, node: ConfigSchemaNodeId) -> Self {
-        Self::leaf(name, ConfigFieldShape::Record(node))
+    /// Every setting with its owning builder section, compiler settings first.
+    pub(crate) fn settings(&self) -> impl Iterator<Item = (Option<&str>, &ConfigSchemaField)> {
+        self.project
+            .iter()
+            .map(|field| (None, field))
+            .chain(self.project_sections.iter().flat_map(|section| {
+                section
+                    .fields
+                    .iter()
+                    .map(|field| (Some(section.name.as_ref()), field))
+            }))
     }
 
-    /// An optional field: `none` is accepted and present values validate against the inner shape.
-    pub fn optional(name: impl Into<Cow<'static, str>>, inner: ConfigFieldShape) -> Self {
-        Self::leaf(name, ConfigFieldShape::Optional(Box::new(inner)))
-    }
-
-    /// Allows a `$config` input value to supply this grouped-project field.
-    pub fn configurable(mut self) -> Self {
-        self.config_policy = ProjectFieldConfigPolicy::Configurable;
-        self
-    }
-
-    /// Marks the field as required on its owning node.
-    pub fn required(mut self) -> Self {
-        self.required = true;
-        self
-    }
-    /// Supplies the value used when an authored record omits this field.
-    pub(crate) fn default(mut self, value: PublicFoldedValue) -> Self {
-        self.default = Some(value);
-        self
-    }
-
-    /// A string field whose default spelling applies when an authored record omits it.
-    pub fn string_with_default(name: impl Into<Cow<'static, str>>, default: &str) -> Self {
-        Self::leaf(name, ConfigFieldShape::String).default(PublicFoldedValue::String(
-            OwnedFoldedString::Text(default.to_owned()),
-        ))
-    }
-
-    fn leaf(name: impl Into<Cow<'static, str>>, shape: ConfigFieldShape) -> Self {
-        Self {
-            name: name.into(),
-            shape,
-            allowed_strings: None,
-            required: false,
-            default: None,
-            config_policy: ProjectFieldConfigPolicy::FixedOnly,
+    /// Checks section names, the flat setting namespace and every receiving type.
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let mut section_names = HashSet::new();
+        for section in &self.project_sections {
+            let name = section.name.as_ref();
+            if name == LEGACY_PROJECT_RECORD {
+                return Err(format!("Config section name '{name}' is reserved."));
+            }
+            if !section_names.insert(name) {
+                return Err(format!(
+                    "Config section '{name}' is registered more than once."
+                ));
+            }
         }
+
+        let mut owners = HashMap::new();
+        for (section, field) in self.settings() {
+            let owner = match section {
+                Some(section) => format!("config section '{section}'"),
+                None => "the compiler".to_owned(),
+            };
+            if let Some(first) = owners.insert(field.name.as_ref(), owner) {
+                return Err(format!(
+                    "Config setting '{}' is defined by {first} and by {}.",
+                    field.name,
+                    owners[field.name.as_ref()]
+                ));
+            }
+            // Config loads no packages, so no exported type could be bound.
+            if field.shape.exported_type().is_some() {
+                return Err(format!(
+                    "Config setting '{}' cannot receive an exported package type.",
+                    field.name
+                ));
+            }
+            if field.required && field.default.is_some() {
+                return Err(format!(
+                    "Config setting '{}' cannot be both required and defaulted.",
+                    field.name
+                ));
+            }
+            if let Some(default) = &field.default
+                && !default_matches_shape(default, &field.shape)
+            {
+                return Err(format!(
+                    "Config setting '{}' has a default which does not match its declared type.",
+                    field.name
+                ));
+            }
+        }
+        self.destinations.validate()
     }
 }
 
-impl ConfigFieldShape {
-    /// Human-readable description of the expected value shape for diagnostics.
-    pub fn describe(&self) -> String {
-        match self {
-            ConfigFieldShape::String => "a string value".to_owned(),
-            ConfigFieldShape::FixedScalar(scalar) => format!("a value of type {}", scalar.name()),
-            ConfigFieldShape::Bool => "a boolean value".to_owned(),
-            ConfigFieldShape::Char => "a character value".to_owned(),
-            ConfigFieldShape::Record(_) => "a record value".to_owned(),
-            ConfigFieldShape::Collection(element) => {
-                format!("a collection of {}", element.plural_description())
-            }
-            ConfigFieldShape::Optional(inner) => format!("{} or none", inner.describe()),
-        }
-    }
+/// Whether a registered default is a value of the setting's declared type. Exported package types
+/// are refused before this, so they match nothing.
+fn default_matches_shape(value: &PublicFoldedValue, shape: &RootSlotType) -> bool {
+    use PublicFoldedValue as Value;
 
-    fn plural_description(&self) -> String {
-        match self {
-            ConfigFieldShape::String => "strings".to_owned(),
-            ConfigFieldShape::FixedScalar(scalar) => format!("{} values", scalar.name()),
-            ConfigFieldShape::Bool => "booleans".to_owned(),
-            ConfigFieldShape::Char => "characters".to_owned(),
-            ConfigFieldShape::Record(_) => "records".to_owned(),
-            ConfigFieldShape::Collection(element) => {
-                format!("collections of {}", element.plural_description())
-            }
-            ConfigFieldShape::Optional(inner) => inner.plural_description(),
+    match (shape, value) {
+        (RootSlotType::Text, Value::String(_))
+        | (RootSlotType::Bool, Value::Bool(_))
+        | (RootSlotType::Char, Value::Char(_))
+        | (RootSlotType::Optional(_), Value::OptionNone) => true,
+        (RootSlotType::FixedScalar(scalar), Value::FixedScalar(value)) => value.scalar() == *scalar,
+        (RootSlotType::Decimal(scale), Value::Number(number)) => number.scale() == *scale,
+        (RootSlotType::Optional(inner), Value::OptionSome(value)) => {
+            default_matches_shape(value, inner)
         }
+        (RootSlotType::Collection(element), Value::Collection(items)) => items
+            .iter()
+            .all(|item| default_matches_shape(item, element)),
+        _ => false,
+    }
+}
+
+fn register_destinations(destinations: &mut BuilderRootSlotSchema, fields: &[ConfigSchemaField]) {
+    for field in fields {
+        destinations.register(
+            field.name.as_ref(),
+            RootSlotContract {
+                received: field.shape.clone(),
+                supply: RootSlotSupply::Value,
+                // The build owner requires settings after it applies defaults.
+                required: false,
+            },
+        );
     }
 }

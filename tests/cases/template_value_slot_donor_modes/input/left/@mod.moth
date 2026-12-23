@@ -1,0 +1,3 @@
+-- One parameter: a whole list, one default shared by both reads.
+$export
+row #[String] = [:[from items [String] = ["L", "l"]][from items [String]]]

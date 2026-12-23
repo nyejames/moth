@@ -353,6 +353,54 @@ fn moth_template_bodies_are_plain_text_around_highlighted_interpolations() {
 }
 
 #[test]
+fn moth_slot_types_whole_inserts_and_predicates_highlight_like_code() {
+    let cases: [(&str, &[(&str, &str)]); 5] = [
+        (
+            "[from title String?]",
+            &[("keyword", "from"), ("type", "String")],
+        ),
+        (
+            "[from, U32 = 0]",
+            &[("keyword", "from"), ("type", "U32"), ("number", "0")],
+        ),
+        ("[in title, value]", &[("keyword", "in")]),
+        (
+            "[if from on is true: is true]",
+            &[
+                ("keyword", "if"),
+                ("keyword", "from"),
+                ("operator", "is"),
+                ("literal", "true"),
+            ],
+        ),
+        (
+            "[if from t String? is |text|: is String]",
+            &[
+                ("keyword", "if"),
+                ("keyword", "from"),
+                ("type", "String"),
+                ("operator", "is"),
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        // Both predicate bodies repeat head words, so one span each keeps the body plain.
+        for (class, word) in expected {
+            let span = format!("<span class='moth-code-{class}'>{word}</span>");
+            assert_eq!(highlighted.matches(&span).count(), 1, "{highlighted}");
+        }
+        // Slot keys, operands and captures are ordinary names.
+        for name in ["title", "value", "on", "t", "text"] {
+            assert!(
+                !highlighted.contains(&format!("'>{name}</span>")),
+                "{highlighted}"
+            );
+        }
+    }
+}
+
+#[test]
 fn moth_template_heads_keep_control_flow_strings_and_code_resumes_after_close() {
     let highlighted = highlight_code_html(
         "[loop items |item, index|:\n    [index]: [item] if ready!\n]\n[\"[literal]\"]\nreturn! value",

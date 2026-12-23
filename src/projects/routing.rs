@@ -40,7 +40,7 @@ impl Default for HtmlSiteConfig {
 
 /// Parse and validate HTML site config keys from the generic builder settings.
 ///
-/// WHAT: resolves defaults plus optional overrides authored on the grouped `html` section.
+/// WHAT: resolves defaults plus optional overrides authored for the `html` builder settings.
 /// WHY: site configuration must be explicit and strict so all runtime/build tooling stays aligned.
 pub fn parse_html_site_config(
     config: &Config,

@@ -444,7 +444,7 @@ impl TemplateIrStore {
             expression_site: self.next_expression_site_id(),
             origin,
             output,
-            routed_argument,
+            routed_argument: routed_argument.map(Box::new),
             receiver_witness,
             text_body_interpolation: text_body_interpolation
                 || origin == TemplateSegmentOrigin::Body,
@@ -1290,7 +1290,7 @@ impl TemplateIrStore {
 
         let role = match self.get_node(node_id) {
             Some(node) => match &node.kind {
-                TemplateIrNodeKind::RetainedNumericIntake(role) => *role,
+                TemplateIrNodeKind::RetainedNumericIntake(role) => role.clone(),
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -1335,7 +1335,7 @@ impl TemplateIrStore {
                 ),
             ));
         }
-        let render_unit = match role {
+        let render_unit = match &role {
             RetainedNumericIntakeRole::Expression { .. }
             | RetainedNumericIntakeRole::LoopRange { .. }
             | RetainedNumericIntakeRole::LoopCollection { .. } => None,
@@ -1344,7 +1344,7 @@ impl TemplateIrStore {
 
         // A pattern selector installs with the pattern its body root finished
         // against the completed subject.
-        let capture_pattern = match (role, selector_pattern) {
+        let capture_pattern = match (&role, selector_pattern) {
             (
                 RetainedNumericIntakeRole::ConditionalSelector {
                     kind: TemplateBranchSelectorKind::Pattern,
@@ -1888,22 +1888,19 @@ impl TemplateIrStore {
         &self,
         node_id: TemplateIrNodeId,
     ) -> Result<RetainedRangeRenderData, InfrastructureFailure> {
-        let role = self
-            .retained_numeric_intake_role(node_id)
-            .copied()
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "TIR range-header completion found a position that is no longer retained.",
-                )
-            })?;
+        let role = self.retained_numeric_intake_role(node_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR range-header completion found a position that is no longer retained.",
+            )
+        })?;
 
         match role {
             RetainedNumericIntakeRole::LoopRange {
                 header_sites, body, ..
             } => Ok(RetainedRangeRenderData {
-                header_sites,
-                body,
+                header_sites: *header_sites,
+                body: *body,
                 aggregate_wrapper: require_retained_loop_aggregate_wrapper(
                     Some(require_retained_control_flow_render_unit(role, node_id)?),
                     node_id,
@@ -2046,7 +2043,7 @@ impl TemplateIrStore {
     }
 }
 fn require_retained_control_flow_render_unit(
-    role: RetainedNumericIntakeRole,
+    role: &RetainedNumericIntakeRole,
     node_id: TemplateIrNodeId,
 ) -> Result<RetainedControlFlowRenderUnit, InfrastructureFailure> {
     let (_, render_unit) = role.control_parts().ok_or_else(|| {

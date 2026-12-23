@@ -1,0 +1,82 @@
+@ui Hue, Shade, P, paint, shade, point, items, optional_items, item_insert, flagged_chars, optional_char, captured_char
+
+seeded #[String] = [:[if from s String? is |x|:[x]][:i]]
+pair #[String] = [:[if from b is true:["T"]["U"]]]
+rows #[[I32]] = [:[if from b is true:[[1, 2]][[3]]]]
+listed #[String] = [:[if from r [String]? is |x|:[x]]]
+later #String = [:[from q String][if from t String? is |x|:[x]][from t String? = "d"]]
+later_of #{ q String -> String: return [later, [in q, q]] }
+defaulted #[I32?] = [:[from q I32?][from b I32? = 7]]
+defaulted_of #{ n I32? -> String: return [:[loop [defaulted, [in q, n]] |x|:([if x is |y|:[y]])]] }
+gate #String = [:<[if from o is true:[from]]>]
+replay #String = [:[gate:[in o:[true]][gate:[in o:[true]][from t]]]]
+twice #String = [:<[loop 0 to 1 |x|:[x][from]]>]
+looped #String = [:([twice:[twice:[from t]]])]
+compared #String = [:<[if from t String? is |x|:[if x is "a":A][if x is not "a":B]][if from f Bool? is |b|:[if not b:N]][if from n I32? is |v|:[if v is 3:three]]>]
+s String = "s"
+
+folded #= [:const [loop [seeded:] |m|:([m])][loop [seeded:[in s:k]] |m|:([m])]|[loop [pair, [in b, true]] |m|:([m])]|[loop [rows, [in b, true]] |row|:([loop row |n|:[n],])]|[loop [listed, [in r, ["p", "q"]]] |m|:([m])]|[later_of("a")]|[defaulted_of(3)]|[compared:[in t, "a"][in f, false][in n, 3]][compared:[in t, "z"][in f, true][in n, 4]]]
+$runtime
+[:[folded]]
+$runtime
+[:runtime [loop [seeded:] |m|:([m])][loop [seeded:[in s:k]] |m|:([m])]|[loop [pair, [in b, true]] |m|:([m])]|[loop [rows, [in b, true]] |row|:([loop row |n|:[n],])]|[loop [listed, [in r, ["p", "q"]]] |m|:([m])]|[later_of("a")]|[defaulted_of(3)]|[compared:[in t, "a"][in f, false][in n, 3]][compared:[in t, "z"][in f, true][in n, 4]]]
+$runtime
+[:replay [replay:[in t:[s]]][looped:[in t:[s]]]]
+
+Color = (
+:
+    Red,
+    Blue,
+)
+Tint = (
+:
+    Dark,
+    Blue = (n I32),
+)
+Q = (
+    a I32,
+)
+zero #Q = Q(0)
+paint_local #String = [:<[if from c Color? is |x|:[if x is Color::Red:R][if x is not Color::Red:n][if Color::Blue is x:B]]>]
+shade_local #String = [:<[if from s Tint? is |x|:[if x is Tint::Blue(1):E]]>]
+point_local #String = [:<[if from p Q? is |x|:[if x is zero:Z][if x is Q(0):z]]>]
+
+color #Color = Color::Red
+plain #String = [if color is not Color::Blue:b]
+compared_imported #= [:[paint, [in c, Hue::Red]][paint, [in c, Hue::Blue]][paint:]|[shade, [in s, Shade::Blue(1)]][shade, [in s, Shade::Blue(2)]][shade, [in s, Shade::Dark]]|[point, [in p, P(0)]][point, [in p, P(1)]]]
+$runtime
+[:imported const [compared_imported]
+]
+$runtime
+[:imported runtime [paint, [in c, Hue::Red]][paint, [in c, Hue::Blue]][paint:]|[shade, [in s, Shade::Blue(1)]][shade, [in s, Shade::Blue(2)]][shade, [in s, Shade::Dark]]|[point, [in p, P(0)]][point, [in p, P(1)]]
+]
+compared_local #= [:[paint_local, [in c, Color::Red]][paint_local, [in c, Color::Blue]][paint_local:]|[shade_local, [in s, Tint::Blue(1)]][shade_local, [in s, Tint::Blue(2)]][shade_local, [in s, Tint::Dark]]|[point_local, [in p, Q(0)]][point_local, [in p, Q(1)]]]
+$runtime
+[:local const [compared_local]
+]
+$runtime
+[:local runtime [paint_local, [in c, Color::Red]][paint_local, [in c, Color::Blue]][paint_local:]|[shade_local, [in s, Tint::Blue(1)]][shade_local, [in s, Tint::Blue(2)]][shade_local, [in s, Tint::Dark]]|[point_local, [in p, Q(0)]][point_local, [in p, Q(1)]]
+]
+$runtime
+[:plain [plain]
+]
+regressions_imported #= [:[items, [in x, optional_items]][items:[item_insert]][flagged_chars, [in b, true]][optional_char, [in b, 'b']][optional_char:][captured_char, [in b, 'c']][captured_char:]]
+$runtime
+[:imported const [regressions_imported]
+]
+$runtime
+[:imported runtime [items, [in x, optional_items]][items:[item_insert]][flagged_chars, [in b, true]][optional_char, [in b, 'b']][optional_char:][captured_char, [in b, 'c']][captured_char:]
+]
+items_local #String = [:<[loop from x [String?] |i|:{[i]}]>]
+optional_items_local #[String?] = ["a", none, "b"]
+item_insert_local #= [in x, optional_items_local]
+flagged_chars_local #[5 Char] = [:[if from b is true:z]]
+optional_char_local #[3 Char] = [:a[from b Char?]]
+captured_char_local #[3 Char] = [:a[if from b Char? is |x|:[x]]]
+regressions_local #= [:[items_local, [in x, optional_items_local]][items_local:[item_insert_local]][flagged_chars_local, [in b, true]][optional_char_local, [in b, 'b']][optional_char_local:][captured_char_local, [in b, 'c']][captured_char_local:]]
+$runtime
+[:local const [regressions_local]
+]
+$runtime
+[:local runtime [items_local, [in x, optional_items_local]][items_local:[item_insert_local]][flagged_chars_local, [in b, true]][optional_char_local, [in b, 'b']][optional_char_local:][captured_char_local, [in b, 'c']][captured_char_local:]
+]

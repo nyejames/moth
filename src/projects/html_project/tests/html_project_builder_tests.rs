@@ -35,6 +35,7 @@ use crate::compiler_frontend::folded_value::{
 use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::module_compilation::ModuleExternalImport;
 use crate::compiler_frontend::module_compilation::ResolvedConstFragment;
+use crate::compiler_frontend::module_compilation::artefact::ResolvedConstFragmentValue;
 use crate::compiler_frontend::paths::file_references::ResourceSourceId;
 use crate::compiler_frontend::paths::module_resources::ResourceSourceAssociation;
 use crate::compiler_frontend::paths::resource_identity::{
@@ -410,9 +411,9 @@ fn shared_resource_origin_defers_one_output_file_across_pages() {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Body,
             span: None,
-            value: OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(
-                resource_origin.clone(),
-            )]),
+            value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
+            ])),
         }];
     }
 
@@ -778,7 +779,9 @@ fn emits_const_fragment_and_calls_start() {
         runtime_insertion_index: 0,
         destination: ConstFragmentDestination::Body,
         span: None,
-        value: OwnedFoldedString::Text(String::from("<meta charset=\"utf-8\">")),
+        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Text(String::from(
+            "<meta charset=\"utf-8\">",
+        ))),
     }];
 
     let project = builder
@@ -1379,66 +1382,29 @@ fn builder_rejects_invalid_origin_config() {
 }
 
 #[test]
-fn html_builder_registers_closed_html_section_schema() {
-    use crate::builder_surface::config_schema::UnknownFieldPolicy;
-
+fn html_builder_registers_its_settings_in_the_html_section() {
     let surface = HtmlProjectBuilder::new().frontend_surface();
-    let html_section = surface
-        .config_schemas
-        .project_section("html")
-        .expect("HTML builder registers an html section");
-    assert!(
-        !html_section.required,
-        "builder sections are optional and apply schema defaults"
-    );
-    let html = &html_section.schema;
-    let html_root = html.node(html.root());
-    assert_eq!(html_root.unknown_fields, UnknownFieldPolicy::Reject);
-
-    let html_names: Vec<&str> = html_root
-        .field_ids()
-        .iter()
-        .map(|field_id| html.field(*field_id).name.as_ref())
-        .collect();
-    assert!(
-        html_names.contains(&"origin") && html_names.contains(&"page_url_style"),
-        "HTML section must declare builder-owned fields, got {html_names:?}"
-    );
-
-    let section_field = |name: &str| {
-        html_root
-            .field_ids()
-            .iter()
-            .map(|field_id| html.field(*field_id))
-            .find(|field| field.name == name)
-            .unwrap_or_else(|| panic!("HTML section must declare '{name}', got {html_names:?}"))
+    let setting = |name: &str| {
+        surface
+            .config_schemas
+            .setting(name)
+            .unwrap_or_else(|| panic!("the HTML builder should register '{name}'"))
     };
 
-    // The builder owns the output roots on its section, with the accepted defaults.
-    let dev_output = section_field("dev_output");
-    let release_output = section_field("release_output");
-    assert_eq!(
-        dev_output.default,
-        Some(PublicFoldedValue::String(OwnedFoldedString::Text(
-            "_dev".to_owned()
-        )))
-    );
-    assert_eq!(
-        release_output.default,
-        Some(PublicFoldedValue::String(OwnedFoldedString::Text(
-            "_release".to_owned()
-        )))
-    );
+    for name in ["origin", "page_url_style", "dev_output", "release_output"] {
+        let (section, field) = setting(name);
+        assert_eq!(section, Some("html"), "{name}");
+        assert!(!field.required, "{name}");
+    }
 
-    let project = surface.config_schemas.project();
-    let project_names: Vec<&str> = project
-        .node(project.root())
-        .field_ids()
-        .iter()
-        .map(|field_id| project.field(*field_id).name.as_ref())
-        .collect();
-    assert!(
-        !project_names.contains(&"origin") && !project_names.contains(&"page_url_style"),
-        "compiler-owned project schema must not own HTML fields, got {project_names:?}"
-    );
+    // The builder owns the output roots on its section, with the accepted defaults.
+    for (name, folder) in [("dev_output", "_dev"), ("release_output", "_release")] {
+        assert_eq!(
+            setting(name).1.default,
+            Some(PublicFoldedValue::String(OwnedFoldedString::Text(
+                folder.to_owned()
+            ))),
+            "{name}"
+        );
+    }
 }

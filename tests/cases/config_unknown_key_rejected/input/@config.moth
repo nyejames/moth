@@ -1,4 +1,3 @@
-project #= (
-    name = "test_project")
-html #= (
-    not_a_supported_field = "nope")
+[in project_name:test_project]
+[in not_a_supported_field:nope]
+[in metadata:not a project setting]

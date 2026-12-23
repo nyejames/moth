@@ -1,2 +1,1 @@
-project #= ( name = "const_receiver_error" )
-html #= ()
+[in project_name:const_receiver_error]

@@ -12,6 +12,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{SlotKey, Style, TemplateType};
 use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
+use crate::compiler_frontend::ast::templates::tir::TirSlotSchema;
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirChildReference;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, TemplateIrBuilder, TemplateIrId, TemplateIrNode, TemplateIrNodeId,
@@ -101,6 +102,7 @@ fn slot_site_without_routed_source_carries_occurrence_default() {
         sources: &[],
         slot_plan_id: plan,
         store: &mut store,
+        schema: &TirSlotSchema::default(),
     }
     .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("default-only wrapper should plan its site");
@@ -164,6 +166,7 @@ fn routed_source_suppresses_slot_site_default() {
         sources: &sources,
         slot_plan_id: plan,
         store: &mut store,
+        schema: &TirSlotSchema::default(),
     }
     .build_slot_sites(wrapper_root, ConstructionOutput::Text)
     .expect("routed wrapper should plan its site");
@@ -251,6 +254,7 @@ fn missing_same_store_child_template_is_an_authority_error() {
         sources: &[],
         slot_plan_id: plan,
         store: &mut store,
+        schema: &TirSlotSchema::default(),
     }
     .build_slot_sites(child_node, ConstructionOutput::Text);
 

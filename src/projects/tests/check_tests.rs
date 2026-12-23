@@ -67,19 +67,15 @@ fn warning_count(messages: &CompilationResult<()>) -> usize {
 }
 
 /// Default page-project config with no diagnostic-limit overrides.
-const DEFAULT_PAGE_CONFIG: &str = "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n";
+const DEFAULT_PAGE_CONFIG: &str = "[in project_name:docs]\n";
 
 /// Page config that disables both error-count limits through typed `I32?` constants.
 const UNLIMITED_PAGE_CONFIG: &str = "\
-module_error_limit #I32? = none
-project_error_limit #I32? = none
-project #= (
-    name = \"docs\",
-    max_errors_per_module = module_error_limit,
-    max_errors_per_project = project_error_limit,
-)
-html #= ()
-";
+module_error_limit #I32? = none\n\
+project_error_limit #I32? = none\n\n\
+[in project_name:docs]\n\
+[in max_errors_per_module, module_error_limit]\n\
+[in max_errors_per_project, project_error_limit]\n";
 
 /// Six independent ordinary bodies that each fail on an unknown value name.
 ///
@@ -239,11 +235,8 @@ fn check_reports_missing_config_input_from_unselected_source() {
     let root = _temp.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config file");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
     fs::write(
         source_root.join("orphan.moth"),
@@ -271,11 +264,8 @@ fn check_rejects_unselected_runtime_template_as_non_root_source() {
     let root = _temp.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config file");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
     fs::write(source_root.join("helper.moth"), "$runtime\n[\"hello\"]\n")
         .expect("should write non-root source");
@@ -301,11 +291,8 @@ fn check_compiles_unselected_same_module_source_closure() {
     let root = _temp.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config file");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write page source");
     fs::write(
         source_root.join("orphan.moth"),
@@ -621,7 +608,7 @@ fn check_only_provider_discovery_does_not_change_the_canonical_artefact() {
     let (_temp, root) = write_page_project("check_only_artefact", "$runtime\n[:entry-only]\n");
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
+        "[in project_name:docs]\n[in dev_output:dev]\n[in release_output:release]\n",
     )
     .expect("should write config with explicit output roots");
     write_nested_template_provider_module(&root);
@@ -875,11 +862,8 @@ fn config_ast_timers_use_dedicated_identities() {
     let root = _tmp_root.path().to_path_buf();
     let source_root = root.to_path_buf();
     fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config file");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n")
+        .expect("should write config file");
     fs::write(source_root.join("@entry.moth"), "value = 1\n").expect("should write source file");
 
     let timing_session = start_benchmark_collection(true).expect("timing session should start");
@@ -931,11 +915,7 @@ fn check_retains_source_package_warning() {
     let src = root.to_path_buf();
     fs::create_dir_all(&package).expect("should create package root");
     fs::create_dir_all(&src).expect("should create entry root");
-    fs::write(
-        root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n)\nhtml #= ()\n",
-    )
-    .expect("should write config");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
     fs::write(src.join("@entry.moth"), "value = 1\n").expect("should write project root");
     fs::write(
         package.join("@package.moth"),
@@ -1110,7 +1090,7 @@ fn check_rejects_symlinked_directory_output_roots_before_frontend_work() {
         }
         fs::write(
             root.join("@config.moth"),
-            "project #= (\n    name = \"docs\",\n)\nhtml #= (\n    dev_output = \"dev\",\n    release_output = \"release\",\n)\n",
+            "[in project_name:docs]\n[in dev_output:dev]\n[in release_output:release]\n",
         )
         .expect("should write config");
         fs::write(root.join("@entry.moth"), "[:<h1>Check</h1>]\n").expect("should write source");
@@ -1152,9 +1132,7 @@ fn write_page_project_with_module_limit(limit: &str, source: &str) -> (tempfile:
     let (temp, root) = write_page_project("module_limit", source);
     fs::write(
         root.join("@config.moth"),
-        format!(
-            "project #= (\n    name = \"docs\",\n        max_errors_per_module = {limit},\n)\nhtml #= ()\n"
-        ),
+        format!("[in project_name:docs]\n[in max_errors_per_module, {limit}]\n"),
     )
     .expect("should write limited config");
     (temp, root)
@@ -2174,7 +2152,7 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
     let source_root = root.to_path_buf();
     fs::write(
         root.join("@config.moth"),
-        "project #= (\n    name = \"docs\",\n        max_errors_per_project = 1,\n    max_errors_per_module = 1,\n)\nhtml #= ()\n",
+        "[in project_name:docs]\n[in max_errors_per_project, 1]\n[in max_errors_per_module, 1]\n",
     )
     .expect("should write two-limit config");
     fs::write(
