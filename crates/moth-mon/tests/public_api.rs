@@ -419,8 +419,16 @@ fn record_name_lookup_preserves_unicode_order_and_diagnostics() {
 }
 
 #[test]
-fn text_alias_spellings_are_ordinary_names_in_mon() {
-    for name in ["String", "string", "_string"] {
+fn moth_semantic_names_are_ordinary_names_in_mon() {
+    for name in [
+        "String",
+        "string",
+        "_string",
+        "NOT_FAIL",
+        "NOT_USE_FAST_MATH",
+        "NOT_SUSPEND",
+        "_NOT_FAIL",
+    ] {
         let schema = Schema::record(vec![Field::required(
             name,
             SchemaType::Custom {
@@ -430,7 +438,7 @@ fn text_alias_spellings_are_ordinary_names_in_mon() {
             },
         )])
         .prepare()
-        .expect("a Moth alias is not reserved in a MON schema");
+        .expect("a Moth semantic name is not reserved in a MON schema");
         let input = format!("{name} = {name}({name} = 42)");
         let expected = Value::Record(vec![(
             name.into(),

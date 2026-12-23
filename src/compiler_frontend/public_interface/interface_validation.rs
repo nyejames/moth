@@ -25,6 +25,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
@@ -562,6 +563,7 @@ fn core_trait_requirement(
         receiver_access: PublicTraitReceiverAccess::Immutable,
         parameters: Vec::new(),
         return_contract,
+        constraints: ConstraintSet::default(),
     })
 }
 

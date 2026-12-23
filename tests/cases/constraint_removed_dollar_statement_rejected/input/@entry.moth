@@ -1,0 +1,8 @@
+run {:
+    ~total = 1
+    $safe_math
+    ~total += 1
+    io.line([: [total]])
+}
+
+run()

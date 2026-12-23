@@ -1,0 +1,10 @@
+$export
+WEIGHS = {
+    weigh {This -> I32},
+}
+
+$export
+MEASURES = {
+    must NOT_FAIL,
+    measure {This -> I32},
+}

@@ -1014,9 +1014,10 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
 
     // Verification runs immediately after phase B, base module first and then each completed
     // sidecar in sorted identity order. It reads the final summaries and final HIR, never the
-    // backend proof table, and the first module with diagnostics owns the prepared failure. A
-    // module set with no source-constraint boundary skips the snapshot entirely: phase B has
-    // already published the bits, so verification would have nothing to check.
+    // backend proof table. One module owns the prepared failure: the first with a failed trait
+    // conformance, else the first with diagnostics. A module set with no source-constraint
+    // boundary skips the snapshot entirely: phase B has already published the bits, so
+    // verification would have nothing to check.
     let verification = ConstraintUniverse::build(
         hir_module,
         &borrow_analysis,

@@ -30,7 +30,7 @@ use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::source_packages::match_package_prefix;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -239,6 +239,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 record_source: record_source.clone(),
             },
             namespace_span,
+            self.string_table,
         )?;
 
         file_visibility
@@ -600,7 +601,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             .into());
         }
 
-        ensure_not_keyword_shadow_identifier(local_name, namespace_span, self.string_table)?;
+        ensure_bindable_name(local_name, namespace_span, self.string_table)?;
         validate_identifier_naming(
             local_name,
             namespace_span,

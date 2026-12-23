@@ -19,7 +19,7 @@ use crate::compiler_frontend::datatypes::generic_parameters::{
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -180,11 +180,7 @@ pub(crate) fn parse_generic_parameter_list_after_type_keyword(
                     )
                 })?;
                 for parameter in &parameter_list.parameters {
-                    ensure_not_keyword_shadow_identifier(
-                        parameter.name,
-                        parameter.span,
-                        string_table,
-                    )?;
+                    ensure_bindable_name(parameter.name, parameter.span, string_table)?;
                     validate_identifier_naming(
                         parameter.name,
                         parameter.span,

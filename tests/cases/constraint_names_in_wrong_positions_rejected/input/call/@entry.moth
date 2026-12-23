@@ -1,0 +1,3 @@
+run {:
+    NOT_USE_FAST_MATH()
+}

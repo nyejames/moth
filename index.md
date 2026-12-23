@@ -135,6 +135,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [semantic_identity.rs](src/compiler_frontend/semantic_identity.rs): stable package, module, declaration, trait, evidence and callable origin identities plus `ExportBinding`.
 - [canonical_type_identity.rs](src/compiler_frontend/canonical_type_identity.rs): owned cross-module identities and fallible `TypeId` projection for builtin, source nominal, binding-backed opaque, constructed and exported generic-parameter type shapes.
 - [public_interface/](src/compiler_frontend/public_interface/): declaration-centric direct-interface model, export/type/receiver/trait/evidence projection and post-borrow local finalization. kw: `DirectExportSeed`, `CallableSeed`, `PublicInterfaceDraft`, `LocalPublicInterface`.
+- [execution_constraints.rs](src/compiler_frontend/execution_constraints.rs): the exact execution constraint names, the spans where a head, statement or trait writes them, the obligations a verified boundary owes and the spanless set in public contracts.
 - [folded_value.rs](src/compiler_frontend/folded_value.rs): one owned backend-neutral folded-value vocabulary and converter shared by exported constants and retained defaults.
 - [folded_template.rs](src/compiler_frontend/folded_template.rs): one constant template pattern generic over its leaf domain. Donors store local leaves and the public interface carries owned leaves. kw: `ConstTemplatePattern`, `LocalLeaves`, `PublicLeaves`, `TemplateOutput`, `SlotReceiver`.
 - [builder_root_slots.rs](src/compiler_frontend/builder_root_slots.rs): builder-registered root destinations with their types and supply modes, and the folded contribution handoff.
@@ -342,7 +343,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [Constrained closures](docs/docs/closures/@entry.moth) introduces callbacks. [closures.mtf](docs/docs/closures/closures.mtf) owns their signatures, captures, invocation and retention.
 - [Templates](docs/docs/templates/@entry.moth) covers bracket construction, slots, slot loops and control flow. [Template directives](docs/docs/template-directives/@entry.moth) covers directive heads, comments and formatters.
 - [general directives](docs/docs/directives/directives.mtf); [directive contributor routing](docs/docs/directives/overview.mtf)
-- [Constraint contracts and structured comments](docs/constraint-and-structured-comments-design.md): accepted post-syntax design and implementation boundaries.
+- [Constraint contracts and structured comments](docs/constraint-and-structured-comments-design.md): delivered constraint design, accepted structured comments and their remaining boundaries.
 - [Verified constraints with Moth predicates](docs/verified-constraints-proposal.md): pending late-beta design for user-authored, importable mathematical specifications.
 - [entry metadata and builder slots](docs/docs/project-structure/entry-config.mtf)
 - [memory management design](docs/developer-docs/memory-management/overview.mtf)

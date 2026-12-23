@@ -11,12 +11,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, names_declarations, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, InvalidControlFlowStatementReason, InvalidMatchArmReason,
-    SourceScopeConstruct,
+    DeferredFeatureReason, InvalidConstraintUseReason, InvalidControlFlowStatementReason,
+    InvalidMatchArmReason, SourceScopeConstruct,
 };
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -227,7 +228,7 @@ pub(crate) fn parse_readiness_selection(
             ..
         }) = arm.offer
         {
-            ensure_not_keyword_shadow_identifier(name, Some(span), strings)?;
+            ensure_bindable_name(name, Some(span), strings)?;
             validate_identifier_naming(name, Some(span), IdentifierNamingKind::ValueLike, strings)?;
             if let Some(existing) = context.get_reference(&name) {
                 return Err(context
@@ -410,7 +411,14 @@ fn check_bindings(
                 && !locals.iter().any(|(bound, _)| *bound == name)
                 && context.get_reference(&name).is_none()
             {
-                return Err(names_declarations::unknown_value_name(name, span).into());
+                return Err(misplaced_constraint_name(
+                    InvalidConstraintUseReason::NameUsedAsValue,
+                    name,
+                    span,
+                    strings,
+                )
+                .unwrap_or_else(|| names_declarations::unknown_value_name(name, span))
+                .into());
             }
         }
         if depth.is_top_level() && !in_loop && matches!(tag, TokenTag::BREAK | TokenTag::CONTINUE) {

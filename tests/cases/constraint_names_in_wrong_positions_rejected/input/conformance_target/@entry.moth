@@ -1,0 +1,4 @@
+SHOW = {
+    show {This -> String},
+}
+NOT_SUSPEND must SHOW

@@ -1,0 +1,21 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0091"]
+message_contains = ["`measure` must prove it, even when nothing calls it"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+reason = "invalid_source_constraint.unavailable_callee_trap_evidence"
+path = "input/boxes/@mod.moth"
+line = 18
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/boxes/@mod.moth"
+line = 15
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/boxes/@mod.moth"
+line = 5

@@ -1806,7 +1806,7 @@ fn rejects_unknown_source_directive_with_source_suggestions() {
     );
     assert_eq!(
         string_table.resolve(facts.supported_directives),
-        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math', '$safe_math', '$infallible'",
+        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math'",
         "source suggestions must include source modifiers but not template-only directives"
     );
 }

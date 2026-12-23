@@ -18,6 +18,8 @@ pub(super) enum HeaderFileItem {
     ReservedTraitSyntax,
     /// A registered `$name` directive token at a top-level statement boundary.
     StyleDirective(StringId),
+    /// A `must NAME` constraint prefix at a top-level statement boundary.
+    ConstraintPrefix,
     Eof,
     StartBodyToken,
 }
@@ -67,6 +69,10 @@ pub(super) fn classify_tagged_item(
             return HeaderFileItem::StyleDirective(name_id);
         }
         return HeaderFileItem::StartBodyToken;
+    }
+
+    if current_tag == TokenTag::MUST && at_statement_boundary {
+        return HeaderFileItem::ConstraintPrefix;
     }
 
     if current_tag == TokenTag::MUST || current_tag == TokenTag::TRAIT_THIS {

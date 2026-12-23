@@ -1,0 +1,79 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093", "MOTH-RULE-0093"]
+message_contains = ["`NOT_USE_FAST_MATH` is an execution constraint, not a value.", "Write `must NOT_USE_FAST_MATH` first in a function or closure head"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 1
+reason = "invalid_constraint_use.name_used_as_value"
+path = "input/@entry.moth"
+line = 1
+column = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 2
+reason = "invalid_constraint_use.name_used_as_value"
+path = "input/call/@entry.moth"
+line = 2
+column = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 3
+reason = "invalid_constraint_use.name_used_as_value"
+path = "input/capacity/@entry.moth"
+line = 1
+column = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 4
+reason = "invalid_constraint_use.name_used_as_trait"
+path = "input/conformance/@entry.moth"
+line = 2
+column = 11
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 5
+reason = "invalid_constraint_use.name_used_as_type"
+path = "input/conformance_target/@entry.moth"
+line = 4
+column = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 6
+reason = "invalid_constraint_use.name_used_as_trait"
+path = "input/generic_limit/@entry.moth"
+line = 1
+column = 16
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 7
+reason = "invalid_constraint_use.name_used_as_trait"
+path = "input/incompatibility/@entry.moth"
+line = 4
+column = 15
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 8
+reason = "invalid_constraint_use.name_used_as_type"
+path = "input/parameter_type/@entry.moth"
+line = 1
+column = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+occurrence = 9
+reason = "invalid_constraint_use.name_used_as_type"
+path = "input/type_alias/@entry.moth"
+line = 1
+column = 10

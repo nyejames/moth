@@ -89,6 +89,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 record_source: super::NamespaceRecordSource::ExternalPackage(package_path_id),
             },
             local_name_span,
+            self.string_table,
         )?;
 
         file_visibility

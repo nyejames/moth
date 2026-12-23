@@ -200,7 +200,7 @@ failures and traps rather than wrapping.
 
 A floating out-of-range or non-finite *uncommitted* candidate remains normal
 termination. An in-range candidate that stops advancing while the endpoint
-lies ahead traps. Fast range-guard delivery is fast use for `$safe_math`, even
+lies ahead traps. Fast range-guard delivery is fast use for `must NOT_USE_FAST_MATH`, even
 when the loop header contains no authored arithmetic.
 
 Allocation sizes, pointer and offset calculations, collection bounds and
@@ -252,7 +252,7 @@ and release builds.
 through any channel. After the existing convergence completes, a false bit is
 proof for a Moth-source callee. The bits are seeded false when borrow summaries
 are constructed and are written once by the post-lane worklist. An initial
-false bit is a convergence seed, never evidence for `$infallible`.
+false bit is a convergence seed, never evidence for `must NOT_FAIL`.
 
 An external call without a trusted registered contract counts as unknown for
 fast use and trap hazards, and reports an unknown-evidence leaf. Trust is
@@ -261,13 +261,13 @@ like const evaluation. A package or function name never supplies trust.
 
 Core Math's registered contract uses ordinary semantics, has no
 provider-internal trap and has no recoverable error channel. A caller-side
-float validation of a returned value remains a trap hazard for `$infallible`.
+float validation of a returned value remains a trap hazard for `must NOT_FAIL`.
 Unclassified provider callables default to unknown.
 
 A trusted contract records `uses_fast_semantics`, `may_trap` and `may_fail` for
 one callable. `may_trap` means a reachable Moth semantic trap in the provider
 body. Host implementation faults, environmental exhaustion and external
-termination are outside `$infallible`, so they are outside a trusted total
+termination are outside `must NOT_FAIL`, so they are outside a trusted total
 claim. Each registration repeats its contract on the callable spec. A future
 callable states its own contract rather than inheriting a package default. The
 Core classification is:
@@ -353,10 +353,10 @@ cannot diverge. Fast-use and failure facts have one projection into
 `HirFunctionFailureFacts`.
 
 Statement fast evidence is liveness-independent: a selected fast operation or
-fast call inside a pruned handler still rejects `$safe_math`, because fast
+fast call inside a pruned handler still rejects `must NOT_USE_FAST_MATH`, because fast
 selection is not a reachability property. Trap and failure evidence is collected
 on the liveness-conditioned CFG from the function entry. A live failure edge
-whose successor lies outside the region rejects `$infallible`, while an edge
+whose successor lies outside the region rejects `must NOT_FAIL`, while an edge
 whose successor is in the region is contained and the handler is walked for its
 own traps and escapes. A statement boundary with no live in-region HIR site is
 skipped. This is how a boundary inside an unrouted handler stays inert. A
@@ -391,10 +391,10 @@ message text or surrounding block shape:
 ]
 
 Collection bounds failures stay recoverable `Error` channels. They are not
-semantic traps. A caught bounds failure keeps `$infallible`, but one that
-escapes as `Error!` rejects it, because `$infallible` forbids escaping
+semantic traps. A caught bounds failure keeps `must NOT_FAIL`, but one that
+escapes as `Error!` rejects it, because `must NOT_FAIL` forbids escaping
 recoverable errors. Growable collection allocation exhaustion is environmental,
-not a Moth semantic trap, so it does not reject `$infallible`. Core
+not a Moth semantic trap, so it does not reject `must NOT_FAIL`. Core
 `@core/collections` callables remain unknown evidence, so a call through them
 rejects both guarantees.
 

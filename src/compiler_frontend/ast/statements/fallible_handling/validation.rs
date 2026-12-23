@@ -14,7 +14,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
@@ -30,8 +30,7 @@ pub(super) fn validate_catch_fallible_handler_binding(
     span: Option<SourceSpan>,
     string_table: &StringTable,
 ) -> Result<(), ExpressionParseError> {
-    ensure_not_keyword_shadow_identifier(handler_name, span, string_table)
-        .map_err(ExpressionParseError::from)?;
+    ensure_bindable_name(handler_name, span, string_table).map_err(ExpressionParseError::from)?;
 
     validate_identifier_naming(
         handler_name,

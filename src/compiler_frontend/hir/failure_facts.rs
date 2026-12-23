@@ -15,9 +15,9 @@ use crate::compiler_frontend::ast::expressions::failure_classification::{
 use crate::compiler_frontend::ast::expressions::failure_facts::FailureWitnessSite;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 
 #[derive(Debug, Clone)]
@@ -143,18 +143,17 @@ impl HirSkippedSourceEvidence {
     }
 }
 
-/// One lexical constraint boundary projected onto a HIR function.
+/// One constraint boundary projected onto a HIR function.
 ///
-/// WHAT: the statement range (`None` means the whole function), the active constraint set and the
-///       authored directive spans of the guarantees this boundary declares itself.
-/// WHY: statement verification selects HIR operations by authored span within this range; inherited
-///      constraints intentionally carry the same set as the enclosing boundary while leaving the
-///      inherited guarantee's span empty, so only its declaring boundary labels a violation.
+/// WHAT: the statement range (`None` means the whole function) and the constraints this boundary
+///       must prove: those it states, and for a whole method those its conformances add.
+/// WHY: statement verification selects HIR operations by authored span within this range. A
+///      guarantee inherited from an enclosing boundary stays there, so only that one labels a
+///      violation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HirConstraintBoundary {
     pub(crate) statement: Option<AstConstraintStatementSpan>,
-    pub(crate) constraints: SourceConstraintSet,
-    pub(crate) directive_spans: ConstraintDirectiveSpans,
+    pub(crate) required: ConstraintObligations,
 }
 
 /// Provenance of one selected fast-use witness.

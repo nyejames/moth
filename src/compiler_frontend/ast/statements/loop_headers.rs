@@ -53,7 +53,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::range_iteration_doma
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    IdentifierNamingKind, ensure_bindable_name, reject_reserved_word_token,
     validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -229,7 +229,7 @@ impl ParsedRangeSpec {
                     end_kind,
                     step: step.map(|id| parser.expression_builder.own(id)),
                     omitted_start_span: span,
-                    fast_math: parser.scope_context.source_constraints().fast_math_active(),
+                    fast_math: parser.scope_context.fast_math_active(),
                 },
                 parser.type_interner,
                 parser.expression_builder,
@@ -1391,7 +1391,7 @@ fn range_slot_span(
 /// WHY: the shared range policy consumes exactly these authored positions, so grouping them keeps
 ///      the policy's inputs and the parser services it borrows separate without a long signature.
 ///      The mode travels with the operands because completion runs after the statement parser has
-///      restored the enclosing scope's constraint set.
+///      restored the enclosing scope's mode.
 pub(crate) struct CompletedRangeOperands {
     pub(crate) start: Option<OwnedExpr>,
     pub(crate) end: OwnedExpr,
@@ -2589,7 +2589,7 @@ fn validate_loop_binding_name(
     binding_name: &ParsedBindingName,
     parser: &mut LoopHeaderParser<'_, '_>,
 ) -> LoopHeaderResult<()> {
-    ensure_not_keyword_shadow_identifier(binding_name.id, binding_name.span, parser.string_table)?;
+    ensure_bindable_name(binding_name.id, binding_name.span, parser.string_table)?;
 
     if let Some(existing) = parser.scope_context.get_reference(&binding_name.id) {
         return Err(parser

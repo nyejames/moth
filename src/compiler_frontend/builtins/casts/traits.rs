@@ -334,15 +334,3 @@ pub(crate) fn is_core_cast_trait_name(name: &str) -> bool {
         .iter()
         .any(|row| row.trait_name == name)
 }
-
-/// Calls `callback` once for each compiler-owned core cast trait source name.
-///
-/// WHAT: lets header and dependency-binding code reserve or enumerate all thirty core cast trait
-///      names without depending on the full metadata table shape.
-/// WHY: keeps the core cast trait name set as the single source of truth while allowing
-///      stage-local consumers such as the visible-name registry to pre-reserve the names.
-pub(crate) fn for_each_core_cast_trait_name<F: FnMut(&'static str)>(mut callback: F) {
-    for row in BUILTIN_CAST_TRAIT_ROWS {
-        callback(row.trait_name);
-    }
-}

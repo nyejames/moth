@@ -70,6 +70,8 @@ fn trait_definition(
         .enumerate()
         .map(
             |(index, (req_name, return_type))| ResolvedTraitRequirement {
+                constraints: Default::default(),
+                constraint_sites: Default::default(),
                 id: TraitRequirementId(start_requirement_id + index as u32),
                 name: string_table.intern(req_name),
                 receiver: TraitReceiverRequirement::Immutable { this_type },
@@ -182,6 +184,7 @@ fn declarations_with_receiver_methods(
             .entry(receiver_path)
             .or_default()
             .push(PublicReceiverMethodSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
@@ -310,6 +313,7 @@ fn project_label_display_evidence_with_method_origins(
     let receiver_methods = method_origins
         .into_iter()
         .map(|method_origin| PublicReceiverMethodSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             method_origin,
             category: PublicReceiverMethodCategory::ConcreteLocal,
@@ -1157,6 +1161,8 @@ fn evidence_rejects_core_trait_without_classifier() {
         source_file: path("UnrecordedCore", &mut string_table, &mut path_fork),
         this_type: this_id,
         requirements: vec![ResolvedTraitRequirement {
+            constraints: Default::default(),
+            constraint_sites: Default::default(),
             id: TraitRequirementId(0),
             name: string_table.intern("display"),
             receiver: TraitReceiverRequirement::Immutable { this_type: this_id },

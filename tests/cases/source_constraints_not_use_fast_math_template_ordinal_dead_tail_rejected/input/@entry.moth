@@ -1,0 +1,11 @@
+$fast_math
+render_dead {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> String
+:
+    assert(false)
+    return [: [loop 0 to limit |item, index|:<p>[index]</p>;] ]
+}
+
+$runtime
+[:[render_dead(2)]]

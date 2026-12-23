@@ -1,0 +1,15 @@
+$fast_math
+remainder {
+    must NOT_FAIL,
+    left I32, right I32 -> I32
+:
+    return left % right
+}
+
+$fast_math
+unsigned_divide {
+    must NOT_FAIL,
+    left U32, right U32 -> U32
+:
+    return left // right
+}

@@ -646,7 +646,7 @@ pub(crate) fn invalid_template_directive_message(
             "doc" | "todo" => {
                 format!("`${name}` is a source directive and cannot appear in a template head.")
             }
-            "fast_math" | "safe_math" | "infallible" => {
+            "fast_math" => {
                 format!("`${name}` is a source modifier and cannot appear in a template head.")
             }
             "note" => {
@@ -674,7 +674,7 @@ pub(crate) fn invalid_template_directive_message(
             "config" => "`$config` must immediately precede an explicitly typed top-level compile-time `#` binding.\n                 Add that binding on the following line, or remove the directive.".to_owned(),
             "doc" => "`$doc` must immediately precede an eligible declaration.\n                 Add the declaration on the following line, or remove the directive.".to_owned(),
             "todo" => "`$todo` must immediately precede an eligible declaration or executable statement.\n                 Add that construct on the following line, or remove the directive.".to_owned(),
-            "fast_math" | "safe_math" | "infallible" => format!(
+            "fast_math" => format!(
                 "`${name}` must immediately precede a function declaration or a complete executable statement.\n                 Add that construct on the following line, or remove the directive."
             ),
             _ => format!(
@@ -700,7 +700,7 @@ pub(crate) fn invalid_template_directive_message(
             "doc" => "`$doc` must attach to an eligible declaration.".to_owned(),
             "todo" => "`$todo` must attach to an eligible declaration or executable statement."
                 .to_owned(),
-            "fast_math" | "safe_math" | "infallible" => format!(
+            "fast_math" => format!(
                 "`${name}` must attach to a runtime function declaration (including methods and generic functions) or a complete executable statement."
             ),
             _ => format!("`${name}` cannot modify this item."),
@@ -724,7 +724,7 @@ pub(crate) fn render_invalid_template_directive(
     // The terse protocol reserves pipes for field separators. Keep binding examples in guidance.
     let guidance = match facts.reason {
         InvalidTemplateDirectiveCode::UnknownDirective => vec![
-            "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, the `$export` and `$config` source modifiers, and the `$fast_math`, `$safe_math` and `$infallible` source constraints.".to_owned(),
+            "Known directives include `$md`, `$raw`, `$html`, `$css`, `$escape_html`, `$code`, `$note`, `$todo`, `$doc`, and the `$export`, `$config` and `$fast_math` source modifiers.".to_owned(),
         ],
         InvalidTemplateDirectiveCode::RetiredBeforeDirective
         | InvalidTemplateDirectiveCode::RetiredAfterDirective => {
@@ -1268,6 +1268,9 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
         DeferredFeatureReason::Channels => {
             "Channel operations and child tasks are not supported yet."
+        }
+        DeferredFeatureReason::NotSuspendConstraint => {
+            "`must NOT_SUSPEND` is not supported yet. Remove it until suspension checking is available."
         }
     }
 }

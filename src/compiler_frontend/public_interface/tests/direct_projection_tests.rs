@@ -57,6 +57,7 @@ use crate::compiler_frontend::datatypes::definitions::{
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::hir::module::HirModule;
@@ -66,7 +67,6 @@ use crate::compiler_frontend::semantic_identity::{
     PublicExportRoute,
 };
 use crate::compiler_frontend::source::SourceId;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::{
@@ -315,6 +315,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
     let constant_root = constant_root("MaxSize", int_id, &mut string_table, &mut path_fork);
 
     let root_table = ResolvedPublicTypeRootTable {
+        declared_constraints: Default::default(),
         resolved_struct_fields_by_path: std::rc::Rc::new(
             [(struct_root.path, struct_fields)].into_iter().collect(),
         ),
@@ -788,12 +789,14 @@ fn never_contract_changes_public_semantic_identity() {
     );
 
     let never_semantics = PublicFunctionSemantics {
+        constraints: Default::default(),
         evaluation: CallableEvaluation::Runtime,
         category: PublicFunctionCategory::ConcreteLocal,
         parameters: Vec::new(),
         return_contract: never,
     };
     let ordinary_semantics = PublicFunctionSemantics {
+        constraints: Default::default(),
         evaluation: CallableEvaluation::Runtime,
         category: PublicFunctionCategory::ConcreteLocal,
         parameters: Vec::new(),
@@ -905,8 +908,8 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         generic_parameter_owner: None,
         generic_parameter_list_id: list_id,
         signature: FunctionSignature::default(),
-        source_constraints: SourceConstraintSet::default(),
-        constraint_directive_spans: ConstraintDirectiveSpans::default(),
+        fast_math: false,
+        required_constraints: ConstraintObligations::default(),
         body_tokens: Some({
             let body = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT)
                 .finish()
@@ -1462,6 +1465,7 @@ fn custom_common_and_payload_defaults_are_published() {
         &mut path_fork,
     );
     let root_table = ResolvedPublicTypeRootTable {
+        declared_constraints: Default::default(),
         resolved_struct_fields_by_path: std::rc::Rc::new(
             [(root.path, vec![common_field])].into_iter().collect(),
         ),

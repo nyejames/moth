@@ -269,8 +269,9 @@ impl RangeLoopSpec {
     /// WHAT: the zero-step guard, the binary-float no-progress guard, or the checked ordinal
     ///       update when `emits_ordinal_update` is true.
     /// WHY: the skipped-source evidence walker must select exactly the checks lowering emits.
-    ///      Selecting a guard for a shape lowering never checks falsely rejects `$safe_math`, and
-    ///      missing the ordinal lets a `$fast_math` ordinal trap escape `$safe_math`.
+    ///      Selecting a guard for a shape lowering never checks falsely rejects
+    ///      `must NOT_USE_FAST_MATH`, and missing the ordinal lets a `$fast_math` ordinal trap
+    ///      escape that constraint.
     pub(crate) fn has_generated_range_check(&self, emits_ordinal_update: bool) -> bool {
         self.has_zero_step_guard() || self.has_no_progress_guard() || emits_ordinal_update
     }

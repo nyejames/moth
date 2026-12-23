@@ -193,6 +193,7 @@ use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -201,7 +202,6 @@ use crate::compiler_frontend::headers::parse_file_headers::{
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -243,12 +243,12 @@ pub struct AstDocFragment {
     pub span: Option<SourceSpan>,
 }
 
-/// One lexical source-constraint attachment retained past AST construction.
+/// One required constraint boundary retained past AST construction.
 ///
 /// WHAT: names the constrained callable and, for a statement attachment, the exact authored token
-///       range the constraint covers.
+///       range the constraints cover.
 /// WHY: constraint verification runs after AST construction. This is the one record that lets a
-///      later stage map a directive attachment onto HIR operations without re-walking directive
+///      later stage map an authored constraint onto HIR operations without re-walking its
 ///      syntax, and it deliberately keeps span endpoints as authored token spans instead of
 ///      inventing a joined byte range that the source's extended-span table does not own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,16 +263,12 @@ pub(crate) struct AstConstraintBoundary {
     pub(crate) scope: PathId,
     /// The annotated statement's authored token range; `None` means the whole callable body.
     pub(crate) statement: Option<AstConstraintStatementSpan>,
-    /// Constraints active at this boundary, including those inherited from enclosing annotations.
-    pub(crate) constraints: SourceConstraintSet,
-    /// Authored directive spans of the guarantees this boundary declares itself.
+    /// Constraints this boundary must prove: those it states, and for a whole method those its
+    /// conformances add.
     ///
-    /// WHAT: the run's `$safe_math` and `$infallible` spans, each `None` when that guarantee was
-    ///       inherited here or the boundary came from a reconstructed constraint set.
-    /// WHY: verification runs after directive syntax is gone, so each label must survive with the
-    ///      boundary. A statement that merely inherits a guarantee leaves that field empty, letting
-    ///      the enclosing owner keep its own directive instead of reusing this run's first span.
-    pub(crate) directive_spans: ConstraintDirectiveSpans,
+    /// WHY: an enclosing boundary keeps its own constraints and labels their violations there, so
+    ///      a guarantee inherited from one never appears here.
+    pub(crate) required: ConstraintObligations,
 }
 
 /// Inclusive authored token range of one constrained statement.
@@ -316,9 +312,9 @@ pub(crate) struct AstConstraintPrunedRegion {
 /// One selected fast numeric operation recorded while resolving an authored expression.
 ///
 /// WHAT: the callable that owns the operation, its lexical scope and the authored operator span.
-/// WHY: `$safe_math` must still see a fast use after constant folding or dead-result elimination
-///      removes the executable operation. Resolution records the selection before either
-///      optimisation runs, so this sparse evidence outlives the node it describes. One record per
+/// WHY: `must NOT_USE_FAST_MATH` must still see a fast use after constant folding or dead-result
+///      elimination removes the executable operation. Resolution records the selection before
+///      either optimisation runs, so this sparse evidence outlives the node it describes. One record per
 ///      distinct operation keeps the ledger proportional to authored fast arithmetic rather than
 ///      to the expression graph, and the owning callable lets a later verifier attribute the use
 ///      without re-reading directives or lexical scopes.
@@ -377,7 +373,7 @@ pub struct Ast {
     ///
     /// WHAT: one sparse record per selected fast operation, kept from resolution through folding
     ///       and dead-result elimination.
-    /// WHY: `$safe_math` and `$infallible` verification run after eager folding, so evidence of a
+    /// WHY: constraint verification runs after eager folding, so evidence of a
     ///      selected fast operation cannot live on the (possibly folded) expression node. The
     ///      ledger is recorded beside the executable AST and ordered and deduplicated once in
     ///      finalization after every producer has contributed. HIR then projects it per function

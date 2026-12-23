@@ -1772,6 +1772,78 @@ fn compile_exported_callable_with_helper(helper_body: &str) -> ProjectFrontendCo
     ])
 }
 
+/// WHAT: stating a guarantee on a public function, method or trait changes the public interface,
+///       while the level of a trait that states it does not.
+/// WHY:  each body here proves both guarantees, so no summary bit changes. A consumer that
+///       conforms to the trait must still see the new promise it has to keep.
+#[test]
+fn declared_guarantees_distinguish_otherwise_equal_public_interfaces() {
+    let interface = |function: &str, method: &str, trait_wide: &str, requirement: &str| {
+        let provider = format!(
+            "$export\nCell = (value I32)\n\n\
+             $export\nread {{{function}value I32 -> I32:\n    return value\n}}\n\n\
+             get {{{method}this Cell -> I32:\n    return this.value\n}}\n\n\
+             $export\nREADS = {{{trait_wide}first {{{requirement}This}}, second {{This}}}}\n\n\
+             $export\nREADS_ONE = {{{trait_wide}first {{{requirement}This}}}}\n"
+        );
+        let compiled = compile_fixture(&[
+            ("src/@mod.moth", &provider),
+            ("src/@entry.moth", "$runtime\n[:unused]\n"),
+        ]);
+        interface_fingerprint_content(
+            only_project_artifact(&compiled)
+                .normal_interface
+                .as_ref()
+                .expect("the fixture must publish its normal facade interface"),
+        )
+    };
+    let requirements = |interface: &PublicSemanticInterface, name: &str| {
+        interface
+            .declarations
+            .iter()
+            .find_map(|record| match (&record.origin, &record.semantics) {
+                (
+                    OriginDeclarationId::Trait(origin),
+                    PublicDeclarationSemantics::Trait(semantics),
+                ) if origin.defining_name() == name => Some(semantics.requirements.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the interface must publish `{name}`"))
+    };
+
+    let plain = interface("", "", "", "");
+    for (place, stated) in [
+        ("a function", interface("must NOT_FAIL, ", "", "", "")),
+        ("a method", interface("", "must NOT_FAIL, ", "", "")),
+        ("a trait", interface("", "", "must NOT_FAIL, ", "")),
+        ("a requirement", interface("", "", "", "must NOT_FAIL, ")),
+        (
+            "a second guarantee",
+            interface("must NOT_FAIL, must NOT_USE_FAST_MATH, ", "", "", ""),
+        ),
+    ] {
+        assert_ne!(
+            plain.declarations, stated.declarations,
+            "a guarantee on {place} must change the public interface"
+        );
+    }
+
+    let wide = interface("", "", "must NOT_FAIL, ", "");
+    let single = interface("", "", "", "must NOT_FAIL, ");
+    let both = interface("", "", "must NOT_FAIL, ", "must NOT_FAIL, ");
+    assert_eq!(wide.declarations, both.declarations);
+    assert_eq!(
+        requirements(&wide, "READS_ONE"),
+        requirements(&single, "READS_ONE"),
+        "one requirement owes the same guarantee from either level"
+    );
+    assert_ne!(
+        requirements(&wide, "READS"),
+        requirements(&single, "READS"),
+        "a trait-wide guarantee reaches the requirement that does not state it"
+    );
+}
+
 /// WHAT: an exported callable's private helper becoming fast, trapping or escaping changes the
 ///       provider public interface even though the exported signature is byte-identical.
 /// WHY:  interface equality is the cache invalidation key. If a private helper's constraint bits

@@ -39,7 +39,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::{SourceDatabase, SourceKind, SourceSpan};
 use crate::compiler_frontend::source_packages::root_file::dependency_path_references_config_file;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -346,8 +346,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             file_visibility.start_body_binding_spans = binding_spans.clone();
         }
 
-        registry.reserve_compiler_names(self.string_table);
-
         // 1. Register same-file declarations.
         if let Some(declared_paths) = self.module_symbols.declared_paths_by_file.get(source_file) {
             for path in declared_paths {
@@ -396,7 +394,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     .declaration_spans_by_symbol_path
                     .get(path)
                     .copied();
-                registry.register(name, binding, declaration_span)?;
+                registry.register(name, binding, declaration_span, self.string_table)?;
 
                 if is_type_alias {
                     file_visibility
@@ -420,7 +418,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 .visible_declaration_paths_mut()
                 .insert(*path);
             if let Some(name) = self.path_fork.component(*path) {
-                registry.register(name, VisibleNameBinding::Builtin, None)?;
+                registry.register(name, VisibleNameBinding::Builtin, None, self.string_table)?;
                 file_visibility
                     .visible_source_names
                     .insert(name, SourceDeclarationTarget::Local(*path));
@@ -437,6 +435,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     symbol_id: *symbol_id,
                 },
                 None,
+                self.string_table,
             )?;
         }
 
@@ -456,6 +455,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     record_source: NamespaceRecordSource::ExternalPackage(package_path_id),
                 },
                 None,
+                self.string_table,
             )?;
         }
 
@@ -820,8 +820,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         } = input;
 
         let local_name_span = local_alias.map_or(source_span, |alias| Some(alias.span));
-        ensure_not_keyword_shadow_identifier(local_name, local_name_span, self.string_table)?;
-
         let view = self
             .source_provider_dependencies
             .binding_view(provider_id)?;
@@ -857,7 +855,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             },
         };
 
-        registry.register(local_name, binding, local_name_span)?;
+        registry.register(local_name, binding, local_name_span, self.string_table)?;
         file_visibility
             .visible_declaration_paths_mut()
             .insert(*local_path);
@@ -1077,6 +1075,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 record_source: record.record_source.clone(),
             },
             namespace_span,
+            self.string_table,
         )?;
         file_visibility
             .visible_namespace_records
@@ -1186,6 +1185,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     canonical_path: constant.path,
                 },
                 constant.span,
+                self.string_table,
             )?;
             file_visibility
                 .visible_declaration_paths_mut()
@@ -1555,6 +1555,14 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         for selection in selections {
             let target =
                 self.resolve_selected_target(&dependency.dependency, selection, source_file)?;
+            let local_name_span = selection
+                .local_alias()
+                .map_or(selection.source_span, |alias| alias.span);
+            ensure_bindable_name(
+                selection.local_name(),
+                Some(local_name_span),
+                self.string_table,
+            )?;
             self.register_selected_target(file_visibility, registry, selection, target)?;
         }
 

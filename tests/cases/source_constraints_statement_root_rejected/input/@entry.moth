@@ -1,5 +1,6 @@
 first = 1
-$fast_math $safe_math
+$fast_math
+must NOT_USE_FAST_MATH
 second = first + 1
 $runtime
 [:second=[second]]

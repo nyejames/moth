@@ -1,11 +1,10 @@
 @utils identity as same, wrap as render
 
-$safe_math
-render_text {  -> String:
+render_text {must NOT_USE_FAST_MATH -> String:
     return same("a")
 }
 
-$infallible
+must NOT_FAIL
 number = render(42)
 $runtime
 [:[render_text()] [number]]

@@ -10,18 +10,15 @@ fast_leaf {value I32  -> I32:
     return value + 1
 }
 
-$infallible
-direct {  -> I32:
+direct {must NOT_FAIL -> I32:
     return add_one(1) catch then -1
 }
 
-$infallible
-direct_foldable {  -> I32:
+direct_foldable {must NOT_FAIL -> I32:
     return foldable(3) catch then -1
 }
 
-$infallible
-nested {  -> I32:
+nested {must NOT_FAIL -> I32:
     return (fast_leaf(1) + 1) catch then -1
 }
 

@@ -81,7 +81,8 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::{
-    TraitEvidenceEnvironment, ValidateTraitEvidenceInput, validate_trait_evidence,
+    ConformanceConstraints, TraitEvidenceEnvironment, ValidateTraitEvidenceInput,
+    validate_trait_evidence,
 };
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -742,7 +743,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // ---------------------------
         //  Validate trait evidence
         // ---------------------------
-        prepare!(validate_trait_evidence(
+        let mut conformance_constraints = prepare!(validate_trait_evidence(
             ValidateTraitEvidenceInput {
                 sorted_headers,
                 trait_environment: &trait_environment,
@@ -756,6 +757,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             },
             &mut trait_evidence_environment,
         ))?;
+        // A generic method carries its guarantees on its template, so every instance proves them
+        // wherever it is materialised. The rest wait for their concrete body.
+        conformance_constraints.retain(|method_path, constraints| {
+            let Some(template) = self.generic_function_templates_by_path.get_mut(method_path)
+            else {
+                return true;
+            };
+            template
+                .required_constraints
+                .add_conformance_obligations(constraints);
+            false
+        });
 
         // -----------------------------------------
         //  Validate bounded nominal instantiations
@@ -901,6 +914,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             receiver_methods,
             trait_environment,
             trait_evidence_environment,
+            conformance_constraints,
             ResolvedPublicSurfaceOutputs {
                 type_roots: resolved_public_type_roots,
                 trait_roots: resolved_public_trait_roots,
@@ -984,6 +998,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         receiver_methods: Rc<ReceiverMethodCatalog>,
         trait_environment: TraitEnvironment,
         trait_evidence_environment: TraitEvidenceEnvironment,
+        conformance_constraints: ConformanceConstraints,
         resolved_public_surface_outputs: ResolvedPublicSurfaceOutputs,
     ) -> AstModuleEnvironment {
         let source_nominal_paths = self.nominal_source_by_path.keys().cloned().collect();
@@ -1029,6 +1044,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 receiver_methods,
                 trait_environment: Rc::new(trait_environment),
                 trait_evidence_environment: Rc::new(trait_evidence_environment),
+                conformance_constraints,
                 generic_declarations_by_path: self.generic_declarations_by_path,
                 nominal_type_ids_by_path: self.nominal_type_ids_by_path,
                 source_nominal_paths: Rc::new(source_nominal_paths),
@@ -1386,11 +1402,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
             let mut resolved_bounds = Vec::with_capacity(parameter.trait_bounds.len());
             for trait_bound in &parameter.trait_bounds {
-                let trait_id = self.resolve_visible_trait_name(
+                let trait_id = trait_environment.resolve_visible_trait(
                     trait_bound.trait_name,
                     trait_bound.span,
                     visibility,
-                    trait_environment,
                     string_table,
                 )?;
                 resolved_bounds.push(trait_id);

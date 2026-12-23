@@ -44,9 +44,7 @@ pub(crate) use target_resolution::{
     ResolvedNamespaceTarget, SourceDependencyAccess, resolve_dependency_target,
     resolve_external_package_symbol, resolve_namespace_target,
 };
-pub(crate) use visible_names::{
-    VisibleNameBinding, VisibleNameRegistry, predefined_type_alias_collision,
-};
+pub(crate) use visible_names::{VisibleNameBinding, VisibleNameRegistry};
 
 pub(crate) use builder::BindingEnvironmentBuilder;
 

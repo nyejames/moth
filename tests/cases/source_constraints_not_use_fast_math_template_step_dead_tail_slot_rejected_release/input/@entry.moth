@@ -1,0 +1,16 @@
+-- The runtime template handoff sits after an authored terminator. Its range loop authors a step
+-- but no ordinal, so the generated zero-step guard is the only fast range evidence; both profiles
+-- must reject it under `must NOT_USE_FAST_MATH`.
+card #= [:<h1>[from text]</h1>]
+
+$fast_math
+render_dead_step {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> String
+:
+    assert(false)
+    return [card:[in text: [loop 0 to limit by 2 |item|:<p>[item]</p>;] ]]
+}
+
+$runtime
+[:[render_dead_step(2)]]

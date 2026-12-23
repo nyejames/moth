@@ -1,0 +1,2 @@
+maybe I32? = 1
+if maybe is |NOT_SUSPEND| { io.line("some") }

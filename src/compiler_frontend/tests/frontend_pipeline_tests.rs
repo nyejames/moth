@@ -6451,8 +6451,7 @@ fn dead_statement_tail_keeps_selected_call_evidence_without_failure_contributors
 #[test]
 fn authored_dead_nested_call_stays_skipped_selected_evidence() {
     let source = "assert_positive {value I32  -> I32:\n    assert(value > 0)\n    return value\n}\n\
-                  $infallible\n\
-                  probe {value I32  -> I32:\n    return 4\n\
+                  probe {must NOT_FAIL, value I32  -> I32:\n    return 4\n\
                   dead Bool = value is assert_positive(1)\n    return 0\n}\n\
                   $runtime\n[: probe=[probe(1)] ]\n";
     let mut project = FrontendProject::new(

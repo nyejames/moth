@@ -6,7 +6,6 @@
 //! `prepare_header_syntax` stay orchestration-first and leaves dependency sorting as the owner of
 //! declaration ordering.
 
-use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::builtins::error_type::{
     is_reserved_builtin_symbol, register_builtin_error_types,
 };
@@ -20,14 +19,15 @@ use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionSignatureSyntax, SignatureMemberKind,
 };
-use crate::compiler_frontend::headers::binding_environment::predefined_type_alias_collision;
 use crate::compiler_frontend::headers::module_symbols::{
     GenericDeclarationKind, ModuleSymbols, register_declared_symbol,
 };
 use crate::compiler_frontend::headers::parse_file_headers::HeaderPreparationFailure;
 use crate::compiler_frontend::headers::types::{FileFrontendPrepareOutput, Header, HeaderKind};
 use crate::compiler_frontend::source::SourceId;
-use crate::compiler_frontend::symbols::identifier_policy::ensure_not_keyword_shadow_identifier;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    compiler_owned_name_collision, ensure_not_keyword_shadow_identifier,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
@@ -169,7 +169,7 @@ fn validate_declared_name(
     }
 
     if let Some(diagnostic) =
-        predefined_type_alias_collision(symbol_name, header.name_span, string_table)
+        compiler_owned_name_collision(symbol_name, header.name_span, string_table)
     {
         return Some(diagnostic);
     }
@@ -178,14 +178,6 @@ fn validate_declared_name(
         return Some(names_declarations::reserved_name_collision(
             symbol_name,
             ReservedNameOwner::BuiltinType,
-            header.name_span,
-        ));
-    }
-
-    if is_core_cast_trait_name(symbol_name_text) {
-        return Some(names_declarations::reserved_name_collision(
-            symbol_name,
-            ReservedNameOwner::CoreTrait,
             header.name_span,
         ));
     }

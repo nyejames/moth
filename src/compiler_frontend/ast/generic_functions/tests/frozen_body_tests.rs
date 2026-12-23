@@ -48,6 +48,7 @@ use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext
 use crate::compiler_frontend::compiler_messages::render::terminal::format_guidance_view;
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::{builtin_type_ids, environment::TypeEnvironment};
+use crate::compiler_frontend::execution_constraints::{ConstraintObligations, ExecutionConstraint};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicFoldedValue,
@@ -85,9 +86,7 @@ use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceId,
 };
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
-use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SourceConstraintSet, SourceDirectiveKind, StyleDirectiveRegistry,
-};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{
     PathId, PathInternerBuilder, PathInternerFork,
 };
@@ -1676,7 +1675,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
     let source = concat!(
         "suffix #String = \"retained\"\n",
         "$fast_math\n",
-        "draw type T {name T, fallback String = [[:donor-default[from]]:]  -> String:\n",
+        "draw type T {must NOT_USE_FAST_MATH, name T, fallback String = [[:donor-default[from]]:]  -> String:\n",
         "    return suffix\n",
         "}\n",
     );
@@ -1736,10 +1735,16 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         .declaring_context_for_identity(identity.declaration())
         .expect("stable generic syntax survives capture release");
     let artefact = &declaring_context.artefacts[template_index];
-    assert_eq!(
-        artefact.source_constraints,
-        SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath),
+    assert!(
+        artefact.fast_math,
         "the provider declaration's arithmetic mode must cross the frozen boundary with its body"
+    );
+    assert!(
+        artefact
+            .required_constraints
+            .span(ExecutionConstraint::NotUseFastMath)
+            .is_some(),
+        "the provider head's constraint and its label must cross the frozen boundary too"
     );
     assert_eq!(artefact.signature.parameters.len(), 2);
     assert_eq!(
@@ -1987,8 +1992,8 @@ fn retained_template(
         generic_parameter_owner: None,
         generic_parameter_list_id: GenericParameterListId(0),
         signature: FunctionSignature::default(),
-        source_constraints: SourceConstraintSet::default(),
-        constraint_directive_spans: ConstraintDirectiveSpans::default(),
+        fast_math: false,
+        required_constraints: ConstraintObligations::default(),
         body_tokens: has_body.then(|| {
             let owner = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT)
                 .finish()

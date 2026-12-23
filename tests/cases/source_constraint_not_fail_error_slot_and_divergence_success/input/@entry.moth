@@ -1,0 +1,24 @@
+-- A proven guarantee keeps the declared error slot, so the caller still handles it.
+capped {
+    must NOT_FAIL,
+    value U8 -> U8, Error!
+:
+    return value
+}
+
+-- Running forever isn't a failure.
+wait_forever {must NOT_FAIL -> !:
+    loop true {
+        seen = 1
+    }
+}
+
+pick {must NOT_FAIL, stop Bool -> U8:
+    if stop {
+        wait_forever()
+    }
+    return capped(7) catch then 0
+}
+
+$runtime
+[:[pick(false)]]

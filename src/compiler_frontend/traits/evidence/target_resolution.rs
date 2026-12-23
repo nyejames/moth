@@ -1,9 +1,9 @@
-//! Conformance target and trait reference resolution.
+//! Conformance target resolution.
 //!
 //! WHAT: Resolves the semantic target type (struct, choice, builtin scalar, or external type)
-//!       and the trait reference for an explicit `Type must TRAIT` conformance declaration.
+//!       for an explicit `Type must TRAIT` conformance declaration.
 //! WHY: Translates syntax-stage name spellings and visibility contexts into compile-time types
-//!      and trait definition IDs so matching/validation can proceed.
+//!      so matching/validation can proceed. `TraitEnvironment` resolves the trait reference.
 
 use super::diagnostics::invalid_conformance;
 use super::environment::TraitEvidenceKind;
@@ -12,32 +12,29 @@ use crate::compiler_frontend::ast::type_resolution::{
     VisibleTypeNameSources, collect_visible_type_name_candidates,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::{
-    draft::DiagnosticDraft,
-    families::{generics_traits_api, names_declarations},
+    draft::DiagnosticDraft, families::names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, InvalidTraitConformanceReason, UnknownTypeNameSite,
+    DeferredFeatureReason, InvalidConstraintUseReason, InvalidTraitConformanceReason,
+    UnknownTypeNameSite,
 };
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::ids::TraitId;
-use crate::compiler_frontend::traits::syntax::{
-    ConformanceTargetKind, ConformanceTargetSyntax, TraitReferenceSyntax,
-};
+use crate::compiler_frontend::traits::syntax::{ConformanceTargetKind, ConformanceTargetSyntax};
 use moth_lexical::identifier::is_reserved_dec_family_name;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::FxHashMap;
 
 /// Result for the connected conformance-target resolution family.
 ///
-/// Target and trait lookup keep diagnosed failures as drafts without a separate
+/// Target lookup keeps diagnosed failures as drafts without a separate
 /// local representation.
 type TargetResolutionResult<T> = Result<T, DiagnosticDraft>;
 
@@ -112,6 +109,14 @@ pub(super) fn resolve_conformance_target(
     }
 
     let Some(target_path) = context.visibility.visible_source_names.get(&target.name) else {
+        if let Some(diagnostic) = misplaced_constraint_name(
+            InvalidConstraintUseReason::NameUsedAsType,
+            target.name,
+            None,
+            context.string_table,
+        ) {
+            return Err(diagnostic);
+        }
         return Err(names_declarations::unknown_type_name(
             target.name,
             UnknownTypeNameSite::ConformanceTarget,
@@ -192,23 +197,4 @@ fn is_builtin_scalar_target(name: StringId, string_table: &StringTable) -> bool 
         // conformance on its spellings is rejected through the shared family predicate
         // instead of falling through to the unknown-type path.
         || is_reserved_dec_family_name(resolved)
-}
-
-pub(super) fn resolve_trait_reference(
-    trait_ref: &TraitReferenceSyntax,
-    visibility: &FileVisibility,
-    trait_environment: &TraitEnvironment,
-    string_table: &mut StringTable,
-) -> TargetResolutionResult<TraitId> {
-    if let Some(path) = visibility.visible_trait_names.get(&trait_ref.name)
-        && let Some(id) = trait_environment.id_for_path(path)
-    {
-        return Ok(id);
-    }
-
-    if let Some(id) = trait_environment.core_trait_id_for_name(trait_ref.name, string_table) {
-        return Ok(id);
-    }
-
-    Err(generics_traits_api::unknown_trait(trait_ref.name, None))
 }

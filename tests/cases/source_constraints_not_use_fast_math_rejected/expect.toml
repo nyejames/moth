@@ -1,0 +1,129 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = [
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 2
+reason = "invalid_source_constraint.fast_evidence_beyond_witness_bound"
+path = "input/@entry.moth"
+line = 26
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 3
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 33
+column = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 34
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 4
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 39
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 42
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 52
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 5
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 46
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 52
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 6
+reason = "invalid_source_constraint.fast_range_guard"
+path = "input/@entry.moth"
+line = 83
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 87
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 7
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 92
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 94
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 8
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 99
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 101
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 9
+reason = "invalid_source_constraint.fast_operation"
+path = "input/@entry.moth"
+line = 106
+column = 17
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 107

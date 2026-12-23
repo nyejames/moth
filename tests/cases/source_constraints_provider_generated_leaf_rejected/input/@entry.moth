@@ -1,7 +1,6 @@
 @helper identity, seed
 
-$safe_math
-caller {  -> I32:
+caller {must NOT_USE_FAST_MATH -> I32:
     return identity(2)
 }
 

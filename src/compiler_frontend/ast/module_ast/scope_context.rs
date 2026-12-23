@@ -88,7 +88,7 @@ use crate::compiler_frontend::paths::file_references::{
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
-use crate::compiler_frontend::style_directives::{SourceConstraintSet, StyleDirectiveRegistry};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::value_mode::ValueMode;
 
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
@@ -745,7 +745,7 @@ pub struct ScopeShared {
     /// WHY: statement-level constraint attachments record which function owns their authored range,
     ///      and nested control-flow scopes have synthetic paths that cannot name that function.
     pub(crate) constraint_function: Option<AstFunctionIdentity>,
-    /// Statement-level lexical constraint attachments for this module.
+    /// Constraint boundaries declared by this module's statements.
     ///
     /// WHAT: one shared ledger, written when an annotated statement's subtree finishes parsing.
     /// WHY: constraint verification consumes authored boundaries after AST construction; keeping
@@ -1854,20 +1854,19 @@ impl ScopeContext {
         self.numeric_body_root
     }
 
-    /// The lexical source constraints active in this scope.
+    /// Whether fast numeric semantics are active in this scope.
     ///
-    /// WHAT: the one accessor numeric resolution and constraint verification read from the scope
-    ///       they are building.
-    /// WHY: the inherited set descends through every child expression, condition, branch and loop
-    ///      context, so reading it here applies the authored function or statement annotation
-    ///      without revisiting directive syntax.
-    pub(crate) fn source_constraints(&self) -> SourceConstraintSet {
-        self.numeric_policy.get().constraints
+    /// WHAT: the one accessor numeric resolution reads from the scope it is building.
+    /// WHY: the inherited mode descends through every child expression, condition, branch and loop
+    ///      context, so reading it here applies the authored function or statement `$fast_math`
+    ///      without revisiting directive syntax. It never consults a callee body.
+    pub(crate) fn fast_math_active(&self) -> bool {
+        self.numeric_policy.get().fast_math
     }
 
-    pub(crate) fn set_source_constraints(&self, constraints: SourceConstraintSet) {
+    pub(crate) fn set_fast_math(&self, fast_math: bool) {
         self.numeric_policy.set(NumericPolicy {
-            constraints,
+            fast_math,
             ..self.numeric_policy.get()
         });
     }
@@ -1882,7 +1881,7 @@ impl ScopeContext {
     ///      finalization-time normalisation removes those repeats without a membership scan on
     ///      every record. Only an authored callable body can own executable fast arithmetic; a
     ///      scope without a callable identity (declaration shells, struct defaults) records
-    ///      nothing because no `$safe_math` boundary can reach it.
+    ///      nothing because no `must NOT_USE_FAST_MATH` boundary can reach it.
     pub(crate) fn record_fast_operation_witness(&self, span: Option<SourceSpan>) {
         let Some(function) = self.constraint_function else {
             return;

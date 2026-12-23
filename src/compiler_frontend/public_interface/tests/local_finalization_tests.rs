@@ -92,6 +92,7 @@ fn function_draft_record(
         origin: OriginDeclarationId::Function(origin),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::ConcreteLocal,
             parameters,
@@ -123,6 +124,7 @@ fn receiver_draft_record_with_template(
             fields: vec![],
             variants: vec![],
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: if is_generic {
@@ -147,6 +149,7 @@ fn generic_function_draft_record(origin: OriginFunctionId) -> PublicDeclarationR
         origin: OriginDeclarationId::Function(origin),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: vec![],

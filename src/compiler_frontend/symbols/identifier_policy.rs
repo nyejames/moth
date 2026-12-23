@@ -1,13 +1,17 @@
 //! Compiler-local identifier naming and diagnostic helpers.
 //!
 //! WHAT: owns naming-style checks and structured diagnostic construction for
-//! identifiers; shared character and reserved-name rules come from moth-lexical.
+//! identifiers, plus the exact names Moth source reserves semantically; shared character and
+//! reserved-name rules come from moth-lexical.
 //! WHY: compiler presentation and diagnostics must remain local without duplicating neutral name
-//! policy across frontend stages.
+//! policy across frontend stages. MON shares the lexical rules but none of the semantic names.
 
+use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{NamingConvention, ReservedNameOwner};
+use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::keywords;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -110,6 +114,57 @@ pub(crate) fn ensure_not_keyword_shadow_identifier(
     }
 
     Ok(())
+}
+
+/// Checks the name of a new declaration or binding before its category casing.
+///
+/// WHAT: rejects shared reserved words and the exact execution constraint names.
+/// WHY: a constraint name fails most casing rules, and advice to recase it would hide that the
+///      compiler owns the spelling. Field labels and variants are reached through their type, so
+///      they use only `ensure_not_keyword_shadow_identifier`.
+pub(crate) fn ensure_bindable_name(
+    name: StringId,
+    span: Option<SourceSpan>,
+    string_table: &StringTable,
+) -> IdentifierPolicyResult<()> {
+    ensure_not_keyword_shadow_identifier(name, span, string_table)?;
+    if ExecutionConstraint::from_name(string_table.resolve(name)).is_some() {
+        return Err(names_declarations::reserved_name_collision(
+            name,
+            ReservedNameOwner::ExecutionConstraint,
+            span,
+        ));
+    }
+    Ok(())
+}
+
+/// Rejects a binding that would claim an exact name Moth predefines.
+///
+/// WHAT: covers the `String` alias, the core cast traits and the execution constraints.
+/// WHY: these names are ordinary identifiers lexically, so every place that publishes or shadows
+///      a visible name asks this one classifier.
+pub(crate) fn compiler_owned_name_collision(
+    name: StringId,
+    span: Option<SourceSpan>,
+    string_table: &StringTable,
+) -> Option<DiagnosticDraft> {
+    let spelling = string_table.resolve(name);
+    // Every predefined name starts with an uppercase letter, unlike an ordinary value binding.
+    if !spelling.starts_with(|first: char| first.is_ascii_uppercase()) {
+        return None;
+    }
+    let owner = if spelling == STRING_TYPE_SPELLING {
+        ReservedNameOwner::PredefinedTypeAlias
+    } else if is_core_cast_trait_name(spelling) {
+        ReservedNameOwner::CoreTrait
+    } else if ExecutionConstraint::from_name(spelling).is_some() {
+        ReservedNameOwner::ExecutionConstraint
+    } else {
+        return None;
+    };
+    Some(names_declarations::reserved_name_collision(
+        name, owner, span,
+    ))
 }
 
 /// Reports a reserved word used where a binding or declaration name belongs.

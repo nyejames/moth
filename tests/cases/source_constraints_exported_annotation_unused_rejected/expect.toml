@@ -9,5 +9,5 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.fast_operation"
 path = "input/impl.moth"
-line = 2
-column = 1
+line = 3
+column = 5

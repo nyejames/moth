@@ -36,7 +36,7 @@ fn diagnostic_suggestions_are_limited_to_the_occurrence() {
 
     assert_eq!(
         registry.supported_directives_for_diagnostic(DirectiveOccurrence::Source),
-        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math', '$safe_math', '$infallible'",
+        "'$export', '$config', '$doc', '$todo', '$region', '$runtime', '$fast_math'",
         "a source position must not suggest template-only directives"
     );
     assert!(
@@ -88,55 +88,18 @@ fn export_and_config_are_source_modifiers() {
 }
 
 #[test]
-fn lexical_constraint_directives_share_one_target_contract() {
+fn fast_math_is_a_parameterless_source_modifier() {
     let built_ins = StyleDirectiveRegistry::built_ins();
-
-    for (name, kind) in [
-        ("fast_math", SourceDirectiveKind::FastMath),
-        ("safe_math", SourceDirectiveKind::SafeMath),
-        ("infallible", SourceDirectiveKind::Infallible),
-    ] {
-        let directive = built_ins
-            .find(name)
-            .unwrap_or_else(|| panic!("missing '${name}' directive"));
-        assert!(
-            matches!(
-                directive.kind,
-                StyleDirectiveKind::SourceModifier {
-                    kind: attached,
-                    operand: SourceModifierOperand::None,
-                } if attached == kind
-            ),
-            "'${name}' must use the shared parameterless constraint target"
-        );
-    }
-}
-
-#[test]
-fn constraint_sets_union_and_report_their_active_modes() {
-    let all = SourceConstraintSet::default()
-        .with_directive(SourceDirectiveKind::FastMath)
-        .with_directive(SourceDirectiveKind::SafeMath)
-        .with_directive(SourceDirectiveKind::Infallible);
-    assert!(!all.is_empty());
-    assert!(all.fast_math_active());
-    assert!(all.safe_math_active());
-    assert!(all.infallible_active());
-
-    let docs_only = SourceConstraintSet::default()
-        .with_directive(SourceDirectiveKind::Doc)
-        .with_directive(SourceDirectiveKind::Todo);
-    assert!(
-        docs_only.is_empty(),
-        "metadata directives are not constraints"
-    );
-
-    let inherited = SourceConstraintSet::default()
-        .with_directive(SourceDirectiveKind::FastMath)
-        .union(SourceConstraintSet::default().with_directive(SourceDirectiveKind::SafeMath));
-    assert!(inherited.fast_math_active());
-    assert!(inherited.safe_math_active());
-    assert!(!inherited.infallible_active());
+    let directive = built_ins
+        .find("fast_math")
+        .expect("missing '$fast_math' directive");
+    assert!(matches!(
+        directive.kind,
+        StyleDirectiveKind::SourceModifier {
+            kind: SourceDirectiveKind::FastMath,
+            operand: SourceModifierOperand::None,
+        }
+    ));
 }
 
 #[test]

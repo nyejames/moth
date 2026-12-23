@@ -33,9 +33,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Constraint contracts in callable heads and statements](./plans/constraint-contracts-migration-plan.md) - **Accepted design, next in sequence.** Adopt the [constraint contract design](../constraint-and-structured-comments-design.md): use `must NOT_FAIL`, `must NOT_USE_FAST_MATH` and `must NOT_SUSPEND` in callable heads and trait requirements, and the two numeric constraints on complete statements. Protect exact constraint names through semantic resolution, separate required guarantees from proven effects and retain nested callback contracts. Keep `$fast_math` as a preceding behaviour modifier. Closure execution and suspension proof retain their separate delivery gates.
-
-- [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued after constraint contracts.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
+- [Structured documentation and template head comments](./plans/structured-comments-migration-plan.md) - **Accepted design, queued next.** Replace `$doc` with `--[...]` documentation in code. Support balanced line comments in template heads. Remove `$note` and `$todo` and keep TODOs ordinary comment text. Preserve body text and reuse compile-time documentation folding.
 
 - [Extend slot loops beyond direct placement](./plans/slot-loop-expansion-plan.md) - **Queued after structured comments.** Prove portable field reads and conditions first, then qualify constant signed steps and character sources. Decide computed expressions, private calls, per-item iteration and dynamic steps individually. Preserve caller order, donor diagnostics, fixed bounds and target limits.
 
@@ -86,7 +84,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - [contextual constants - design draft](./plans/html-builder-contextual-constants-draft.md) - look at reopening this later.
 contextual constants are useful for things like components that want to use builder compile time info at the point of their actual use (e.g canonical page url).
 
-- [Verified constraints with Moth predicates](../verified-constraints-proposal.md) - **Pending design, reopen in late beta after built-in testing.** Explore user-authored ALL_CAPS constraint declarations with typed Bool predicate bodies, ordinary module/package selection and `must` application. Try the scalar proof and counterexample witnesses before settling the final design. Consider parameterised specifications and richer mathematical properties later. This is a design review point, not a scheduled implementation or prerequisite for the builtin constraint migration.
+- [Verified constraints with Moth predicates](../verified-constraints-proposal.md) - **Pending design, reopen in late beta after built-in testing.** Explore user-authored ALL_CAPS constraint declarations with typed Bool predicate bodies, ordinary module/package selection and `must` application. Try the scalar proof and counterexample witnesses before settling the final design. Consider parameterised specifications and richer mathematical properties later. This is a design review point, not a scheduled implementation.
 
 ## Adding and maintaining plans
 
@@ -394,11 +392,10 @@ until their contracts are settled.
 
 ## Possible additional constraints
 
-The [constraint contract design](../constraint-and-structured-comments-design.md) separates the queued builtin `must` migration from [named mathematical proof research](../verified-constraints-proposal.md). Reopen the latter at its late-beta review point above. User-authored constraints remain pending design. The migration authorises no new proof syntax, solver or extensible verifier.
+The [constraint contract design](../constraint-and-structured-comments-design.md) separates the builtin `must` constraints from [named mathematical proof research](../verified-constraints-proposal.md). Reopen the latter at its late-beta review point above. User-authored constraints remain pending design. The builtin set authorises no new proof syntax, solver or extensible verifier.
 
-The delivered Alpha constraints foundation implements `$fast_math`, `$safe_math`
-and `$infallible`. The queued migration retains `$fast_math` as a mode and
-replaces the guarantee spellings with `must` contracts. Its accepted scope need not grow into a general effects system. Future restrictions require their own design and cost justification,
+The delivered constraints foundation implements the `$fast_math` mode with
+`must NOT_USE_FAST_MATH` and `must NOT_FAIL`. It need not grow into a general effects system. Future restrictions require their own design and cost justification,
 not reserved syntax or speculative compiler machinery.
 
 Explore purity, absence of IO and possibly absence of wrapping later. These remain future

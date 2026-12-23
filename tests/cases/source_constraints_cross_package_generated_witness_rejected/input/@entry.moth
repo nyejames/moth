@@ -1,7 +1,9 @@
 @helper double
 
-$safe_math
-caller {value I32  -> I32:
+caller {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return double(value)
 }
 

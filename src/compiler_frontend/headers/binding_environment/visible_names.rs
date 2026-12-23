@@ -7,15 +7,12 @@
 //! MUST NOT: resolve dependency paths to files or external packages (that belongs in target
 //! and public export resolution).
 
-use crate::compiler_frontend::builtins::casts::traits::for_each_core_cast_trait_name;
-use crate::compiler_frontend::compiler_messages::ReservedNameOwner;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
-use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::NamespaceRecordSource;
 use crate::compiler_frontend::headers::binding_environment::diagnostics;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::identifier_policy::compiler_owned_name_collision;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::FxHashMap;
@@ -47,8 +44,6 @@ pub(crate) enum VisibleNameBinding {
     NamespaceRecord {
         record_source: NamespaceRecordSource,
     },
-    /// A compiler-owned name that user bindings cannot claim.
-    Reserved(ReservedNameOwner),
 }
 
 /// Stored entry for a registered visible name, including the binding and its authored span.
@@ -76,51 +71,27 @@ impl VisibleNameRegistry {
         }
     }
 
-    /// Make compiler-owned names participate in ordinary binding collisions.
-    pub(crate) fn reserve_compiler_names(&mut self, string_table: &mut StringTable) {
-        self.reserve(
-            string_table.intern(STRING_TYPE_SPELLING),
-            ReservedNameOwner::PredefinedTypeAlias,
-        );
-        for_each_core_cast_trait_name(|trait_name| {
-            self.reserve(
-                string_table.intern(trait_name),
-                ReservedNameOwner::CoreTrait,
-            );
-        });
-    }
-
-    fn reserve(&mut self, name: StringId, owner: ReservedNameOwner) {
-        self.names.insert(
-            name,
-            VisibleNameEntry {
-                binding: VisibleNameBinding::Reserved(owner),
-                span: None,
-            },
-        );
-    }
-
     /// Attempt to register a visible name while retaining its exact authored span.
     ///
     /// WHY: same target from two sources (e.g., re-binding the same symbol) is harmless. Different
     /// targets with the same local spelling are a collision.
     ///
     /// Returns `Ok(())` when the name is registered or already present with the same target.
-    /// Returns `Err` with a structured diagnostic when the name collides with a different target.
+    /// Returns `Err` with a structured diagnostic when the name collides with a different target
+    /// or claims a compiler-owned name.
     pub(crate) fn register(
         &mut self,
         local_name: StringId,
         binding: VisibleNameBinding,
         span: Option<SourceSpan>,
+        string_table: &StringTable,
     ) -> Result<(), DiagnosticDraft> {
+        if let Some(diagnostic) = compiler_owned_name_collision(local_name, span, string_table) {
+            return Err(diagnostic);
+        }
         if let Some(entry) = self.names.get(&local_name) {
             if is_same_target(&entry.binding, &binding) {
                 return Ok(());
-            }
-            if let VisibleNameBinding::Reserved(owner) = entry.binding {
-                return Err(names_declarations::reserved_name_collision(
-                    local_name, owner, span,
-                ));
             }
             let diagnostic = diagnostics::dependency_name_collision(local_name, span, entry.span);
             return Err(diagnostic);
@@ -158,21 +129,6 @@ impl VisibleNameRegistry {
             self.names.remove(&local_name);
         }
     }
-}
-
-/// Check bindings registered outside the per-file registry against the predefined type alias.
-pub(crate) fn predefined_type_alias_collision(
-    name: StringId,
-    span: Option<SourceSpan>,
-    string_table: &StringTable,
-) -> Option<DiagnosticDraft> {
-    (string_table.resolve(name) == STRING_TYPE_SPELLING).then(|| {
-        names_declarations::reserved_name_collision(
-            name,
-            ReservedNameOwner::PredefinedTypeAlias,
-            span,
-        )
-    })
 }
 
 /// Determine whether two bindings refer to the same underlying target.

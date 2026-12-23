@@ -962,11 +962,7 @@ impl Completion<'_, '_> {
                     .claim_numeric_template_operand(intake.source)?;
                 if let Some((header, group)) = intake.range_header {
                     if group == range_headers.len() {
-                        range_headers.push((
-                            header,
-                            [None, None, None],
-                            intake.policy.constraints.fast_math_active(),
-                        ));
+                        range_headers.push((header, [None, None, None], intake.policy.fast_math));
                     }
                     // Start and end precede the step. Only the first demand needs
                     // their literal destination; all copies have the same bounds.
@@ -3272,7 +3268,7 @@ impl Completion<'_, '_> {
                             end_kind: progress.end_kind,
                             step: value,
                             omitted_start_span: progress.span,
-                            fast_math: self.context.source_constraints().fast_math_active(),
+                            fast_math: self.context.fast_math_active(),
                         },
                         self.type_interner,
                         self.expression_builder,

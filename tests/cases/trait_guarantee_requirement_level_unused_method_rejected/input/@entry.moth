@@ -1,0 +1,26 @@
+RATIO = {
+    top {This -> I32},
+    reduce {must NOT_FAIL, This -> I32},
+    halve {This -> I32},
+}
+
+Pair = (
+    left I32,
+    right I32,
+)
+
+top {this Pair -> I32:
+    return this.left // this.right
+}
+
+reduce {this Pair -> I32:
+    return this.left // this.right
+}
+
+halve {this Pair -> I32:
+    return this.left // this.right
+}
+
+Pair must RATIO
+
+io.line("unused")

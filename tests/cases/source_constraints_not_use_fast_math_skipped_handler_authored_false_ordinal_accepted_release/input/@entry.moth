@@ -1,0 +1,19 @@
+-- The catch handler is statically pruned because the division cannot fail. Its fast range loop
+-- body ends in an authored-false assertion, so the generated ordinal update never runs and
+-- `must NOT_USE_FAST_MATH` must accept the guard in both profiles.
+skipped_literal_guard {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> I32
+:
+    result I32 = 10 // 2 catch |error| {
+        $fast_math
+        loop 0 to limit |value, ordinal| {
+            assert(false)
+        }
+        return 0
+    }
+    return result
+}
+
+$runtime
+[: [skipped_literal_guard(2)]]

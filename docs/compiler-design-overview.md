@@ -374,7 +374,7 @@ Diagnostic provenance rides beside these facts. It holds export binding sites an
 
 Per-function calls, capabilities, resource uses and other backend-planning facts live in `ModuleLinkFacts`, not the semantic interface. Semantic constraint guarantees and public interface facts are derived from profile-independent authored semantics, never from an optional profile-dependent executable optimisation. A future optimiser must separately maintain correct executable reachability/link facts without changing those semantic summaries. Constraint guarantees ride the existing call summary and its existing interface equality. They add no separate fingerprint domain. Exported resources carry stable origins, never donor-local IDs, output paths, output routes or rendered URLs. Receiver methods stay attached to their type's exported source surface and cannot be bound, aliased or re-exported independently.
 
-Foreign callable evidence enters these summaries only through compiler-authorised implementation provenance. The existing closed external numeric contract records fast semantics, possible semantic traps and possible recoverable failure independently. An opaque user-provided binding has unknown absence facts, even when its signature has no `Error!` slot. Official compiler-maintained packages and approved vendored Rust libraries may supply checked per-callable facts, including known hazards, without certifying their entire package as `$safe_math` or `$infallible`. Builder registrations cannot promote themselves to trusted evidence. See the [constraints reference](docs/directives/constraints.mtf) for the guarantees checked over reachable calls.
+Foreign callable evidence enters these summaries only through compiler-authorised implementation provenance. The existing closed external numeric contract records fast semantics, possible semantic traps and possible recoverable failure independently. An opaque user-provided binding has unknown absence facts, even when its signature has no `Error!` slot. Official compiler-maintained packages and approved vendored Rust libraries may supply checked per-callable facts, including known hazards, without certifying their entire package as `must NOT_USE_FAST_MATH` or `must NOT_FAIL`. Builder registrations cannot promote themselves to trusted evidence. See the [constraints reference](docs/directives/constraints.mtf) for the guarantees checked over reachable calls.
 
 ### Public-surface and package-export validation
 
@@ -751,7 +751,7 @@ Separate these responsibilities at their real owners:
 
 The common expression record does not carry declaration-only fields, cloned type syntax, absent-default sentinels or rare feature payloads. Underlying semantic types remain `TypeId`s. Authored type syntax stays with retained declarations and source ranges. Diagnostic compaction captures needed display facts into each report's `TypeDisplaySnapshot` before the module-local `TypeEnvironment` can be released. Frozen report views render from that snapshot and the frozen identity context, so no live `TypeEnvironment` or expression store is retained solely for diagnostic display.
 
-Cold facts retain their semantic meaning through folding and replacement. Early pure folding may still need to retain selected fast-operation evidence for `$safe_math`, even when it removes the arithmetic node. An empty contributor list is not by itself proof that all facts are absent: catch eligibility, typed producer conflicts, explicit exits and deferred assertion/catch evidence can still matter. Failure summaries do not repeatedly rescan expression subtrees to reconstruct origin lists. Facts needed after expression storage ends move into the consuming HIR or diagnostic owner first.
+Cold facts retain their semantic meaning through folding and replacement. Early pure folding may still need to retain selected fast-operation evidence for `must NOT_USE_FAST_MATH`, even when it removes the arithmetic node. An empty contributor list is not by itself proof that all facts are absent: catch eligibility, typed producer conflicts, explicit exits and deferred assertion/catch evidence can still matter. Failure summaries do not repeatedly rescan expression subtrees to reconstruct origin lists. Facts needed after expression storage ends move into the consuming HIR or diagnostic owner first.
 
 One `AstPhaseContext` owns the expression store paired with its module-local `TemplateIrStore`. Dynamic TIR expressions and overrides refer only to committed IDs in that expression domain. Each concrete generated AST build and each config or direct-template service has its own pair. No expression ID crosses those domains.
 
@@ -810,7 +810,9 @@ The shared `moth-lexical` owner supplies spelling classification and destination
 
 Canonical numeric references own the full operator matrix. Each operation checks its result in its selected semantic type: equal fixed-type operands keep that type and an out-of-range result fails there rather than widening. Mixed types use the smallest supported common operand domain, with no 32-bit floor. Binary-float operations complete at their selected precision; every `F16` result is rounded and checked for finiteness before a later operation consumes it, even where an `F32` carrier performs the computation. Storage size and carrier width do not widen the semantic result. Comparison, explicit casts, assignment compatibility and operator selection remain separate decisions.
 
-Directive constraints select the semantic arithmetic mode for resolved fixed-integer and binary-float operations. Resolution records `Ordinary` or `Fast` on the completed operation for its lexical scope. A resolved Dec domain always uses `Ordinary`. Mode selection changes neither operand typing nor operator eligibility, and it stays separate from failure delivery and optional proofs. See the [constraints reference](docs/directives/constraints.mtf) for source placement and guarantees and the [numeric backend contract](developer-docs/numeric-backend-contract/numeric-backend-contract.mtf) for operator and backend rules.
+`$fast_math` selects the semantic arithmetic mode for resolved fixed-integer and binary-float operations. Resolution records `Ordinary` or `Fast` on the completed operation for its lexical scope. A resolved Dec domain always uses `Ordinary`. Mode selection changes neither operand typing nor operator eligibility, and it stays separate from failure delivery and optional proofs. See the [constraints reference](docs/directives/constraints.mtf) for source placement and guarantees and the [numeric backend contract](developer-docs/numeric-backend-contract/numeric-backend-contract.mtf) for operator and backend rules.
+
+A `must` constraint never selects a mode. The callable head or statement that requires it retains one authored span per constraint. Nested scopes inherit the fast mode but not the constraint, because verification checks each guarantee over the whole reach of the boundary that wrote it. A demanded trait requirement adds its guarantees to the selected method's own record, so the same boundary check proves them for every concrete instance. Public functions, methods and trait requirements publish their required guarantees without spans, as part of ordinary interface equality.
 
 Result-type resolution retains each completed operator's canonical result, source operand domains,
 conversion boundaries and failure decision. Folding and HIR consume those facts rather than
@@ -1165,8 +1167,8 @@ with the builtin error code and message; it skips the rest of the protected expr
 Simple completed pure expressions may fold eagerly when their result is deterministic, their
 source evaluation is semantics-preserving and any selected fast-operation or other validation
 obligation remains available. A statically known invalid numeric operation uses the established
-compile-time diagnostic. `$infallible` guarantees the runtime execution boundary, while
-`$safe_math` is a guarantee about selected fast arithmetic even when folded. Optional evaluation
+compile-time diagnostic. `must NOT_FAIL` guarantees the runtime execution boundary, while
+`must NOT_USE_FAST_MATH` is a guarantee about selected fast arithmetic even when folded. Optional evaluation
 of ordinary runtime functions never supplies a value for static source selection.
 
 Stage 4 evaluates ordinary runtime functions in no build profile. It prepares no speculative
@@ -1196,7 +1198,7 @@ completion includes joining its owned children. No source Future, task-result
 carrier or general callback ABI is introduced. Canonical suspension and child
 failure facts converge over direct, generated, recursive and imported targets
 before publication. Distinguish spawn edges from ordinary call edges, including
-implicit join effects. `$no_suspend` verifies proven absence using the existing
+implicit join effects. `must NOT_SUSPEND` verifies proven absence using the existing
 constraint attachment and summary-verification infrastructure. Unknown
 foreign behavior cannot prove absence. The inferred facts feed lifetime/borrow
 analysis, link reachability and validated continuation lowering, not a second

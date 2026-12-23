@@ -564,6 +564,7 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
             origin: OriginDeclarationId::Function(origin.clone()),
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 category: PublicFunctionCategory::ConcreteLocal,
                 parameters: [

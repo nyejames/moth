@@ -1,0 +1,18 @@
+CHECKED = {
+    must NOT_FAIL,
+    ratio {must NOT_USE_FAST_MATH, This -> I32},
+}
+
+Pair = (
+    left I32,
+    right I32,
+)
+
+$fast_math
+ratio {this Pair -> I32:
+    return this.left // this.right
+}
+
+Pair must CHECKED
+
+io.line("unused")

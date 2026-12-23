@@ -18,19 +18,22 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, CommonSyntaxMistakeReason, DiagnosticToken, InvalidFunctionSignatureReason,
-    InvalidSignatureMemberReason,
+    CapacityResource, CommonSyntaxMistakeReason, DeferredFeatureReason, DiagnosticToken,
+    InvalidConstraintUseReason, InvalidFunctionSignatureReason, InvalidSignatureMemberReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
 };
+use crate::compiler_frontend::execution_constraints::{
+    AuthoredConstraint, ExecutionConstraint, RequiredConstraints,
+};
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
-    validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, ensure_not_keyword_shadow_identifier,
+    reject_reserved_word_token, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
@@ -138,6 +141,7 @@ pub enum SignatureMemberKind {
 #[derive(Clone, Debug)]
 pub struct CallbackSlotSyntax {
     pub opening: SourceSpan,
+    pub constraints: RequiredConstraints,
     pub parameters: Vec<SignatureMemberSyntax>,
     pub return_contract: FunctionReturnContractSyntax,
     pub closing: SourceSpan,
@@ -248,6 +252,7 @@ impl Default for FunctionReturnContractSyntax {
 /// Parsed function signature shell.
 #[derive(Clone, Debug, Default)]
 pub struct FunctionSignatureSyntax {
+    pub constraints: RequiredConstraints,
     pub parameters: Vec<SignatureMemberSyntax>,
     pub return_contract: FunctionReturnContractSyntax,
     /// Whether this callable runs only during compilation.
@@ -478,7 +483,117 @@ impl FunctionSignatureSyntax {
     }
 }
 
-/// Parse a named callable head from `{parameters -> returns:`.
+/// Parse the constraint prefix that opens a callable head, closure literal or trait.
+///
+/// ENTRY INVARIANT: the stream is positioned immediately after the head's opening `{`.
+/// EXIT INVARIANT: the stream is positioned on the first token after the last constraint and its
+///                 comma, or after leading newlines when the head has no constraint.
+///
+/// WHAT: reads each `must NAME` item and its separating comma, rejecting a repeated name.
+/// WHY: functions, callback signatures, closures, traits and their requirements share one prefix
+///      grammar. The caller's own parser still reports any later boundary it does not accept.
+pub(crate) fn parse_head_constraints(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+) -> Result<RequiredConstraints, HeaderParseFailure> {
+    let mut required = RequiredConstraints::default();
+    token_stream.skip_newlines();
+    while token_stream.current_tag() == TokenTag::MUST {
+        let authored = parse_head_constraint(token_stream, string_table)?;
+        if let Err(earlier) = required.require(authored.constraint, authored.span) {
+            return Err(authored
+                .rejected(InvalidConstraintUseReason::Duplicate)
+                .with_label(Some(earlier), Some(LabelDraftMessage::EarlierConstraint))
+                .into());
+        }
+
+        token_stream.skip_newlines();
+        match token_stream.current_tag() {
+            TokenTag::COMMA => {
+                token_stream.advance();
+                token_stream.skip_newlines();
+            }
+            TokenTag::ARROW | TokenTag::COLON | TokenTag::CLOSE_CURLY => break,
+            tag if callback_head_interrupted(tag) => break,
+            _ => {
+                let found = current_diagnostic_token(token_stream, string_table)?;
+                return Err(token_lexical::expected_token_from_projections(
+                    DiagnosticToken::from_static_tag(TokenTag::COMMA),
+                    found,
+                    current_source_span(token_stream),
+                )
+                .into());
+            }
+        }
+    }
+    Ok(required)
+}
+
+/// Parse one `must NAME` item. Newlines inside a head are free.
+///
+/// ENTRY INVARIANT: the stream is positioned on `must`.
+/// EXIT INVARIANT: the stream is positioned immediately after the name.
+fn parse_head_constraint(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+) -> SignatureMemberParseResult<AuthoredConstraint> {
+    let must_span = current_source_span(token_stream).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "head constraint has no `must` span",
+        )
+    })?;
+    token_stream.advance();
+    token_stream.skip_newlines();
+    let name = token_stream
+        .current_string_id_in(string_table)
+        .map_err(HeaderParseFailure::Infrastructure)?
+        .zip(current_source_span(token_stream));
+    let authored = AuthoredConstraint::classify(must_span, name, string_table)?;
+    token_stream.advance();
+    Ok(authored)
+}
+
+/// Report a constraint written after the head prefix, among the parameters or results.
+///
+/// ENTRY INVARIANT: the stream is positioned on `must`.
+pub(crate) fn misplaced_head_constraint(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+) -> HeaderParseFailure {
+    misplaced_constraint(
+        token_stream,
+        string_table,
+        InvalidConstraintUseReason::AfterParameters,
+    )
+}
+
+/// Report a constraint written outside its prefix, unless its name is itself invalid.
+///
+/// ENTRY INVARIANT: the stream is positioned on `must`.
+pub(crate) fn misplaced_constraint(
+    token_stream: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+    reason: InvalidConstraintUseReason,
+) -> HeaderParseFailure {
+    match parse_head_constraint(token_stream, string_table) {
+        Ok(authored) => authored.rejected(reason).into(),
+        Err(failure) => failure,
+    }
+}
+
+/// Defer `must NOT_SUSPEND` once its whole head has parsed, because nothing verifies it yet.
+pub(crate) fn deferred_suspension_constraint(
+    constraints: &RequiredConstraints,
+) -> Option<DiagnosticDraft> {
+    let span = constraints.span(ExecutionConstraint::NotSuspend)?;
+    Some(names_declarations::deferred_feature_reason(
+        DeferredFeatureReason::NotSuspendConstraint,
+        Some(span),
+    ))
+}
+
+/// Parse a named callable head from `{constraints, parameters -> returns:`.
 ///
 /// ENTRY INVARIANT: the stream is positioned on the opening `{`.
 /// EXIT INVARIANT: the stream is positioned immediately after the body separator `:`.
@@ -491,6 +606,13 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
     pending_defaults: &mut Vec<PendingSignatureDefault>,
 ) -> SignatureMemberParseResult<FunctionSignatureSyntax> {
     token_stream.advance();
+    token_stream.skip_newlines();
+    if evaluation == CallableEvaluation::Const && token_stream.current_tag() == TokenTag::MUST {
+        return Err(parse_head_constraint(token_stream, string_table)?
+            .rejected(InvalidConstraintUseReason::CompileTimeTarget)
+            .into());
+    }
+    let constraints = parse_head_constraints(token_stream, string_table)?;
 
     let mut outputs = SignatureMemberParseOutputs {
         path_fork,
@@ -512,7 +634,11 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
         token_stream.advance(); // past the head/body colon
         FunctionReturnContractSyntax::Returns(Vec::new())
     };
+    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
+        return Err(diagnostic.into());
+    }
     Ok(FunctionSignatureSyntax {
+        constraints,
         parameters,
         return_contract,
         evaluation,
@@ -800,6 +926,11 @@ pub(super) fn parse_signature_members_syntax(
                 expecting_member = true;
             }
 
+            // The head's constraint prefix is already consumed.
+            TokenTag::MUST if member_context.braced() => {
+                return Err(misplaced_head_constraint(token_stream, string_table));
+            }
+
             TokenTag::MUST | TokenTag::TRAIT_THIS => {
                 let keyword = reserved_trait_keyword_or_dispatch_mismatch_for_tag(
                     token_stream.current_tag(),
@@ -907,7 +1038,17 @@ fn parse_signature_member_syntax(
 ) -> SignatureMemberParseResult<SignatureMemberSyntax> {
     let member_span = current_source_span(token_stream);
     if !allow_reserved_this && let Some(name_id) = outputs.path_fork.component(full_name) {
-        ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
+        match member_context {
+            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField => {
+                ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
+            }
+            SignatureMemberContext::FunctionParameter
+            | SignatureMemberContext::CallbackParameter
+            | SignatureMemberContext::TraitCallbackParameter
+            | SignatureMemberContext::TraitRequirement => {
+                ensure_bindable_name(name_id, member_span, string_table)?;
+            }
+        }
     }
 
     if let Some(name_id) = outputs.path_fork.component(full_name) {
@@ -1042,6 +1183,8 @@ fn parse_signature_member_syntax(
             None
         }
         TokenTag::SYMBOL | TokenTag::THIS | TokenTag::END if member_context.braced() => None,
+        // The member loop reports a constraint written after a parameter.
+        TokenTag::MUST if member_context.braced() => None,
         tag if member_context.braced()
             && (tag.is_builtin_scalar_type_name() || tag == TokenTag::DATATYPE_NONE) =>
         {
@@ -1121,6 +1264,7 @@ fn parse_callback_slot(
         SignatureMemberContext::CallbackParameter
     };
     token_stream.advance();
+    let constraints = parse_head_constraints(token_stream, string_table)?;
     let parameters = parse_signature_members_syntax(
         token_stream,
         string_table,
@@ -1139,6 +1283,9 @@ fn parse_callback_slot(
         FunctionReturnContractSyntax::default()
     };
     let closing = close_signature_head(token_stream, string_table, opening)?;
+    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
+        return Err(diagnostic.into());
+    }
     if receiving_context.braced() {
         token_stream.skip_newlines();
     }
@@ -1203,6 +1350,7 @@ fn parse_callback_slot(
     }
     Ok(CallbackSlotSyntax {
         opening,
+        constraints,
         parameters,
         return_contract,
         closing,
@@ -1320,6 +1468,9 @@ fn collect_member_default_range(
                         ))
                     && !continues_completed_default(tag, cursor, inline_if_elses > 0)
                 {
+                    if tag == TokenTag::MUST && member_context.braced() {
+                        return Err(misplaced_head_constraint(token_stream, string_table));
+                    }
                     return Err(token_lexical::expected_token_from_projections(
                         DiagnosticToken::from_static_tag(TokenTag::COMMA),
                         current_diagnostic_token(token_stream, string_table)?,
@@ -1499,6 +1650,7 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
         )
     })?;
     token_stream.advance();
+    let constraints = parse_head_constraints(token_stream, string_table)?;
     let mut outputs = SignatureMemberParseOutputs {
         path_fork,
         pending_defaults,
@@ -1526,6 +1678,7 @@ pub(crate) fn parse_trait_requirement_signature_syntax(
 
     close_signature_head(token_stream, string_table, opening)?;
     Ok(FunctionSignatureSyntax {
+        constraints,
         parameters,
         return_contract,
         evaluation: CallableEvaluation::Runtime,
@@ -1628,6 +1781,9 @@ fn parse_return_contract_syntax(
         if token_stream.current_tag() == TokenTag::BANG {
             return Err(never_cannot_combine(token_stream, string_table));
         }
+        if token_stream.current_tag() == TokenTag::MUST {
+            return Err(misplaced_head_constraint(token_stream, string_table));
+        }
 
         return_slots.push(parse_value_return_type_syntax(
             token_stream,
@@ -1657,6 +1813,9 @@ fn parse_return_contract_syntax(
         }
 
         match boundary {
+            TokenTag::MUST => {
+                return Err(misplaced_head_constraint(token_stream, string_table));
+            }
             TokenTag::SYMBOL
                 if token_stream
                     .current_string_id_in(string_table)
@@ -1747,6 +1906,7 @@ fn finish_never_return_contract(
             token_stream.advance();
             Ok(FunctionReturnContractSyntax::Never)
         }
+        (_, TokenTag::MUST) => Err(misplaced_head_constraint(token_stream, string_table)),
         (
             ReturnContractEnd::FunctionBody,
             TokenTag::CLOSE_CURLY | TokenTag::END | TokenTag::EOF,

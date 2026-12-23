@@ -1128,7 +1128,7 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
                 InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
                 None,
             ),
-            "Keyword 'must' is trait-only syntax",
+            "Keyword 'must' cannot be used here.",
             "MustOutsideTraitSyntax",
         ),
         (

@@ -25,8 +25,7 @@ defaulted {value String = [card:[helpers.module_insert]default] -> String:
     return value
 }
 
-$safe_math
-inactive {  -> String:
+inactive {must NOT_USE_FAST_MATH -> String:
     $fast_math
     if false {
         insert #String = [in title:[1 + 2]]

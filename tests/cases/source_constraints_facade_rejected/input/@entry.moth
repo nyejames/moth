@@ -1,7 +1,9 @@
 @helper public_wrapper
 
-$safe_math
-facade_wrapper {value I32  -> I32:
+facade_wrapper {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return public_wrapper(value)
 }
 

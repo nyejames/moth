@@ -25,6 +25,7 @@ use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::{ConstraintSet, RequiredConstraints};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
@@ -163,6 +164,7 @@ struct StablePrivateTraitRequirement {
     receiver_mutable: bool,
     parameters: Box<[StablePrivateTraitParameter]>,
     return_contract: StableTraitReturnContract,
+    constraints: ConstraintSet,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
 }
 
@@ -492,6 +494,8 @@ pub(super) fn install_private_semantic_closure(
                 receiver,
                 parameters,
                 return_contract,
+                constraints: stable_requirement.constraints,
+                constraint_sites: RequiredConstraints::default(),
                 span: stable_requirement.span,
             });
         }
@@ -788,6 +792,7 @@ impl ModuleMaterialisationCapture {
                         receiver_mutable,
                         parameters,
                         return_contract,
+                        constraints: requirement.constraints,
                         span: requirement.span,
                     })
                 })

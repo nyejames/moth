@@ -365,8 +365,7 @@ impl<'a> HirBuilder<'a> {
                 .boundaries
                 .push(HirConstraintBoundary {
                     statement: boundary.statement,
-                    constraints: boundary.constraints,
-                    directive_spans: boundary.directive_spans,
+                    required: boundary.required,
                 });
         }
 
@@ -508,7 +507,7 @@ impl<'a> HirBuilder<'a> {
                 // A generated `$fast_math` range ordinal keeps ordinary checked semantics (so it
                 // never wraps) but delivers its overflow fatally. Fast authored operations hit
                 // the arm above, so a fatal operation here is the generated ordinal; it must still
-                // count as fast range evidence or `$safe_math` accepts a trapping loop.
+                // count as fast range evidence or `must NOT_USE_FAST_MATH` accepts a trapping loop.
                 HirStatementKind::NumericOp {
                     failure_mode: NumericFailureMode::Fatal,
                     ..

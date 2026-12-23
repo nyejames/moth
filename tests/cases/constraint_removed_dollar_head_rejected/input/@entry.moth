@@ -1,0 +1,6 @@
+$infallible
+run {:
+    return
+}
+
+run()

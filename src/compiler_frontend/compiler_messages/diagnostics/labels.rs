@@ -86,7 +86,12 @@ pub(crate) enum LabelDraftMessage {
     BuiltinWriteBackOrigin {
         target_type_id: TypeId,
     },
-    ConstraintDirective,
+    RequiredConstraint,
+    /// The trait name in a conformance whose method fails a guarantee.
+    ConformanceConstraint,
+    /// The trait's own `must` for the guarantee a conformance requires.
+    TraitConstraint,
+    EarlierConstraint,
     ConstraintEvidence,
     ConstraintCallHop,
 }
@@ -101,6 +106,9 @@ impl LabelMessageCode {
     pub(super) const PREVIOUS_DECLARATION: Self = Self(1);
     pub(super) const EARLIER_SELECTED_FIELD: Self = Self(52);
     pub(super) const EARLIER_CAPTURE_BINDING: Self = Self(53);
+    pub(super) const EARLIER_CONSTRAINT: Self = Self(54);
+    pub(super) const CONFORMANCE_CONSTRAINT: Self = Self(55);
+    pub(super) const TRAIT_CONSTRAINT: Self = Self(56);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -131,7 +139,7 @@ impl LabelMessageCode {
     pub(super) const UNCLOSED_DELIMITER_STARTS_HERE: Self = Self(28);
     pub(super) const INNER_BLOCK_CLOSER: Self = Self(29);
     pub(super) const SCOPE_CLOSER_BEFORE_THIS: Self = Self(32);
-    pub(super) const CONSTRAINT_DIRECTIVE: Self = Self(33);
+    pub(super) const REQUIRED_CONSTRAINT: Self = Self(33);
     pub(super) const CONSTRAINT_EVIDENCE: Self = Self(34);
     pub(super) const CONSTRAINT_CALL_HOP: Self = Self(35);
     pub(super) const CONST_REFERENCE_ACQUIRED: Self = Self(36);
@@ -205,7 +213,10 @@ impl LabelMessageCode {
             Self::UNCLOSED_DELIMITER_STARTS_HERE => "UNCLOSED_DELIMITER_STARTS_HERE",
             Self::INNER_BLOCK_CLOSER => "INNER_BLOCK_CLOSER",
             Self::SCOPE_CLOSER_BEFORE_THIS => "SCOPE_CLOSER_BEFORE_THIS",
-            Self::CONSTRAINT_DIRECTIVE => "CONSTRAINT_DIRECTIVE",
+            Self::REQUIRED_CONSTRAINT => "REQUIRED_CONSTRAINT",
+            Self::CONFORMANCE_CONSTRAINT => "CONFORMANCE_CONSTRAINT",
+            Self::TRAIT_CONSTRAINT => "TRAIT_CONSTRAINT",
+            Self::EARLIER_CONSTRAINT => "EARLIER_CONSTRAINT",
             Self::CONSTRAINT_EVIDENCE => "CONSTRAINT_EVIDENCE",
             Self::CONSTRAINT_CALL_HOP => "CONSTRAINT_CALL_HOP",
             Self::CONFLICTS_WITH_EARLIER_HEAD_ITEM => "CONFLICTS_WITH_EARLIER_HEAD_ITEM",
@@ -390,7 +401,10 @@ pub(super) fn encode_label(
             data: [pending_type_word(target_type_id)?, 0],
             ..plain(LabelMessageCode::BUILTIN_WRITE_BACK_ORIGIN)
         },
-        LabelDraftMessage::ConstraintDirective => plain(LabelMessageCode::CONSTRAINT_DIRECTIVE),
+        LabelDraftMessage::RequiredConstraint => plain(LabelMessageCode::REQUIRED_CONSTRAINT),
+        LabelDraftMessage::ConformanceConstraint => plain(LabelMessageCode::CONFORMANCE_CONSTRAINT),
+        LabelDraftMessage::TraitConstraint => plain(LabelMessageCode::TRAIT_CONSTRAINT),
+        LabelDraftMessage::EarlierConstraint => plain(LabelMessageCode::EARLIER_CONSTRAINT),
         LabelDraftMessage::ConstraintEvidence => plain(LabelMessageCode::CONSTRAINT_EVIDENCE),
         LabelDraftMessage::ConstraintCallHop => plain(LabelMessageCode::CONSTRAINT_CALL_HOP),
     })
@@ -570,7 +584,10 @@ impl LabelWord {
             LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS => {
                 DurableLabelMessage::ScopeCloserBeforeThis
             }
-            LabelMessageCode::CONSTRAINT_DIRECTIVE => DurableLabelMessage::ConstraintDirective,
+            LabelMessageCode::REQUIRED_CONSTRAINT => DurableLabelMessage::RequiredConstraint,
+            LabelMessageCode::CONFORMANCE_CONSTRAINT => DurableLabelMessage::ConformanceConstraint,
+            LabelMessageCode::TRAIT_CONSTRAINT => DurableLabelMessage::TraitConstraint,
+            LabelMessageCode::EARLIER_CONSTRAINT => DurableLabelMessage::EarlierConstraint,
             LabelMessageCode::CONSTRAINT_EVIDENCE => DurableLabelMessage::ConstraintEvidence,
             LabelMessageCode::CONSTRAINT_CALL_HOP => DurableLabelMessage::ConstraintCallHop,
             LabelMessageCode::MISSING_EXPORT_DECLARATION => {
@@ -678,7 +695,10 @@ pub(crate) enum DurableLabelMessage<'a> {
     BuiltinWriteBackOrigin {
         target_type: TypeDisplayId,
     },
-    ConstraintDirective,
+    RequiredConstraint,
+    ConformanceConstraint,
+    TraitConstraint,
+    EarlierConstraint,
     ConstraintEvidence,
     ConstraintCallHop,
 }

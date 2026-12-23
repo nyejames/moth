@@ -359,48 +359,57 @@ fn namespace_dependency_alias_rejects_keyword_shadow_name_variants() {
 }
 
 #[test]
-fn binding_registry_protects_the_exact_predefined_text_alias() {
+fn binding_registry_protects_exact_compiler_owned_names() {
     let mut string_table = StringTable::new();
     let mut registry = VisibleNameRegistry::new();
-    registry.reserve_compiler_names(&mut string_table);
-
     let mut spans = ExtendedSpanBuilder::new();
-    let span = SourceSpan::new(
-        SourceId::COMPILATION_ROOT,
-        LocalSpan::exact(23, "String".len() as u32, &mut spans).expect("test span fits"),
-    );
 
-    let name = string_table.intern("String");
-    let error = registry
-        .register(
-            name,
-            VisibleNameBinding::TypeAlias {
-                canonical_path: PathId::ROOT,
-            },
-            Some(span),
-        )
-        .expect_err("a user alias cannot claim the predefined alias spelling");
-    let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
-    let diagnostic = diagnostics
-        .first()
-        .expect("expected one collision diagnostic");
-    let facts = diagnostic
-        .family_view::<ReservedNameCollisionView>()
-        .expect("expected the reserved-name diagnostic family");
-    assert_eq!(facts.name, name);
-    assert_eq!(facts.reserved_by, ReservedNameOwner::PredefinedTypeAlias);
-    assert_eq!(primary_span(diagnostic), Some(span));
+    for (spelling, owner) in [
+        ("String", ReservedNameOwner::PredefinedTypeAlias),
+        ("CASTABLE_TO_STRING", ReservedNameOwner::CoreTrait),
+        ("NOT_FAIL", ReservedNameOwner::ExecutionConstraint),
+        ("NOT_USE_FAST_MATH", ReservedNameOwner::ExecutionConstraint),
+        ("NOT_SUSPEND", ReservedNameOwner::ExecutionConstraint),
+    ] {
+        let span = SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact(23, spelling.len() as u32, &mut spans).expect("test span fits"),
+        );
+        let name = string_table.intern(spelling);
+        let error = registry
+            .register(
+                name,
+                VisibleNameBinding::TypeAlias {
+                    canonical_path: PathId::ROOT,
+                },
+                Some(span),
+                &string_table,
+            )
+            .expect_err("a user binding cannot claim a compiler-owned spelling");
+        let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
+        let diagnostic = diagnostics
+            .first()
+            .expect("expected one collision diagnostic");
+        let facts = diagnostic
+            .family_view::<ReservedNameCollisionView>()
+            .expect("expected the reserved-name diagnostic family");
+        assert_eq!(facts.name, name);
+        assert_eq!(facts.reserved_by, owner);
+        assert_eq!(primary_span(diagnostic), Some(span));
+    }
 
-    for name in ["string", "_string"] {
+    for spelling in ["string", "_string", "not_fail", "NotFail", "_NOT_FAIL"] {
+        let name = string_table.intern(spelling);
         registry
             .register(
-                string_table.intern(name),
+                name,
                 VisibleNameBinding::SameFileDeclaration {
                     declaration_path: PathId::ROOT,
                 },
-                Some(span),
+                None,
+                &string_table,
             )
-            .expect("the predefined alias does not reserve other spellings");
+            .expect("compiler-owned names do not reserve other spellings");
     }
 }
 
@@ -2562,6 +2571,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 fields: Vec::new(),
                 variants: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
+                    constraints: Default::default(),
                     evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),
                     category: PublicReceiverMethodCategory::ConcreteLocal,

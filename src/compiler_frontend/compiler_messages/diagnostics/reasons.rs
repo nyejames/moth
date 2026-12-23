@@ -989,8 +989,8 @@ pub enum InvalidTemplateDirectiveReason {
     /// A source modifier attached to a declaration or dependency clause its contract does not
     /// accept.
     WrongTarget,
-    /// A constraint directive attached to a compile-time `#` function or to a statement inside one.
-    /// Compile-time functions and their bodies are never constraint targets.
+    /// `$fast_math` attached to a compile-time `#` function or to a statement inside one.
+    /// Compile-time functions and their bodies never select a runtime numeric mode.
     CompileTimeFunctionTarget,
     /// Two same-line source directives were written without whitespace between them.
     MissingSeparator,
@@ -1373,6 +1373,7 @@ pub enum ReservedNameOwner {
     Keyword,
     CoreTrait,
     PredefinedTypeAlias,
+    ExecutionConstraint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2241,6 +2242,7 @@ pub enum DeferredFeatureReason {
     DeclaredRegion,
     CallbackSlot,
     Channels,
+    NotSuspendConstraint,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
@@ -2526,7 +2528,42 @@ pub enum GenericInferenceSubject {
     NominalType,
 }
 
-/// Why one `$safe_math` or `$infallible` boundary failed verification.
+/// Why one authored constraint is not accepted where it was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvalidConstraintUseReason {
+    /// No name follows `must`.
+    NameExpected,
+    /// The name is not one of the compiler-known constraints.
+    UnknownConstraint,
+    /// The same constraint appears twice in one head, trait or prefix run.
+    Duplicate,
+    /// A head constraint follows a parameter or sits in the results.
+    AfterParameters,
+    /// A prefix shares its physical line with other source.
+    NotOnOwnLine,
+    /// A prefix run has no following target.
+    Dangling,
+    /// A prefix precedes a declaration or statement that cannot carry constraints.
+    WrongTarget,
+    /// A prefix precedes a callable declaration, whose constraints are written in its head.
+    BelongsInHead,
+    /// The boundary runs only during compilation.
+    CompileTimeTarget,
+    /// `NOT_SUSPEND` prefixes a statement, but it applies only to callable heads.
+    SuspensionOnStatement,
+    /// A bare constraint name stands where a type belongs.
+    NameUsedAsType,
+    /// A bare constraint name stands where a value belongs.
+    NameUsedAsValue,
+    /// A bare constraint name stands where a generic limit or conformance needs a trait.
+    NameUsedAsTrait,
+    /// A trait's own constraint follows one of its method requirements.
+    AfterRequirement,
+    /// A trait states constraints and declares no method for them to apply to.
+    TraitWithoutRequirement,
+}
+
+/// Why one `must NOT_USE_FAST_MATH` or `must NOT_FAIL` boundary failed verification.
 ///
 /// WHAT: one reason per hazard class the post-lane verifier can prove or cannot disprove.
 /// WHY: the user contract distinguishes a fast operation, a fast range guard, a fast write-back,

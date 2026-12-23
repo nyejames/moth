@@ -643,7 +643,7 @@ pub(crate) fn render_invalid_trait_conformance(
 fn invalid_trait_keyword_usage_message(reason: InvalidTraitKeywordUsageReason) -> &'static str {
     match reason {
         InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax => {
-            "Keyword 'must' is trait-only syntax and cannot be used here."
+            "Keyword 'must' cannot be used here. It introduces a constraint or states that a type conforms to a trait."
         }
         InvalidTraitKeywordUsageReason::ThisOutsideTraitSyntax => {
             "Keyword 'This' is trait-local syntax and cannot be used here."

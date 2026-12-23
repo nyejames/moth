@@ -1,0 +1,56 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0039", "MOTH-RULE-0039", "MOTH-RULE-0039", "MOTH-RULE-0039", "MOTH-RULE-0039", "MOTH-RULE-0039", "MOTH-RULE-0039"]
+message_contains = ["'NOT_FAIL' is a reserved execution constraint"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 2
+path = "input/capture/@entry.moth"
+line = 2
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 3
+path = "input/catch_handler/@entry.moth"
+line = 4
+column = 23
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 4
+path = "input/loop_binding/@entry.moth"
+line = 1
+column = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 5
+path = "input/multi_bind/@entry.moth"
+line = 4
+column = 8
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 6
+path = "input/region/@entry.moth"
+line = 1
+column = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 7
+path = "input/template_loop/@entry.moth"
+line = 3
+column = 14

@@ -11,7 +11,7 @@ use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::dependency_clause_syntax::DependencyAlias;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::StringId;
 /// Result for external import registration.
@@ -48,8 +48,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         } = input;
 
         let local_name_span = local_alias.map_or(source_span, |alias| Some(alias.span));
-        ensure_not_keyword_shadow_identifier(local_name, local_name_span, self.string_table)?;
-
         let naming_kind = match symbol_id {
             ExternalSymbolId::Type(_) => IdentifierNamingKind::TypeLike,
             ExternalSymbolId::Function(_) | ExternalSymbolId::Constant(_) => {
@@ -62,6 +60,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             local_name,
             VisibleNameBinding::ExternalImport { symbol_id },
             local_name_span,
+            self.string_table,
         )?;
 
         file_visibility

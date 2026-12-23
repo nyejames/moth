@@ -1,0 +1,28 @@
+SAFE_ADD = {
+    must NOT_FAIL,
+    add {This, amount U8 -> I16},
+    base {must NOT_USE_FAST_MATH, This -> I8},
+}
+
+Counter = (
+    start I8,
+)
+
+add {
+    must NOT_FAIL,
+    must NOT_USE_FAST_MATH,
+    this Counter,
+    amount U8 -> I16
+:
+    return this.start + amount
+}
+
+base {this Counter -> I8:
+    return this.start
+}
+
+Counter must SAFE_ADD
+
+counter = Counter(40)
+$runtime
+[:[counter.add(2)] [counter.base()]]

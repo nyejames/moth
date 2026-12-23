@@ -1,6 +1,6 @@
 # Constraint contracts and structured comments
 
-Status: accepted post-cutover design. Sections 1-6 define the approved replacement surface, to be implemented after the coordinated syntax migration and required frontend/const work. Until each follow-up lands, the existing language references govern the in-flight grammar and the progress matrix records actual support. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
+Status: the constraint sections are delivered for callable heads, statements, traits and public contracts. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own those current rules, and the progress matrix records actual support. Three parts are still to come: callback compatibility with [closures](roadmap/plans/constrained-closures.md), the `must NOT_SUSPEND` proof and matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md). Section 6 is accepted and queued. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
 
 This design separates three roles: directives configure a construct, constraints require proof of a property and comments document source. Preserve existing semantics unless this document explicitly changes them. There is no compatibility dialect.
 
@@ -16,7 +16,7 @@ This design separates three roles: directives configure a construct, constraints
 
 Keep `$export`, `$config`, `$fast_math`, `$runtime` and `$region name` in their existing source-modifier positions with their existing operands and attachment rules. Future `$test`, `$layout`, `$feature` and other directive proposals keep their own delivery and design boundaries. Keep template-head directives and comma-separated head syntax. Do not introduce `$:`, a grouped directive list, another sigil, a new control-flow head or a new arithmetic mode.
 
-The constraint spellings replace the source directives:
+The constraint spellings replaced the source directives:
 
 | Old name | Replacement | Meaning |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ The constraint spellings replace the source directives:
 | `$infallible` | `must NOT_FAIL` | Prove that no recoverable error escapes and no reachable Moth semantic trap can execute. |
 | `$no_suspend` | `must NOT_SUSPEND` | Prove that an invocation cannot suspend, including reachable callees and invocation-owned joins. |
 
-The first two guarantees already have a verifier. Non-suspension has a separate delivery gate. The name and grammar do not establish an implemented proof. No other builtin constraint is approved here.
+The first two guarantees are verified. Non-suspension has a separate delivery gate, so its name and grammar report a deferred feature. No other builtin constraint is approved here.
 
 ## 2. Callable and statement constraints
 
@@ -228,6 +228,6 @@ not source semantics, and is not a constraint of its own.
 
 ## 8. Delivery and authority handoff
 
-The coordinated syntax migration already owns braced heads, statement scopes, source directives and corpus conversion. Let it finish unchanged. Keep the mandatory post-syntax shared frontend preparation and remaining const-function work in their existing order. Then deliver constraint contracts and the independent structured-comment migration before closure execution, fast Core Math, foreign trust and Channels. The roadmap owns their serial position. Both follow-ups must establish their baseline against the integrated post-cutover tree, not the currently running feature worktree.
+Constraint contracts are delivered. The independent structured-comment migration follows, before closure execution, fast Core Math, foreign trust and Channels. The roadmap owns their serial position.
 
-The implementation plans own code changes, migration evidence and deletion. On each cutover transfer the relevant durable rules into the canonical unsuffixed references and their architecture owners. Change supported examples and progress only with actual delivery. Consolidate the settled rules into the permanent authorities as the two migrations land. This document owns the accepted follow-up until then. The separate proof draft owns the pending research. Do not maintain a second permanent grammar or promote the research syntax into accepted source examples.
+The implementation plans own code changes, migration evidence and deletion. The canonical references and architecture owners hold each delivered rule. Change supported examples and progress only with actual delivery. This document owns the undelivered parts until their own work lands. The separate proof draft owns the pending research. Do not maintain a second permanent grammar or promote the research syntax into accepted source examples.

@@ -66,6 +66,7 @@ fn requirement(
     string_table: &mut StringTable,
 ) -> ResolvedTraitRequirementFact {
     ResolvedTraitRequirementFact {
+        constraints: Default::default(),
         name: string_table.intern(name),
         receiver,
         parameters,

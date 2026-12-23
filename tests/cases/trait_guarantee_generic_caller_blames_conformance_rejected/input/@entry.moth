@@ -1,0 +1,23 @@
+READS = {
+    must NOT_FAIL,
+    read {This -> I32},
+}
+
+Box type T = (
+    value T,
+    size I32,
+)
+
+read type T {this Box of T -> I32:
+    assert(this.size > 0)
+    return this.size
+}
+
+Box must READS
+
+a_caller type T is READS {must NOT_FAIL, value T -> I32:
+    return value.read()
+}
+
+box Box of I32 = Box(1, 2)
+io.line([:[a_caller(box)]])

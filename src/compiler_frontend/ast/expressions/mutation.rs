@@ -286,7 +286,7 @@ pub(crate) fn evaluate_compound_assignment_with_ready_rhs(
         source_type_id,
         target_type_id,
         type_environment,
-        context.source_constraints().fast_math_active(),
+        context.fast_math_active(),
     ) {
         CastHandling::FastStoreConversion
     } else {

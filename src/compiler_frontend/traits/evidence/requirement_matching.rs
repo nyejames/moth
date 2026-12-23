@@ -2,13 +2,14 @@
 //!
 //! WHAT: Matches trait requirement signatures against actual same-file receiver methods,
 //!       performing parameter and return count/mode/type validation, mutability checks,
-//!       and direct `This` type substitution.
+//!       and direct `This` type substitution. Records the guarantees each selected method owes.
 //! WHY: Assures that a type conformant to a trait actually implements all trait requirements
 //!      correctly at the binary/type level.
 
 use super::diagnostics::{invalid_conformance, requirement_and_method_labels, requirement_label};
 use super::environment::TraitRequirementEvidence;
 use super::target_resolution::ConformanceTarget;
+use super::validation::ConformanceConstraints;
 use crate::compiler_frontend::ast::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::compiler_messages::InvalidTraitConformanceReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -39,6 +40,9 @@ pub(super) struct RequirementValidationContext<'a> {
     pub(super) target_name: StringId,
     pub(super) trait_name: StringId,
     pub(super) conformance_span: Option<SourceSpan>,
+    /// The trait's name in the conformance, where a guarantee it adds is reported.
+    pub(super) trait_span: SourceSpan,
+    pub(super) conformance_constraints: &'a mut ConformanceConstraints,
 }
 
 pub(super) fn validate_requirements(
@@ -70,6 +74,19 @@ pub(super) fn validate_requirements(
         })?;
 
         validate_requirement_signature(requirement, trait_definition.this_type, &method, context)?;
+
+        // Conformances run in source order, so the first to add a guarantee keeps its site.
+        for constraint in requirement.constraints.iter() {
+            context
+                .conformance_constraints
+                .entry(method.entry.function_path)
+                .or_default()
+                .require_from_conformance(
+                    constraint,
+                    context.trait_span,
+                    requirement.constraint_sites.span(constraint),
+                );
+        }
 
         requirement_methods.push(TraitRequirementEvidence {
             requirement_id: requirement.id,

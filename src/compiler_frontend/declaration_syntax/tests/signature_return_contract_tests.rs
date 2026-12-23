@@ -1,9 +1,10 @@
-//! Whole `-> !` return-contract syntax tests for the shared signature parser.
+//! Return-contract and constraint-prefix syntax tests for the shared signature parser.
 //!
 //! WHAT: verifies that a bare `!` immediately after `->` becomes `Never` for both a function
 //!       body signature and a bodyless trait requirement, preserving the `!` source span.
 //! WHY: the signature shell is the only syntax owner allowed to consume a bare `!`; every later
 //!       layer must receive the whole-contract enum instead of re-deriving Never from slots.
+//!       Functions, callback signatures and closure literals also share its one constraint prefix.
 
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
@@ -23,11 +24,16 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
 };
+use crate::compiler_frontend::execution_constraints::{ExecutionConstraint, RequiredConstraints};
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    parse_single_file_ast_diagnostic,
+};
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{
     TokenCursor, TokenIndex, TokenTag, TokenizerEntryMode,
@@ -509,4 +515,257 @@ fn callback_default_keeps_group_closer_and_catch_capture_pipes() {
             .all(|parameter| parameter.default.is_some())
     );
     assert_eq!(signature.parameters.len(), 2);
+}
+
+/// The constraints one head requires, in declaration order of the enum.
+fn declared(required: &RequiredConstraints) -> Vec<ExecutionConstraint> {
+    ExecutionConstraint::ALL
+        .into_iter()
+        .filter(|constraint| required.span(*constraint).is_some())
+        .collect()
+}
+
+#[test]
+fn a_constraint_prefix_accepts_every_head_layout() {
+    use ExecutionConstraint::{NotFail, NotUseFastMath};
+
+    for (head, constraints, parameters) in [
+        ("{must NOT_FAIL: }", &[NotFail][..], 0),
+        ("{must NOT_FAIL,: }", &[NotFail], 0),
+        ("{must NOT_FAIL -> I32: }", &[NotFail], 0),
+        ("{must NOT_FAIL, -> I32: }", &[NotFail], 0),
+        ("{must NOT_FAIL, value I32: }", &[NotFail], 1),
+        (
+            "{must NOT_FAIL, must NOT_USE_FAST_MATH, left I32, right I32 -> I32: }",
+            &[NotUseFastMath, NotFail],
+            2,
+        ),
+        (
+            "{\n    must NOT_USE_FAST_MATH,\n    must NOT_FAIL,\n    value I32,\n    -> I32\n: }",
+            &[NotUseFastMath, NotFail],
+            1,
+        ),
+        (
+            "{\n    must\n        NOT_FAIL\n    ,\n    -> I32\n: }",
+            &[NotFail],
+            0,
+        ),
+        ("{\n    value I32,\n: }", &[], 1),
+    ] {
+        let signature = parse_function_contract(&format!("run {head}"));
+        assert_eq!(declared(&signature.constraints), constraints, "{head}");
+        assert_eq!(signature.parameters.len(), parameters, "{head}");
+    }
+}
+
+#[test]
+fn nested_callback_heads_keep_their_own_constraints() {
+    use ExecutionConstraint::{NotFail, NotUseFastMath};
+
+    let source = "host {\n    must NOT_FAIL,\n    action {must NOT_USE_FAST_MATH, read {must NOT_FAIL} -> I32},\n    done {}\n: }";
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let signature = parse_callback_control(source, &mut strings, &mut paths, &mut spans)
+        .expect("valid constrained callback heads");
+    let [action, done] = signature.parameters.as_slice() else {
+        panic!("a callback constraint must not consume later parameters");
+    };
+    let action = callback(action);
+    assert_eq!(declared(&signature.constraints), [NotFail]);
+    assert_eq!(declared(&action.constraints), [NotUseFastMath]);
+    assert_eq!(
+        declared(&callback(&action.parameters[0]).constraints),
+        [NotFail]
+    );
+    assert!(callback(done).constraints.is_empty());
+}
+
+#[test]
+fn head_constraint_mistakes_share_one_family_across_callables_and_closures() {
+    // Each head is written for a function, a callback signature, a trait requirement and a closure
+    // literal. The last column says whether the closure grammar can spell it.
+    let run = |head: &str| format!("run {{{head}: }}\n");
+    let callback = |head: &str| format!("run {{action {{{head}}}: }}\n");
+    let requirement = |head: &str| format!("SAFE = {{\n    run {{{head}}}\n}}\n");
+    let closure =
+        |head: &str| format!("apply {{value I32: }}\nrun {{:\n    apply({{{head}: return}})\n}}\n");
+    for (head, reason, site, in_closure) in [
+        ("must", "name_expected", "must", true),
+        ("must 1", "name_expected", "must", true),
+        (
+            "must NOT_CRASH",
+            "unknown_constraint",
+            "must NOT_CRASH",
+            true,
+        ),
+        (
+            "must NOT_CRASH, value I32",
+            "unknown_constraint",
+            "must NOT_CRASH",
+            false,
+        ),
+        (
+            "item I32, must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "item I32 must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "item Box of I32, must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "item Box of I32 must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "-> Box of I32, must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "-> Box of I32 must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+        (
+            "-> I32, must NOT_FAIL",
+            "after_parameters",
+            "must NOT_FAIL",
+            false,
+        ),
+    ] {
+        let mut sources = vec![run(head), callback(head), requirement(head)];
+        if in_closure {
+            sources.push(closure(head));
+        }
+        for source in sources {
+            assert_head_constraint_rejected(&source, reason, LayoutSite::first(site));
+        }
+    }
+    assert_head_constraint_rejected(
+        &run("item I32 = 3 must NOT_FAIL"),
+        "after_parameters",
+        LayoutSite::first("must NOT_FAIL"),
+    );
+    for head in ["item, must NOT_FAIL", "item must NOT_FAIL"] {
+        assert_head_constraint_rejected(
+            &closure(head),
+            "after_parameters",
+            LayoutSite::first("must NOT_FAIL"),
+        );
+    }
+
+    let repeated = "must NOT_FAIL, must NOT_USE_FAST_MATH, must NOT_FAIL";
+    for source in [
+        run(repeated),
+        callback(repeated),
+        requirement(repeated),
+        closure(repeated),
+    ] {
+        let labels = assert_head_constraint_rejected(
+            &source,
+            "duplicate",
+            LayoutSite::nth("must NOT_FAIL", 1),
+        );
+        assert_eq!(
+            labels,
+            [Some(LayoutSite::first("must NOT_FAIL").span_in(&source))],
+            "{source}"
+        );
+    }
+
+    assert_head_constraint_rejected(
+        "square #{must NOT_FAIL, value I32 -> I32:\n    return value\n}\n",
+        "compile_time_target",
+        LayoutSite::first("must NOT_FAIL"),
+    );
+}
+
+/// Assert one rejected head constraint and return the spans of its other labels.
+fn assert_head_constraint_rejected(
+    source: &str,
+    reason: &str,
+    site: LayoutSite<'_>,
+) -> Vec<Option<SourceSpan>> {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0093",
+        Some(&format!("invalid_constraint_use.{reason}")),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(site.span_in(source)),
+        "{source}"
+    );
+    ast_error_label_spans(diagnostic)
+}
+
+#[test]
+fn a_missing_comma_after_a_head_constraint_is_an_ordinary_token_error() {
+    for source in [
+        "run {must NOT_FAIL value I32: }\n",
+        "run {must NOT_FAIL must NOT_USE_FAST_MATH: }\n",
+        "run {action {must NOT_FAIL value I32}: }\n",
+        "apply {value I32: }\nrun {:\n    apply({must NOT_FAIL item: return})\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0001", None);
+    }
+}
+
+#[test]
+fn suspension_constraints_defer_on_every_head_and_trait() {
+    for source in [
+        "run {must NOT_SUSPEND: }\n",
+        "same type T {must NOT_SUSPEND, value T -> T:\n    return value\n}\n",
+        "run {action {must NOT_SUSPEND}: }\n",
+        "SAFE = {\n    must NOT_SUSPEND,\n    run {This}\n}\n",
+        "SAFE = {\n    must NOT_FAIL,\n    run {must NOT_SUSPEND, This}\n}\n",
+        "apply {value I32: }\nrun {:\n    apply({must NOT_SUSPEND, item: return})\n}\n",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-DEFERRED-0001",
+            Some("deferred_feature.not_suspend_constraint"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("must NOT_SUSPEND").span_in(source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constrained_closure_literals_reach_the_callback_deferral() {
+    for head in [
+        "must NOT_FAIL",
+        "must NOT_FAIL,",
+        "\n        must NOT_FAIL,\n        must NOT_USE_FAST_MATH,\n        first,\n        second,\n    ",
+        "first, second",
+    ] {
+        let source = format!("apply {{value I32: }}\nrun {{:\n    apply({{{head}: return}})\n}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-DEFERRED-0001",
+            Some("deferred_feature.callback_slot"),
+        );
+    }
 }

@@ -1,0 +1,14 @@
+@numbers RATIO
+
+Pair = (
+    left I32,
+    right I32,
+)
+
+reduce {this Pair -> I32:
+    return this.left // this.right
+}
+
+Pair must RATIO
+
+io.line("unused")

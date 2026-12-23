@@ -13,9 +13,9 @@ use super::super::stable_types::{
 };
 use super::super::visibility::StableFileVisibility;
 use super::ModuleMaterialisationContext;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
 use crate::compiler_frontend::source::FrozenIdentityHandle;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 #[cfg(feature = "data_layout_memory_probe")]
 use crate::compiler_frontend::symbols::path_interner::PathTable;
@@ -64,8 +64,8 @@ impl ModuleMaterialisationContext {
                 function_path: PathId::ROOT,
                 source_file: PathId::ROOT,
                 declaration_span: None,
-                source_constraints: SourceConstraintSet::default(),
-                constraint_directive_spans: ConstraintDirectiveSpans::default(),
+                fast_math: false,
+                required_constraints: ConstraintObligations::default(),
                 body: empty_body_for_test(&frozen_identity_handle),
                 signature: StableFunctionSignature {
                     parameters: Box::new([]),

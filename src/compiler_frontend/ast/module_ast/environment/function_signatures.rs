@@ -70,7 +70,6 @@ use crate::compiler_frontend::headers::{
     VisibleNamedTypeResolution, resolve_visible_named_type_path,
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
-use crate::compiler_frontend::style_directives::source_constraints_from_annotations;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
@@ -1227,11 +1226,8 @@ fn build_generic_function_template(
         generic_parameter_owner: None,
         generic_parameter_list_id,
         signature: signature.clone(),
-        source_constraints: source_constraints_from_annotations(&header.source_directives),
-        constraint_directive_spans:
-            crate::compiler_frontend::style_directives::constraint_directive_spans(
-                &header.source_directives,
-            ),
+        fast_math: header.selects_fast_math(),
+        required_constraints: header.required_constraints().into(),
         declaration_span: header.name_span,
         body_tokens: Some(body),
     }

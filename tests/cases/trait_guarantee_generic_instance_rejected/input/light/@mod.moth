@@ -1,0 +1,12 @@
+@traits WEIGHS
+
+$export
+Light = (
+    grams I32,
+)
+
+weigh {this Light -> I32:
+    return this.grams
+}
+
+Light must WEIGHS

@@ -218,6 +218,7 @@ fn resolve_parsed_type_ref(
                     context.type_environment,
                     context.const_values,
                     failure_kind,
+                    string_table,
                 )?),
                 None => None,
             };

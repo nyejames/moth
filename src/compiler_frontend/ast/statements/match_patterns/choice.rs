@@ -21,7 +21,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -294,7 +294,7 @@ fn parse_custom_captures(
             )
             .into());
         };
-        ensure_not_keyword_shadow_identifier(binding_name, binding_span, string_table)?;
+        ensure_bindable_name(binding_name, binding_span, string_table)?;
         validate_identifier_naming(
             binding_name,
             binding_span,

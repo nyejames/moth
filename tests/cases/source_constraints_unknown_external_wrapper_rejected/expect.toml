@@ -14,23 +14,23 @@ code = "MOTH-RULE-0091"
 occurrence = 1
 reason = "invalid_source_constraint.unknown_fast_evidence"
 path = "input/@entry.moth"
-line = 7
+line = 8
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0091"
 occurrence = 2
 reason = "invalid_source_constraint.unknown_trap_evidence"
 path = "input/@entry.moth"
-line = 12
+line = 15
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0091"
 occurrence = 3
 reason = "invalid_source_constraint.unknown_fast_evidence"
 path = "input/@entry.moth"
-line = 17
+line = 21
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 20
+line = 23

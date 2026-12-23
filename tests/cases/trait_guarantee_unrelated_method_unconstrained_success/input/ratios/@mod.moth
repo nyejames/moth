@@ -1,0 +1,10 @@
+$export
+Ratio = (
+    top I32,
+    bottom I32,
+)
+
+read {this Ratio -> I32:
+    assert(this.bottom > 0)
+    return this.top
+}

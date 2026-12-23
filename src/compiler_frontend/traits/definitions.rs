@@ -7,6 +7,7 @@
 
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::{ConstraintSet, RequiredConstraints};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -33,6 +34,13 @@ pub(crate) struct ResolvedTraitRequirement {
     pub(crate) receiver: TraitReceiverRequirement,
     pub(crate) parameters: Vec<ResolvedTraitParameter>,
     pub(crate) return_contract: FunctionReturnContract,
+    /// The guarantees every selected method must prove: the trait's own and this requirement's.
+    pub(crate) constraints: ConstraintSet,
+    /// Where this module states those guarantees, empty for a trait projected from another module
+    /// or into a generated one.
+    ///
+    /// A guarantee stated at both levels keeps the requirement's own site.
+    pub(crate) constraint_sites: RequiredConstraints,
     pub(crate) span: Option<SourceSpan>,
 }
 

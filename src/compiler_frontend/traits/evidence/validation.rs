@@ -11,7 +11,6 @@ use super::environment::{TraitEvidenceDefinition, TraitEvidenceEnvironment};
 use super::requirement_matching::{RequirementValidationContext, validate_requirements};
 use super::target_resolution::{
     ConformanceTarget, ResolveConformanceTargetContext, resolve_conformance_target,
-    resolve_trait_reference,
 };
 use crate::compiler_frontend::ast::ReceiverMethodCatalog;
 use crate::compiler_frontend::compiler_messages::InvalidTraitConformanceReason;
@@ -20,6 +19,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceSpan;
@@ -56,13 +56,19 @@ struct PendingConformanceEvidence {
     trait_name: StringId,
     source_file: PathId,
     declaration_span: Option<SourceSpan>,
-    trait_span: Option<SourceSpan>,
+    trait_span: SourceSpan,
 }
 
 struct IncompatibleEvidence {
     trait_name: StringId,
     declaration_span: Option<SourceSpan>,
 }
+
+/// The guarantees that conformances add to each selected method, by method path.
+///
+/// A method has a row only when a requirement states a guarantee. A guarantee its own head also
+/// states keeps the head's site when the two merge.
+pub(crate) type ConformanceConstraints = FxHashMap<PathId, ConstraintObligations>;
 
 /// Validate explicit conformance declarations and store indexed evidence facts.
 ///
@@ -73,10 +79,14 @@ struct IncompatibleEvidence {
 /// rejected here.
 /// WHY: later dispatch phases need stable evidence indexes and must not rediscover conformance
 /// headers or infer structural conformance from arbitrary matching methods.
+///
+/// Returns the guarantees the selected methods owe. Bodies have no HIR yet, so the caller adds
+/// them to each method's own constraints and the ordinary boundary verifier proves them later.
 pub(crate) fn validate_trait_evidence(
     input: ValidateTraitEvidenceInput<'_>,
     evidence_environment: &mut TraitEvidenceEnvironment,
-) -> TraitEvidenceValidationResult {
+) -> TraitEvidenceValidationResult<ConformanceConstraints> {
+    let mut conformance_constraints = ConformanceConstraints::default();
     let mut pending_evidence = Vec::new();
     let mut pending_canonical_spans: FxHashMap<(TypeId, TraitId), Option<SourceSpan>> =
         FxHashMap::default();
@@ -118,16 +128,12 @@ pub(crate) fn validate_trait_evidence(
         )?;
 
         for trait_ref in &conformance.traits {
-            let trait_id = resolve_trait_reference(
-                trait_ref,
+            let trait_id = input.trait_environment.resolve_visible_trait(
+                trait_ref.name,
+                Some(trait_ref.span),
                 visibility,
-                input.trait_environment,
                 input.string_table,
-            )
-            .map_err(|mut diagnostic| {
-                diagnostic.set_primary_span(Some(trait_ref.span));
-                diagnostic
-            })?;
+            )?;
 
             if let Some(existing_id) = evidence_environment.builtin_for(target.type_id, trait_id) {
                 let previous_span = evidence_environment
@@ -183,7 +189,7 @@ pub(crate) fn validate_trait_evidence(
                 trait_name: trait_ref.name,
                 source_file: conformance_source_file,
                 declaration_span: Some(conformance.target.span),
-                trait_span: Some(trait_ref.span),
+                trait_span: trait_ref.span,
             });
         }
     }
@@ -192,7 +198,7 @@ pub(crate) fn validate_trait_evidence(
         let Some(trait_definition) = input.trait_environment.get(pending.trait_id) else {
             return Err(generics_traits_api::unknown_trait(
                 pending.trait_name,
-                pending.trait_span,
+                Some(pending.trait_span),
             ));
         };
 
@@ -202,6 +208,8 @@ pub(crate) fn validate_trait_evidence(
             target_name: pending.target_name,
             trait_name: pending.trait_name,
             conformance_span: pending.declaration_span,
+            trait_span: pending.trait_span,
+            conformance_constraints: &mut conformance_constraints,
         };
         let requirement_methods = validate_requirements(
             trait_definition,
@@ -223,7 +231,7 @@ pub(crate) fn validate_trait_evidence(
         evidence_environment.insert_validated(evidence);
     }
 
-    Ok(())
+    Ok(conformance_constraints)
 }
 
 fn find_incompatible_evidence(

@@ -2,7 +2,7 @@
 //!
 //! WHAT: proves the AST retains fast-use evidence after the selected operation folds away, and
 //!       that ordinary arithmetic records none.
-//! WHY: `$safe_math` verification runs after folding and dead-result elimination, so evidence on
+//! WHY: `must NOT_USE_FAST_MATH` verification runs after folding and dead-result elimination, so evidence on
 //!      the expression node alone would disappear exactly where the contract still needs it.
 
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, NodeKind};
@@ -20,7 +20,6 @@ use crate::compiler_frontend::ast::{
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::style_directives::{SourceConstraintSet, SourceDirectiveKind};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::ast_fixture_support::function_body_by_name;
@@ -135,9 +134,7 @@ fn recompleting_a_resolved_operation_records_one_witness() {
     // normalisation would collapse a repeated record anyway, so evidence stays one row.
     let paths = PathInternerFork::empty();
     let context = witness_scope(&paths);
-    context.set_source_constraints(
-        SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath),
-    );
+    context.set_fast_math(true);
     let function = context
         .constraint_function
         .expect("the fixture scope installs a callable identity");
@@ -220,11 +217,9 @@ fn recompleting_a_resolved_operation_records_one_witness() {
 fn the_witness_ledger_normalises_when_it_is_drained() {
     let paths = PathInternerFork::empty();
     let context = witness_scope(&paths);
-    context.set_source_constraints(
-        SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath),
-    );
+    context.set_fast_math(true);
     assert!(
-        context.source_constraints().fast_math_active(),
+        context.fast_math_active(),
         "the fixture scope must select fast arithmetic"
     );
     let function = context

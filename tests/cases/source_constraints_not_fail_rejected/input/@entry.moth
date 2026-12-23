@@ -1,0 +1,78 @@
+divide {
+    must NOT_FAIL,
+    left I32, right I32 -> I32
+:
+    return left // right
+}
+
+float_overflow {
+    must NOT_FAIL,
+    left F64, right F64 -> F64
+:
+    return left * right
+}
+
+asserted {
+    must NOT_FAIL,
+    value I32 -> I32
+:
+    assert(value > 0)
+    return value
+}
+
+escapes {must NOT_FAIL -> I32, Error!:
+    return! Error("no value")
+}
+
+halve_or_step {
+    must NOT_FAIL,
+    left I32, right I32 -> I32
+:
+    value I32 = left // right catch then left - 1
+    return value
+}
+
+$fast_math
+fast_divide {
+    must NOT_FAIL,
+    left I32, right I32 -> I32
+:
+    return left // right
+}
+
+$fast_math
+fast_float {
+    must NOT_FAIL,
+    left F64, right F64 -> F64
+:
+    return left * right
+}
+
+$fast_math
+fast_range {
+    must NOT_FAIL,
+    limit I32 -> I32
+:
+    seen ~= 0
+    loop 0 to limit {
+        ~seen = seen
+    }
+    return seen
+}
+
+fallible_helper {value I32  -> I32, Error!:
+    if value < 0 {
+        return! Error("negative")
+    }
+    return value
+}
+
+fallible_fallback {
+    must NOT_FAIL,
+    value I32 -> I32, Error!
+:
+    result I32 = fallible_helper(value) catch |error| {
+        return fallible_helper(value)!
+    }
+    return result
+}

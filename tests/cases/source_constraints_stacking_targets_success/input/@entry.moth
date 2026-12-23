@@ -1,6 +1,6 @@
 $fast_math
 identity type T {value T  -> T:
-    $infallible
+    must NOT_FAIL
     return value
 }
 
@@ -8,15 +8,19 @@ Point = (
     x I32,
 )
 
-$safe_math
-is_positive {this Point  -> Bool:
+is_positive {
+    must NOT_USE_FAST_MATH,
+    this Point -> Bool
+:
     return this.x > 0
 }
 
-$fast_math $infallible
+$fast_math
+must NOT_FAIL
 entry_value = identity(1)
 
-$safe_math $fast_math
+must NOT_USE_FAST_MATH
+$fast_math
 if entry_value > 0 {
     branch_value = entry_value
 }

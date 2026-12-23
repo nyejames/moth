@@ -55,11 +55,11 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidFallibleHandlingReason, InvalidStandaloneStatementReason,
     InvalidTemplateDirectiveReason, SourceScopeConstruct,
 };
+use crate::compiler_frontend::execution_constraints::RequiredConstraints;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SourceConstraintSet, SourceOperandFoldResources, StatementRole,
-    parse_statement_source_directive_run,
+    SourceOperandFoldResources, StatementRole, parse_statement_source_directive_run,
 };
 use crate::compiler_frontend::symbols::identifier_policy;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -329,18 +329,17 @@ fn prefixed_nonplace_write(cursor: &AstCursor) -> bool {
     false
 }
 
-/// Constraints attached to one upcoming statement by a source-directive run.
+/// Fast mode and constraints attached to one upcoming statement by a prefix run.
 ///
-/// WHAT: the set to restore once the statement finishes, the effective set to record, and the
+/// WHAT: the mode to restore once the statement finishes, the constraints it requires and the
 ///       target's first authored token.
-/// WHY: a statement annotation applies only to the immediately following statement subtree. This
+/// WHY: a statement prefix applies only to the immediately following statement subtree. This
 ///      loop-local record keeps the reset and the verification fact at the one point where the
-///      parser knows both the enclosing and attached sets without threading a second context.
+///      parser knows both the enclosing mode and the attached run.
 struct PendingStatementConstraints {
-    enclosing: SourceConstraintSet,
-    effective: SourceConstraintSet,
+    enclosing_fast_math: bool,
+    required: RequiredConstraints,
     start_span: SourceSpan,
-    directive_spans: ConstraintDirectiveSpans,
 }
 
 /// Returns the last non-newline token span before the cursor.
@@ -360,13 +359,16 @@ fn last_statement_token_span(cursor: &AstCursor<'_>) -> Option<SourceSpan> {
     None
 }
 
-/// Restores the enclosing constraint set and records the completed statement boundary.
+/// Restores the enclosing fast mode and records a boundary for any required constraint.
 fn finish_pending_statement_constraints(
     context: &mut ScopeContext,
     cursor: &AstCursor<'_>,
     pending: PendingStatementConstraints,
 ) {
-    context.set_source_constraints(pending.enclosing);
+    context.set_fast_math(pending.enclosing_fast_math);
+    if pending.required.is_empty() {
+        return;
+    }
     let Some(function) = context.constraint_function else {
         return;
     };
@@ -381,8 +383,7 @@ fn finish_pending_statement_constraints(
                 start: pending.start_span,
                 end,
             }),
-            constraints: pending.effective,
-            directive_spans: pending.directive_spans,
+            required: pending.required.into(),
         });
 }
 
@@ -575,7 +576,7 @@ fn parse_body_draft(
             return Err(diagnostic.into());
         }
 
-        if current_tag == TokenTag::STYLE_DIRECTIVE {
+        if matches!(current_tag, TokenTag::STYLE_DIRECTIVE | TokenTag::MUST) {
             let attachment = parse_statement_source_directive_run(
                 token_stream,
                 context,
@@ -593,18 +594,16 @@ fn parse_body_draft(
                     Some(span),
                 ).into());
             }
-            if !attachment.constraints.is_empty() {
-                let enclosing = context.source_constraints();
-                let effective = enclosing.union(attachment.constraints);
-                context.set_source_constraints(effective);
+            if attachment.fast_math || !attachment.required.is_empty() {
+                let enclosing_fast_math = context.fast_math_active();
+                context.set_fast_math(enclosing_fast_math || attachment.fast_math);
                 *pending_statement_constraints = Some(PendingStatementConstraints {
-                    enclosing,
-                    effective,
+                    enclosing_fast_math,
+                    required: attachment.required,
                     start_span: attachment.target_span,
-                    directive_spans: attachment.directive_spans,
                 });
                 // Runtime fragments finish in this iteration, so the next one must
-                // restore the enclosing constraints before parsing a sibling.
+                // restore the enclosing mode before parsing a sibling.
                 directive_just_attached = attachment.role != StatementRole::RuntimeFragment;
             }
             if attachment.role != StatementRole::RuntimeFragment {

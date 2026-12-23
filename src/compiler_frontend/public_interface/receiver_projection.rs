@@ -24,7 +24,6 @@ use super::type_projection::{
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::{
     ReceiverMethodEntry, ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable,
-    ResolvedTraitSourceFact,
 };
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeProjectionContext, GenericDeclarationOrigin, project_type_id_to_canonical_identity,
@@ -40,7 +39,6 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::traits::ids::TraitId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// One transient callable identity seed: the single authority pairing a donor-local
@@ -319,8 +317,9 @@ pub(super) struct ReceiverProjectionContext<'a> {
     /// Generic templates by declaration path; a generic receiver method's own parameter list is
     /// read from its template.
     pub(super) generic_function_templates: &'a FxHashMap<PathId, GenericFunctionTemplate>,
-    /// Trait identity sources for a generic receiver method's bounds, shared with free functions.
-    pub(super) trait_source_facts: &'a FxHashMap<TraitId, ResolvedTraitSourceFact>,
+    /// The declared constraints of each method and the trait identity sources for a generic
+    /// method's bounds, shared with free functions.
+    pub(super) root_table: &'a ResolvedPublicTypeRootTable,
     pub(super) public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
 }
 
@@ -423,7 +422,7 @@ pub(crate) fn project_receiver_method_signatures(
                 type_environment,
                 canonical_context.generic_parameter_origins(),
                 &GenericDeclarationOrigin::nominal_type(receiver_origin.clone())?,
-                context.trait_source_facts,
+                &context.root_table.trait_source_facts,
                 context.public_source_trait_origins,
                 template.declaration_span,
             )?
@@ -439,6 +438,9 @@ pub(crate) fn project_receiver_method_signatures(
                     return_contract,
                     default_provenance,
                     generic_parameters,
+                    constraints: context
+                        .root_table
+                        .declared_constraints_for(&entry.function_path),
                 },
             )
             .is_some()
@@ -506,5 +508,6 @@ pub(super) fn receiver_method_semantics_from_seed(
         },
         parameters: signature.parameters.clone(),
         return_contract: signature.return_contract.clone(),
+        constraints: signature.constraints,
     })
 }

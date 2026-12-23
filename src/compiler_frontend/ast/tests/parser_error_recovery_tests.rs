@@ -454,11 +454,6 @@ fn reports_multi_bind_with_unsupported_rhs_forms_rejected() {
 fn reports_reserved_trait_keywords_outside_trait_syntax() {
     let cases = [
         ReservedTraitKeywordCase {
-            name: "must binding",
-            source: "must = 1\n",
-            expected_reason: InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
-        },
-        ReservedTraitKeywordCase {
             name: "This statement",
             source: "f{ :\n    This\n}\n",
             expected_reason: InvalidTraitKeywordUsageReason::ThisOutsideTraitSyntax,
@@ -476,11 +471,6 @@ fn reports_reserved_trait_keywords_outside_trait_syntax() {
         ReservedTraitKeywordCase {
             name: "must copy target",
             source: "value = copy must\n",
-            expected_reason: InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
-        },
-        ReservedTraitKeywordCase {
-            name: "must signature parameter",
-            source: "sum{must I32  -> I32:\n    return 1\n}\n",
             expected_reason: InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
         },
         ReservedTraitKeywordCase {

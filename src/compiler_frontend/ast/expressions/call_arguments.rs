@@ -62,6 +62,9 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    deferred_suspension_constraint, misplaced_head_constraint, parse_head_constraints,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -457,7 +460,8 @@ fn cast_target_context_for_parameter_expectation(
 }
 
 /// A contextual literal is a call argument, never a general brace expression. Keep its
-/// parameter punctuation and nested body inside this argument until callbacks are supported.
+/// constraints, parameter punctuation and nested body inside this argument until callbacks are
+/// supported.
 fn parse_closure_argument(
     cursor: &mut AstCursor,
     context: &ScopeContext,
@@ -465,7 +469,13 @@ fn parse_closure_argument(
 ) -> Result<ExpressionParseError, InfrastructureFailure> {
     let opening = cursor.current_span();
     cursor.advance();
-    cursor.skip_newlines();
+    let mut head = cursor.declaration_cursor();
+    let constraints = match parse_head_constraints(&mut head, strings) {
+        Ok(constraints) => constraints,
+        Err(failure) => return Ok(failure.into()),
+    };
+    let binders_start = head.position();
+    cursor.set_position(binders_start)?;
     let mut names = Vec::new();
     while cursor.current_tag() == TokenTag::SYMBOL {
         let span = Some(cursor.current_span());
@@ -495,6 +505,9 @@ fn parse_closure_argument(
         cursor.advance();
         cursor.skip_newlines();
     }
+    if cursor.current_tag() == TokenTag::MUST {
+        return Ok(misplaced_head_constraint(&mut cursor.declaration_cursor(), strings).into());
+    }
     if cursor.current_tag() != TokenTag::COLON {
         return Ok(token_lexical::expected_token_from_projections(
             DiagnosticToken::from_static_tag(TokenTag::COLON),
@@ -509,6 +522,9 @@ fn parse_closure_argument(
         .into());
     }
     cursor.advance();
+    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
+        return Ok(diagnostic.into());
+    }
     let mut depth = NestingDepth::default();
     while !cursor.is_at_end() && cursor.current_tag() != TokenTag::EOF {
         let tag = cursor.current_tag();

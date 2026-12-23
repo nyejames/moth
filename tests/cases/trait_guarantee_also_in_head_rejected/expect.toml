@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0091"]
+message_contains = ["remove both `must NOT_FAIL` here and the conformance to the trait that requires it"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 12
+column = 5

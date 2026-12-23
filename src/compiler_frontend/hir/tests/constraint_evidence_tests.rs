@@ -5,6 +5,7 @@
 //! WHY: verification runs after AST bodies are gone, so evidence must be projected intact onto
 //!      each HIR function while inactive static branches stay excluded.
 
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::hir::failure_facts::{
     HirConstraintBoundary, HirFastUseProvenance, HirFunctionFailureFacts,
 };
@@ -76,11 +77,10 @@ fn fast_statement_count(hir: &HirModule) -> usize {
 }
 
 #[test]
-fn function_and_statement_boundaries_project_with_directive_spans() {
+fn function_and_statement_boundaries_project_with_constraint_spans() {
     let source = "\
-$safe_math
-guarded {  -> I32:
-    $infallible
+guarded {must NOT_USE_FAST_MATH -> I32:
+    must NOT_FAIL
     return 1
 }
 ";
@@ -95,8 +95,7 @@ guarded {  -> I32:
     );
     let HirConstraintBoundary {
         statement: None,
-        constraints,
-        directive_spans,
+        required,
     } = facts.constraint.boundaries[0]
     else {
         panic!(
@@ -104,26 +103,24 @@ guarded {  -> I32:
             facts.constraint.boundaries
         );
     };
-    assert!(constraints.safe_math_active());
-    assert!(!constraints.infallible_active());
     assert_eq!(
         source_text(
             source,
-            directive_spans
-                .safe_math
-                .expect("the function boundary retains its own guarantee directive")
+            required
+                .span(ExecutionConstraint::NotUseFastMath)
+                .expect("the function boundary retains its own constraint")
         ),
-        "$safe_math"
+        "must NOT_USE_FAST_MATH"
     );
     assert_eq!(
-        directive_spans.infallible, None,
-        "an inactive guarantee keeps no label span"
+        required.span(ExecutionConstraint::NotFail),
+        None,
+        "a constraint the head does not require has no label span"
     );
 
     let HirConstraintBoundary {
         statement: Some(statement),
-        constraints,
-        directive_spans,
+        required,
     } = facts.constraint.boundaries[1]
     else {
         panic!(
@@ -131,23 +128,19 @@ guarded {  -> I32:
             facts.constraint.boundaries
         );
     };
-    assert!(
-        constraints.safe_math_active(),
-        "the statement inherits safe math"
-    );
-    assert!(constraints.infallible_active());
     assert_eq!(
-        directive_spans.safe_math, None,
+        required.span(ExecutionConstraint::NotUseFastMath),
+        None,
         "an inherited guarantee leaves the declaring boundary's label in place"
     );
     assert_eq!(
         source_text(
             source,
-            directive_spans
-                .infallible
-                .expect("the statement boundary retains its own guarantee directive")
+            required
+                .span(ExecutionConstraint::NotFail)
+                .expect("the statement boundary retains its own constraint")
         ),
-        "$infallible"
+        "must NOT_FAIL"
     );
     assert_eq!(
         source_text(source, statement.start),
@@ -162,7 +155,7 @@ fn inactive_static_branch_evidence_is_pruned_while_the_selected_branch_is_kept()
 $fast_math
 inactive {  -> U8:
     if false {
-        $safe_math
+        must NOT_USE_FAST_MATH
         return 200 + 56
     else:
         return 1
@@ -191,7 +184,7 @@ active {  -> U8:
             .boundaries
             .iter()
             .all(|boundary| boundary.statement.is_none()),
-        "the discarded branch's $safe_math statement boundary must not survive: {:?}",
+        "the discarded branch's constrained statement boundary must not survive: {:?}",
         inactive.constraint.boundaries
     );
 
@@ -417,7 +410,7 @@ witness {left I32, right I32  -> Bool:
 }
 probe {value I32  -> Bool:
     early = witness(value, 2)
-    $safe_math
+    must NOT_USE_FAST_MATH
     result = calm(value) < calm(1) catch |error| {
         return witness(value, 1)
     }
@@ -489,8 +482,8 @@ $fast_math
 witness {value I32  -> I32:
     return value + 1
 }
-$fast_math $safe_math
-dead_after_return {limit I32  -> I32:
+$fast_math
+dead_after_return {must NOT_USE_FAST_MATH, limit I32  -> I32:
     return 0
     value I32 = witness(1)
     loop 0 to limit by 1 {
@@ -530,7 +523,7 @@ fn skipped_range_without_generated_checks_selects_no_guard_evidence() {
     // WHAT: a `$fast_math` loop after a terminator, with no authored step and no ordinal binding.
     // WHY: lowering emits no zero guard, no float no-progress guard and no ordinal update for this
     //      shape, and the skipped-source walker must use the same rule. Recording a guard here
-    //      would reject `$safe_math` for a loop that is accepted when it is live.
+    //      would reject `must NOT_USE_FAST_MATH` for a loop that is accepted when it is live.
     let source = "\
 $fast_math
 dead_unstepped {limit I32  -> I32:

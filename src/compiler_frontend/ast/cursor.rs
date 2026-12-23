@@ -14,7 +14,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntax, PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::style_directives::{PreparedEntryRun, SourceDirectiveAnnotation};
+use crate::compiler_frontend::style_directives::{PrefixAnnotation, PreparedEntryRun};
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
 };
@@ -72,7 +72,7 @@ impl<'a> AstCursor<'a> {
 
     pub(crate) fn take_entry_annotations(
         &mut self,
-    ) -> Result<Option<Vec<SourceDirectiveAnnotation>>, InfrastructureFailure> {
+    ) -> Result<Option<Vec<PrefixAnnotation>>, InfrastructureFailure> {
         let Some(runs) = self.entry_runs.as_mut() else {
             return Ok(None);
         };

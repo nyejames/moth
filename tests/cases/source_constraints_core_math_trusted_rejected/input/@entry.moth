@@ -1,12 +1,16 @@
 @core/math sqrt
 
-$safe_math
-safe_sqrt {value F64  -> F64:
+safe_sqrt {
+    must NOT_USE_FAST_MATH,
+    value F64 -> F64
+:
     return sqrt(value)
 }
 
-$infallible
-strict_sqrt {value F64  -> F64:
+strict_sqrt {
+    must NOT_FAIL,
+    value F64 -> F64
+:
     return sqrt(value)
 }
 

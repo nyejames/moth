@@ -30,21 +30,19 @@ pub(crate) use crate::compiler_frontend::compiler_messages::TemplateHeadConflict
 pub use compatibility::{TemplateHeadCompatibility, TemplateHeadTag};
 pub use registry::StyleDirectiveRegistry;
 pub(crate) use source::{
-    PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
-    SourceDirectiveRunFrame, SourceOperandCaptureError, SourceOperandFoldResources,
-    capture_source_directive_operand, constraint_directive_spans, fold_source_directive_operand,
-    is_optional_public_route_operand, parse_statement_source_directive_run,
-    source_constraints_from_annotations, source_modifier_contract,
+    PrefixAnnotation, PrefixAnnotationKind, PreparedEntryRun, PublicExportRouteOperand,
+    SourceDirectiveOperand, SourceDirectiveRunFrame, SourceOperandCaptureError,
+    SourceOperandFoldResources, capture_constraint_prefix, capture_source_directive_operand,
+    fold_source_directive_operand, is_optional_public_route_operand,
+    parse_statement_source_directive_run, source_modifier_contract,
 };
 pub(crate) use specs::DirectiveOccurrence;
-pub(crate) use specs::{
-    ConstraintDirectiveSpans, SourceConstraintSet, StatementRole, StatementSourceAttachment,
-};
 pub use specs::{
     CoreStyleDirectiveKind, SourceDirectiveKind, SourceModifierOperand, StyleDirectiveArgumentType,
     StyleDirectiveArgumentValue, StyleDirectiveHandlerSpec, StyleDirectiveKind, StyleDirectiveSpec,
     TemplateOutputRequirement,
 };
+pub(crate) use specs::{StatementRole, StatementSourceAttachment};
 
 #[cfg(test)]
 #[path = "tests/style_directives_tests.rs"]

@@ -16,15 +16,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidThisUsageReason,
-    NameNamespace, ReservedNameOwner,
+    CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason, InvalidConstraintUseReason,
+    InvalidThisUsageReason, NameNamespace, ReservedNameOwner,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
-use crate::compiler_frontend::headers::binding_environment::{
-    SourceFunctionTarget, predefined_type_alias_collision,
-};
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
+use crate::compiler_frontend::symbols::identifier_policy::compiler_owned_name_collision;
 use std::borrow::Cow;
 
 /// A local or source-visible declaration, including a pending numeric binding.
@@ -185,10 +185,11 @@ impl ScopeContext {
         span: Option<SourceSpan>,
         string_table: &StringTable,
     ) -> Option<DiagnosticDraft> {
-        if let Some(diagnostic) = predefined_type_alias_collision(name, span, string_table) {
+        if let Some(diagnostic) = compiler_owned_name_collision(name, span, string_table) {
             return Some(diagnostic);
         }
 
+        // `DISPLAYABLE` is a core trait a module may still declare, so only bindings refuse it.
         if self
             .trait_environment()
             .core_trait_id_for_name(name, string_table)
@@ -327,7 +328,8 @@ impl ScopeContext {
 
     /// Diagnose a non-value name, distinguishing visible aliases from unknown names.
     ///
-    /// WHAT: scans visible namespace records only after ordinary value lookup has failed.
+    /// WHAT: names an execution constraint used as a value, then scans visible namespace records
+    ///       only after ordinary value lookup has failed.
     /// WHY: expression identifiers and place roots share this error path. A constant context
     ///      additionally recognises a runtime-root binding, whose name is absent from ordinary
     ///      visibility because the compiler-owned entry body is not a module declaration.
@@ -337,6 +339,15 @@ impl ScopeContext {
         span: SourceSpan,
         string_table: &StringTable,
     ) -> DiagnosticDraft {
+        if let Some(diagnostic) = misplaced_constraint_name(
+            InvalidConstraintUseReason::NameUsedAsValue,
+            name,
+            Some(span),
+            string_table,
+        ) {
+            return diagnostic;
+        }
+
         if self.is_visible_type_alias_name(name, string_table) {
             return names_declarations::namespace_misuse(
                 name,

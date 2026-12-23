@@ -1,0 +1,3 @@
+SAFE = {
+    add {must NOT_SUSPEND, This},
+}

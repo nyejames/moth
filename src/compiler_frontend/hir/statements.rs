@@ -206,7 +206,7 @@ pub enum HirStatementKind {
         /// Whether the owning loop selected `$fast_math`, so this guard is fast-delivered.
         ///
         /// WHAT: the one HIR fact that marks a generated range guard as evaluating under
-        ///       `$fast_math`, which is fast-use evidence for `$safe_math` verification.
+        ///       `$fast_math`, which is fast-use evidence for `must NOT_USE_FAST_MATH` verification.
         /// WHY: verification must see a fast range guard even when the loop authors no arithmetic,
         ///      and the mode belongs to the guard rather than a duplicated loop-level flag. The
         ///      delivery follows from this fact (`NumericFailureMode::range_guard`), so the

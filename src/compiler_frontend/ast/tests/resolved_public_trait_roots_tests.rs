@@ -50,6 +50,7 @@ fn trait_header(
     Header {
         kind: HeaderKind::Trait {
             declaration: TraitDeclarationSyntax {
+                constraints: Default::default(),
                 name: string_table.intern(name),
                 name_span: root_span(),
                 source_order: 0,

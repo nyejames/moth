@@ -67,7 +67,7 @@ use crate::compiler_frontend::declaration_syntax::binding_mode::BindingMode;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_binding_target_syntax;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, reject_reserved_word_token,
+    IdentifierNamingKind, ensure_bindable_name, reject_reserved_word_token,
     validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -356,7 +356,7 @@ fn validate_multi_bind_target_identifiers(
         let existing = if target.update && string_table.resolve(target.name) == "this" {
             Some(context.resolve_this_reference(target.name, target.name_span)?)
         } else {
-            ensure_not_keyword_shadow_identifier(target.name, target.span, string_table)?;
+            ensure_bindable_name(target.name, Some(target.name_span), string_table)?;
             if context.is_assignment_target_unavailable(target.name) {
                 return Err(names_declarations::invalid_assignment_target(
                     InvalidAssignmentTargetReason::UnavailableInCatchRecovery,

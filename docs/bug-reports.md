@@ -405,3 +405,17 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Where: loop sources in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
 - Observed: with a `[3 I32]` value slot, `[numbers, loop [..pair, 3] |i|:[i]]` for a `[2 I32]` value `pair` reports "no proven bound for fixed capacity 3". It holds three items.
 - Investigate: whether the loop bound can add the lengths of a literal's splices when each one is known.
+
+### An unexported trait hides the methods a generic body needs
+
+- Found: 2026-12 constraint contracts final review. It fails without any constraint.
+- Where: receiver selection for an imported generic instance, reported as `MOTH-RULE-0048`.
+- Observed: `boxes` exports `Box type T is WEIGHS` and conforms it to its own unexported trait `MEASURES`, whose method calls `this.value.weigh()`. An entry which builds `Box(Light(3))` and calls `measure` reports "Property or method 'weigh' not found for 'Light'". Exporting `MEASURES` makes it compile. The case `trait_guarantee_generic_instance_imported_success` has the working layout.
+- Investigate: whether the instance loses the evidence for `Light` when the interface drops the unexported trait.
+
+### Many distinct generic types compile far worse than linearly
+
+- Found: 2026-12 constraint contracts measurement. It predates that work: `bf97dd981` gives the same times.
+- Where: not located. Generic materialisation is the first place to look.
+- Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
+- Investigate: which stage repeats work over every other template or instance.

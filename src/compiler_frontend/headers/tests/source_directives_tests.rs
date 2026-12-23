@@ -15,10 +15,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
 };
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
-use crate::compiler_frontend::style_directives::SourceDirectiveKind;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
+use crate::compiler_frontend::style_directives::{PrefixAnnotationKind, SourceDirectiveKind};
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_primary_span, ast_first_error_rendered_message,
-    parse_single_file_ast_diagnostic,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    ast_first_error_rendered_message, parse_single_file_ast_diagnostic,
 };
 
 fn assert_directive_reason<'a>(
@@ -1208,7 +1209,7 @@ fn doc_and_route_stack_on_one_target() {
             .iter()
             .map(|directive| directive.kind)
             .collect::<Vec<_>>(),
-        [SourceDirectiveKind::Doc],
+        [PrefixAnnotationKind::Directive(SourceDirectiveKind::Doc)],
         "`$export` retains one route fact on `export_mode`, not a second annotation copy"
     );
     assert_eq!(
@@ -1701,7 +1702,10 @@ fn doc_and_todo_stack_on_one_line_before_a_declaration() {
             .iter()
             .map(|directive| directive.kind)
             .collect::<Vec<_>>(),
-        [SourceDirectiveKind::Doc, SourceDirectiveKind::Todo]
+        [
+            PrefixAnnotationKind::Directive(SourceDirectiveKind::Doc),
+            PrefixAnnotationKind::Directive(SourceDirectiveKind::Todo),
+        ]
     );
 }
 
@@ -1739,7 +1743,7 @@ fn whitespace_separated_grouped_doc_operand_is_accepted() {
         .iter()
         .find(|header| !header.source_directives.is_empty())
         .expect("the declaration should retain its source directive run");
-    assert_eq!(header.source_directives[0].kind, SourceDirectiveKind::Doc);
+    assert!(header.source_directives[0].is_directive(SourceDirectiveKind::Doc));
 }
 
 #[test]
@@ -1817,156 +1821,246 @@ fn todo_before_a_direct_const_template_is_wrong_target() {
 }
 
 #[test]
-fn constraint_modifiers_attach_to_free_function_method_and_generic_function() {
+fn fast_math_and_head_constraints_stay_separate_on_every_callable_header() {
     let source = "\
-$fast_math $infallible
-calculate {value I32  -> I32:
+$fast_math
+calculate {must NOT_FAIL, value I32  -> I32:
     return value
 }
 
 Box = ( value I32 )
 
-$safe_math $fast_math
-read {this Box  -> I32:
+read {must NOT_USE_FAST_MATH, this Box  -> I32:
     return this.value
 }
 
 $fast_math
-identity type T {value T  -> T:
+identity type T {must NOT_USE_FAST_MATH, must NOT_FAIL, value T  -> T:
     return value
 }
 ";
     let headers = expect_header_success(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "constraints must attach to every callable header shape",
+        "fast mode and constraints must reach every callable header shape",
     );
 
-    let attached: Vec<Vec<SourceDirectiveKind>> = headers
+    let facts = headers
         .headers
         .iter()
         .filter(|header| matches!(header.kind, HeaderKind::Function { .. }))
         .map(|header| {
-            header
-                .source_directives
-                .iter()
-                .map(|directive| directive.kind)
-                .collect()
+            let required = header.required_constraints();
+            let requires = |constraint| required.span(constraint).is_some();
+            (
+                header.selects_fast_math(),
+                requires(ExecutionConstraint::NotUseFastMath),
+                requires(ExecutionConstraint::NotFail),
+            )
         })
-        .collect();
+        .collect::<Vec<_>>();
     assert_eq!(
-        attached,
+        facts,
         [
-            vec![
-                SourceDirectiveKind::FastMath,
-                SourceDirectiveKind::Infallible
-            ],
-            vec![SourceDirectiveKind::SafeMath, SourceDirectiveKind::FastMath],
-            vec![SourceDirectiveKind::FastMath],
+            (true, false, true),
+            (false, true, false),
+            (true, true, true)
         ],
-        "methods and generic functions are HeaderKind::Function and keep the authored order"
+        "each row is fast mode, NOT_USE_FAST_MATH and NOT_FAIL in declaration order"
     );
 }
 
 #[test]
-fn constraint_modifiers_stack_in_either_order() {
-    for (directives, expected) in [
+fn a_constraint_above_a_declaration_names_its_correct_home() {
+    for (target, reason) in [
+        ("run {  -> I32:\n    return 1\n}\n", "belongs_in_head"),
         (
-            "$safe_math $fast_math",
-            [SourceDirectiveKind::SafeMath, SourceDirectiveKind::FastMath],
+            "same type T {value T  -> T:\n    return value\n}\n",
+            "belongs_in_head",
         ),
         (
-            "$fast_math $safe_math",
-            [SourceDirectiveKind::FastMath, SourceDirectiveKind::SafeMath],
+            "square #{  -> I32:\n    return 1\n}\n",
+            "compile_time_target",
+        ),
+        ("Button = ( label String )\n", "wrong_target"),
+        ("Status = (: Ready, Failed)\n", "wrong_target"),
+        ("UserId as I32\n", "wrong_target"),
+        (
+            "DISPLAY = {\n    show {This -> String}\n}\n",
+            "wrong_target",
+        ),
+        ("typed #I32 = 2\n", "wrong_target"),
+        ("[if true: hello]\n", "wrong_target"),
+        ("@impl Box,\n", "wrong_target"),
+    ] {
+        for name in ["NOT_USE_FAST_MATH", "NOT_FAIL", "NOT_SUSPEND"] {
+            let prefix = format!("must {name}");
+            let source = format!("{prefix}\n{target}");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0093",
+                Some(&format!("invalid_constraint_use.{reason}")),
+            );
+            assert_eq!(
+                ast_error_primary_span(diagnostic),
+                Some(LayoutSite::first(&prefix).span_in(&source)),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_top_level_constraint_prefix_needs_one_known_name_on_its_own_line() {
+    for (prefix, reason, site) in [
+        ("must", "name_expected", "must"),
+        ("must\nNOT_FAIL", "name_expected", "must"),
+        ("must = 1", "name_expected", "must"),
+        ("must NOT_CRASH", "unknown_constraint", "must NOT_CRASH"),
+        ("must not_fail", "unknown_constraint", "must not_fail"),
+        ("must NOT_FAIL,", "not_on_own_line", "must NOT_FAIL"),
+        ("must NOT_FAIL()", "not_on_own_line", "must NOT_FAIL"),
+        (
+            "must NOT_FAIL entry = 1",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "$fast_math must NOT_FAIL",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "must NOT_FAIL $fast_math",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "must NOT_FAIL must NOT_USE_FAST_MATH",
+            "not_on_own_line",
+            "must NOT_FAIL",
         ),
     ] {
-        let source = format!("{directives}\ncalculate {{  -> I32:\n    return 1\n}}\n");
-        let headers = expect_header_success(
-            parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),
-            "different constraint names combine regardless of order",
+        let source = format!("{prefix}\nvalue = 1\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0093",
+            Some(&format!("invalid_constraint_use.{reason}")),
         );
-        let header = headers
-            .headers
-            .iter()
-            .find(|header| !header.source_directives.is_empty())
-            .expect("the function should retain the run");
         assert_eq!(
-            header
-                .source_directives
-                .iter()
-                .map(|directive| directive.kind)
-                .collect::<Vec<_>>(),
-            expected
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first(site).span_in(&source)),
+            "{source}"
         );
     }
 }
 
 #[test]
-fn constraint_modifiers_reject_non_function_headers() {
+fn a_repeated_top_level_constraint_cites_both_spans() {
+    let source = "must NOT_FAIL\n$fast_math\nmust NOT_FAIL\nvalue = 1\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0093",
+        Some("invalid_constraint_use.duplicate"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("must NOT_FAIL", 1).span_in(source))
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        [Some(LayoutSite::first("must NOT_FAIL").span_in(source))]
+    );
+}
+
+#[test]
+fn a_blank_line_or_eof_after_a_top_level_constraint_leaves_it_dangling() {
+    for source in [
+        "must NOT_FAIL\n\nvalue = 1\n",
+        "must NOT_FAIL\n",
+        "must NOT_FAIL",
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0093",
+            Some("invalid_constraint_use.dangling"),
+        );
+    }
+}
+
+#[test]
+fn the_first_prefix_decides_the_family_of_a_dangling_run() {
+    let failure = parse_single_file_ast_diagnostic("$fast_math\nmust NOT_FAIL\n\nvalue = 1\n");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.dangling_modifier"),
+    );
+}
+
+#[test]
+fn fast_math_rejects_non_function_headers() {
     let cases = [
         "$fast_math\nButton = ( label String )\n",
-        "$safe_math\nStatus = (: Ready, Failed)\n",
-        "$infallible\nUserId as I32\n",
+        "$fast_math\nStatus = (: Ready, Failed)\n",
+        "$fast_math\nUserId as I32\n",
         "$fast_math\nDISPLAY = {\n    show {This -> String}\n}\n",
-        "$safe_math\ninferred #= 1\n",
-        "$infallible\ntyped #I32 = 2\n",
+        "$fast_math\ninferred #= 1\n",
+        "$fast_math\ntyped #I32 = 2\n",
         "$fast_math\n[if true: hello]\n",
     ];
 
     for source in cases {
         let errors = expect_header_error(
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-            "lexical constraints target callables only",
+            "fast mode targets callables only",
         );
         assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
     }
 }
 
 #[test]
-fn constraint_modifiers_reject_const_function_headers() {
-    let cases = [
-        "$fast_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
-        "$safe_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
-        "$infallible\nsquare #{value I32  -> I32:\n    return value * value\n}\n",
-    ];
-
-    for source in cases {
-        let errors = expect_header_error(
-            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-            "const functions execute only at compile time and cannot carry runtime constraints",
-        );
-        assert_directive_reason(
-            &errors,
-            InvalidTemplateDirectiveCode::CompileTimeFunctionTarget,
-        );
-    }
+fn fast_math_rejects_const_function_headers() {
+    let source = "$fast_math\nsquare #{value I32  -> I32:\n    return value * value\n}\n";
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
+        "const functions execute only at compile time and cannot select a runtime numeric mode",
+    );
+    assert_directive_reason(
+        &errors,
+        InvalidTemplateDirectiveCode::CompileTimeFunctionTarget,
+    );
 }
 
 #[test]
-fn constraint_modifiers_reject_dependency_targets() {
+fn fast_math_rejects_dependency_targets() {
     let source = "$fast_math\n@impl Box,\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "dependency clauses are not constraint targets",
+        "dependency clauses never select a numeric mode",
     );
     assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
 }
 
 #[test]
-fn constraint_modifier_parentheses_are_rejected() {
+fn fast_math_parentheses_are_rejected() {
     let source = "$fast_math()\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "a parameterless constraint must not use call spelling",
+        "a parameterless modifier must not use call spelling",
     );
     assert_directive_reason(&errors, InvalidTemplateDirectiveCode::UnexpectedArguments);
 }
 
 #[test]
-fn duplicate_constraint_modifiers_cite_both_authored_spans() {
+fn duplicate_fast_math_modifiers_cite_both_authored_spans() {
     let source = "$fast_math $fast_math\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth"),
-        "repeating one constraint name on one target is a duplicate",
+        "repeating one modifier name on one target is a duplicate",
     );
     let diagnostic =
         assert_directive_reason(&errors, InvalidTemplateDirectiveCode::DuplicateModifier);
@@ -1978,18 +2072,18 @@ fn duplicate_constraint_modifiers_cite_both_authored_spans() {
 }
 
 #[test]
-fn blank_line_and_eof_break_constraint_attachment() {
+fn blank_line_and_eof_break_fast_math_attachment() {
     let blank = "$fast_math\n\ncalculate {  -> I32:\n    return 1\n}\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(blank, "src/@entry.moth", "src/@entry.moth"),
-        "a blank line must break constraint attachment",
+        "a blank line must break fast mode attachment",
     );
     assert_directive_reason(&errors, InvalidTemplateDirectiveCode::DanglingModifier);
 
     let eof = "$fast_math\n";
     let errors = expect_header_error(
         parse_single_file_headers_with_entry(eof, "src/@entry.moth", "src/@entry.moth"),
-        "a constraint with no following target is dangling",
+        "a modifier with no following target is dangling",
     );
     assert_directive_reason(&errors, InvalidTemplateDirectiveCode::DanglingModifier);
 }

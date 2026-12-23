@@ -9,11 +9,12 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
+use crate::compiler_frontend::execution_constraints::RequiredConstraints;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 
-/// Parsed trait declaration shell: `TRAIT = { requirements }`
+/// Parsed trait declaration shell: `TRAIT = { constraints, requirements }`
 #[derive(Clone, Debug)]
 pub struct TraitDeclarationSyntax {
     pub name: StringId,
@@ -23,6 +24,8 @@ pub struct TraitDeclarationSyntax {
     /// This preserves the source-order rule for same-file incompatibility references without
     /// retaining line/column coordinates in the semantic trait record.
     pub source_order: usize,
+    /// Constraints written before the first requirement, which apply to every requirement.
+    pub constraints: RequiredConstraints,
     pub requirements: Vec<TraitRequirementSyntax>,
     pub span: SourceSpan,
 }

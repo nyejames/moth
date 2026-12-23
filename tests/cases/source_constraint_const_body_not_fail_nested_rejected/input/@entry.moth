@@ -1,0 +1,7 @@
+square #{  -> I32:
+    if true {
+        must NOT_FAIL
+        return 1
+    }
+    return 0
+}

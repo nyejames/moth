@@ -7,14 +7,12 @@ assert_positive {value I32  -> I32:
     return value
 }
 
-$infallible
-folded_checked {  -> I32:
+folded_checked {must NOT_FAIL -> I32:
     value I32 = checked_add(1, 2)
     return value
 }
 
-$infallible
-folded_assert {  -> I32:
+folded_assert {must NOT_FAIL -> I32:
     value I32 = assert_positive(1)
     return value
 }

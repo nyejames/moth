@@ -25,12 +25,13 @@ use crate::compiler_frontend::builtins::casts::traits::{
     BUILTIN_CAST_TRAIT_ROWS, builtin_cast_trait_name, core_cast_trait_for_target_and_fallibility,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidTraitIncompatibilityReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidConstraintUseReason, InvalidTraitIncompatibilityReason,
+};
 use crate::compiler_frontend::datatypes::generic_parameters::{
     GenericParameter, GenericParameterList, GenericParameterScope, TypeParameterId,
 };
@@ -40,6 +41,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionReturnSyntax, FunctionSignatureSyntax, ReturnSlotSyntax,
     SignatureMemberSyntax,
 };
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceSpan;
@@ -496,12 +498,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             ));
         }
 
+        let mut constraint_sites = requirement.signature.constraints;
+        constraint_sites.merge_absent(&declaration.constraints);
+
         Ok(ResolvedTraitRequirement {
             id: requirement_id,
             name: requirement.name,
             receiver,
             parameters,
             return_contract: resolved_signature.signature.return_contract.clone(),
+            constraints: constraint_sites.set(),
+            constraint_sites,
             span: requirement_span,
         })
     }
@@ -589,11 +596,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let visibility = self.header_visibility(header)?;
 
             for trait_ref in &conformance.traits {
-                self.resolve_visible_trait_name(
+                trait_environment.resolve_visible_trait(
                     trait_ref.name,
                     Some(trait_ref.span),
                     &visibility,
-                    trait_environment,
                     string_table,
                 )?;
             }
@@ -724,37 +730,24 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         };
 
         let Some(trait_id) = trait_id else {
-            let diagnostic = generics_traits_api::invalid_trait_incompatibility(
-                subject.name,
-                Some(trait_ref.name),
-                InvalidTraitIncompatibilityReason::UnknownTrait,
+            let diagnostic = misplaced_constraint_name(
+                InvalidConstraintUseReason::NameUsedAsTrait,
+                trait_ref.name,
                 Some(trait_ref.span),
-            );
+                string_table,
+            )
+            .unwrap_or_else(|| {
+                generics_traits_api::invalid_trait_incompatibility(
+                    subject.name,
+                    Some(trait_ref.name),
+                    InvalidTraitIncompatibilityReason::UnknownTrait,
+                    Some(trait_ref.span),
+                )
+            });
             return Err(diagnostic.into());
         };
 
         Ok(trait_id)
-    }
-
-    pub(in crate::compiler_frontend::ast) fn resolve_visible_trait_name(
-        &self,
-        name: StringId,
-        span: Option<SourceSpan>,
-        visibility: &FileVisibility,
-        trait_environment: &TraitEnvironment,
-        string_table: &mut StringTable,
-    ) -> Result<TraitId, ExpressionParseError> {
-        if let Some(path) = visibility.visible_trait_names.get(&name)
-            && let Some(id) = trait_environment.id_for_path(path)
-        {
-            return Ok(id);
-        }
-
-        if let Some(id) = trait_environment.core_trait_id_for_name(name, string_table) {
-            return Ok(id);
-        }
-
-        Err(generics_traits_api::unknown_trait(name, span).into())
     }
 
     fn validate_exported_trait_surface(
@@ -870,6 +863,7 @@ fn signature_with_trait_this_as_parameter(
             }
             FunctionReturnContractSyntax::Never => FunctionReturnContractSyntax::Never,
         },
+        constraints: signature.constraints,
         evaluation: signature.evaluation,
         has_defaults: signature.has_defaults,
     }

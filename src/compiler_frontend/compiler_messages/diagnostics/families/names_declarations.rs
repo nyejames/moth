@@ -78,6 +78,7 @@ unit_code! {
         Keyword = 2,
         CoreTrait = 3,
         PredefinedTypeAlias = 4,
+        ExecutionConstraint = 5,
     }
 }
 /// Assignment reasons, including the authored write operator, fit one word.
@@ -349,6 +350,7 @@ unit_code! {
         DeclaredRegion = 8,
         CallbackSlot = 12,
         Channels = 13,
+        NotSuspendConstraint = 14,
     }
 }
 
@@ -367,6 +369,7 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
             DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
             DeferredFeatureReason::Channels => (Self::Channels, None),
+            DeferredFeatureReason::NotSuspendConstraint => (Self::NotSuspendConstraint, None),
         }
     }
 
@@ -380,6 +383,7 @@ impl DeferredFeatureCode {
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,
             Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
             Self::Channels => DeferredFeatureReason::Channels,
+            Self::NotSuspendConstraint => DeferredFeatureReason::NotSuspendConstraint,
         })
     }
 }

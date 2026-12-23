@@ -436,6 +436,7 @@ fn project_trait_requirement(
         receiver_access,
         parameters,
         return_contract,
+        constraints: requirement.constraints,
     })
 }
 

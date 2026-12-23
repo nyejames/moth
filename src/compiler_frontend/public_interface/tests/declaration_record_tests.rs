@@ -400,6 +400,7 @@ fn root_table(
         })
         .collect();
     ResolvedPublicTypeRootTable {
+        declared_constraints: Default::default(),
         roots,
         receiver_methods,
         trait_source_facts,

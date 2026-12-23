@@ -1,7 +1,30 @@
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, validate_identifier_naming,
+    IdentifierNamingKind, compiler_owned_name_collision, ensure_bindable_name,
+    ensure_not_keyword_shadow_identifier, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+
+#[test]
+fn constraint_names_are_unbindable_only_in_their_exact_spelling() {
+    let mut strings = StringTable::new();
+    for constraint in ExecutionConstraint::ALL {
+        let name = strings.intern(constraint.name());
+        assert!(ensure_bindable_name(name, None, &strings).is_err());
+        assert!(compiler_owned_name_collision(name, None, &strings).is_some());
+        assert!(
+            ensure_not_keyword_shadow_identifier(name, None, &strings).is_ok(),
+            "{} is not a lexical keyword, so labels keep ordinary rules",
+            constraint.name()
+        );
+    }
+
+    for spelling in ["not_fail", "NotFail", "_NOT_FAIL", "NOT_FAILS"] {
+        let name = strings.intern(spelling);
+        assert!(ensure_bindable_name(name, None, &strings).is_ok());
+        assert!(compiler_owned_name_collision(name, None, &strings).is_none());
+    }
+}
 
 #[test]
 fn naming_categories_accept_uncased_letters_and_reject_wrong_case() {

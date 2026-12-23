@@ -17,7 +17,7 @@
 //! - resolving generic application bases to declared generic structs/choices and rejecting other
 //!   generic-base misuses.
 //! - rejecting bare generic type names used without type arguments.
-//! - rejecting trait names used as ordinary types.
+//! - rejecting trait and execution constraint names used as ordinary types.
 //!
 //! This module does NOT own:
 //! - `TypeResolutionContext` construction or result types (live in `context.rs`).
@@ -37,8 +37,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     generics_traits_api, names_declarations, project_config,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidGenericInstantiationReason, InvalidTypeAnnotationReason, NameNamespace,
-    NamespaceMemberRole, NamespaceTypeValueMisuseKind, TypeAnnotationContext, UnknownTypeNameSite,
+    DiagnosticToken, InvalidConstraintUseReason, InvalidGenericInstantiationReason,
+    InvalidTypeAnnotationReason, NameNamespace, NamespaceMemberRole, NamespaceTypeValueMisuseKind,
+    TypeAnnotationContext, UnknownTypeNameSite,
 };
 use crate::compiler_frontend::datatypes::display::{
     BOOL_TYPE_SPELLING, CHAR_TYPE_SPELLING, STRING_TYPE_SPELLING,
@@ -46,6 +47,7 @@ use crate::compiler_frontend::datatypes::display::{
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::GenericParameterScope;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, NamespaceMemberLookup, NamespaceRecord, NamespaceRecordSource,
@@ -308,12 +310,8 @@ pub(super) fn resolve_named_type_from_context(
         return Ok(Some(context.type_environment.intern_external(*type_id)));
     }
 
-    // Traits are static contracts. They are valid in trait declarations,
-    // conformances, and generic bounds, but never as ordinary value types.
-    if let Some(trait_name) = visible_static_trait_name(type_name, context, string_table) {
-        return Err(generics_traits_api::trait_name_used_as_type(
-            trait_name, span,
-        ));
+    if let Some(diagnostic) = contract_name_used_as_type(type_name, span, context, string_table) {
+        return Err(diagnostic);
     }
 
     if let Some(predefined_type) =
@@ -350,6 +348,31 @@ pub(super) fn resolve_bound_local_type(
 
     let declaration = resolve_declaration_by_path(context.declaration_table, None, &path)?;
     registered_nominal_type_id(declaration, context)
+}
+
+/// Reject a trait or execution constraint name in a type position.
+///
+/// WHAT: both are static contracts. Traits belong in declarations, conformances and generic
+///       bounds, and constraints follow `must`.
+/// WHY: neither names a value type, so bare types and generic bases report the same misuse.
+fn contract_name_used_as_type(
+    type_name: StringId,
+    span: Option<SourceSpan>,
+    context: &TypeResolutionContext<'_>,
+    string_table: &StringTable,
+) -> Option<DiagnosticDraft> {
+    if let Some(trait_name) = visible_static_trait_name(type_name, context, string_table) {
+        return Some(generics_traits_api::trait_name_used_as_type(
+            trait_name, span,
+        ));
+    }
+
+    misplaced_constraint_name(
+        InvalidConstraintUseReason::NameUsedAsType,
+        type_name,
+        span,
+        string_table,
+    )
 }
 
 /// Find a visible trait name matching the supplied identifier.
@@ -607,10 +630,8 @@ pub(super) fn resolve_generic_base_type(
         );
     }
 
-    if let Some(trait_name) = visible_static_trait_name(type_name, context, string_table) {
-        return Err(generics_traits_api::trait_name_used_as_type(
-            trait_name, span,
-        ));
+    if let Some(diagnostic) = contract_name_used_as_type(type_name, span, context, string_table) {
+        return Err(diagnostic);
     }
 
     if string_table.resolve(type_name) == STRING_TYPE_SPELLING

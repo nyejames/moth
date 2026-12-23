@@ -26,6 +26,7 @@ use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterListId, TypeId};
+use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginTraitId;
 use crate::compiler_frontend::source::SourceId;
@@ -153,6 +154,8 @@ impl ResolvedTraitSourceFact {
 /// table is type-only: direct trait-root facts and their requirement construction live in
 /// [`super::resolved_public_trait_roots`]. Donor-local `TypeId`s and `TraitId`s must not
 /// cross the module result boundary.
+/// `declared_constraints` holds a row only for a retained callable whose own head states a
+/// guarantee, so an ordinary module allocates none.
 /// Consumed by the defined public type-surface projection immediately before HIR lowering;
 /// retained as transient donor-local AST data that never crosses the module result boundary.
 #[derive(Clone, Default)]
@@ -161,10 +164,19 @@ pub(crate) struct ResolvedPublicTypeRootTable {
     pub(crate) choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     pub(crate) roots: Vec<ResolvedPublicTypeRoot>,
     pub(crate) receiver_methods: Vec<ReceiverMethodEntry>,
+    pub(crate) declared_constraints: FxHashMap<PathId, ConstraintSet>,
     pub(crate) trait_source_facts: FxHashMap<TraitId, ResolvedTraitSourceFact>,
 }
 
 impl ResolvedPublicTypeRootTable {
+    /// The guarantees one retained callable's own head states.
+    pub(crate) fn declared_constraints_for(&self, path: &PathId) -> ConstraintSet {
+        self.declared_constraints
+            .get(path)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub(crate) fn fields_for(&self, path: &PathId) -> &[Declaration] {
         self.resolved_struct_fields_by_path
             .get(path)
@@ -240,6 +252,7 @@ pub(crate) fn build_resolved_public_type_roots(
     } = input;
 
     let mut roots = Vec::new();
+    let mut declared_constraints = FxHashMap::default();
     // Directly-defined active-root public nominal paths, collected in full before the method
     // pass so method selection is independent of where a method appears relative to its
     let mut public_nominal_paths: FxHashSet<PathId> = FxHashSet::default();
@@ -269,6 +282,7 @@ pub(crate) fn build_resolved_public_type_roots(
                 if resolved.receiver.is_some() {
                     continue;
                 }
+                retain_declared_constraints(&mut declared_constraints, header);
 
                 let generic_parameter_list_id = generic_function_templates_by_path
                     .get(path)
@@ -381,6 +395,7 @@ pub(crate) fn build_resolved_public_type_roots(
                 if resolved.receiver.is_some() {
                     continue;
                 }
+                retain_declared_constraints(&mut declared_constraints, header);
 
                 let generic_parameter_list_id = generic_function_templates_by_path
                     .get(path)
@@ -503,6 +518,7 @@ pub(crate) fn build_resolved_public_type_roots(
         if let Some(template) = generic_function_templates_by_path.get(path) {
             receiver_method_list_ids.push(template.generic_parameter_list_id);
         }
+        retain_declared_constraints(&mut declared_constraints, header);
         receiver_method_entries.push(entry.clone());
     }
 
@@ -530,8 +546,20 @@ pub(crate) fn build_resolved_public_type_roots(
         },
         roots,
         receiver_methods: receiver_method_entries,
+        declared_constraints,
         trait_source_facts,
     })
+}
+
+/// Retain the guarantees one public callable's own head states, if it states any.
+fn retain_declared_constraints(
+    declared_constraints: &mut FxHashMap<PathId, ConstraintSet>,
+    header: &Header,
+) {
+    let required = header.required_constraints();
+    if !required.is_empty() {
+        declared_constraints.insert(header.declaration_path, required.set());
+    }
 }
 
 /// Build the transient resolved trait identity source facts for generic bounds on exported

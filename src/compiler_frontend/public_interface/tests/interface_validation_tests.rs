@@ -124,6 +124,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             target_origin.clone(),
         );
         methods.push(PublicReceiverMethodSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             method_origin: method_origin.clone(),
             category: PublicReceiverMethodCategory::ConcreteLocal,
@@ -174,6 +175,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
                     requirements: requirement_names
                         .iter()
                         .map(|name| PublicTraitRequirementSurface {
+                            constraints: Default::default(),
                             name: (*name).to_owned(),
                             receiver_access: PublicTraitReceiverAccess::Immutable,
                             parameters: Vec::new(),
@@ -208,6 +210,7 @@ fn function_record(
         origin: OriginDeclarationId::Function(origin),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category,
             parameters: Vec::new(),
@@ -518,6 +521,7 @@ fn accepts_external_type_with_same_stable_identity_and_different_local_ids() {
             )),
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 category: PublicFunctionCategory::GenericTemplate(
                     PublicGenericTemplateDescriptor {
@@ -580,6 +584,7 @@ fn rejects_direct_private_nominal_before_interface_closure() {
         origin: OriginDeclarationId::Function(origin),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: Vec::new(),
@@ -633,6 +638,7 @@ fn rejects_nested_private_generic_instance_before_publication() {
             origin: OriginDeclarationId::Function(origin),
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 category: PublicFunctionCategory::GenericTemplate(
                     PublicGenericTemplateDescriptor {
@@ -715,6 +721,7 @@ fn rejects_missing_concrete_receiver_summary() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: PublicReceiverMethodCategory::ConcreteLocal,
@@ -1585,6 +1592,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         origin: OriginDeclarationId::Function(make_origin.clone()),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::ConcreteLocal,
             parameters: Vec::new(),
@@ -1903,6 +1911,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: other_method_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,

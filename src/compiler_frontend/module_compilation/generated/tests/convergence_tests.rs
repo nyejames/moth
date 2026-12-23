@@ -31,6 +31,7 @@ use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticSeverity, InvalidMutableAccessReason, TypeMismatchContext,
 };
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::failure_facts::HirFunctionFailureFacts;
@@ -3334,8 +3335,8 @@ fn materialised_generic_sidecar_projects_constraint_boundaries_and_fast_evidence
     let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     const SOURCE: &str = "\
 $fast_math
-probe type T {value T  -> U8:
-    $safe_math
+probe type T {must NOT_FAIL, value T  -> U8:
+    must NOT_USE_FAST_MATH
     marker I32 = 1
     return 200 + 56
 }
@@ -3380,8 +3381,11 @@ $runtime
             .boundaries
             .iter()
             .any(|boundary| boundary.statement.is_none()
-                && boundary.constraints.fast_math_active()),
-        "the materialised function keeps its declared $fast_math boundary: {:?}",
+                && boundary
+                    .required
+                    .span(ExecutionConstraint::NotFail)
+                    .is_some()),
+        "the materialised function keeps its head constraint: {:?}",
         facts.constraint.boundaries
     );
     assert!(
@@ -3390,8 +3394,11 @@ $runtime
             .boundaries
             .iter()
             .any(|boundary| boundary.statement.is_some()
-                && boundary.constraints.safe_math_active()),
-        "the materialised annotated statement keeps its $safe_math boundary: {:?}",
+                && boundary
+                    .required
+                    .span(ExecutionConstraint::NotUseFastMath)
+                    .is_some()),
+        "the materialised statement keeps its own constraint: {:?}",
         facts.constraint.boundaries
     );
 }

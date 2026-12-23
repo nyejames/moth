@@ -128,7 +128,7 @@ Preserve current diagnostics exactly: the spanned-first choice, `FastOperation`/
 
 #### Required validation
 
-Constraints integration fixtures (`$safe_math` with fast range loops and fast write-back) on HTML and HTML-Wasm. `cargo test -p moth --lib constraint` filters.
+Constraints integration fixtures (`must NOT_USE_FAST_MATH` with fast range loops and fast write-back) on HTML and HTML-Wasm. `cargo test -p moth --lib constraint` filters.
 
 #### Linked findings
 
@@ -222,7 +222,7 @@ Preserve current fixture verdicts and witness spans (AUD-0021 checked these). An
 
 #### Required validation
 
-Constraints integration fixtures with statement-level `$safe_math`/`$infallible` around Never calls and generated range-loop blocks, HTML and HTML-Wasm. `--lib constraint_facts`.
+Constraints integration fixtures with statement-level `must NOT_USE_FAST_MATH`/`must NOT_FAIL` around Never calls and generated range-loop blocks, HTML and HTML-Wasm. `--lib constraint_facts`.
 
 #### Linked findings
 

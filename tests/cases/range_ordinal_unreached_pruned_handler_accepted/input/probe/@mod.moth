@@ -18,8 +18,11 @@ probe {limit I32  -> I32:
 
 -- The same body shape after a terminator exercises the skipped-source walker: it must apply the
 -- same pruned-handler rule instead of recording a fast range guard the live loop would not emit.
-$fast_math $safe_math
-skipped_probe {limit I32  -> I32:
+$fast_math
+skipped_probe {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> I32
+:
     return 0
     loop 0 to limit |value, index| {
         result Bool = calm(1) < calm(2) catch |error| {

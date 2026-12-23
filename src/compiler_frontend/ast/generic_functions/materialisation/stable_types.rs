@@ -24,6 +24,7 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, 
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
@@ -34,7 +35,6 @@ use crate::compiler_frontend::semantic_identity::{
     OriginDeclarationId, OriginFunctionId, OriginTypeId, StableModuleOriginIdentity,
 };
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -56,19 +56,17 @@ pub(crate) struct GenericTemplateArtefact {
     ///      `GenericInstantiationDeclarationSite` from it, so a failing instance points at the
     ///      provider declaration.
     pub(super) declaration_span: Option<SourceSpan>,
-    /// Lexical source constraints authored on the provider's generic declaration.
+    /// Whether the provider's generic declaration selects `$fast_math`.
     ///
-    /// WHAT: the effective `$fast_math`/`$safe_math`/`$infallible` set on the function head.
-    /// WHY: a consumer materialises this body through the artefact; the frozen template must
+    /// WHY: a consumer materialises this body through the artefact. The frozen template must
     ///      build every instance body under the declaration's arithmetic mode, not the caller's.
-    pub(super) source_constraints: SourceConstraintSet,
-    /// Authored guarantee directive spans on the provider's generic declaration head.
+    pub(super) fast_math: bool,
+    /// Constraints every instance must prove: the provider head's own and those the provider's
+    /// conformances add.
     ///
-    /// WHAT: the `$safe_math` and `$infallible` primary label spans a materialised instance's
-    ///       constraint diagnostics use.
-    /// WHY: the instance body is materialised in another module; only the artefact carries the
-    ///      provider's guarantee directive locations into that compilation.
-    pub(super) constraint_directive_spans: ConstraintDirectiveSpans,
+    /// WHY: the instance body is materialised in another module. Only the artefact carries the
+    ///      provider's constraints and their label spans into that compilation.
+    pub(super) required_constraints: ConstraintObligations,
     pub(super) body: StableBodySyntax,
     pub(super) signature: StableFunctionSignature,
     pub(super) generic_parameters: Box<[StableGenericParameter]>,

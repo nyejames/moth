@@ -1,0 +1,4 @@
+SAFE = {
+    add {This},
+    must NOT_FAIL,
+}

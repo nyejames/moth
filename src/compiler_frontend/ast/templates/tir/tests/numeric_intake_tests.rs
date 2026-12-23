@@ -51,7 +51,6 @@ use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
-use crate::compiler_frontend::style_directives::{SourceConstraintSet, SourceDirectiveKind};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
@@ -1104,13 +1103,10 @@ fn copied_positions_inspect_only_their_registered_numeric_rows() {
 }
 
 #[test]
-fn retained_template_intake_captures_the_authored_constraint_set() {
+fn retained_template_intake_captures_the_authored_fast_mode() {
     let mut body = IntakeBody::new();
     let binding = body.declare_pending_binding("limit", "2");
-    let constraints = SourceConstraintSet::default()
-        .with_directive(SourceDirectiveKind::FastMath)
-        .with_directive(SourceDirectiveKind::Infallible);
-    body.context.set_source_constraints(constraints);
+    body.context.set_fast_math(true);
     let domain = body.domain();
     let fragment = body.pending_numeric_fragment(binding);
     let mut construction = body.construction();
@@ -1121,8 +1117,8 @@ fn retained_template_intake_captures_the_authored_constraint_set() {
 
     let pending = body.store.borrow_mut().take_pending_numeric_intakes(domain);
     assert_eq!(pending.len(), 1);
-    assert_eq!(
-        pending[0].policy.constraints, constraints,
+    assert!(
+        pending[0].policy.fast_math,
         "the intake must keep the statement mode that authored it"
     );
 }

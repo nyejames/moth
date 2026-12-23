@@ -1,0 +1,2 @@
+Card = (title String)
+Card must NOT_FAIL

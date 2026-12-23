@@ -291,7 +291,7 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             path_fork,
             folded_value_context: &folded_value_context,
             generic_function_templates,
-            trait_source_facts: &root_table.trait_source_facts,
+            root_table: &root_table,
             public_source_trait_origins,
         };
         let receiver_method_signatures = project_receiver_method_signatures(
@@ -564,6 +564,7 @@ fn project_declaration_records<'a>(
                     *generic_parameter_list_id,
                     signature,
                     *evaluation,
+                    root_table.declared_constraints_for(&root.path),
                     type_context.type_environment,
                     type_context.type_projection_context,
                     &root_table.trait_source_facts,

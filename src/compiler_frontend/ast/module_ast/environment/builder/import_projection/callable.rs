@@ -25,11 +25,11 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::canonical_type_identity::GenericDeclarationOrigin;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
 use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
@@ -138,10 +138,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         generic_parameter_owner: Some(generic_parameter_owner),
                         generic_parameter_list_id,
                         signature: signature.clone(),
-                        // Provider generic constraints are part of the public callable contract;
-                        // import projection does not carry them yet.
-                        source_constraints: SourceConstraintSet::default(),
-                        constraint_directive_spans: ConstraintDirectiveSpans::default(),
+                        // This template has no body, so nothing verifies it here. The provider's
+                        // artefact carries the mode and constraints its materialised body needs.
+                        fast_math: false,
+                        required_constraints: ConstraintObligations::default(),
                         body_tokens: None,
                         declaration_span: None,
                     },

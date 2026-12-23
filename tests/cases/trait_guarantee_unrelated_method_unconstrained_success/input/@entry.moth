@@ -1,0 +1,25 @@
+@ratios Ratio
+
+READS = {
+    must NOT_FAIL,
+    read {This -> I32},
+}
+
+Cell = (
+    value I32,
+)
+
+read {this Cell -> I32:
+    return this.value
+}
+
+divide {this Cell, divisor I32 -> I32:
+    return this.value // divisor
+}
+
+Cell must READS
+
+cell = Cell(42)
+ratio = Ratio(7, 2)
+$runtime
+[:[cell.read()] [cell.divide(2)] [ratio.read()]]

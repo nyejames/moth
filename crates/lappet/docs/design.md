@@ -220,8 +220,8 @@ to expose. The Moth package manager does not fetch, compile or dynamically load
 native host extensions as a consequence of adding a Moth dependency.
 
 Runtime privilege is distinct from Moth's constraint evidence. Arbitrary Rust
-bindings registered by an embedder remain untrusted for `$safe_math` and
-`$infallible`, even though they execute with native host privileges. Only
+bindings registered by an embedder remain untrusted for `must NOT_USE_FAST_MATH` and
+`must NOT_FAIL`, even though they execute with native host privileges. Only
 officially approved vendored Rust implementations can carry compiler-authorised
 per-callable evidence, and that evidence may declare fast semantics, traps or
 recoverable failure. Neither Lappet usage nor a user-declared Rust adapter

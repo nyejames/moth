@@ -601,11 +601,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<(), ExpressionParseError> {
         let visibility = Arc::clone(self.binding_environment.visibility_for(public_root_file)?);
 
-        let subject_id = self.resolve_visible_trait_name(
+        let subject_id = trait_environment.resolve_visible_trait(
             incompatibility.subject.name,
             Some(incompatibility.subject.span),
             &visibility,
-            trait_environment,
             string_table,
         )?;
 
@@ -618,11 +617,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         });
 
         for incompatible_trait in &incompatibility.incompatible_traits {
-            let incompatible_id = self.resolve_visible_trait_name(
+            let incompatible_id = trait_environment.resolve_visible_trait(
                 incompatible_trait.name,
                 Some(incompatible_trait.span),
                 &visibility,
-                trait_environment,
                 string_table,
             )?;
 

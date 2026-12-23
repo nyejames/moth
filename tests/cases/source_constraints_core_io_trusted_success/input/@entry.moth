@@ -1,5 +1,4 @@
-$safe_math
-announce { :
+announce {must NOT_USE_FAST_MATH:
     io.line("trusted")
 }
 

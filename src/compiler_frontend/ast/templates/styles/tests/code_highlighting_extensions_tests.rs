@@ -90,11 +90,14 @@ fn strings_comments_and_paths_shield_moth_error_markers() {
 #[test]
 fn final_moth_directives_channels_and_numeric_families_keep_their_roles() {
     let highlighted = highlight_code_html(
-        "$fast_math $safe_math $infallible $no_suspend of U64 F16 Byte Wire Route Channel ChannelReader ChannelWriter",
+        "$fast_math $region must NOT_FAIL, must NOT_USE_FAST_MATH, of U64 F16 Byte Wire Route Channel ChannelReader ChannelWriter",
         CodeLanguage::Moth,
     );
-    for name in ["$fast_math", "$safe_math", "$infallible", "$no_suspend"] {
+    for name in ["$fast_math", "$region"] {
         assert!(highlighted.contains(&format!("<span class='moth-code-directive'>{name}</span>")));
+    }
+    for name in ["NOT_FAIL", "NOT_USE_FAST_MATH"] {
+        assert!(highlighted.contains(&format!("<span class='moth-code-contract'>{name}</span>")));
     }
     assert!(highlighted.contains("<span class='moth-code-keyword'>of</span>"));
     for name in [

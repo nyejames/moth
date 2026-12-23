@@ -1,0 +1,3 @@
+items = [1]
+$runtime
+[loop items |NOT_SUSPEND|:item]

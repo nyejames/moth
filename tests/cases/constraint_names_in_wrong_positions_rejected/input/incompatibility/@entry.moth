@@ -1,0 +1,4 @@
+SHOW = {
+    show {This -> String},
+}
+SHOW must not NOT_FAIL

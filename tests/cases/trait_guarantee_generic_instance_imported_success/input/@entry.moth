@@ -1,0 +1,6 @@
+@boxes Box
+@light Light
+
+light = Box(Light(3))
+$runtime
+[:[light.measure()]]

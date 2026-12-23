@@ -1,0 +1,37 @@
+READS = {
+    must NOT_FAIL,
+    read {This -> I32},
+    peek {This -> I32},
+}
+
+READS_AGAIN = {
+    must NOT_FAIL,
+    read {This -> I32},
+    turn {must NOT_FAIL, This -> I32},
+}
+
+Pair = (
+    left I32,
+    right I32,
+)
+
+read {this Pair -> I32:
+    return this.left // this.right
+}
+
+peek {
+    must NOT_FAIL,
+    this Pair -> I32
+:
+    return this.left // this.right
+}
+
+turn {this Pair -> I32:
+    return this.right // this.left
+}
+
+Pair must READS
+
+Pair must READS_AGAIN
+
+io.line("unused")

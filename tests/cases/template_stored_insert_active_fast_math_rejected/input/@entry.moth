@@ -1,5 +1,4 @@
-$safe_math
-active {  -> String:
+active {must NOT_USE_FAST_MATH -> String:
     $fast_math
     if true {
         insert #String = [in title:[1 + 2]]

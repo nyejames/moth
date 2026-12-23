@@ -255,8 +255,8 @@ pub(crate) struct PublicCallSummary {
     pub escapes_builtin_failure: bool,
     /// Whether any statically selected fast numeric operation or fast contract is reachable.
     ///
-    /// WHAT: the `$safe_math` guarantee bit. `false` after constraint convergence is proof for a
-    ///       Moth-source callee; the initial `false` is a seed, not evidence.
+    /// WHAT: the `must NOT_USE_FAST_MATH` guarantee bit. `false` after constraint convergence is
+    ///       proof for a Moth-source callee. The initial `false` is a seed, not evidence.
     /// WHY: guarantees ride the existing call summary and interface equality instead of a
     ///      separate fingerprint type. Constraint convergence widens it monotonically.
     pub uses_fast_semantics: bool,

@@ -71,11 +71,11 @@ use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, DiagnosticDiscoveryStops, DiagnosticDraft, DiagnosticSeverity,
     GenericSubstitutionDiagnostic, InvalidTemplateStructureReason, PreparedFailure,
 };
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
 use crate::compiler_frontend::style_directives::{
-    ConstraintDirectiveSpans, SourceConstraintSet, SourceDirectiveKind, SourceOperandFoldResources,
-    constraint_directive_spans, fold_source_directive_operand, source_constraints_from_annotations,
+    SourceDirectiveKind, SourceOperandFoldResources, fold_source_directive_operand,
 };
 use std::sync::Arc;
 
@@ -153,7 +153,7 @@ pub(in crate::compiler_frontend::ast) struct AstEmission {
     pub(in crate::compiler_frontend::ast) const_function_bodies: Vec<AstNode>,
     /// Declaration-attached documentation records folded during emission.
     pub(in crate::compiler_frontend::ast) doc_fragments: Vec<AstDocFragment>,
-    /// Lexical constraint attachments recorded for function bodies and statements.
+    /// Constraint boundaries declared by function bodies and statements.
     pub(in crate::compiler_frontend::ast) constraint_boundaries: Vec<AstConstraintBoundary>,
     /// Selected fast numeric operations recorded during expression resolution.
     pub(in crate::compiler_frontend::ast) fast_operation_witnesses: Vec<AstFastOperationWitness>,
@@ -517,34 +517,33 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         context
     }
 
-    /// Applies one callable body's lexical constraints and records its verification boundary.
+    /// Applies one callable body's fast mode and records the constraints its head and the
+    /// conformances that select it require.
     ///
-    /// WHAT: installs the body identity on the fresh scope, sets the declared constraint set, and
-    ///       adds a whole-function boundary fact when at least one constraint is active.
+    /// WHAT: installs the body identity on the fresh scope, sets the declared fast mode and adds a
+    ///       whole-function boundary fact when at least one constraint is required.
     /// WHY: every function, generic template and generic instance body starts from an independent
-    ///      context, so this is the one place a declaration's own constraints enter a body and the
-    ///      only place a callee could inherit a caller's set if it were done by mutation.
-    fn apply_callable_source_constraints(
+    ///      context, so this is the one place a declaration's own mode enters a body and the only
+    ///      place a callee could inherit a caller's mode if it were done by mutation.
+    fn apply_callable_constraints(
         &self,
         context: ScopeContext,
         function: AstFunctionIdentity,
-        constraints: SourceConstraintSet,
-        directive_spans: ConstraintDirectiveSpans,
+        fast_math: bool,
+        required: ConstraintObligations,
     ) -> ScopeContext {
         let context = context.with_constraint_function(function);
-        if constraints.is_empty() {
-            return context;
+        context.set_fast_math(fast_math);
+        if !required.is_empty() {
+            self.source_constraint_boundaries
+                .borrow_mut()
+                .push(AstConstraintBoundary {
+                    function,
+                    scope: context.scope,
+                    statement: None,
+                    required,
+                });
         }
-        context.set_source_constraints(constraints);
-        self.source_constraint_boundaries
-            .borrow_mut()
-            .push(AstConstraintBoundary {
-                function,
-                scope: context.scope,
-                statement: None,
-                constraints,
-                directive_spans,
-            });
         context
     }
 
@@ -582,12 +581,11 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                 &mut self.compatibility_cache,
             );
             let mut fold_error = None;
-            for directive in header.source_directives.iter().filter(|directive| {
-                matches!(
-                    directive.kind,
-                    SourceDirectiveKind::Doc | SourceDirectiveKind::Todo
-                )
-            }) {
+            for directive in header
+                .source_directives
+                .iter()
+                .filter(|directive| directive.folds_operand())
+            {
                 let folded = fold_source_directive_operand(
                     directive,
                     &source,
@@ -608,7 +606,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                         break;
                     }
                 };
-                if directive.kind == SourceDirectiveKind::Doc {
+                if directive.is_directive(SourceDirectiveKind::Doc) {
                     self.doc_fragments.borrow_mut().push(AstDocFragment {
                         target: header.declaration_path,
                         value,
@@ -774,12 +772,11 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     .map_err(|error| self.error_messages(error, string_table))?,
             );
 
-            if header.source_directives.iter().any(|directive| {
-                matches!(
-                    directive.kind,
-                    SourceDirectiveKind::Doc | SourceDirectiveKind::Todo
-                )
-            }) {
+            if header
+                .source_directives
+                .iter()
+                .any(|directive| directive.folds_operand())
+            {
                 self.fold_header_source_directives(
                     &header,
                     source_file_scope,
@@ -1220,7 +1217,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         active_instance_stack.push(request.key.clone());
 
         let mut context = self
-            .apply_callable_source_constraints(
+            .apply_callable_constraints(
                 self.build_base_scope_context(BaseScopeContextInput {
                     kind: ContextKind::Function,
                     scope: request.instance_path,
@@ -1234,8 +1231,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     scope_frame_capacity: 0,
                 }),
                 AstFunctionIdentity::Authored(request.instance_path),
-                template.source_constraints,
-                template.constraint_directive_spans,
+                template.fast_math,
+                template.required_constraints,
             )
             .with_active_generic_type_context(generic_type_context)
             .with_generic_function_instantiation_stack(active_instance_stack.clone());
@@ -1422,11 +1419,11 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             source_file_scope,
             scope_frame_capacity,
         });
-        context = self.apply_callable_source_constraints(
+        context = self.apply_callable_constraints(
             context,
             AstFunctionIdentity::Authored(header.declaration_path),
-            template.source_constraints,
-            ConstraintDirectiveSpans::default(),
+            template.fast_math,
+            template.required_constraints,
         );
         let generic_type_context = self.build_active_generic_type_context(
             template.generic_parameter_list_id,
@@ -1537,11 +1534,20 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             source_file_scope,
             scope_frame_capacity,
         });
-        context = self.apply_callable_source_constraints(
+        let mut required_constraints = ConstraintObligations::from(header.required_constraints());
+        if let Some(owed) = self
+            .environment
+            .lookups
+            .conformance_constraints
+            .get(&header.declaration_path)
+        {
+            required_constraints.add_conformance_obligations(owed);
+        }
+        context = self.apply_callable_constraints(
             context,
             AstFunctionIdentity::Authored(header.declaration_path),
-            source_constraints_from_annotations(&header.source_directives),
-            constraint_directive_spans(&header.source_directives),
+            header.selects_fast_math(),
+            required_constraints,
         );
         context.enclosing_callable = Some(enclosing_callable_contract(
             &resolved_signature.signature,

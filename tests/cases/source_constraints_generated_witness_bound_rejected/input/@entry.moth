@@ -20,8 +20,10 @@ step_one type T {value T  -> I32:
     return step_two(value)
 }
 
-$safe_math
-caller {value I32  -> I32:
+caller {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return step_one(value)
 }
 

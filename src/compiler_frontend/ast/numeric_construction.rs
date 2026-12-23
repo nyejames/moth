@@ -62,7 +62,6 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId, builtin_type_ids};
 use crate::compiler_frontend::instrumentation::ast_counters::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::SourceConstraintSet;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -358,7 +357,7 @@ pub(crate) enum NumericRecipe {
 /// fragment. A pending numeric type cannot make an inactive call executable.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct NumericPolicy {
-    pub(crate) constraints: SourceConstraintSet,
+    pub(crate) fast_math: bool,
     pub(crate) discarded: bool,
     pub(crate) staging_operands: bool,
 }
@@ -1869,11 +1868,11 @@ pub(crate) struct DetachedContinuations {
     entries: Vec<Option<RetainedContinuation>>,
 }
 
-/// One retained continuation together with the lexical constraints it was authored under.
+/// One retained continuation together with the numeric mode it was authored under.
 ///
-/// WHAT: the statement payload plus the effective source constraint set at registration.
+/// WHAT: the statement payload plus whether fast mode was active at registration.
 /// WHY: body-root completion resumes the statement long after the statement parser restored the
-///      enclosing set. Resolution re-activates this captured set so numeric work still sees the
+///      enclosing mode. Resolution re-activates the captured mode so numeric work still sees the
 ///      mode of the statement that authored it, not a sibling's or the enclosing body's mode.
 #[derive(Debug)]
 pub(crate) struct RetainedContinuation {

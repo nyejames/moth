@@ -4,7 +4,7 @@ risky {value I32  -> I32:
 
 $export
 probe {value I32  -> I64:
-    $infallible
+    must NOT_FAIL
     wide I64 = cast value catch then cast risky(1)
     return wide
 }

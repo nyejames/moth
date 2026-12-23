@@ -1,5 +1,7 @@
 $fast_math
-$safe_math
-unverified {value I32  -> I32:
+unverified {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return value + 1
 }

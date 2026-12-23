@@ -19,6 +19,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, PendingSignatureDefault,
     SignatureDefaultTokens, SignatureMemberKind, SignatureMemberSyntax,
 };
+use crate::compiler_frontend::execution_constraints::RequiredConstraints;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::dependency_clause_syntax::{
     DependencyAlias, RetainedDependencyPath,
@@ -34,8 +35,8 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::{
-    PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveAnnotation, SourceDirectiveOperand,
-    StyleDirectiveRegistry,
+    PrefixAnnotation, PreparedEntryRun, PublicExportRouteOperand, SourceDirectiveKind,
+    SourceDirectiveOperand, StyleDirectiveRegistry,
 };
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, PathInternerFork};
@@ -769,7 +770,7 @@ pub struct Header {
     /// WHY: the header parser validates attachment once and the AST stage folds retained operands
     ///      with the ordinary constant-expression pipeline. No later stage re-scans directive
     ///      tokens.
-    pub source_directives: Vec<SourceDirectiveAnnotation>,
+    pub source_directives: Vec<PrefixAnnotation>,
     /// Explicit source-kind adapter facts for generated `content #String` declarations.
     ///
     /// `None` means this header came from tokenized declaration syntax. A payload-only
@@ -1178,6 +1179,7 @@ fn rebind_signature_member_source_identity(
         SignatureMemberKind::Callback(callback) => {
             callback.opening = SourceSpan::new(file_id, callback.opening.local());
             callback.closing = SourceSpan::new(file_id, callback.closing.local());
+            callback.constraints.rebind_source_identity(file_id);
             if let Some(retention) = &mut callback.retention {
                 retention.keyword_span = SourceSpan::new(file_id, retention.keyword_span.local());
                 retention.destination_span =
@@ -1205,6 +1207,7 @@ fn rebind_function_signature_source_identity(
     logical_path: PathId,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), InfrastructureFailure> {
+    signature.constraints.rebind_source_identity(file_id);
     for parameter in &mut signature.parameters {
         rebind_signature_member_source_identity(
             parameter,
@@ -1244,6 +1247,7 @@ fn rebind_trait_declaration_source_identity(
 ) -> Result<(), InfrastructureFailure> {
     declaration.name_span = SourceSpan::new(file_id, declaration.name_span.local());
     declaration.span = SourceSpan::new(file_id, declaration.span.local());
+    declaration.constraints.rebind_source_identity(file_id);
     for requirement in &mut declaration.requirements {
         requirement.name_span = SourceSpan::new(file_id, requirement.name_span.local());
         requirement.span = SourceSpan::new(file_id, requirement.span.local());
@@ -1306,6 +1310,21 @@ fn rebind_declaration_source_identity(declaration: &mut DeclarationSyntax, file_
 }
 
 impl Header {
+    /// Whether this declaration's own body uses fast numeric semantics.
+    pub(crate) fn selects_fast_math(&self) -> bool {
+        self.source_directives
+            .iter()
+            .any(|annotation| annotation.is_directive(SourceDirectiveKind::FastMath))
+    }
+
+    /// The constraints this declaration's callable head requires of its body.
+    pub(crate) fn required_constraints(&self) -> RequiredConstraints {
+        match &self.kind {
+            HeaderKind::Function { signature, .. } => signature.constraints,
+            _ => RequiredConstraints::default(),
+        }
+    }
+
     /// Remap every interned string owned by this header into the merged global string table.
     ///
     /// Source-owned token ranges and sequence IDs contain no remappable payload.
@@ -2747,8 +2766,9 @@ fn validate_header_kind(
         }
         HeaderKind::Trait { declaration } => {
             // Trait name/reference fields currently retain source-local spans without an owning
-            // SourceId. Their nested signatures carry the source-qualified spans that can be
-            // checked here.
+            // SourceId. Their constraints and nested signatures carry the source-qualified spans
+            // that can be checked here.
+            validate_constraint_spans(&declaration.constraints, file_id)?;
             for requirement in &declaration.requirements {
                 validate_function_signature(
                     &requirement.signature,
@@ -2786,10 +2806,21 @@ fn validate_function_signature(
     path_fork: &PathInternerFork,
     source_tokens: Option<&SourceTokens>,
 ) -> Result<(), InfrastructureFailure> {
+    validate_constraint_spans(&signature.constraints, file_id)?;
     for parameter in &signature.parameters {
         validate_signature_member(parameter, file_id, source_file, path_fork, source_tokens)?;
     }
     validate_return_contract(&signature.return_contract, file_id)
+}
+
+fn validate_constraint_spans(
+    constraints: &RequiredConstraints,
+    file_id: SourceId,
+) -> Result<(), InfrastructureFailure> {
+    for span in constraints.spans() {
+        validate_source_span(Some(span), file_id, "callable constraint")?;
+    }
+    Ok(())
 }
 
 fn validate_return_contract(
@@ -2831,6 +2862,7 @@ fn validate_signature_member(
         SignatureMemberKind::Callback(callback) => {
             validate_source_span(Some(callback.opening), file_id, "callback opening brace")?;
             validate_source_span(Some(callback.closing), file_id, "callback closing brace")?;
+            validate_constraint_spans(&callback.constraints, file_id)?;
             if let Some(retention) = &callback.retention {
                 validate_source_span(
                     Some(retention.keyword_span),

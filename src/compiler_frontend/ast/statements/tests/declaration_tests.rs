@@ -27,21 +27,20 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::display::display_type_with_resolver;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::parse_declaration_syntax;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionId, ExternalPackageRegistry, ExternalSymbolId,
 };
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId, SourceSpan,
 };
-use crate::compiler_frontend::style_directives::{
-    SourceConstraintSet, SourceDirectiveKind, StyleDirectiveRegistry,
-};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerBuilder;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::ast_fixture_support::start_function_body;
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
+    LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
     ast_first_error_type_display, freeze_ast_diagnostic_failure, parse_single_file_ast,
     parse_single_file_ast_build_result_with_registry, parse_single_file_ast_diagnostic,
 };
@@ -117,16 +116,15 @@ fn function_boundary_named<'a>(
         .unwrap_or_else(|| panic!("missing whole-function constraint boundary for `{name}`"))
 }
 
-fn assert_boundary_constraints(boundary: &AstConstraintBoundary, expected: &[SourceDirectiveKind]) {
-    let expected = expected
-        .iter()
-        .copied()
-        .fold(SourceConstraintSet::default(), |constraints, kind| {
-            constraints.with_directive(kind)
-        });
+/// Asserts the constraints one boundary declares itself.
+fn assert_boundary_constraints(boundary: &AstConstraintBoundary, expected: &[ExecutionConstraint]) {
+    let declared = ExecutionConstraint::ALL
+        .into_iter()
+        .filter(|constraint| boundary.required.span(*constraint).is_some())
+        .collect::<Vec<_>>();
     assert_eq!(
-        boundary.constraints, expected,
-        "unexpected constraint set at the recorded boundary"
+        declared, expected,
+        "unexpected constraints at the recorded boundary"
     );
 }
 
@@ -1812,18 +1810,18 @@ fn local_doc_attaches_to_a_nominally_typed_declaration() {
 }
 
 #[test]
-fn source_directives_attach_to_statements_inside_match_and_ordered_arms() {
+fn constraints_attach_to_statements_inside_match_and_ordered_arms() {
     for header in [
         "if value {\n        case 1:",
         "if {\n        case value is 1:",
     ] {
         let source = format!(
-            "run {{value I32 -> I32:\n    {header}\n            $safe_math\n            return value + 1\n        else: return value\n    }}\n}}\n"
+            "run {{value I32 -> I32:\n    {header}\n            must NOT_USE_FAST_MATH\n            return value + 1\n        else: return value\n    }}\n}}\n"
         );
         let (ast, _, _) = parse_single_file_ast(&source);
         assert_boundary_constraints(
             statement_boundary_at(&ast, &source, "return value + 1"),
-            &[SourceDirectiveKind::SafeMath],
+            &[ExecutionConstraint::NotUseFastMath],
         );
     }
 }
@@ -1859,133 +1857,151 @@ fn source_directive_at_a_match_arm_boundary_is_dangling() {
 }
 
 #[test]
-fn lexical_constraints_reject_statements_inside_compile_time_function_bodies() {
-    // A compile-time body never reaches runtime HIR, so no statement inside one is a constraint
-    // target, at any depth. Parsing stops at the first rejected directive, so each depth gets its
-    // own source.
-    for directive in ["$fast_math", "$safe_math", "$infallible"] {
+fn statement_prefixes_reject_compile_time_function_bodies_at_every_depth() {
+    // A compile-time body never reaches runtime HIR, so no statement inside one is a target, at
+    // any depth. Parsing stops at the first rejected prefix, so each depth gets its own source.
+    for (prefix, code, reason) in [
+        (
+            "$fast_math",
+            "MOTH-SYNTAX-0021",
+            "invalid_template_directive.compile_time_function_target",
+        ),
+        (
+            "must NOT_USE_FAST_MATH",
+            "MOTH-RULE-0093",
+            "invalid_constraint_use.compile_time_target",
+        ),
+        (
+            "must NOT_FAIL",
+            "MOTH-RULE-0093",
+            "invalid_constraint_use.compile_time_target",
+        ),
+    ] {
         let bodies = [
-            format!("    {directive}\n    return 1\n"),
-            format!("    if true {{\n        {directive}\n        return 1\n    }}\n"),
-            format!("    loop true {{\n        {directive}\n        break\n    }}\n"),
+            format!("    {prefix}\n    return 1\n"),
+            format!("    if true {{\n        {prefix}\n        return 1\n    }}\n"),
+            format!("    loop true {{\n        {prefix}\n        break\n    }}\n"),
         ];
         for body in bodies {
             let source = format!("square #{{  -> I32:\n{body}}}\n");
             let failure = parse_single_file_ast_diagnostic(&source);
-            assert_ast_diagnostic(
-                &failure,
-                "MOTH-SYNTAX-0021",
-                Some("invalid_template_directive.compile_time_function_target"),
-            );
+            assert_ast_diagnostic(&failure, code, Some(reason));
         }
     }
 }
 
 #[test]
-fn lexical_constraints_cover_the_annotated_statement_subtree_and_reset_between_siblings() {
+fn each_boundary_keeps_only_the_constraints_it_declares() {
     let source = "\
-$fast_math
-first {  -> I32:
-    $infallible
+first {must NOT_FAIL -> I32:
+    must NOT_USE_FAST_MATH
     if true {
-        $safe_math
+        must NOT_FAIL
         value = 1
     }
-    $safe_math
+    must NOT_FAIL
+    must NOT_USE_FAST_MATH
     return 0
 }
-$infallible
-second {  -> I32:
-    $safe_math
+second {must NOT_USE_FAST_MATH -> I32:
+    must NOT_FAIL
     return 1
 }
 ";
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
 
-    assert_boundary_constraints(
-        function_boundary_named(&ast, &path_fork, &string_table, "first"),
-        &[SourceDirectiveKind::FastMath],
+    for (name, expected) in [
+        ("first", ExecutionConstraint::NotFail),
+        ("second", ExecutionConstraint::NotUseFastMath),
+    ] {
+        assert_boundary_constraints(
+            function_boundary_named(&ast, &path_fork, &string_table, name),
+            &[expected],
+        );
+    }
+    for (statement, expected) in [
+        ("if true {", &[ExecutionConstraint::NotUseFastMath][..]),
+        ("value = 1", &[ExecutionConstraint::NotFail]),
+        // The earlier sibling's constraint ended with its statement.
+        (
+            "return 0",
+            &[
+                ExecutionConstraint::NotUseFastMath,
+                ExecutionConstraint::NotFail,
+            ],
+        ),
+        // A different function body never sees the first function's constraints.
+        ("return 1", &[ExecutionConstraint::NotFail]),
+    ] {
+        assert_boundary_constraints(statement_boundary_at(&ast, source, statement), expected);
+    }
+}
+
+#[test]
+fn fast_math_covers_one_statement_and_requires_no_boundary() {
+    let source = "\
+run {  -> U8:
+    first U8 = 200 + 1
+    $fast_math
+    if true {
+        second U8 = 200 + 56
+    }
+    third U8 = 200 + 2
+    return third
+}
+";
+    let (ast, _path_fork, _string_table) = parse_single_file_ast(source);
+    assert!(
+        ast.constraint_boundaries.is_empty(),
+        "a numeric mode is not a verification obligation"
     );
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "if true {"),
-        &[
-            SourceDirectiveKind::FastMath,
-            SourceDirectiveKind::Infallible,
-        ],
-    );
-    // The nested declaration inherits the function's fast mode and the statement's infallible
-    // claim, then adds its own safe claim: the subtree really is inside both enclosing annotations.
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "value = 1"),
-        &[
-            SourceDirectiveKind::FastMath,
-            SourceDirectiveKind::SafeMath,
-            SourceDirectiveKind::Infallible,
-        ],
-    );
-    // The next sibling sees neither the if statement's infallible claim nor its safe claim.
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "return 0"),
-        &[SourceDirectiveKind::FastMath, SourceDirectiveKind::SafeMath],
-    );
-    assert_boundary_constraints(
-        function_boundary_named(&ast, &path_fork, &string_table, "second"),
-        &[SourceDirectiveKind::Infallible],
-    );
-    // A different function body never inherits the first function's fast mode.
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "return 1"),
-        &[
-            SourceDirectiveKind::SafeMath,
-            SourceDirectiveKind::Infallible,
-        ],
+    assert_eq!(
+        ast.fast_operation_witnesses.len(),
+        1,
+        "only the operation inside the annotated statement selects fast semantics: {:?}",
+        ast.fast_operation_witnesses
     );
 }
 
 #[test]
-fn constraints_attach_to_loop_declarations_returns_and_root_statements() {
+fn constraints_attach_to_loops_declarations_returns_and_root_statements() {
     let source = "\
 run {  -> I32:
-    $fast_math
+    must NOT_FAIL
     loop true {
         break
     }
-    $safe_math
+    must NOT_USE_FAST_MATH
     value = 1
-    $infallible
+    must NOT_FAIL
     return value
 }
-$fast_math
+must NOT_FAIL
 entry = 1
-$runtime $safe_math
+$runtime
+must NOT_USE_FAST_MATH
 [: [entry]]
-$infallible
 next_value = 2
 ";
     let (ast, _path_fork, _string_table) = parse_single_file_ast(source);
 
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "loop true {"),
-        &[SourceDirectiveKind::FastMath],
+    for (statement, expected) in [
+        ("loop true {", ExecutionConstraint::NotFail),
+        ("value = 1", ExecutionConstraint::NotUseFastMath),
+        ("return value", ExecutionConstraint::NotFail),
+        ("entry = 1", ExecutionConstraint::NotFail),
+        ("[: [entry]]", ExecutionConstraint::NotUseFastMath),
+    ] {
+        assert_boundary_constraints(statement_boundary_at(&ast, source, statement), &[expected]);
+    }
+    assert_eq!(
+        statement_boundary_at(&ast, source, "entry = 1").function,
+        AstFunctionIdentity::Entry
     );
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "value = 1"),
-        &[SourceDirectiveKind::SafeMath],
-    );
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "return value"),
-        &[SourceDirectiveKind::Infallible],
-    );
-    let root = statement_boundary_at(&ast, source, "entry = 1");
-    assert_eq!(root.function, AstFunctionIdentity::Entry);
-    assert_boundary_constraints(root, &[SourceDirectiveKind::FastMath]);
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "[: [entry]]"),
-        &[SourceDirectiveKind::SafeMath],
-    );
-    assert_boundary_constraints(
-        statement_boundary_at(&ast, source, "next_value = 2"),
-        &[SourceDirectiveKind::Infallible],
+    assert_eq!(
+        ast.constraint_boundaries.len(),
+        5,
+        "the statement after a constrained runtime fragment requires nothing"
     );
 }
 
@@ -1994,14 +2010,14 @@ fn statement_constraint_boundary_covers_the_compound_assignment_rhs() {
     let source = "\
 run {  -> I32:
     value ~= 1
-    $fast_math
+    must NOT_USE_FAST_MATH
     ~value += 2
     return value
 }
 ";
     let (ast, _path_fork, _string_table) = parse_single_file_ast(source);
     let boundary = statement_boundary_at(&ast, source, "~value += 2");
-    assert_boundary_constraints(boundary, &[SourceDirectiveKind::FastMath]);
+    assert_boundary_constraints(boundary, &[ExecutionConstraint::NotUseFastMath]);
     assert_eq!(
         statement_boundary_end(boundary) - statement_boundary_start(boundary),
         "~value += 2".len() as u32,
@@ -2010,36 +2026,52 @@ run {  -> I32:
 }
 
 #[test]
-fn different_constraint_names_stack_on_one_statement_in_any_order() {
-    for directives in ["$safe_math $fast_math", "$fast_math $safe_math"] {
+fn mixed_prefix_runs_stack_in_any_order_across_comment_only_lines() {
+    for run in [
+        "$fast_math\n    must NOT_USE_FAST_MATH\n    must NOT_FAIL",
+        "must NOT_FAIL\n    must NOT_USE_FAST_MATH\n    $fast_math",
+        "must NOT_FAIL -- total\n    -- still attached\n    $fast_math\n    must NOT_USE_FAST_MATH",
+    ] {
         let source =
-            format!("run {{  -> I32:\n    {directives}\n    value = 1\n    return value\n}}\n");
+            format!("run {{  -> U8:\n    {run}\n    value U8 = 200 + 56\n    return value\n}}\n");
         let (ast, _path_fork, _string_table) = parse_single_file_ast(&source);
         assert_boundary_constraints(
-            statement_boundary_at(&ast, &source, "value = 1"),
-            &[SourceDirectiveKind::FastMath, SourceDirectiveKind::SafeMath],
+            statement_boundary_at(&ast, &source, "value U8"),
+            &[
+                ExecutionConstraint::NotUseFastMath,
+                ExecutionConstraint::NotFail,
+            ],
         );
+        assert_eq!(ast.fast_operation_witnesses.len(), 1, "{source}");
     }
 }
 
 #[test]
-fn constraints_reject_compile_time_statement_targets() {
-    for source in [
-        "run { :\n    $fast_math\n    value #= 1\n}\n",
-        "run {  -> I32:\n    $safe_math\n    value #I32 = 1\n    return value\n}\n",
-    ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
+fn statement_prefixes_reject_compile_time_declaration_targets() {
+    for (prefix, code, reason) in [
+        (
+            "$fast_math",
             "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.wrong_target"),
-        );
+            "invalid_template_directive.wrong_target",
+        ),
+        (
+            "must NOT_FAIL",
+            "MOTH-RULE-0093",
+            "invalid_constraint_use.wrong_target",
+        ),
+    ] {
+        for target in ["value #= 1", "value #I32 = 1"] {
+            let source =
+                format!("run {{  -> I32:\n    {prefix}\n    {target}\n    return value\n}}\n");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            assert_ast_diagnostic(&failure, code, Some(reason));
+        }
     }
 }
 
 #[test]
-fn constraints_reject_statement_call_spelling() {
-    let source = "run {  -> I32:\n    $infallible()\n    return 1\n}\n";
+fn fast_math_rejects_statement_call_spelling() {
+    let source = "run {  -> I32:\n    $fast_math()\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_ast_diagnostic(
         &failure,
@@ -2049,22 +2081,112 @@ fn constraints_reject_statement_call_spelling() {
 }
 
 #[test]
-fn blank_line_and_scope_boundary_break_statement_constraint_attachment() {
-    for source in [
-        "run {  -> I32:\n    $fast_math\n\n    return 1\n}\n",
-        "run {  -> I32:\n    if true {\n        $fast_math\n    }\n    return 1\n}\n",
+fn a_statement_constraint_needs_one_known_name_on_its_own_line() {
+    for (prefix, reason, site) in [
+        ("must", "name_expected", "must"),
+        ("must 1", "name_expected", "must"),
+        ("must NOT_CRASH", "unknown_constraint", "must NOT_CRASH"),
+        ("must NOT_FAIL,", "not_on_own_line", "must NOT_FAIL"),
+        (
+            "must NOT_FAIL value = 1",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "$fast_math must NOT_FAIL",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "must NOT_FAIL $fast_math",
+            "not_on_own_line",
+            "must NOT_FAIL",
+        ),
+        (
+            "must NOT_SUSPEND",
+            "suspension_on_statement",
+            "must NOT_SUSPEND",
+        ),
     ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
+        let source = format!("run {{  -> I32:\n    {prefix}\n    return 1\n}}\n");
+        assert_statement_constraint_rejected(&source, reason, site);
+    }
+
+    // The opening delimiter counts as sharing the constraint's line.
+    assert_statement_constraint_rejected(
+        "run {: must NOT_FAIL\n    value = 1\n}\n",
+        "not_on_own_line",
+        "must NOT_FAIL",
+    );
+}
+
+/// Assert one rejected statement constraint and its primary site.
+fn assert_statement_constraint_rejected(source: &str, reason: &str, site: &str) {
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0093",
+        Some(&format!("invalid_constraint_use.{reason}")),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::first(site).span_in(source)),
+        "{source}"
+    );
+}
+
+#[test]
+fn blank_line_and_scope_boundary_break_statement_prefix_attachment() {
+    for (prefix, code, reason) in [
+        (
+            "$fast_math",
             "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.dangling_modifier"),
-        );
+            "invalid_template_directive.dangling_modifier",
+        ),
+        (
+            "must NOT_FAIL",
+            "MOTH-RULE-0093",
+            "invalid_constraint_use.dangling",
+        ),
+    ] {
+        for body in [
+            format!("    {prefix}\n\n    return 1\n"),
+            format!("    if true {{\n        {prefix}\n    }}\n    return 1\n"),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&format!("run {{  -> I32:\n{body}}}\n"));
+            assert_ast_diagnostic(&failure, code, Some(reason));
+        }
     }
 }
 
 #[test]
-fn duplicate_statement_constraint_cites_the_earlier_span() {
+fn a_repeated_statement_constraint_cites_both_spans() {
+    let source = "\
+run {  -> I32:
+    must NOT_FAIL
+    $fast_math
+    must NOT_FAIL
+    return 1
+}
+";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0093",
+        Some("invalid_constraint_use.duplicate"),
+    );
+    assert_eq!(
+        ast_error_primary_span(diagnostic),
+        Some(LayoutSite::nth("must NOT_FAIL", 1).span_in(source))
+    );
+    assert_eq!(
+        ast_error_label_spans(diagnostic),
+        [Some(LayoutSite::first("must NOT_FAIL").span_in(source))]
+    );
+}
+
+#[test]
+fn duplicate_statement_fast_math_cites_the_earlier_span() {
     let source = "run {  -> I32:\n    $fast_math $fast_math\n    return 1\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
@@ -2089,25 +2211,18 @@ fn duplicate_statement_constraint_cites_the_earlier_span() {
 }
 
 #[test]
-fn constraint_source_modifiers_are_rejected_in_template_heads() {
-    for source in [
-        "[: [$fast_math: body] ]",
-        "[: [$safe_math: body] ]",
-        "[: [$infallible: body] ]",
-    ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-SYNTAX-0021",
-            Some("invalid_template_directive.wrong_context"),
-        );
-    }
+fn fast_math_is_rejected_in_template_heads() {
+    let failure = parse_single_file_ast_diagnostic("[: [$fast_math: body] ]");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0021",
+        Some("invalid_template_directive.wrong_context"),
+    );
 }
 
 #[test]
 fn docs_and_constraints_stack_on_one_local_declaration() {
-    let source =
-        "run {  -> I32:\n    $doc [:Local docs.] $fast_math\n    value = 1\n    return value\n}\n";
+    let source = "run {  -> I32:\n    $doc [:Local docs.]\n    must NOT_FAIL\n    value = 1\n    return value\n}\n";
     let (ast, _path_fork, string_table) = parse_single_file_ast(source);
     assert_eq!(
         string_table.resolve(ast.doc_fragments[0].value),
@@ -2115,7 +2230,7 @@ fn docs_and_constraints_stack_on_one_local_declaration() {
     );
     assert_boundary_constraints(
         statement_boundary_at(&ast, source, "value = 1"),
-        &[SourceDirectiveKind::FastMath],
+        &[ExecutionConstraint::NotFail],
     );
 }
 

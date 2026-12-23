@@ -9,13 +9,13 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.fast_operation"
 path = "input/@entry.moth"
-line = 3
-column = 1
+line = 4
+column = 5
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 5
+line = 7
 column = 12
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
@@ -33,13 +33,13 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.fast_operation"
 path = "input/@entry.moth"
-line = 3
-column = 1
+line = 4
+column = 5
 
 [[backends.html_wasm.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/@entry.moth"
-line = 5
+line = 7
 column = 12
 
 [[backends.html_wasm.diagnostic_assertions.secondary_labels]]

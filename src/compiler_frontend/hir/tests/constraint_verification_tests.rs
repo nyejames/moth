@@ -29,14 +29,20 @@ fn a_cross_module_witness_label_names_its_own_source_domain() {
         Some(boundary_owner.clone()),
         Some(helper_owner.clone()),
     ];
-    let directive = exact_span(0, 5);
+    let constraint = exact_span(0, 5);
     let boundary_hop = exact_span(10, 5);
     let base_hop = exact_span(20, 5);
     let evidence = exact_span(30, 3);
     let draft = invalid_source_constraint(
         InvalidSourceConstraintReason::FastOperation,
         None,
-        Some(directive),
+        None,
+        ConstraintSite {
+            span: constraint,
+            origin: ConstraintOrigin::Authored {
+                required_by_trait: false,
+            },
+        },
         Some(evidence),
         &[Some(boundary_hop), Some(base_hop)],
     );
@@ -118,7 +124,7 @@ fn an_unconstrained_module_skips_the_verification_universe() {
 
 #[test]
 fn a_boundary_without_a_call_summary_is_an_infrastructure_failure() {
-    let error = builds_universe("$safe_math\nplain {  -> I32:\n    return 1\n}\n")
+    let error = builds_universe("plain {must NOT_USE_FAST_MATH -> I32:\n    return 1\n}\n")
         .expect_err("a boundary requires a call summary");
     assert!(
         format!("{error:?}").contains("found no call summary"),

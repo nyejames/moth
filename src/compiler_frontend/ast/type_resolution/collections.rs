@@ -15,12 +15,16 @@
 use crate::compiler_frontend::ast::const_values::store::{ConstValuePayload, ConstValueStore};
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
 use crate::compiler_frontend::ast::type_resolution::context::TypeResolutionFailureKind;
-use crate::compiler_frontend::compiler_messages::InvalidCollectionTypeReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::compiler_messages::{
+    InvalidCollectionTypeReason, InvalidConstraintUseReason,
+};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::parsed::ParsedCollectionCapacity;
+use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 pub(crate) type CollectionCapacityResult<T> = Result<T, DiagnosticDraft>;
@@ -44,6 +48,7 @@ pub(super) fn fold_collection_capacity(
     type_environment: &mut TypeEnvironment,
     const_values: &ConstValueStore,
     failure_kind: &mut TypeResolutionFailureKind,
+    string_table: &StringTable,
 ) -> CollectionCapacityResult<usize> {
     let span = match capacity {
         ParsedCollectionCapacity::Literal { span, .. }
@@ -58,6 +63,16 @@ pub(super) fn fold_collection_capacity(
             local_binding,
             ..
         } => {
+            // No declaration can own a constraint name, so waiting for one cannot help.
+            if let Some(diagnostic) = misplaced_constraint_name(
+                InvalidConstraintUseReason::NameUsedAsValue,
+                *name,
+                span,
+                string_table,
+            ) {
+                return Err(diagnostic);
+            }
+
             let Some(scope_context) = scope_context else {
                 return Err(capacity_not_constant(failure_kind, span));
             };

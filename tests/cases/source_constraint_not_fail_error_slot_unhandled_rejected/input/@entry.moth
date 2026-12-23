@@ -1,0 +1,9 @@
+capped {
+    must NOT_FAIL,
+    value U8 -> U8, Error!
+:
+    return value
+}
+
+$runtime
+[: [capped(7)]]

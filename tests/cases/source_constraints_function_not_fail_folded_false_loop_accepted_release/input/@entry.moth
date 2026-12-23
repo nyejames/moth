@@ -1,0 +1,16 @@
+failing {value I32  -> I32:
+    return value + 1
+}
+
+probe {
+    must NOT_FAIL,
+    value I32 -> I32
+:
+    loop false {
+        marker I32 = failing(value)
+    }
+    return 0
+}
+
+$runtime
+[: [probe(1)]]

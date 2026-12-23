@@ -1,0 +1,20 @@
+READS = {
+    must NOT_FAIL,
+    read {This -> I32},
+}
+
+Pair = (
+    left I32,
+    right I32,
+)
+
+read {
+    must NOT_FAIL,
+    this Pair -> I32
+:
+    return this.left // this.right
+}
+
+Pair must READS
+
+io.line("unused")

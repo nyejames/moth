@@ -392,9 +392,14 @@ pub(crate) fn compact_label_message_text(
                 type_text(target_type)
             )
         }
-        DurableLabelMessage::ConstraintDirective => {
+        DurableLabelMessage::RequiredConstraint => {
             "this constraint's guarantee is not satisfied".to_owned()
         }
+        DurableLabelMessage::ConformanceConstraint => {
+            "this trait's guarantee is not satisfied".to_owned()
+        }
+        DurableLabelMessage::TraitConstraint => "the trait requires the guarantee here".to_owned(),
+        DurableLabelMessage::EarlierConstraint => "earlier constraint here".to_owned(),
         DurableLabelMessage::ConstraintEvidence => {
             "evidence against the guarantee is here".to_owned()
         }

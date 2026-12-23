@@ -1,0 +1,11 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0093"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0093"
+reason = "invalid_constraint_use.name_expected"
+path = "input/@entry.moth"
+line = 1
+column = 6

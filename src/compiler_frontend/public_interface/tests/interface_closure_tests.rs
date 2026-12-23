@@ -99,6 +99,7 @@ fn function_record(
     parameter_count: usize,
 ) -> PublicDeclarationRecord {
     PublicDeclarationRecord { origin: OriginDeclarationId::Function(function_origin(module, name)), synthetic_interface_provenance: Default::default(), semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+        constraints: Default::default(),
         evaluation: CallableEvaluation::Runtime,
         category: PublicFunctionCategory::ConcreteLocal,
         parameters: (0..parameter_count)

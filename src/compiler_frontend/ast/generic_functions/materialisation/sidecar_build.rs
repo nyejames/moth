@@ -34,6 +34,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::generic_parameters::TypeParameterId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
@@ -46,7 +47,6 @@ use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
 };
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -1045,10 +1045,10 @@ fn install_generated_requester_template<N: MaterialisationNominalSource>(
             generic_parameter_owner: template.generic_parameter_owner.clone(),
             generic_parameter_list_id,
             signature,
-            // The generated evidence-method template carries no provider body here; its provider
-            // declaration remains the owner of the authored constraint set.
-            source_constraints: SourceConstraintSet::default(),
-            constraint_directive_spans: ConstraintDirectiveSpans::default(),
+            // This template has no body, so nothing verifies it here. The provider's artefact
+            // carries the mode and constraints its materialised body needs.
+            fast_math: false,
+            required_constraints: ConstraintObligations::default(),
             body_tokens: None,
             declaration_span: template.declaration_span,
         },
@@ -1498,6 +1498,8 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
             receiver,
             parameters,
             return_contract,
+            constraints: requirement.constraints,
+            constraint_sites: RequiredConstraints::default(),
             span: requirement.span,
         });
         next_requirement_id.0 += 1;

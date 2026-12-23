@@ -4,18 +4,21 @@ wrapper {value I32  -> I32:
     return add_one(value)
 }
 
-$safe_math
-safe_caller {value I32  -> I32:
+safe_caller {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return wrapper(value)
 }
 
-$infallible
-infallible_caller {value I32  -> I32:
+infallible_caller {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     return wrapper(value)
 }
 
-$safe_math
-dead_external_after_return {  -> I32:
+dead_external_after_return {must NOT_USE_FAST_MATH -> I32:
     return 0
     value I32 = add_one(1)
     return value

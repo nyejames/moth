@@ -14,7 +14,7 @@ use crate::compiler_frontend::headers::binding_environment::diagnostics;
 use crate::compiler_frontend::headers::dependency_clause_syntax::DependencyAlias;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -153,8 +153,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         } = input;
 
         let local_name_span = local_alias.map_or(source_span, |alias| Some(alias.span));
-        ensure_not_keyword_shadow_identifier(local_name, local_name_span, self.string_table)?;
-
         let is_type_alias = self.module_symbols.type_alias_paths.contains(symbol_path);
         let is_trait = self.module_symbols.trait_paths.contains(symbol_path);
         let naming_kind = if is_trait {
@@ -199,7 +197,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             }
         };
 
-        registry.register(local_name, binding, local_name_span)?;
+        registry.register(local_name, binding, local_name_span, self.string_table)?;
 
         // Keep the authored local spelling for duplicate-declaration labels; the declaration's
         // own span may live in the provider file. A repeated import of the same name keeps the

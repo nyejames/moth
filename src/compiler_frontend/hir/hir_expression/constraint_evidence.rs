@@ -194,7 +194,8 @@ impl<'a> HirBuilder<'a> {
     ///       zero-step guard.
     /// WHY: HIR's skipped statement walk sees statement loops, but an owned template handoff
     ///      carries its loops inside the handoff tree rather than the statement tree. Without this
-    ///      arm a template loop after a terminator would lose its selected `$safe_math` evidence.
+    ///      arm a template loop after a terminator would lose the evidence `must NOT_USE_FAST_MATH`
+    ///      needs.
     fn record_skipped_template_loop_evidence(
         &mut self,
         store: &ExpressionStore,

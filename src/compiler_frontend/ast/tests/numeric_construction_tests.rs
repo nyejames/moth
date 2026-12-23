@@ -45,9 +45,7 @@ use crate::compiler_frontend::source::test_support::TestSourceContext;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityContext, LocalSpan, SourceId, SourceSpan,
 };
-use crate::compiler_frontend::style_directives::{
-    SourceConstraintSet, SourceDirectiveKind, StyleDirectiveRegistry,
-};
+use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenizerEntryMode};
@@ -207,7 +205,7 @@ fn failed_child_drops_its_suspended_parents_numeric_domain() {
 }
 
 #[test]
-fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
+fn captured_recipes_and_continuations_keep_their_authored_fast_mode() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
     let scope = paths
@@ -215,12 +213,7 @@ fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
         .expect("test scope should intern");
     let context = body_context(scope, &paths);
 
-    let fast = SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath);
-    let safe_and_infallible = SourceConstraintSet::default()
-        .with_directive(SourceDirectiveKind::SafeMath)
-        .with_directive(SourceDirectiveKind::Infallible);
-
-    context.set_source_constraints(fast);
+    context.set_fast_math(true);
     let binding = declare_origin_query_binding(
         &context,
         &mut strings,
@@ -234,20 +227,20 @@ fn captured_recipes_and_continuations_keep_their_authored_constraint_sets() {
         .expect("retained statement should register");
 
     // A later sibling's mode never rewrites work already authored under the earlier statement.
-    context.set_source_constraints(safe_and_infallible);
+    context.set_fast_math(false);
     {
         let mut state = context.numeric_state_mut();
-        assert_eq!(state.binding(binding).policy.constraints, fast);
+        assert!(state.binding(binding).policy.fast_math);
         let retained = state
             .take_continuation(continuation)
             .expect("the retained statement is live");
-        assert_eq!(retained.policy.constraints, fast);
+        assert!(retained.policy.fast_math);
     }
-    assert_eq!(context.source_constraints(), safe_and_infallible);
+    assert!(!context.fast_math_active());
 }
 
 #[test]
-fn then_continuation_exposes_the_constraint_set_for_direct_forward_completion() {
+fn then_continuation_exposes_fast_mode_for_direct_forward_completion() {
     use crate::compiler_frontend::ast::statements::value_production::{
         ThenValueContinuation, ValueReceiverKind,
     };
@@ -258,8 +251,7 @@ fn then_continuation_exposes_the_constraint_set_for_direct_forward_completion() 
         .try_intern_portable_path("then_constraint_capture.moth", &mut strings)
         .expect("test scope should intern");
     let context = body_context(scope, &paths);
-    let fast = SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath);
-    context.set_source_constraints(fast);
+    context.set_fast_math(true);
     let continuation = context
         .register_numeric_continuation(NumericContinuation::ThenValue(ThenValueContinuation {
             values: Vec::new(),
@@ -270,20 +262,19 @@ fn then_continuation_exposes_the_constraint_set_for_direct_forward_completion() 
         }))
         .expect("then continuation should register");
 
-    context.set_source_constraints(SourceConstraintSet::default());
-    assert_eq!(
+    context.set_fast_math(false);
+    assert!(
         context
             .numeric_state_mut()
             .continuation_policy(continuation)
             .expect("the then continuation is live")
-            .constraints,
-        fast,
+            .fast_math,
         "direct multi-bind forward completion must recover the producing statement's mode"
     );
 }
 
 #[test]
-fn temporary_constraint_overrides_restore_the_enclosing_set() {
+fn temporary_policy_overrides_restore_the_enclosing_mode() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
     let scope = paths
@@ -291,40 +282,35 @@ fn temporary_constraint_overrides_restore_the_enclosing_set() {
         .expect("test scope should intern");
     let context = body_context(scope, &paths);
 
-    let safe = SourceConstraintSet::default().with_directive(SourceDirectiveKind::SafeMath);
-    let fast = SourceConstraintSet::default().with_directive(SourceDirectiveKind::FastMath);
-    let infallible = SourceConstraintSet::default().with_directive(SourceDirectiveKind::Infallible);
-    context.set_source_constraints(safe);
+    context.set_fast_math(false);
 
     {
         let _fast_scope = context.enter_numeric_policy(NumericPolicy {
-            constraints: fast,
+            fast_math: true,
             discarded: true,
             ..Default::default()
         });
-        assert_eq!(context.source_constraints(), fast);
+        assert!(context.fast_math_active());
         assert!(context.in_discarded_payload());
         {
-            let _infallible_scope = context.enter_numeric_policy(NumericPolicy {
-                constraints: infallible,
+            let _ordinary_scope = context.enter_numeric_policy(NumericPolicy {
+                fast_math: false,
                 discarded: false,
                 ..Default::default()
             });
-            assert_eq!(context.source_constraints(), infallible);
+            assert!(!context.fast_math_active());
             assert!(!context.in_discarded_payload());
         }
         assert!(context.in_discarded_payload());
-        assert_eq!(
-            context.source_constraints(),
-            fast,
-            "ending an inner resolution restores its immediate caller's set"
+        assert!(
+            context.fast_math_active(),
+            "ending an inner resolution restores its immediate caller's mode"
         );
     }
     assert!(!context.in_discarded_payload());
-    assert_eq!(
-        context.source_constraints(),
-        safe,
-        "ending the deferred resolution restores the enclosing body's set"
+    assert!(
+        !context.fast_math_active(),
+        "ending the deferred resolution restores the enclosing body's mode"
     );
 }
 

@@ -186,7 +186,7 @@ pub enum RuntimeFailureCause {
 /// Producer-owned classification of one generated `RuntimeFailure`.
 ///
 /// WHAT: states why lowering emitted the stop, in the terms the user contract uses.
-/// WHY: only real runtime traps may reject `$infallible`. A range guard's trailing stop is
+/// WHY: only real runtime traps may reject `must NOT_FAIL`. A range guard's trailing stop is
 ///      redundant with its `LoopStepFailure` statement and an exhaustive-match fallback is
 ///      unreachable, so both must stay out of the trap walk without message or block heuristics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

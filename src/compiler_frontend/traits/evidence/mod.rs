@@ -11,4 +11,6 @@ pub(crate) mod target_resolution;
 pub(crate) mod validation;
 
 pub(crate) use environment::{TraitEvidenceDefinition, TraitEvidenceEnvironment};
-pub(crate) use validation::{ValidateTraitEvidenceInput, validate_trait_evidence};
+pub(crate) use validation::{
+    ConformanceConstraints, ValidateTraitEvidenceInput, validate_trait_evidence,
+};

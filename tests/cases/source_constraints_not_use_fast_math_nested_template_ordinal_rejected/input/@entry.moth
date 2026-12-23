@@ -1,0 +1,27 @@
+card #= [:<div>[from title]</div>]
+always_false {  -> Bool:
+    return false
+}
+
+$fast_math
+render_if {
+    must NOT_USE_FAST_MATH,
+    limit I32, show Bool -> String
+:
+    assert(always_false())
+    return [: [if show: [loop 0 to limit |item, ordinal|:[ordinal]]]]
+}
+
+$fast_math
+render_slot {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> String
+:
+    assert(always_false())
+    return [card:[in title: [loop 0 to limit |item, ordinal|:[ordinal]]]]
+}
+
+$runtime
+[:[render_if(2, true)]]
+$runtime
+[:[render_slot(2)]]

@@ -1,0 +1,3 @@
+SAFE = {
+    must NOT_FAIL,
+}

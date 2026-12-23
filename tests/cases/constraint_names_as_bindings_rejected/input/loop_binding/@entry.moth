@@ -1,0 +1,1 @@
+loop 0 to 3 |NOT_USE_FAST_MATH| { io.line("step") }

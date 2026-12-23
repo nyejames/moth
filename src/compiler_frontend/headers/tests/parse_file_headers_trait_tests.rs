@@ -1,5 +1,6 @@
 use super::*;
 use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
+use crate::compiler_frontend::execution_constraints::{ExecutionConstraint, RequiredConstraints};
 
 #[test]
 fn trait_declaration_headers_parse_requirement_shells() {
@@ -64,6 +65,103 @@ fn empty_marker_trait_declaration_is_a_valid_header() {
         declaration.requirements.is_empty(),
         "marker traits should parse with no requirement shells"
     );
+}
+
+#[test]
+fn trait_constraint_prefix_stays_apart_from_requirement_constraints() {
+    use ExecutionConstraint::{NotFail, NotUseFastMath};
+
+    for source in [
+        "SAFE = {must NOT_FAIL, must NOT_USE_FAST_MATH, add {must NOT_FAIL, This}, clear {~This}}\n",
+        "SAFE = {\n    must NOT_FAIL,\n    must NOT_USE_FAST_MATH,\n\n    add {\n        must NOT_FAIL,\n        This,\n    },\n    clear {~This},\n}\n",
+    ] {
+        let headers = parse_single_file_headers(source);
+        let declaration = headers
+            .headers
+            .iter()
+            .find_map(|header| match &header.kind {
+                HeaderKind::Trait { declaration } => Some(declaration),
+                _ => None,
+            })
+            .expect("expected trait header");
+        let declared =
+            |constraints: &RequiredConstraints| constraints.set().iter().collect::<Vec<_>>();
+
+        assert_eq!(
+            declared(&declaration.constraints),
+            [NotUseFastMath, NotFail],
+            "{source}"
+        );
+        let [add, clear] = declaration.requirements.as_slice() else {
+            panic!("the prefix must leave both requirements: {source}");
+        };
+        assert_eq!(declared(&add.signature.constraints), [NotFail], "{source}");
+        assert!(clear.signature.constraints.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn trait_constraint_mistakes_name_the_misplaced_constraint() {
+    for (source, reason, site, occurrence) in [
+        (
+            "SAFE = {add {This}, must NOT_FAIL}\n",
+            "after_requirement",
+            "must NOT_FAIL",
+            0,
+        ),
+        (
+            "SAFE = {must NOT_FAIL, add {This}, must NOT_USE_FAST_MATH, clear {~This}}\n",
+            "after_requirement",
+            "must NOT_USE_FAST_MATH",
+            0,
+        ),
+        (
+            "SAFE = {\n    must NOT_FAIL,\n    must NOT_USE_FAST_MATH,\n}\n",
+            "trait_without_requirement",
+            "must NOT_FAIL",
+            0,
+        ),
+        (
+            "SAFE = {\n    must NOT_SUSPEND,\n}\n",
+            "trait_without_requirement",
+            "must NOT_SUSPEND",
+            0,
+        ),
+        (
+            "SAFE = {must NOT_FAIL, must NOT_FAIL, add {This}}\n",
+            "duplicate",
+            "must NOT_FAIL",
+            1,
+        ),
+        (
+            "SAFE = {must NOT_CRASH, add {This}}\n",
+            "unknown_constraint",
+            "must NOT_CRASH",
+            0,
+        ),
+        ("SAFE = {must, add {This}}\n", "name_expected", "must", 0),
+        (
+            "SAFE = {add {This}, must NOT_CRASH}\n",
+            "unknown_constraint",
+            "must NOT_CRASH",
+            0,
+        ),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, source);
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic.reason_key() == Some(&format!("invalid_constraint_use.{reason}"))
+                    && diagnostic_primary_span(diagnostic)
+                        == Some(source_span_for(source, site, occurrence))
+                    && (reason != "duplicate"
+                        || diagnostic_label_span(diagnostic, 0)
+                            == Some(source_span_for(source, site, 0)))
+            }),
+            "{source}"
+        );
+    }
 }
 
 #[test]

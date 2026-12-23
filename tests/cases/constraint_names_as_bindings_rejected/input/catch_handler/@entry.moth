@@ -1,0 +1,4 @@
+load {-> I32, Error!:
+    return 1
+}
+value = load() catch |NOT_FAIL| then 2

@@ -1,0 +1,14 @@
+@traits WEIGHS
+
+$export
+Heavy = (
+    grams I32,
+    parts I32,
+)
+
+weigh {this Heavy -> I32:
+    assert(this.grams > 0)
+    return this.grams
+}
+
+Heavy must WEIGHS

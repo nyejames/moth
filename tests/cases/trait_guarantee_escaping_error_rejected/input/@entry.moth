@@ -1,0 +1,19 @@
+LOADS = {
+    must NOT_FAIL,
+    load {This -> I32, Error!},
+}
+
+Cell = (
+    value I32,
+)
+
+load {this Cell -> I32, Error!:
+    if this.value < 0 {
+        return! Error("negative")
+    }
+    return this.value
+}
+
+Cell must LOADS
+
+io.line("unused")

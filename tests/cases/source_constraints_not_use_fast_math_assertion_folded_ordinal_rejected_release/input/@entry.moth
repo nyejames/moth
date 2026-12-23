@@ -1,0 +1,20 @@
+-- The authored body reaches the loop's step block, so the generated ordinal update is selected
+-- source. The folded assertion lowers as a runtime check inside the body, so both profiles must
+-- reject the fast ordinal under `must NOT_USE_FAST_MATH`.
+always_false {  -> Bool:
+    return false
+}
+
+$fast_math
+asserted_ordinal {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> I32
+:
+    loop 0 to limit |value, index| {
+        assert(always_false())
+    }
+    return 0
+}
+
+$runtime
+[:done]

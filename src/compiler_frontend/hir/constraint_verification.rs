@@ -1,8 +1,8 @@
 //! Source-constraint verification over final HIR.
 //!
-//! WHAT: after phase B has converged the three call-summary bits, checks every `$safe_math` and
-//!       `$infallible` function boundary and statement region, and builds one typed diagnostic per
-//!       failed guarantee.
+//! WHAT: after phase B has converged the three call-summary bits, checks every
+//!       `must NOT_USE_FAST_MATH` and `must NOT_FAIL` function boundary and statement region, and
+//!       builds one typed diagnostic per failed guarantee.
 //! WHY: the guarantees are proved from final lane-delivered HIR and the converged summaries, never
 //!       from backend proof tables or AST syntax. A function whose bit is true only through calls
 //!       needs a bounded, deterministic witness path; this module owns that walk and the one
@@ -19,7 +19,11 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::invalid_source_constraint;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::reasons::InvalidSourceConstraintReason;
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintOrigin, ConstraintSite, ExecutionConstraint,
+};
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionId, ExternalPackageRegistry,
 };
@@ -44,7 +48,7 @@ use crate::compiler_frontend::source::{
     FrozenIdentityHandle, SourceDatabase, SourceSpan, SpanResolutionSources,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// Which module a verification verdict belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,9 +67,18 @@ struct ConstraintFunctionFacts<'hir> {
     constraint_evidence: Option<&'hir HirConstraintEvidence>,
     calls: Vec<HirSelectedCallSite>,
     name_path: Option<PathId>,
+    /// The declared name of a generic instance, whose own path is a compiler-made one.
+    generated_name: Option<&'hir str>,
 }
 
 impl ConstraintFunctionFacts<'_> {
+    /// The name the user wrote for this function.
+    fn declared_name(&self) -> Option<EvidenceName> {
+        self.generated_name
+            .map(|name| EvidenceName::Owned(name.to_owned()))
+            .or_else(|| self.name_path.map(EvidenceName::Path))
+    }
+
     fn boundaries(&self) -> &[HirConstraintBoundary] {
         self.constraint_evidence
             .map_or(&[], |evidence| evidence.boundaries.as_slice())
@@ -134,6 +147,18 @@ pub(crate) struct ConstraintFailure {
     pub(crate) diagnostics: DiagnosticBag,
 }
 
+/// One guarantee a boundary failed to prove.
+struct FailedGuarantee {
+    draft: DiagnosticDraft,
+    from_conformance: bool,
+}
+
+/// The diagnostics of one module that failed verification.
+struct ModuleFailure {
+    diagnostics: DiagnosticBag,
+    has_failed_conformance: bool,
+}
+
 /// One callable a call target names.
 enum ResolvedTarget<'a> {
     Function { module: usize, index: usize },
@@ -178,7 +203,7 @@ impl Guarantee {
     /// The traceable guarantee, or `None` for a recoverable failure.
     ///
     /// WHY: a failure witness is always the boundary-local escaping edge or call the analyzer
-    ///      selected, so `$infallible` failure evidence never needs a call-chain walk.
+    ///      selected, so `must NOT_FAIL` failure evidence never needs a call-chain walk.
     fn trace_guarantee(self) -> Option<TraceGuarantee> {
         match self {
             Self::Fast => Some(TraceGuarantee::Fast),
@@ -242,6 +267,19 @@ impl TraceGuarantee {
 enum EvidenceName {
     Owned(String),
     Path(PathId),
+}
+
+impl EvidenceName {
+    fn intern(
+        self,
+        string_table: &mut StringTable,
+        path_fork: &PathInternerFork,
+    ) -> Option<StringId> {
+        match self {
+            Self::Owned(name) => Some(string_table.get_or_intern(name)),
+            Self::Path(path) => path_fork.component(path),
+        }
+    }
 }
 
 /// One authored witness span and the verification module whose source domain owns it.
@@ -365,60 +403,84 @@ impl<'hir> ConstraintUniverse<'hir> {
         Ok(Some(universe))
     }
 
-    /// Verify every function boundary, stopping at the first module with diagnostics.
+    /// Verify every function boundary and choose the one module to report.
     ///
-    /// WHAT: returns that module's site, frozen source owner and bag so the caller can capture it
-    ///       with the module's type environment.
-    /// WHY: base diagnostics must precede sidecar diagnostics and the first diagnosed module must
-    ///       be the one whose prepared failure is reported. Returning the stored owner keeps the
-    ///       span domain that produced the labels identical to the one frozen on the report.
+    /// WHAT: returns the first module with a failed conformance, else the first module that
+    ///       failed, as its site and bag so the caller can capture it with the module's type
+    ///       environment.
+    /// WHY: a prepared failure covers one module. Sidecars are sorted by identity, so a generic
+    ///      caller can come before the method that breaks its trait's guarantee, and blaming the
+    ///      caller would hide the cause.
     pub(crate) fn verify(
         &self,
         source_files: &SourceDatabase,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
     ) -> Option<ConstraintFailure> {
+        let mut first_failure = None;
         for module in &self.modules {
-            let frozen_context = module.source_owner.as_ref().and_then(|owner| owner.get());
-            let sources = SpanResolutionSources::new(Some(source_files), frozen_context);
-            let mut bag = DiagnosticBag::new();
-            for facts in &module.functions {
-                for boundary in facts.boundaries() {
-                    let drafts = match boundary.statement {
-                        Some(_) => self.verify_statement_boundary(
-                            module,
-                            facts,
-                            boundary,
-                            &sources,
-                            string_table,
-                            path_fork,
-                        ),
-                        None => self.verify_whole_function_boundary(
-                            facts,
-                            boundary,
-                            string_table,
-                            path_fork,
-                        ),
-                    };
-                    for draft in drafts.into_iter().flatten() {
-                        bag.push(draft);
-                    }
+            let Some(failure) = self.verify_module(module, source_files, string_table, path_fork)
+            else {
+                continue;
+            };
+            let reported = ConstraintFailure {
+                site: module.site.clone(),
+                diagnostics: failure.diagnostics,
+            };
+            if failure.has_failed_conformance {
+                return Some(reported);
+            }
+            first_failure.get_or_insert(reported);
+        }
+        first_failure
+    }
+
+    /// Verify every boundary in one module, or return `None` when all of them hold.
+    fn verify_module(
+        &self,
+        module: &ConstraintModuleFacts<'hir>,
+        source_files: &SourceDatabase,
+        string_table: &mut StringTable,
+        path_fork: &PathInternerFork,
+    ) -> Option<ModuleFailure> {
+        let frozen_context = module.source_owner.as_ref().and_then(|owner| owner.get());
+        let sources = SpanResolutionSources::new(Some(source_files), frozen_context);
+        let mut diagnostics = DiagnosticBag::new();
+        let mut has_failed_conformance = false;
+        for facts in &module.functions {
+            for boundary in facts.boundaries() {
+                let failures = match boundary.statement {
+                    Some(_) => self.verify_statement_boundary(
+                        module,
+                        facts,
+                        boundary,
+                        &sources,
+                        string_table,
+                        path_fork,
+                    ),
+                    None => self.verify_whole_function_boundary(
+                        facts,
+                        boundary,
+                        string_table,
+                        path_fork,
+                    ),
+                };
+                for failure in failures.into_iter().flatten() {
+                    has_failed_conformance |= failure.from_conformance;
+                    diagnostics.push(failure.draft);
                 }
             }
-            if bag.has_errors() {
-                return Some(ConstraintFailure {
-                    site: module.site.clone(),
-                    diagnostics: bag,
-                });
-            }
         }
-        None
+        diagnostics.has_errors().then_some(ModuleFailure {
+            diagnostics,
+            has_failed_conformance,
+        })
     }
 
     /// Verify one whole-function boundary.
     ///
-    /// WHAT: returns at most one draft per guarantee, the safe-math draft before the infallible one.
-    /// WHY: each guarantee labels its violation at the directive that declared it, and returning
+    /// WHAT: returns at most one failure per guarantee, fast use before a possible failure.
+    /// WHY: each guarantee labels its violation at the constraint that declared it, and returning
     ///      drafts keeps the diagnostic sink with the caller that owns it.
     fn verify_whole_function_boundary(
         &self,
@@ -426,22 +488,18 @@ impl<'hir> ConstraintUniverse<'hir> {
         boundary: &HirConstraintBoundary,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
-    ) -> [Option<DiagnosticDraft>; 2] {
-        let fast =
-            if boundary.constraints.safe_math_active() && facts.analysis.bits.uses_fast_semantics {
-                self.trace_witness(facts, Guarantee::Fast).map(|outcome| {
-                    outcome.into_draft(
-                        boundary.directive_spans.safe_math,
-                        self,
-                        facts.module_index,
-                        string_table,
-                        path_fork,
-                    )
-                })
-            } else {
-                None
-            };
-        let infallible = if boundary.constraints.infallible_active() {
+    ) -> [Option<FailedGuarantee>; 2] {
+        let no_fast_math = boundary.required.site(ExecutionConstraint::NotUseFastMath);
+        let no_failure = boundary.required.site(ExecutionConstraint::NotFail);
+        let fast = if let Some(site) = no_fast_math
+            && facts.analysis.bits.uses_fast_semantics
+        {
+            self.trace_witness(facts, Guarantee::Fast)
+                .map(|outcome| outcome.into_failure(site, self, facts, string_table, path_fork))
+        } else {
+            None
+        };
+        let failure = if let Some(site) = no_failure {
             let guarantee = if facts.analysis.bits.may_trap {
                 Some(Guarantee::Trap)
             } else if facts.analysis.bits.may_fail {
@@ -451,25 +509,17 @@ impl<'hir> ConstraintUniverse<'hir> {
             };
             guarantee
                 .and_then(|guarantee| self.trace_witness(facts, guarantee))
-                .map(|outcome| {
-                    outcome.into_draft(
-                        boundary.directive_spans.infallible,
-                        self,
-                        facts.module_index,
-                        string_table,
-                        path_fork,
-                    )
-                })
+                .map(|outcome| outcome.into_failure(site, self, facts, string_table, path_fork))
         } else {
             None
         };
-        [fast, infallible]
+        [fast, failure]
     }
 
     /// Verify one statement boundary, skipping a boundary whose handler path is dead.
     ///
     /// WHAT: analyses the authored statement region once, then applies the guarantees this run
-    ///       declares and returns at most one draft per guarantee.
+    ///       declares and returns at most one failure per guarantee.
     /// WHY: the region reuses the converged bits and call summaries, and a draft leaves diagnostic
     ///      emission to the caller instead of threading the bag through the region analysis.
     fn verify_statement_boundary(
@@ -480,7 +530,7 @@ impl<'hir> ConstraintUniverse<'hir> {
         sources: &SpanResolutionSources<'_>,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
-    ) -> [Option<DiagnosticDraft>; 2] {
+    ) -> [Option<FailedGuarantee>; 2] {
         let Some(statement) = boundary.statement else {
             // Whole-function boundaries are verified by their own path.
             return [None, None];
@@ -496,37 +546,29 @@ impl<'hir> ConstraintUniverse<'hir> {
         if !region.has_live_region_site {
             return [None, None];
         }
-        // A guarantee already declared by an enclosing boundary is checked there. A statement run
-        // only owns the guarantees it authored, so an inherited guarantee keeps the declaring
-        // boundary's span and is never reported twice. Whole-function boundaries differ: a
-        // reconstructed set has no span yet must still be verified.
-        let mut function_safe = false;
-        let mut function_infallible = false;
-        for function_boundary in facts.boundaries() {
-            if function_boundary.statement.is_some() {
-                continue;
-            }
-            function_safe |= function_boundary.constraints.safe_math_active();
-            function_infallible |= function_boundary.constraints.infallible_active();
-        }
+        // A guarantee the whole function already requires is checked and reported there, so a
+        // statement inside it never repeats the violation.
+        let owned_site = |constraint: ExecutionConstraint| {
+            let required_by_function = facts.boundaries().iter().any(|enclosing| {
+                enclosing.statement.is_none() && enclosing.required.span(constraint).is_some()
+            });
+            boundary
+                .required
+                .site(constraint)
+                .filter(|_| !required_by_function)
+        };
+        let no_fast_math = owned_site(ExecutionConstraint::NotUseFastMath);
+        let no_failure = owned_site(ExecutionConstraint::NotFail);
 
-        let fast = if !function_safe && boundary.directive_spans.safe_math.is_some() {
+        let fast = if let Some(site) = no_fast_math {
             region
                 .fast_witness
                 .and_then(|witness| self.trace_region_witness(facts, Guarantee::Fast, witness))
-                .map(|outcome| {
-                    outcome.into_draft(
-                        boundary.directive_spans.safe_math,
-                        self,
-                        facts.module_index,
-                        string_table,
-                        path_fork,
-                    )
-                })
+                .map(|outcome| outcome.into_failure(site, self, facts, string_table, path_fork))
         } else {
             None
         };
-        let infallible = if !function_infallible && boundary.directive_spans.infallible.is_some() {
+        let failure = if let Some(site) = no_failure {
             let violation = if let Some(witness) = region.trap_witness {
                 Some((Guarantee::Trap, witness))
             } else {
@@ -538,19 +580,11 @@ impl<'hir> ConstraintUniverse<'hir> {
                 .and_then(|(guarantee, witness)| {
                     self.trace_region_witness(facts, guarantee, witness)
                 })
-                .map(|outcome| {
-                    outcome.into_draft(
-                        boundary.directive_spans.infallible,
-                        self,
-                        facts.module_index,
-                        string_table,
-                        path_fork,
-                    )
-                })
+                .map(|outcome| outcome.into_failure(site, self, facts, string_table, path_fork))
         } else {
             None
         };
-        [fast, infallible]
+        [fast, failure]
     }
 
     /// Follow one guarantee's selected local witness through at most three call hops.
@@ -582,8 +616,7 @@ impl<'hir> ConstraintUniverse<'hir> {
                 reason: guarantee.recursive_cycle_reason(),
                 evidence: None,
                 name: facts
-                    .name_path
-                    .map(EvidenceName::Path)
+                    .declared_name()
                     .or_else(|| Some(EvidenceName::Owned("<recursive function>".to_owned()))),
                 hops,
             }));
@@ -669,7 +702,7 @@ impl<'hir> ConstraintUniverse<'hir> {
                         return Some(TracedWitness::Evidence(WitnessOutcome {
                             reason: guarantee.beyond_bound_reason(),
                             evidence: None,
-                            name: callee_facts.name_path.map(EvidenceName::Path),
+                            name: callee_facts.declared_name(),
                             hops,
                         }));
                     }
@@ -916,44 +949,46 @@ impl<'hir> ConstraintUniverse<'hir> {
 }
 
 impl WitnessOutcome {
-    /// Build the diagnostic draft and point every spanned site at its owning source context.
+    /// Build the failure's diagnostic and point every spanned site at its owning source context.
     ///
-    /// WHAT: the boundary directive and each label whose module issued it carry that module's
+    /// WHAT: the boundary's constraint and each label whose module issued it carry that module's
     ///       frozen owner handle.
-    /// WHY: the prepared report renders the directive and its witness in the reporting domain,
+    /// WHY: the prepared report renders the constraint and its witness in the reporting domain,
     ///      but source identities are only unique inside one domain. Attaching each owner here,
     ///      rather than letting a later pass paint every label with the reporting module's owner,
     ///      keeps a materialised body's evidence in its declaring source file and leaves
     ///      base-module labels on the live database.
-    fn into_draft(
+    fn into_failure(
         self,
-        directive_span: Option<SourceSpan>,
+        site: ConstraintSite,
         universe: &ConstraintUniverse<'_>,
-        boundary_module: usize,
+        facts: &ConstraintFunctionFacts<'_>,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
-    ) -> DiagnosticDraft {
-        let callee = match self.name {
-            Some(EvidenceName::Owned(name)) => Some(string_table.get_or_intern(name)),
-            Some(EvidenceName::Path(path)) => path_fork.component(path),
-            None => None,
-        };
+    ) -> FailedGuarantee {
+        let callee = self
+            .name
+            .and_then(|name| name.intern(string_table, path_fork));
         let hop_spans = self
             .hops
             .iter()
             .map(|hop| hop.map(|hop| hop.span))
             .collect::<Vec<_>>();
         let evidence_span = self.evidence.map(|evidence| evidence.span);
+        let function = facts
+            .declared_name()
+            .and_then(|name| name.intern(string_table, path_fork));
         let mut draft = invalid_source_constraint(
             self.reason,
             callee,
-            directive_span,
+            function,
+            site,
             evidence_span,
             &hop_spans,
         );
-        if directive_span.is_some()
-            && let Some(owner) = universe.modules[boundary_module].source_owner.as_ref()
-        {
+        // A conformance and its trait are read from the boundary's own module.
+        let boundary_owner = universe.modules[facts.module_index].source_owner.as_ref();
+        if let Some(owner) = boundary_owner {
             draft.set_primary_frozen_identity_handle_if_missing(owner.clone());
         }
         for (index, hop) in self.hops.iter().enumerate() {
@@ -968,7 +1003,20 @@ impl WitnessOutcome {
                 universe.modules[module].source_owner.as_ref()
             });
         }
-        draft
+        if let ConstraintOrigin::Conformance {
+            trait_span: Some(span),
+        } = site.origin
+        {
+            let trait_label = draft.label_count();
+            draft = draft.with_label(Some(span), Some(LabelDraftMessage::TraitConstraint));
+            if let Some(owner) = boundary_owner {
+                draft = draft.with_label_frozen_identity_handle(trait_label, owner.clone());
+            }
+        }
+        FailedGuarantee {
+            draft,
+            from_conformance: matches!(site.origin, ConstraintOrigin::Conformance { .. }),
+        }
     }
 }
 
@@ -1143,7 +1191,13 @@ fn collect_module<'hir>(
             constraint_evidence,
             calls: collect_function_call_sites(hir, function),
             name_path: hir.side_table.function_name_path(function),
+            generated_name: None,
         });
+    }
+    for (identity, function) in &hir.function_ids_by_generated {
+        if let Some(index) = function_by_id.get(function) {
+            functions[*index].generated_name = Some(identity.declaration().defining_name());
+        }
     }
 
     let imported_leaves = hir

@@ -495,7 +495,7 @@ fn block_has_region_site(
 /// WHAT: the selected-code ledger first, then retained HIR for operations and calls lowered after
 ///       projection.
 /// WHY: fast selection is not a liveness property, so a folded operation or a call in a pruned
-///       handler still rejects `$safe_math`; the retained-HIR pass attributes generated sites
+///       handler still rejects `must NOT_USE_FAST_MATH`; the retained-HIR pass attributes generated sites
 ///       through their block span without scanning the whole module per query.
 fn select_region_fast_witness(
     hir: &HirModule,

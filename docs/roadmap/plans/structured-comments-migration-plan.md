@@ -6,7 +6,7 @@ Replace `$doc` with structured documentation. Remove `$todo` and `$note`. Let au
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | Activation pending | Qualified syntax and const execution, then migrated constraint contracts | Inventory current documentation and note owners, then migrate together |
+| Queued | Activation pending | None | Inventory current documentation and note owners, then migrate together |
 
 This work is independent of new constraint proof semantics. The roadmap sequences it after the constraint migration to avoid simultaneous edits to the shared source-attachment owners. Consume the delivered parser and attachment shapes. Leave formatter output, file roles and proof semantics unchanged.
 

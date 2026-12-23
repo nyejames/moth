@@ -1,10 +1,12 @@
 $fast_math
 identity type T {value T  -> T:
-    $infallible
+    must NOT_FAIL
     return value
 }
 
-$safe_math
-wrap type T {value T  -> T:
+wrap type T {
+    must NOT_USE_FAST_MATH,
+    value T -> T
+:
     return identity(value)
 }

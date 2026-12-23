@@ -1,0 +1,17 @@
+@traits WEIGHS, MEASURES
+@light Light
+@heavy Heavy
+
+Box type T is WEIGHS = (
+    value T,
+)
+
+measure type T is WEIGHS {this Box of T -> I32:
+    return this.value.weigh()
+}
+
+Box must MEASURES
+
+light = Box(Light(3))
+heavy = Box(Heavy(9, 3))
+io.line([:[light.measure()] [heavy.measure()]])

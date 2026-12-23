@@ -9584,17 +9584,17 @@ contract = "language.traits.this_outside_trait_rejected"
 role = "primary"
 
 [[case]]
-id = "trait_must_signature_parameter_reserved"
-path = "trait_must_signature_parameter_reserved"
-tags = ["integration","diagnostics"]
-contract = "language.traits.reserved_must_keyword_rejected"
+id = "constraint_name_missing_in_head_rejected"
+path = "constraint_name_missing_in_head_rejected"
+tags = ["integration", "language", "constraints", "diagnostics"]
+contract = "language.constraints.name_required_after_must"
 role = "primary"
 
 [[case]]
-id = "trait_reserved_must_outside_trait_rejected"
-path = "trait_reserved_must_outside_trait_rejected"
-tags = ["integration","diagnostics"]
-contract = "language.traits.reserved_must_keyword_rejected"
+id = "constraint_name_missing_on_statement_rejected"
+path = "constraint_name_missing_on_statement_rejected"
+tags = ["integration", "language", "constraints", "diagnostics"]
+contract = "language.constraints.name_required_after_must"
 role = "boundary"
 
 [[case]]
@@ -9602,7 +9602,7 @@ id = "reserved_trait_keyword_in_postfix_member"
 path = "reserved_trait_keyword_in_postfix_member"
 tags = ["integration","diagnostics"]
 contract = "language.traits.reserved_must_keyword_rejected"
-role = "boundary"
+role = "primary"
 
 [[case]]
 id = "trait_conformance_semicolon_rejected"
@@ -23269,38 +23269,38 @@ contract = "language.directives.lexical_constraint_const_body_target_rejected"
 role = "primary"
 
 [[case]]
-id = "source_constraint_const_body_infallible_nested_rejected"
-path = "source_constraint_const_body_infallible_nested_rejected"
+id = "source_constraint_const_body_not_fail_nested_rejected"
+path = "source_constraint_const_body_not_fail_nested_rejected"
 tags = ["integration", "directives", "diagnostics"]
 contract = "language.directives.lexical_constraint_nested_const_body_target_rejected"
 role = "boundary"
 
 [[case]]
-id = "source_constraint_infallible_lone_divide_by_zero_rejected"
-path = "source_constraint_infallible_lone_divide_by_zero_rejected"
+id = "source_constraint_not_fail_lone_divide_by_zero_rejected"
+path = "source_constraint_not_fail_lone_divide_by_zero_rejected"
 tags = ["integration", "directives", "diagnostics"]
 contract = "language.directives.lexical_constraint_lone_divide_by_zero_rejected"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_map_get_caught_accepted"
-path = "source_constraint_infallible_map_get_caught_accepted"
+id = "source_constraint_not_fail_map_get_caught_accepted"
+path = "source_constraint_not_fail_map_get_caught_accepted"
 tags = ["integration", "directives", "runtime", "constraints"]
-contract = "language.directives.lexical_constraint_infallible_map_get_caught_accepted"
+contract = "language.directives.lexical_constraint_not_fail_map_get_caught_accepted"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_map_get_escape_rejected"
-path = "source_constraint_infallible_map_get_escape_rejected"
+id = "source_constraint_not_fail_map_get_escape_rejected"
+path = "source_constraint_not_fail_map_get_escape_rejected"
 tags = ["integration", "directives", "diagnostics", "constraints"]
-contract = "language.directives.lexical_constraint_infallible_map_get_escape_rejected"
+contract = "language.directives.lexical_constraint_not_fail_map_get_escape_rejected"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_ordered_collection_get_rejected"
-path = "source_constraint_infallible_ordered_collection_get_rejected"
+id = "source_constraint_not_fail_ordered_collection_get_rejected"
+path = "source_constraint_not_fail_ordered_collection_get_rejected"
 tags = ["integration", "directives", "diagnostics", "constraints"]
-contract = "language.directives.lexical_constraint_infallible_ordered_collection_get_rejected"
+contract = "language.directives.lexical_constraint_not_fail_ordered_collection_get_rejected"
 role = "primary"
 
 [[case]]
@@ -23851,101 +23851,101 @@ role = "primary"
 
 
 [[case]]
-id = "source_constraints_safe_math_direct_rejected"
-path = "source_constraints_safe_math_direct_rejected"
+id = "source_constraints_not_use_fast_math_direct_rejected"
+path = "source_constraints_not_use_fast_math_direct_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_direct_fast_use"
+contract = "language.directives.not_use_fast_math_rejects_direct_fast_use"
 role = "primary"
 
 [[case]]
 id = "template_stored_insert_active_fast_math_rejected"
 path = "template_stored_insert_active_fast_math_rejected"
 tags = ["integration", "templates", "directives", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_direct_fast_use"
+contract = "language.directives.not_use_fast_math_rejects_direct_fast_use"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_fast_range_ordinal_rejected"
-path = "source_constraints_safe_math_fast_range_ordinal_rejected"
+id = "source_constraints_not_use_fast_math_fast_range_ordinal_rejected"
+path = "source_constraints_not_use_fast_math_fast_range_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_fast_range_ordinal_trap"
+contract = "language.directives.not_use_fast_math_rejects_fast_range_ordinal_trap"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_fast_range_ordinal_rejected_release"
-path = "source_constraints_safe_math_fast_range_ordinal_rejected_release"
+id = "source_constraints_not_use_fast_math_fast_range_ordinal_rejected_release"
+path = "source_constraints_not_use_fast_math_fast_range_ordinal_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "release"]
-contract = "language.directives.safe_math_rejects_fast_range_ordinal_trap"
+contract = "language.directives.not_use_fast_math_rejects_fast_range_ordinal_trap"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_assertion_folded_ordinal_rejected"
-path = "source_constraints_safe_math_assertion_folded_ordinal_rejected"
+id = "source_constraints_not_use_fast_math_assertion_folded_ordinal_rejected"
+path = "source_constraints_not_use_fast_math_assertion_folded_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_folded_fast_range_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_range_ordinal"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_assertion_folded_ordinal_rejected_release"
-path = "source_constraints_safe_math_assertion_folded_ordinal_rejected_release"
+id = "source_constraints_not_use_fast_math_assertion_folded_ordinal_rejected_release"
+path = "source_constraints_not_use_fast_math_assertion_folded_ordinal_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "release"]
-contract = "language.directives.safe_math_rejects_folded_fast_range_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_range_ordinal"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_nested_template_ordinal_rejected"
-path = "source_constraints_safe_math_nested_template_ordinal_rejected"
+id = "source_constraints_not_use_fast_math_nested_template_ordinal_rejected"
+path = "source_constraints_not_use_fast_math_nested_template_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates"]
-contract = "language.directives.safe_math_rejects_nested_template_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_nested_template_ordinal"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_nested_template_ordinal_rejected_release"
-path = "source_constraints_safe_math_nested_template_ordinal_rejected_release"
+id = "source_constraints_not_use_fast_math_nested_template_ordinal_rejected_release"
+path = "source_constraints_not_use_fast_math_nested_template_ordinal_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates", "release"]
-contract = "language.directives.safe_math_rejects_nested_template_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_nested_template_ordinal"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_template_ordinal_folded_assert_rejected"
-path = "source_constraints_safe_math_template_ordinal_folded_assert_rejected"
+id = "source_constraints_not_use_fast_math_template_ordinal_folded_assert_rejected"
+path = "source_constraints_not_use_fast_math_template_ordinal_folded_assert_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_folded_fast_template_range_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_template_range_ordinal"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_template_ordinal_folded_assert_rejected_release"
-path = "source_constraints_safe_math_template_ordinal_folded_assert_rejected_release"
+id = "source_constraints_not_use_fast_math_template_ordinal_folded_assert_rejected_release"
+path = "source_constraints_not_use_fast_math_template_ordinal_folded_assert_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "release"]
-contract = "language.directives.safe_math_rejects_folded_fast_template_range_ordinal"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_template_range_ordinal"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_template_range_step_folded_assert_rejected"
-path = "source_constraints_safe_math_template_range_step_folded_assert_rejected"
+id = "source_constraints_not_use_fast_math_template_range_step_folded_assert_rejected"
+path = "source_constraints_not_use_fast_math_template_range_step_folded_assert_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_folded_fast_template_range_step"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_template_range_step"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_template_range_step_folded_assert_rejected_release"
-path = "source_constraints_safe_math_template_range_step_folded_assert_rejected_release"
+id = "source_constraints_not_use_fast_math_template_range_step_folded_assert_rejected_release"
+path = "source_constraints_not_use_fast_math_template_range_step_folded_assert_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "release"]
-contract = "language.directives.safe_math_rejects_folded_fast_template_range_step"
+contract = "language.directives.not_use_fast_math_rejects_folded_fast_template_range_step"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_range_ordinal_unreached_accepted"
-path = "source_constraints_safe_math_range_ordinal_unreached_accepted"
+id = "source_constraints_not_use_fast_math_range_ordinal_unreached_accepted"
+path = "source_constraints_not_use_fast_math_range_ordinal_unreached_accepted"
 tags = ["integration", "directives", "numeric", "constraints"]
-contract = "language.directives.safe_math_accepts_unreached_range_ordinal"
+contract = "language.directives.not_use_fast_math_accepts_unreached_range_ordinal"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_range_ordinal_unreached_accepted_release"
-path = "source_constraints_safe_math_range_ordinal_unreached_accepted_release"
+id = "source_constraints_not_use_fast_math_range_ordinal_unreached_accepted_release"
+path = "source_constraints_not_use_fast_math_range_ordinal_unreached_accepted_release"
 tags = ["integration", "directives", "numeric", "constraints", "release"]
-contract = "language.directives.safe_math_accepts_unreached_range_ordinal"
+contract = "language.directives.not_use_fast_math_accepts_unreached_range_ordinal"
 role = "boundary"
 
 [[case]]
@@ -23963,10 +23963,10 @@ contract = "language.loops.range_ordinal_update_omitted_for_pruned_handler"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_rejected"
-path = "source_constraints_safe_math_rejected"
+id = "source_constraints_not_use_fast_math_rejected"
+path = "source_constraints_not_use_fast_math_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.safe_math_rejects_transitive_and_selected_fast_evidence"
+contract = "language.directives.not_use_fast_math_rejects_transitive_and_selected_fast_evidence"
 role = "primary"
 
 [[case]]
@@ -24050,14 +24050,14 @@ role = "primary"
 id = "source_constraints_generic_instance_rejected"
 path = "source_constraints_generic_instance_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "generics"]
-contract = "language.directives.safe_math_verifies_each_materialised_generic_instance"
+contract = "language.directives.not_use_fast_math_verifies_each_materialised_generic_instance"
 role = "primary"
 
 [[case]]
 id = "source_constraints_generated_callee_witness_rejected"
 path = "source_constraints_generated_callee_witness_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "generics", "html-wasm"]
-contract = "language.directives.safe_math_follows_the_materialised_generated_callee"
+contract = "language.directives.not_use_fast_math_follows_the_materialised_generated_callee"
 role = "primary"
 
 [[case]]
@@ -24096,10 +24096,10 @@ contract = "language.directives.skipped_handler_fast_evidence_follows_generated_
 role = "primary"
 
 [[case]]
-id = "source_constraints_infallible_rejected"
-path = "source_constraints_infallible_rejected"
+id = "source_constraints_not_fail_rejected"
+path = "source_constraints_not_fail_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints"]
-contract = "language.directives.infallible_rejects_unproved_traps_assertions_and_errors"
+contract = "language.directives.not_fail_rejects_unproved_traps_assertions_and_errors"
 role = "primary"
 
 [[case]]
@@ -24120,77 +24120,77 @@ role = "primary"
 id = "source_constraints_facade_rejected"
 path = "source_constraints_facade_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "imports"]
-contract = "language.directives.safe_math_follows_facade_reexports"
+contract = "language.directives.not_use_fast_math_follows_facade_reexports"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_rejected"
-path = "source_constraints_statement_safe_math_rejected"
+id = "source_constraints_statement_not_use_fast_math_rejected"
+path = "source_constraints_statement_not_use_fast_math_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_rejects_fast_use"
+contract = "language.directives.statement_not_use_fast_math_rejects_fast_use"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_accepted"
-path = "source_constraints_statement_safe_math_accepted"
+id = "source_constraints_statement_not_use_fast_math_accepted"
+path = "source_constraints_statement_not_use_fast_math_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_accepts_ordinary_use"
+contract = "language.directives.statement_not_use_fast_math_accepts_ordinary_use"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_infallible_rejected"
-path = "source_constraints_statement_infallible_rejected"
+id = "source_constraints_statement_not_fail_rejected"
+path = "source_constraints_statement_not_fail_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements"]
-contract = "language.directives.statement_infallible_rejects_handler_and_body_escapes"
+contract = "language.directives.statement_not_fail_rejects_handler_and_body_escapes"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_infallible_accepted"
-path = "source_constraints_statement_infallible_accepted"
+id = "source_constraints_statement_not_fail_accepted"
+path = "source_constraints_statement_not_fail_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "statements"]
-contract = "language.directives.statement_infallible_accepts_contained_failure"
+contract = "language.directives.statement_not_fail_accepts_contained_failure"
 role = "primary"
 
 [[case]]
 id = "source_constraints_statement_root_rejected"
 path = "source_constraints_statement_root_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements", "runtime"]
-contract = "language.directives.statement_safe_math_verifies_entry_root"
+contract = "language.directives.statement_not_use_fast_math_verifies_entry_root"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_second_call_rejected"
-path = "source_constraints_statement_safe_math_second_call_rejected"
+id = "source_constraints_statement_not_use_fast_math_second_call_rejected"
+path = "source_constraints_statement_not_use_fast_math_second_call_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_checks_every_call_site"
+contract = "language.directives.statement_not_use_fast_math_checks_every_call_site"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_fast_range_ordinal_rejected"
-path = "source_constraints_statement_safe_math_fast_range_ordinal_rejected"
+id = "source_constraints_statement_not_use_fast_math_fast_range_ordinal_rejected"
+path = "source_constraints_statement_not_use_fast_math_fast_range_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_rejects_fast_range_ordinal_trap"
+contract = "language.directives.statement_not_use_fast_math_rejects_fast_range_ordinal_trap"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_skipped_handler_rejected"
-path = "source_constraints_statement_safe_math_skipped_handler_rejected"
+id = "source_constraints_statement_not_use_fast_math_skipped_handler_rejected"
+path = "source_constraints_statement_not_use_fast_math_skipped_handler_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_sees_selected_evidence_in_skipped_handlers"
+contract = "language.directives.statement_not_use_fast_math_sees_selected_evidence_in_skipped_handlers"
 role = "primary"
 
 [[case]]
-id = "source_constraints_statement_safe_math_skipped_handler_inactive_branch_success"
-path = "source_constraints_statement_safe_math_skipped_handler_inactive_branch_success"
+id = "source_constraints_statement_not_use_fast_math_skipped_handler_inactive_branch_success"
+path = "source_constraints_statement_not_use_fast_math_skipped_handler_inactive_branch_success"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "statements"]
-contract = "language.directives.statement_safe_math_ignores_inactive_skipped_handler_branches"
+contract = "language.directives.statement_not_use_fast_math_ignores_inactive_skipped_handler_branches"
 role = "primary"
 
 [[case]]
 id = "source_constraints_unknown_external_wrapper_rejected"
 path = "source_constraints_unknown_external_wrapper_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "external", "trusted-contracts"]
-contract = "language.directives.safe_math_and_infallible_reject_untrusted_foreign_wrappers"
+contract = "language.directives.not_use_fast_math_and_not_fail_reject_untrusted_foreign_wrappers"
 role = "primary"
 
 [[case]]
@@ -24211,7 +24211,7 @@ role = "primary"
 id = "source_constraints_core_io_trusted_success"
 path = "source_constraints_core_io_trusted_success"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "external", "trusted-contracts"]
-contract = "language.directives.core_io_trusted_call_satisfies_safe_math"
+contract = "language.directives.core_io_trusted_call_satisfies_not_use_fast_math"
 role = "primary"
 
 [[case]]
@@ -24236,38 +24236,38 @@ contract = "language.results.dead_statement_tail_contributes_no_implicit_failure
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_infallible_dead_call_after_return_accepted"
-path = "source_constraints_function_infallible_dead_call_after_return_accepted"
+id = "source_constraints_function_not_fail_dead_call_after_return_accepted"
+path = "source_constraints_function_not_fail_dead_call_after_return_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "generics"]
-contract = "language.directives.function_infallible_ignores_dead_failure_tail"
+contract = "language.directives.function_not_fail_ignores_dead_failure_tail"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_dead_call_after_return_accepted_release"
-path = "source_constraints_function_infallible_dead_call_after_return_accepted_release"
+id = "source_constraints_function_not_fail_dead_call_after_return_accepted_release"
+path = "source_constraints_function_not_fail_dead_call_after_return_accepted_release"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "generics", "release"]
-contract = "language.directives.function_infallible_ignores_dead_failure_tail"
+contract = "language.directives.function_not_fail_ignores_dead_failure_tail"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_infallible_dead_nested_call_after_return_accepted"
-path = "source_constraints_function_infallible_dead_nested_call_after_return_accepted"
+id = "source_constraints_function_not_fail_dead_nested_call_after_return_accepted"
+path = "source_constraints_function_not_fail_dead_nested_call_after_return_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions"]
-contract = "language.directives.function_infallible_ignores_dead_nested_call_tail"
+contract = "language.directives.function_not_fail_ignores_dead_nested_call_tail"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_dead_nested_call_after_return_accepted_release"
-path = "source_constraints_function_infallible_dead_nested_call_after_return_accepted_release"
+id = "source_constraints_function_not_fail_dead_nested_call_after_return_accepted_release"
+path = "source_constraints_function_not_fail_dead_nested_call_after_return_accepted_release"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "release"]
-contract = "language.directives.function_infallible_ignores_dead_nested_call_tail"
+contract = "language.directives.function_not_fail_ignores_dead_nested_call_tail"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_safe_math_dead_call_after_return_rejected"
-path = "source_constraints_function_safe_math_dead_call_after_return_rejected"
+id = "source_constraints_function_not_use_fast_math_dead_call_after_return_rejected"
+path = "source_constraints_function_not_use_fast_math_dead_call_after_return_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "generics"]
-contract = "language.directives.function_safe_math_sees_selected_fast_use_after_a_terminator"
+contract = "language.directives.function_not_use_fast_math_sees_selected_fast_use_after_a_terminator"
 role = "primary"
 
 [[case]]
@@ -24313,38 +24313,38 @@ contract = "language.results.folded_false_loop_body_keeps_catch_eligibility_vali
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_safe_math_folded_false_loop_rejected"
-path = "source_constraints_function_safe_math_folded_false_loop_rejected"
+id = "source_constraints_function_not_use_fast_math_folded_false_loop_rejected"
+path = "source_constraints_function_not_use_fast_math_folded_false_loop_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops"]
-contract = "language.directives.function_safe_math_sees_selected_fast_use_in_folded_false_loop"
+contract = "language.directives.function_not_use_fast_math_sees_selected_fast_use_in_folded_false_loop"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_false_loop_accepted"
-path = "source_constraints_function_infallible_folded_false_loop_accepted"
+id = "source_constraints_function_not_fail_folded_false_loop_accepted"
+path = "source_constraints_function_not_fail_folded_false_loop_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "loops"]
-contract = "language.directives.function_infallible_ignores_folded_false_loop_failure_body"
+contract = "language.directives.function_not_fail_ignores_folded_false_loop_failure_body"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_false_loop_accepted_release"
-path = "source_constraints_function_infallible_folded_false_loop_accepted_release"
+id = "source_constraints_function_not_fail_folded_false_loop_accepted_release"
+path = "source_constraints_function_not_fail_folded_false_loop_accepted_release"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "loops", "release"]
-contract = "language.directives.function_infallible_ignores_folded_false_loop_failure_body"
+contract = "language.directives.function_not_fail_ignores_folded_false_loop_failure_body"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_infallible_call_conditioned_loop_rejected"
-path = "source_constraints_function_infallible_call_conditioned_loop_rejected"
+id = "source_constraints_function_not_fail_call_conditioned_loop_rejected"
+path = "source_constraints_function_not_fail_call_conditioned_loop_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops"]
-contract = "language.directives.function_infallible_sees_assertion_in_call_conditioned_loop"
+contract = "language.directives.function_not_fail_sees_assertion_in_call_conditioned_loop"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_call_conditioned_loop_rejected_release"
-path = "source_constraints_function_infallible_call_conditioned_loop_rejected_release"
+id = "source_constraints_function_not_fail_call_conditioned_loop_rejected_release"
+path = "source_constraints_function_not_fail_call_conditioned_loop_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "release"]
-contract = "language.directives.function_infallible_sees_assertion_in_call_conditioned_loop"
+contract = "language.directives.function_not_fail_sees_assertion_in_call_conditioned_loop"
 role = "boundary"
 
 [[case]]
@@ -24362,101 +24362,101 @@ contract = "language.lowering.folded_constant_if_lowers_as_runtime_branch"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_true_assert_rejected"
-path = "source_constraints_function_infallible_folded_true_assert_rejected"
+id = "source_constraints_function_not_fail_folded_true_assert_rejected"
+path = "source_constraints_function_not_fail_folded_true_assert_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "assertions"]
-contract = "language.directives.function_infallible_sees_assertion_on_folded_true_call"
+contract = "language.directives.function_not_fail_sees_assertion_on_folded_true_call"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_true_assert_rejected_release"
-path = "source_constraints_function_infallible_folded_true_assert_rejected_release"
+id = "source_constraints_function_not_fail_folded_true_assert_rejected_release"
+path = "source_constraints_function_not_fail_folded_true_assert_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "assertions", "release"]
-contract = "language.directives.function_infallible_sees_assertion_on_folded_true_call"
+contract = "language.directives.function_not_fail_sees_assertion_on_folded_true_call"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_true_loop_tail_assert_rejected"
-path = "source_constraints_function_infallible_folded_true_loop_tail_assert_rejected"
+id = "source_constraints_function_not_fail_folded_true_loop_tail_assert_rejected"
+path = "source_constraints_function_not_fail_folded_true_loop_tail_assert_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "assertions"]
-contract = "language.directives.function_infallible_sees_assertion_after_folded_true_loop"
+contract = "language.directives.function_not_fail_sees_assertion_after_folded_true_loop"
 role = "primary"
 
 [[case]]
-id = "source_constraints_function_infallible_folded_true_loop_tail_assert_rejected_release"
-path = "source_constraints_function_infallible_folded_true_loop_tail_assert_rejected_release"
+id = "source_constraints_function_not_fail_folded_true_loop_tail_assert_rejected_release"
+path = "source_constraints_function_not_fail_folded_true_loop_tail_assert_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "assertions", "release"]
-contract = "language.directives.function_infallible_sees_assertion_after_folded_true_loop"
+contract = "language.directives.function_not_fail_sees_assertion_after_folded_true_loop"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_template_ordinal_dead_tail_rejected"
-path = "source_constraints_safe_math_template_ordinal_dead_tail_rejected"
+id = "source_constraints_not_use_fast_math_template_ordinal_dead_tail_rejected"
+path = "source_constraints_not_use_fast_math_template_ordinal_dead_tail_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates"]
-contract = "language.directives.safe_math_sees_template_range_guard_in_dead_tail"
+contract = "language.directives.not_use_fast_math_sees_template_range_guard_in_dead_tail"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_template_ordinal_dead_tail_rejected_release"
-path = "source_constraints_safe_math_template_ordinal_dead_tail_rejected_release"
+id = "source_constraints_not_use_fast_math_template_ordinal_dead_tail_rejected_release"
+path = "source_constraints_not_use_fast_math_template_ordinal_dead_tail_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates", "release"]
-contract = "language.directives.safe_math_sees_template_range_guard_in_dead_tail"
+contract = "language.directives.not_use_fast_math_sees_template_range_guard_in_dead_tail"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_folded_assert_ordinal_rejected"
-path = "source_constraints_safe_math_skipped_handler_folded_assert_ordinal_rejected"
+id = "source_constraints_not_use_fast_math_skipped_handler_folded_assert_ordinal_rejected"
+path = "source_constraints_not_use_fast_math_skipped_handler_folded_assert_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "assertions"]
-contract = "language.directives.safe_math_sees_skipped_handler_ordinal_across_folded_assert"
+contract = "language.directives.not_use_fast_math_sees_skipped_handler_ordinal_across_folded_assert"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_folded_assert_ordinal_rejected_release"
-path = "source_constraints_safe_math_skipped_handler_folded_assert_ordinal_rejected_release"
+id = "source_constraints_not_use_fast_math_skipped_handler_folded_assert_ordinal_rejected_release"
+path = "source_constraints_not_use_fast_math_skipped_handler_folded_assert_ordinal_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "assertions", "release"]
-contract = "language.directives.safe_math_sees_skipped_handler_ordinal_across_folded_assert"
+contract = "language.directives.not_use_fast_math_sees_skipped_handler_ordinal_across_folded_assert"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_folded_loop_ordinal_rejected"
-path = "source_constraints_safe_math_skipped_handler_folded_loop_ordinal_rejected"
+id = "source_constraints_not_use_fast_math_skipped_handler_folded_loop_ordinal_rejected"
+path = "source_constraints_not_use_fast_math_skipped_handler_folded_loop_ordinal_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops"]
-contract = "language.directives.safe_math_sees_skipped_handler_ordinal_across_folded_loop"
+contract = "language.directives.not_use_fast_math_sees_skipped_handler_ordinal_across_folded_loop"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_folded_loop_ordinal_rejected_release"
-path = "source_constraints_safe_math_skipped_handler_folded_loop_ordinal_rejected_release"
+id = "source_constraints_not_use_fast_math_skipped_handler_folded_loop_ordinal_rejected_release"
+path = "source_constraints_not_use_fast_math_skipped_handler_folded_loop_ordinal_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "functions", "loops", "release"]
-contract = "language.directives.safe_math_sees_skipped_handler_ordinal_across_folded_loop"
+contract = "language.directives.not_use_fast_math_sees_skipped_handler_ordinal_across_folded_loop"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_template_step_dead_tail_slot_rejected"
-path = "source_constraints_safe_math_template_step_dead_tail_slot_rejected"
+id = "source_constraints_not_use_fast_math_template_step_dead_tail_slot_rejected"
+path = "source_constraints_not_use_fast_math_template_step_dead_tail_slot_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates", "slots"]
-contract = "language.directives.safe_math_sees_template_step_guard_in_dead_slot"
+contract = "language.directives.not_use_fast_math_sees_template_step_guard_in_dead_slot"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_template_step_dead_tail_slot_rejected_release"
-path = "source_constraints_safe_math_template_step_dead_tail_slot_rejected_release"
+id = "source_constraints_not_use_fast_math_template_step_dead_tail_slot_rejected_release"
+path = "source_constraints_not_use_fast_math_template_step_dead_tail_slot_rejected_release"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "templates", "slots", "release"]
-contract = "language.directives.safe_math_sees_template_step_guard_in_dead_slot"
+contract = "language.directives.not_use_fast_math_sees_template_step_guard_in_dead_slot"
 role = "boundary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_authored_false_ordinal_accepted"
-path = "source_constraints_safe_math_skipped_handler_authored_false_ordinal_accepted"
+id = "source_constraints_not_use_fast_math_skipped_handler_authored_false_ordinal_accepted"
+path = "source_constraints_not_use_fast_math_skipped_handler_authored_false_ordinal_accepted"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "loops", "assertions"]
-contract = "language.directives.safe_math_ignores_unreachable_skipped_handler_ordinal"
+contract = "language.directives.not_use_fast_math_ignores_unreachable_skipped_handler_ordinal"
 role = "primary"
 
 [[case]]
-id = "source_constraints_safe_math_skipped_handler_authored_false_ordinal_accepted_release"
-path = "source_constraints_safe_math_skipped_handler_authored_false_ordinal_accepted_release"
+id = "source_constraints_not_use_fast_math_skipped_handler_authored_false_ordinal_accepted_release"
+path = "source_constraints_not_use_fast_math_skipped_handler_authored_false_ordinal_accepted_release"
 tags = ["integration", "directives", "numeric", "runtime", "constraints", "functions", "loops", "assertions", "release"]
-contract = "language.directives.safe_math_ignores_unreachable_skipped_handler_ordinal"
+contract = "language.directives.not_use_fast_math_ignores_unreachable_skipped_handler_ordinal"
 role = "boundary"
 
 [[case]]
@@ -24950,45 +24950,45 @@ contract = "language.generics.generic_body_calls_imported_concrete_receiver_meth
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_unrouted_handler_fallback_accepted"
-path = "source_constraint_infallible_unrouted_handler_fallback_accepted"
+id = "source_constraint_not_fail_unrouted_handler_fallback_accepted"
+path = "source_constraint_not_fail_unrouted_handler_fallback_accepted"
 tags = ["integration", "directives", "numeric", "constraints", "runtime"]
-contract = "language.directives.infallible_unrouted_handler_fallback_stays_unexecuted"
+contract = "language.directives.not_fail_unrouted_handler_fallback_stays_unexecuted"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_unrouted_handler_fallback_accepted_release"
-path = "source_constraint_infallible_unrouted_handler_fallback_accepted_release"
+id = "source_constraint_not_fail_unrouted_handler_fallback_accepted_release"
+path = "source_constraint_not_fail_unrouted_handler_fallback_accepted_release"
 tags = ["integration", "directives", "numeric", "constraints", "runtime", "release"]
-contract = "language.directives.infallible_unrouted_handler_fallback_stays_unexecuted"
+contract = "language.directives.not_fail_unrouted_handler_fallback_stays_unexecuted"
 role = "boundary"
 
 [[case]]
-id = "source_constraint_infallible_folded_divisor_handler_trap_rejected"
-path = "source_constraint_infallible_folded_divisor_handler_trap_rejected"
+id = "source_constraint_not_fail_folded_divisor_handler_trap_rejected"
+path = "source_constraint_not_fail_folded_divisor_handler_trap_rejected"
 tags = ["integration", "directives", "numeric", "constraints", "diagnostics"]
-contract = "language.directives.infallible_folded_divisor_keeps_handler_trap"
+contract = "language.directives.not_fail_folded_divisor_keeps_handler_trap"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_folded_divisor_handler_trap_rejected_release"
-path = "source_constraint_infallible_folded_divisor_handler_trap_rejected_release"
+id = "source_constraint_not_fail_folded_divisor_handler_trap_rejected_release"
+path = "source_constraint_not_fail_folded_divisor_handler_trap_rejected_release"
 tags = ["integration", "directives", "numeric", "constraints", "diagnostics", "release"]
-contract = "language.directives.infallible_folded_divisor_keeps_handler_trap"
+contract = "language.directives.not_fail_folded_divisor_keeps_handler_trap"
 role = "boundary"
 
 [[case]]
-id = "source_constraint_infallible_auxiliary_fold_stays_runtime_rejected"
-path = "source_constraint_infallible_auxiliary_fold_stays_runtime_rejected"
+id = "source_constraint_not_fail_auxiliary_fold_stays_runtime_rejected"
+path = "source_constraint_not_fail_auxiliary_fold_stays_runtime_rejected"
 tags = ["integration", "directives", "numeric", "constraints", "diagnostics"]
-contract = "language.directives.infallible_auxiliary_fold_stays_runtime"
+contract = "language.directives.not_fail_auxiliary_fold_stays_runtime"
 role = "primary"
 
 [[case]]
-id = "source_constraint_infallible_auxiliary_fold_stays_runtime_rejected_release"
-path = "source_constraint_infallible_auxiliary_fold_stays_runtime_rejected_release"
+id = "source_constraint_not_fail_auxiliary_fold_stays_runtime_rejected_release"
+path = "source_constraint_not_fail_auxiliary_fold_stays_runtime_rejected_release"
 tags = ["integration", "directives", "numeric", "constraints", "diagnostics", "release"]
-contract = "language.directives.infallible_auxiliary_fold_stays_runtime"
+contract = "language.directives.not_fail_auxiliary_fold_stays_runtime"
 role = "boundary"
 
 [[case]]
@@ -26833,6 +26833,34 @@ contract = "language.aliases.predefined_text_alias"
 role = "boundary"
 
 [[case]]
+id = "constraint_names_as_bindings_rejected"
+path = "constraint_names_as_bindings_rejected"
+tags = ["integration", "language", "constraints", "diagnostics"]
+contract = "language.constraints.exact_names"
+role = "primary"
+
+[[case]]
+id = "constraint_name_import_alias_rejected"
+path = "constraint_name_import_alias_rejected"
+tags = ["integration", "language", "constraints", "imports", "diagnostics"]
+contract = "language.constraints.exact_names"
+role = "boundary"
+
+[[case]]
+id = "constraint_names_in_wrong_positions_rejected"
+path = "constraint_names_in_wrong_positions_rejected"
+tags = ["integration", "language", "constraints", "traits", "diagnostics"]
+contract = "language.constraints.exact_names"
+role = "boundary"
+
+[[case]]
+id = "constraint_name_near_spellings_accepted"
+path = "constraint_name_near_spellings_accepted"
+tags = ["integration", "language", "constraints", "traits"]
+contract = "language.constraints.exact_names"
+role = "boundary"
+
+[[case]]
 id = "fixed_collection_bound_overflow_rejected"
 path = "fixed_collection_bound_overflow_rejected"
 tags = ["integration", "collections", "templates", "diagnostics"]
@@ -27089,4 +27117,158 @@ id = "template_value_predicate_capture_operation_rejected"
 path = "template_value_predicate_capture_operation_rejected"
 tags = ["integration", "templates", "slots", "diagnostics"]
 contract = "language.templates.value_predicate"
+role = "boundary"
+
+[[case]]
+id = "constraint_removed_dollar_head_rejected"
+path = "constraint_removed_dollar_head_rejected"
+tags = ["integration", "language", "constraints", "directives", "diagnostics"]
+contract = "language.constraints.removed_dollar_spellings"
+role = "primary"
+
+[[case]]
+id = "constraint_removed_dollar_statement_rejected"
+path = "constraint_removed_dollar_statement_rejected"
+tags = ["integration", "language", "constraints", "directives", "diagnostics"]
+contract = "language.constraints.removed_dollar_spellings"
+role = "boundary"
+
+[[case]]
+id = "trait_guarantee_proven_implicitly_success"
+path = "trait_guarantee_proven_implicitly_success"
+tags = ["integration", "traits", "constraints"]
+contract = "language.traits.guarantee_proven_implicitly"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_generic_caller_blames_conformance_rejected"
+path = "trait_guarantee_generic_caller_blames_conformance_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics", "generics"]
+contract = "language.traits.guarantee_failure_reported_before_generic_caller"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_unrelated_method_unconstrained_success"
+path = "trait_guarantee_unrelated_method_unconstrained_success"
+tags = ["integration", "traits", "constraints"]
+contract = "language.traits.guarantee_unrelated_method_unconstrained"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_trait_wide_unused_method_rejected"
+path = "trait_guarantee_trait_wide_unused_method_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_trait_wide_unused_method_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_requirement_level_unused_method_rejected"
+path = "trait_guarantee_requirement_level_unused_method_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_requirement_level_unused_method_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_fast_math_rejected"
+path = "trait_guarantee_fast_math_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_fast_math_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_escaping_error_rejected"
+path = "trait_guarantee_escaping_error_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_escaping_error_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_nearest_site_rejected"
+path = "trait_guarantee_nearest_site_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_nearest_site"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_also_in_head_rejected"
+path = "trait_guarantee_also_in_head_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.guarantee_nearest_site"
+role = "boundary"
+
+[[case]]
+id = "trait_guarantee_imported_trait_rejected"
+path = "trait_guarantee_imported_trait_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics", "imports"]
+contract = "language.traits.guarantee_imported_trait_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_reexported_trait_rejected"
+path = "trait_guarantee_reexported_trait_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics", "imports"]
+contract = "language.traits.guarantee_reexported_trait_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_generic_instance_rejected"
+path = "trait_guarantee_generic_instance_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics", "generics"]
+contract = "language.traits.guarantee_generic_instance_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_generic_instance_imported_rejected"
+path = "trait_guarantee_generic_instance_imported_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics", "generics", "imports"]
+contract = "language.traits.guarantee_generic_instance_imported_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_guarantee_generic_instance_imported_success"
+path = "trait_guarantee_generic_instance_imported_success"
+tags = ["integration", "traits", "constraints", "generics", "imports"]
+contract = "language.traits.guarantee_generic_instance_imported_acceptance"
+role = "primary"
+
+[[case]]
+id = "trait_constraint_after_requirement_rejected"
+path = "trait_constraint_after_requirement_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.constraint_after_requirement_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_constraint_without_requirement_rejected"
+path = "trait_constraint_without_requirement_rejected"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.constraint_without_requirement_rejected"
+role = "primary"
+
+[[case]]
+id = "trait_constraint_not_suspend_deferred"
+path = "trait_constraint_not_suspend_deferred"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.constraint_not_suspend_deferred"
+role = "primary"
+
+[[case]]
+id = "trait_requirement_not_suspend_deferred"
+path = "trait_requirement_not_suspend_deferred"
+tags = ["integration", "traits", "constraints", "diagnostics"]
+contract = "language.traits.requirement_not_suspend_deferred"
+role = "primary"
+
+[[case]]
+id = "source_constraint_not_fail_error_slot_and_divergence_success"
+path = "source_constraint_not_fail_error_slot_and_divergence_success"
+tags = ["integration", "language", "constraints", "results"]
+contract = "language.constraints.not_fail_keeps_callable_contract"
+role = "primary"
+
+[[case]]
+id = "source_constraint_not_fail_error_slot_unhandled_rejected"
+path = "source_constraint_not_fail_error_slot_unhandled_rejected"
+tags = ["integration", "language", "constraints", "results", "diagnostics"]
+contract = "language.constraints.not_fail_keeps_callable_contract"
 role = "boundary"

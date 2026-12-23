@@ -311,8 +311,8 @@ fn evaluate_expression_inner(
     }
 
     // General path: resolve operator types across the full RPN shape, then attempt folding.
-    // The lexical constraint set belongs to the authoring scope, so a deferred fragment completes
-    // under the set its own statement captured rather than a sibling's mode.
+    // Fast mode belongs to the authoring scope, so a deferred fragment completes under the mode
+    // its own statement captured rather than a sibling's.
     let resolved = resolve_expression_result_type(
         &mut ordered_nodes,
         span,
@@ -322,7 +322,7 @@ fn evaluate_expression_inner(
         string_table,
         type_interner.environment(),
         path_fork,
-        context.source_constraints().fast_math_active(),
+        context.fast_math_active(),
     )?;
     // Fast-use evidence belongs to the authoring scope, so the evaluating context records it
     // before construction and folding can replace the operation.

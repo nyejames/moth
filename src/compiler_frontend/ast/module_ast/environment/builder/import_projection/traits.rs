@@ -13,12 +13,12 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
+use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::public_interface::{
     PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitReturnContract,
     TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::semantic_identity::{OriginFunctionId, OriginTraitId};
-use crate::compiler_frontend::style_directives::{ConstraintDirectiveSpans, SourceConstraintSet};
 use crate::compiler_frontend::traits::definitions::{
     ResolvedTraitDefinition, ResolvedTraitParameter, ResolvedTraitRequirement,
     TraitReceiverRequirement, TraitVisibility,
@@ -216,6 +216,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             receiver,
             parameters,
             return_contract,
+            constraints: requirement.constraints,
+            constraint_sites: RequiredConstraints::default(),
             span: None,
         })
     }
@@ -317,10 +319,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     generic_parameter_owner: Some(method.generic_parameter_owner),
                     generic_parameter_list_id: registered.list_id,
                     signature: method.signature,
-                    // Imported method constraints belong to the provider's public callable
-                    // contract, which this projection does not carry yet.
-                    source_constraints: SourceConstraintSet::default(),
-                    constraint_directive_spans: ConstraintDirectiveSpans::default(),
+                    // This template has no body, so nothing verifies it here. The provider's
+                    // artefact carries the mode and constraints its materialised body needs.
+                    fast_math: false,
+                    required_constraints: ConstraintObligations::default(),
                     body_tokens: None,
                     declaration_span: None,
                 },

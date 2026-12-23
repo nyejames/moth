@@ -23,20 +23,26 @@ half {value I32  -> I32:
 }
 
 -- A literal divisor is proved total.
-$infallible
-literal_half {value I32  -> I32:
+literal_half {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     return value // 2
 }
 
 -- A pure wrapper inherits the proved division.
-$infallible
-wrapped_half {value I32  -> I32:
+wrapped_half {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     return half(value)
 }
 
 -- A call after a proved division keeps the earlier proof.
-$infallible
-divide_then_call {value I32  -> I32:
+divide_then_call {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     d I32 = 2
     q I32 = value // d
     r I32 = identity(q)
@@ -44,23 +50,29 @@ divide_then_call {value I32  -> I32:
 }
 
 -- The same order across multi-return slots.
-$infallible
-divide_then_call_pair {value I32  -> I32, I32:
+divide_then_call_pair {
+    must NOT_FAIL,
+    value I32 -> I32, I32
+:
     d I32 = 2
     return value // d, numerator()
 }
 
 -- A literal definition after a call still proves the divisor.
-$infallible
-call_then_literal {value I32  -> I32:
+call_then_literal {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     n I32 = numerator()
     d I32 = 2
     return n // d
 }
 
 -- An already handled division followed by a call.
-$infallible
-handled_then_call {value I32  -> I32:
+handled_then_call {
+    must NOT_FAIL,
+    value I32 -> I32
+:
     q I32 = value // divisor() catch then 0
     r I32 = identity(q)
     return r

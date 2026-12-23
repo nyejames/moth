@@ -1,0 +1,9 @@
+$fast_math
+direct {
+    must NOT_USE_FAST_MATH,
+    left I32, right I32 -> I32
+:
+    return left + right
+}
+
+io.line([:value=[direct(1, 2)]])

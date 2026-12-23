@@ -12,14 +12,17 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, DiagnosticToken, InvalidDeclarationReason, InvalidSignatureMemberReason,
-    SourceScopeConstruct,
+    CapacityResource, DiagnosticToken, InvalidConstraintUseReason, InvalidDeclarationReason,
+    InvalidSignatureMemberReason, SourceScopeConstruct,
 };
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
-use crate::compiler_frontend::declaration_syntax::signature_members::parse_trait_requirement_signature_syntax;
+use crate::compiler_frontend::declaration_syntax::signature_members::{
+    deferred_suspension_constraint, misplaced_constraint, parse_head_constraints,
+    parse_trait_requirement_signature_syntax,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -101,6 +104,14 @@ pub(super) fn parse_trait_declaration(
         )
     })?;
     cursor.advance();
+
+    // The trait's own constraints share the callable-head prefix grammar.
+    skip_cursor_newlines(cursor);
+    let mut first_constraint = DeclarationCursor::new(*cursor);
+    let mut prefix_cursor = DeclarationCursor::new(*cursor);
+    let constraints = parse_head_constraints(&mut prefix_cursor, context.string_table)?;
+    *cursor = prefix_cursor.canonical_cursor();
+
     let mut requirements = Vec::new();
     let mut needs_comma = false;
     loop {
@@ -141,16 +152,41 @@ pub(super) fn parse_trait_declaration(
                 .into());
             }
             cursor.advance();
+        } else if token.tag() == TokenTag::MUST {
+            return Err(misplaced_constraint(
+                &mut DeclarationCursor::new(*cursor),
+                context.string_table,
+                InvalidConstraintUseReason::AfterRequirement,
+            ));
         } else {
             requirements.push(parse_trait_requirement(cursor, trait_path, context)?);
         }
         needs_comma = !needs_comma;
     }
 
+    if requirements.is_empty() && !constraints.is_empty() {
+        return Err(misplaced_constraint(
+            &mut first_constraint,
+            context.string_table,
+            InvalidConstraintUseReason::TraitWithoutRequirement,
+        ));
+    }
+
+    // Suspension waits for the whole declaration, so grammar errors report first.
+    let mut levels = std::iter::once(&constraints).chain(
+        requirements
+            .iter()
+            .map(|requirement| &requirement.signature.constraints),
+    );
+    if let Some(deferred) = levels.find_map(deferred_suspension_constraint) {
+        return Err(deferred.into());
+    }
+
     Ok(TraitDeclarationSyntax {
         name: declaration_name,
         name_span,
         source_order,
+        constraints,
         requirements,
         span: name_span,
     })
@@ -173,7 +209,7 @@ fn parse_trait_requirement(
         ));
     }
     let method_name = checked_symbol_id(first, context.string_table)?;
-    ensure_not_keyword_shadow_identifier(method_name, Some(name_span), context.string_table)?;
+    ensure_bindable_name(method_name, Some(name_span), context.string_table)?;
     validate_identifier_naming(
         method_name,
         Some(name_span),

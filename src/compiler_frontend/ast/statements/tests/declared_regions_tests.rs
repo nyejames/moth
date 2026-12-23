@@ -64,7 +64,7 @@ fn region_binds_only_the_immediate_runtime_statement() {
     }
     for modifiers in [
         "$todo \"work\"\n$fast_math $region scratch",
-        "$region scratch $safe_math\n$todo \"work\"",
+        "must NOT_FAIL\n$region scratch\nmust NOT_USE_FAST_MATH\n$todo \"work\"",
     ] {
         assert_declared_region_is_deferred(&format!(
             "run {{:\r\n{modifiers}\r\n-- still attached\r\n{{ value = 1 }}\r\n}}\r\n"

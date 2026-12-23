@@ -1,0 +1,6 @@
+lookup {
+    must NOT_FAIL,
+    scores [String = I32], name String -> I32, Error!
+:
+    return scores.get(name)!
+}

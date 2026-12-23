@@ -139,7 +139,7 @@ them as arbitrary mathematics. The first experiment does not extend
 ordinary arithmetic or the language's existing proof budgets.
 
 Reuse the delivered [constraints](docs/directives/constraints.mtf).
-The planned `NOT_FAIL` guarantee permits locally recovered errors, so
+The `NOT_FAIL` guarantee permits locally recovered errors, so
 verification still needs to cover the handler. It does not establish
 termination. Restrict the first experiment to ordinary arithmetic,
 leaving deliberate modular arithmetic for separate design.
@@ -288,8 +288,8 @@ and should not implement a proof language or solver in advance.
 
 ## Reopen the design before implementation
 
-Revisit this document in late beta after built-in testing, the builtin
-constraint migration and its consumers have settled. Evaluate named
+Revisit this document in late beta, once built-in testing and the consumers
+of the builtin constraints have settled. Evaluate named
 declarations, import/export identity and their fit with the ordinary
 semantic pipeline. Decide the initial proof subset, trust and budget
 policy, evidence transport, proof-only dependency ownership and any

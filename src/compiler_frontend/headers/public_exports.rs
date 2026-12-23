@@ -17,18 +17,15 @@
 //! - Pass 2 resolves public dependencies against the completed authored export maps.
 
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
-use crate::compiler_frontend::builtins::casts::traits::is_core_cast_trait_name;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CapacityResource, ImportPublicSurfaceType, InvalidDependencyClauseReason,
-    InvalidImportPathReason, InvalidReceiverDeclarationReason, ReservedNameOwner,
-    SourceSpanCapacityResource,
+    InvalidImportPathReason, InvalidReceiverDeclarationReason, SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::{
@@ -36,8 +33,8 @@ use crate::compiler_frontend::headers::binding_environment::{
     ExternalPackageSymbolResolutionInput, ModuleBoundaryCheckInput, PublicExportLookupResult,
     PublicExportResolutionInput, PublicExportSurfaceType, ResolvedDependencyTarget,
     SourcePackageBoundaryCheckInput, check_module_boundary, check_source_package_boundary,
-    predefined_type_alias_collision, provider_public_surface_diagnostic, resolve_dependency_target,
-    resolve_external_package_symbol, resolve_public_export_boundary,
+    provider_public_surface_diagnostic, resolve_dependency_target, resolve_external_package_symbol,
+    resolve_public_export_boundary,
 };
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleRootBoundary, ModuleSymbols, PublicExportEntry, PublicExportTarget,
@@ -49,6 +46,7 @@ use crate::compiler_frontend::public_interface::SourceProviderDependencySet;
 use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::source::{SourceDatabase, SourceSpan};
 use crate::compiler_frontend::style_directives::PublicExportRouteOperand;
+use crate::compiler_frontend::symbols::identifier_policy::compiler_owned_name_collision;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternError, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
@@ -982,19 +980,8 @@ impl PublicExportCollector {
         span: Option<SourceSpan>,
         string_table: &StringTable,
     ) -> PublicExportDataResult<()> {
-        if let Some(diagnostic) = predefined_type_alias_collision(export_name, span, string_table) {
+        if let Some(diagnostic) = compiler_owned_name_collision(export_name, span, string_table) {
             return Err(HeaderParseFailure::Diagnostic(diagnostic));
-        }
-
-        let export_name_text = string_table.resolve(export_name);
-        if is_core_cast_trait_name(export_name_text) {
-            return Err(HeaderParseFailure::Diagnostic(
-                names_declarations::reserved_name_collision(
-                    export_name,
-                    ReservedNameOwner::CoreTrait,
-                    span,
-                ),
-            ));
         }
 
         let key = PublicExportKey {

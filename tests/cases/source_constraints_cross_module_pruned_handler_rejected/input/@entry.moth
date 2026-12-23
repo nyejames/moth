@@ -1,7 +1,9 @@
 @utils guard_pruned
 
-$safe_math
-caller {limit I32  -> Bool:
+caller {
+    must NOT_USE_FAST_MATH,
+    limit I32 -> Bool
+:
     return guard_pruned(limit)
 }
 

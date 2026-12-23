@@ -286,8 +286,7 @@ divisor {  -> I32:
     return 2
 }
 
-$infallible
-literal_half {value I32  -> I32:
+literal_half {must NOT_FAIL, value I32  -> I32:
     return value // 2
 }
 
@@ -341,13 +340,12 @@ from_package {value I32  -> I32:
 }
 "#;
 
-/// Ordinary call results must not discharge `$infallible` evidence in either profile.
+/// Ordinary call results must not discharge `must NOT_FAIL` evidence in either profile.
 const REJECTED_ENTRY: &str = r#"divisor {  -> I32:
     return 2
 }
 
-$infallible
-probe_local {value I32  -> I32:
+probe_local {must NOT_FAIL, value I32  -> I32:
     d I32 = divisor()
     result I32 = value // d catch {
         assert(false)
@@ -355,8 +353,7 @@ probe_local {value I32  -> I32:
     return result
 }
 
-$infallible
-probe_direct {value I32  -> I32:
+probe_direct {must NOT_FAIL, value I32  -> I32:
     return value // divisor()
 }
 
@@ -378,7 +375,7 @@ fn diagnosed_reports(root: &Path, flags: &[Flag]) -> String {
     match build_semantics(root, flags, Vec::new()) {
         SemanticOutcome::Diagnosed(reports) => reports,
         SemanticOutcome::Built(_) => {
-            panic!("ordinary call results must not prove `$infallible` with {flags:?}")
+            panic!("ordinary call results must not prove `must NOT_FAIL` with {flags:?}")
         }
     }
 }

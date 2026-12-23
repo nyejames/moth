@@ -1,0 +1,17 @@
+NotFail = (value I32)
+
+_NOT_FAIL = {
+    describe {This -> String},
+}
+
+NotFail must _NOT_FAIL
+
+describe {this NotFail -> String:
+    return "described"
+}
+
+not_fail = NotFail(1)
+not_suspend #= "constant"
+
+$runtime
+[:[not_fail.describe()] [not_suspend]]

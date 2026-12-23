@@ -15,6 +15,7 @@ use crate::compiler_frontend::canonical_type_identity::{
     ExportedGenericParameterIdentity, StableTraitRequirementIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
+use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
 use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
@@ -184,6 +185,8 @@ pub(crate) struct PublicTraitRequirementSurface {
     pub(crate) receiver_access: PublicTraitReceiverAccess,
     pub(crate) parameters: Vec<PublicTraitRequirementParameter>,
     pub(crate) return_contract: PublicTraitReturnContract,
+    /// The guarantees every selected method must prove, from the trait and this requirement.
+    pub(crate) constraints: ConstraintSet,
 }
 
 // ===========================================================================
@@ -258,6 +261,8 @@ pub(crate) struct PublicFunctionSemantics {
     pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
+    /// The guarantees the function's own head states.
+    pub(crate) constraints: ConstraintSet,
 }
 
 /// The explicit callable category for one exported receiver method.
@@ -289,6 +294,9 @@ pub(crate) struct PublicReceiverMethodSemantics {
     pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
+    /// The guarantees the method's own head states. A conformance adds none here, because the
+    /// trait and its evidence already publish that promise.
+    pub(crate) constraints: ConstraintSet,
 }
 
 impl PublicReceiverMethodSemantics {

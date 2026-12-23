@@ -2,7 +2,7 @@
 
 | Status | Current slice | Blockers | Next action |
 |---|---|---|---|
-| Accepted, queued | None | Callable guarantees and trusted foreign evidence | Trace an independent consumer through generated code |
+| Accepted, queued | None | Trusted foreign evidence | Trace an independent consumer through generated code |
 
 Implement [structural matching](../../docs/traits/conformance.mtf), [conversion conflicts](../../docs/traits/conversion-conflicts.mtf) and [cast evidence](../../docs/casts/cast-evidence.mtf) under the [compiler authority](../../compiler-design-overview.md). Start from unified Custom Types, completed receiver surfaces, retained callable heads and the settled guarantee verifier. Confirm those capabilities and the trusted binding summaries on the activation tree. This work owns the static field design, map method cutover and claim removal. Reusable declarations and direct trait inputs follow separately. Keep the [progress matrix](../../docs/progress/@entry.moth) accurate at each boundary.
 

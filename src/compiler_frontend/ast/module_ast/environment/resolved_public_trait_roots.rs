@@ -17,6 +17,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -73,6 +74,7 @@ pub(crate) struct ResolvedTraitRequirementFact {
     pub(crate) receiver: ResolvedTraitReceiverFact,
     pub(crate) parameters: Vec<ResolvedTraitParameterFact>,
     pub(crate) return_contract: FunctionReturnContract,
+    pub(crate) constraints: ConstraintSet,
 }
 
 /// One directly-defined active-root public trait root, transient and donor-local.
@@ -296,5 +298,6 @@ fn build_trait_requirement_fact(
         receiver: ResolvedTraitReceiverFact { access, this_type },
         parameters,
         return_contract: requirement.return_contract.clone(),
+        constraints: requirement.constraints,
     }
 }

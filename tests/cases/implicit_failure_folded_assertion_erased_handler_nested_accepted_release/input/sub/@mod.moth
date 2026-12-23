@@ -13,7 +13,7 @@ quiet {value I32  -> I32:
 $export
 probe {value I32  -> I64:
     assert(always_false())
-    $infallible
+    must NOT_FAIL
     wide I64 = cast value catch then cast quiet(risky(1))
     return wide
 }

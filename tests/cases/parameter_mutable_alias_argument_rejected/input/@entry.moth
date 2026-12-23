@@ -6,7 +6,7 @@ set_two {value ~I32 :
 }
 
 call_then_fact {divisor I32  -> I32:
-    $infallible
+    must NOT_FAIL
     n ~I32 = divisor
     set_two(~n)
     return 10 // n

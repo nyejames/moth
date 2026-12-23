@@ -1022,6 +1022,9 @@ fn comma_separates_signature_member(
         following.advance();
     }
     let next = following.current().map(TokenRef::tag);
+    if next == Some(TokenTag::MUST) {
+        return true;
+    }
     let immediately_before_callable_end = line_breaks == TypeLineBreaks::Whitespace
         && matches!(
             next,
@@ -1132,6 +1135,7 @@ fn generic_argument_list_is_finished(tag: TokenTag) -> bool {
             | TokenTag::QUESTION_MARK
             | TokenTag::EOF
             | TokenTag::END
+            | TokenTag::MUST
             | TokenTag::NUMERIC_LITERAL
     )
 }

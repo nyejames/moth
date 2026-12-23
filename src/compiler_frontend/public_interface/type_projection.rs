@@ -71,6 +71,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
 };
+use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::folded_value::{
     PublicFoldedValue, convert_const_value_to_folded_value,
 };
@@ -101,6 +102,7 @@ pub(super) struct ProjectedReceiverMethodSignature {
     /// The generic parameter surfaces (with bounds) of a generic-template method; empty for a
     /// concrete-local method.
     pub(super) generic_parameters: Vec<PublicGenericParameterSurface>,
+    pub(super) constraints: ConstraintSet,
 }
 
 // ---------------------------------------------------------------------------
@@ -864,13 +866,14 @@ pub(super) fn project_exported_generic_parameter_surfaces(
 /// carries a [`PublicGenericTemplateDescriptor`].
 #[allow(
     clippy::too_many_arguments,
-    reason = "function projection keeps function origin and generic-list identity, signature, shared type and canonical projection contexts, trait fact and origin tables, string/path tables and folded-value join context separate"
+    reason = "function projection keeps function origin and generic-list identity, signature, declared constraints, shared type and canonical projection contexts, trait fact and origin tables, string/path tables and folded-value join context separate"
 )]
 pub(super) fn project_free_function_semantics(
     function_origin: OriginFunctionId,
     generic_parameter_list_id: Option<GenericParameterListId>,
     signature: &FunctionSignature,
     evaluation: CallableEvaluation,
+    constraints: ConstraintSet,
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
@@ -931,6 +934,7 @@ pub(super) fn project_free_function_semantics(
         evaluation,
         parameters,
         return_contract,
+        constraints,
     })
 }
 

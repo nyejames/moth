@@ -1060,6 +1060,7 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::DeclaredRegion => "deferred_feature.declared_region",
         &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
         &DeferredFeatureCode::Channels => "deferred_feature.channels",
+        &DeferredFeatureCode::NotSuspendConstraint => "deferred_feature.not_suspend_constraint",
     },
 
     InvalidHtmlSlotContributionReason => {
@@ -1213,6 +1214,24 @@ define_stable_reason_keys! {
     ProjectContextEscapeReason => {
         &ProjectContextEscapeReason::ExportedDeclaration => "project_context_escape.exported_declaration",
         &ProjectContextEscapeReason::ReachableExecutable => "project_context_escape.reachable_executable",
+    },
+
+    InvalidConstraintUseReason => {
+        &InvalidConstraintUseReason::NameExpected => "invalid_constraint_use.name_expected",
+        &InvalidConstraintUseReason::UnknownConstraint => "invalid_constraint_use.unknown_constraint",
+        &InvalidConstraintUseReason::Duplicate => "invalid_constraint_use.duplicate",
+        &InvalidConstraintUseReason::AfterParameters => "invalid_constraint_use.after_parameters",
+        &InvalidConstraintUseReason::NotOnOwnLine => "invalid_constraint_use.not_on_own_line",
+        &InvalidConstraintUseReason::Dangling => "invalid_constraint_use.dangling",
+        &InvalidConstraintUseReason::WrongTarget => "invalid_constraint_use.wrong_target",
+        &InvalidConstraintUseReason::BelongsInHead => "invalid_constraint_use.belongs_in_head",
+        &InvalidConstraintUseReason::CompileTimeTarget => "invalid_constraint_use.compile_time_target",
+        &InvalidConstraintUseReason::SuspensionOnStatement => "invalid_constraint_use.suspension_on_statement",
+        &InvalidConstraintUseReason::NameUsedAsType => "invalid_constraint_use.name_used_as_type",
+        &InvalidConstraintUseReason::NameUsedAsValue => "invalid_constraint_use.name_used_as_value",
+        &InvalidConstraintUseReason::NameUsedAsTrait => "invalid_constraint_use.name_used_as_trait",
+        &InvalidConstraintUseReason::AfterRequirement => "invalid_constraint_use.after_requirement",
+        &InvalidConstraintUseReason::TraitWithoutRequirement => "invalid_constraint_use.trait_without_requirement",
     },
 
     InvalidSourceConstraintReason => {

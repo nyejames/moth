@@ -75,7 +75,7 @@ use crate::compiler_frontend::declaration_syntax::declaration_shell::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -246,11 +246,7 @@ pub(crate) fn new_declaration(
     path_fork: &mut PathInternerFork,
 ) -> DeclarationResult<NewDeclarationOutcome> {
     let declaration_name = string_table.resolve(symbol_id).to_owned();
-    ensure_not_keyword_shadow_identifier(
-        symbol_id,
-        Some(token_stream.current_span()),
-        string_table,
-    )?;
+    ensure_bindable_name(symbol_id, Some(token_stream.current_span()), string_table)?;
 
     if is_reserved_builtin_symbol(&declaration_name) {
         return Err(names_declarations::invalid_declaration(

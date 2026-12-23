@@ -149,6 +149,7 @@ fn reserved_name_owner_label(reserved_by: ReservedNameOwner) -> &'static str {
         ReservedNameOwner::Keyword => "keyword",
         ReservedNameOwner::CoreTrait => "core trait",
         ReservedNameOwner::PredefinedTypeAlias => "predefined type alias",
+        ReservedNameOwner::ExecutionConstraint => "execution constraint",
     }
 }
 
@@ -173,11 +174,14 @@ fn reserved_name_collision_guidance(
     reserved_by: ReservedNameOwner,
     string_table: &dyn StringTableResolver,
 ) -> String {
-    format!(
-        "Choose a different name that does not reuse the {} '{}'.",
-        reserved_name_owner_label(reserved_by),
-        string_table.resolve(name)
-    )
+    let name = string_table.resolve(name);
+    let owner = reserved_name_owner_label(reserved_by);
+    match reserved_by {
+        ReservedNameOwner::ExecutionConstraint => format!(
+            "Write `must {name}` to require the constraint, or choose a different name for this declaration."
+        ),
+        _ => format!("Choose a different name that does not reuse the {owner} '{name}'."),
+    }
 }
 
 pub(crate) fn render_reserved_name_collision(

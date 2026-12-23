@@ -1,9 +1,9 @@
-//! Family row for source-constraint verification diagnostics.
+//! Family rows for execution-constraint diagnostics.
 //!
-//! WHAT: the stable code, typed facts, labels, view and constructor for a failed `$safe_math`
-//!       or `$infallible` boundary.
-//! WHY: verification is the one stage that owns the guarantee verdict. Keeping this family beside
-//!       its producer lets the reason enum, label roles and view stay in one group.
+//! WHAT: the stable codes, typed facts, labels, views and constructors for a misused `must NAME`
+//!       and for a boundary that fails a required constraint.
+//! WHY: parsing owns where a constraint may be written and verification owns the guarantee
+//!      verdict, so each keeps its own reason enum in one constraint group.
 
 use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -16,10 +16,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
-use crate::compiler_frontend::compiler_messages::render::render_invalid_source_constraint;
-use crate::compiler_frontend::compiler_messages::{
-    DiagnosticSeverity, InvalidSourceConstraintReason,
+use crate::compiler_frontend::compiler_messages::render::{
+    render_invalid_constraint_use, render_invalid_source_constraint,
 };
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticSeverity, InvalidConstraintUseReason, InvalidSourceConstraintReason,
+};
+use crate::compiler_frontend::execution_constraints::{ConstraintOrigin, ConstraintSite};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -51,6 +54,46 @@ unit_code! {
     }
 }
 
+unit_code! {
+    impl InvalidConstraintUseReason {
+        NameExpected = 1,
+        UnknownConstraint = 2,
+        Duplicate = 3,
+        AfterParameters = 4,
+        NotOnOwnLine = 5,
+        Dangling = 6,
+        WrongTarget = 7,
+        BelongsInHead = 8,
+        CompileTimeTarget = 9,
+        SuspensionOnStatement = 10,
+        NameUsedAsType = 11,
+        NameUsedAsValue = 12,
+        NameUsedAsTrait = 13,
+        AfterRequirement = 14,
+        TraitWithoutRequirement = 15,
+    }
+}
+
+diagnostic_family! {
+    INVALID_CONSTRAINT_USE {
+        internal: 3093,
+        stable: "MOTH-RULE-0093",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Invalid constraint use",
+        facts: [
+            reason: UnitFact<InvalidConstraintUseReason>,
+            constraint_name: OptStringFact,
+        ],
+        labels: [LabelMessageCode::EARLIER_CONSTRAINT],
+        extra: None,
+        ctor: manual,
+        reason_key: reason,
+        view: InvalidConstraintUseView,
+        render: render_invalid_constraint_use,
+    }
+}
+
 diagnostic_family! {
     INVALID_SOURCE_CONSTRAINT {
         internal: 3091,
@@ -61,9 +104,12 @@ diagnostic_family! {
         facts: [
             reason: UnitFact<InvalidSourceConstraintReason>,
             callee: OptStringFact,
+            conforming_method: OptStringFact,
         ],
         labels: [
-            LabelMessageCode::CONSTRAINT_DIRECTIVE,
+            LabelMessageCode::REQUIRED_CONSTRAINT,
+            LabelMessageCode::CONFORMANCE_CONSTRAINT,
+            LabelMessageCode::TRAIT_CONSTRAINT,
             LabelMessageCode::CONSTRAINT_EVIDENCE,
             LabelMessageCode::CONSTRAINT_CALL_HOP,
         ],
@@ -75,25 +121,55 @@ diagnostic_family! {
     }
 }
 
+/// Builds one misused constraint diagnostic.
+///
+/// WHAT: `constraint_name` is the authored spelling, absent only when no name follows `must`.
+pub(crate) fn invalid_constraint_use(
+    reason: InvalidConstraintUseReason,
+    constraint_name: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&INVALID_CONSTRAINT_USE, span, |cursor| {
+        cursor.push::<UnitFact<InvalidConstraintUseReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&constraint_name)?;
+        Ok(())
+    })
+}
+
 /// Builds one failed source-constraint diagnostic.
 ///
-/// WHAT: the reason, optional unavailable callee name, directive span, offending operation span
-///       and the bounded call-hop spans in witness order.
+/// WHAT: the reason, optional unavailable callee name, the name of the method that failed, the
+///       site that requires the constraint, offending operation span and the bounded call-hop
+///       spans in witness order. The method name is kept only when a conformance requires the
+///       guarantee, including one that the method's head states as well.
 /// WHY: verification proves the reason and locations; rendering owns only the prose. Hop labels
-///       keep one note per rendered call site without a second data channel.
+///       keep one note per rendered call site without a second data channel, and the primary label
+///       says whether the boundary or a conformance requires the guarantee.
 pub(crate) fn invalid_source_constraint(
     reason: InvalidSourceConstraintReason,
     callee: Option<StringId>,
-    directive_span: Option<SourceSpan>,
+    function: Option<StringId>,
+    site: ConstraintSite,
     evidence_span: Option<SourceSpan>,
     hop_spans: &[Option<SourceSpan>],
 ) -> DiagnosticDraft {
-    let draft = DiagnosticDraft::with_facts(&INVALID_SOURCE_CONSTRAINT, directive_span, |cursor| {
-        cursor.push::<UnitFact<InvalidSourceConstraintReason>>(&reason)?;
-        cursor.push::<OptStringFact>(&callee)?;
-        Ok(())
-    })
-    .with_primary_label(LabelDraftMessage::ConstraintDirective);
+    let (primary_label, conforming_method) = match site.origin {
+        ConstraintOrigin::Authored { required_by_trait } => (
+            LabelDraftMessage::RequiredConstraint,
+            function.filter(|_| required_by_trait),
+        ),
+        ConstraintOrigin::Conformance { .. } => {
+            (LabelDraftMessage::ConformanceConstraint, function)
+        }
+    };
+    let draft =
+        DiagnosticDraft::with_facts(&INVALID_SOURCE_CONSTRAINT, Some(site.span), |cursor| {
+            cursor.push::<UnitFact<InvalidSourceConstraintReason>>(&reason)?;
+            cursor.push::<OptStringFact>(&callee)?;
+            cursor.push::<OptStringFact>(&conforming_method)?;
+            Ok(())
+        })
+        .with_primary_label(primary_label);
 
     let draft = hop_spans.iter().fold(draft, |draft, span| {
         draft.with_label(*span, Some(LabelDraftMessage::ConstraintCallHop))
@@ -107,4 +183,4 @@ pub(crate) fn invalid_source_constraint(
 }
 
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] =
-    &[INVALID_SOURCE_CONSTRAINT];
+    &[INVALID_CONSTRAINT_USE, INVALID_SOURCE_CONSTRAINT];

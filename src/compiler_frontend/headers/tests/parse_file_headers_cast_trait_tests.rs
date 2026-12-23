@@ -1,7 +1,7 @@
 use super::*;
 
 // ------------------------------
-//  Core cast trait name collision tests
+//  Core cast trait and execution constraint name collision tests
 // ------------------------------
 
 #[test]
@@ -23,6 +23,36 @@ fn header_parsing_rejects_core_cast_trait_source_declaration() {
                 .family_view::<names_declarations::ReservedNameCollisionView>()
                 .is_some_and(|facts| facts.reserved_by == ReservedNameOwner::CoreTrait)
         }));
+    }
+}
+
+#[test]
+fn header_parsing_rejects_constraint_names_on_every_declaration_surface() {
+    for source in [
+        "NOT_FAIL {:\n    return\n}\n",
+        "NOT_USE_FAST_MATH #= 1\n",
+        "NOT_SUSPEND = (value I32)\n",
+        "NOT_FAIL as I32\n",
+        "NOT_SUSPEND = {\n    show {This -> String},\n}\n",
+        "SHOW = {\n    NOT_USE_FAST_MATH {This -> String},\n}\n",
+        "keep {NOT_FAIL I32:\n    return\n}\n",
+        "keep type NOT_SUSPEND {value I32:\n    return\n}\n",
+        "Box type NOT_FAIL = (value I32)\n",
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, source);
+
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic
+                    .family_view::<names_declarations::ReservedNameCollisionView>()
+                    .is_some_and(|facts| {
+                        facts.reserved_by == ReservedNameOwner::ExecutionConstraint
+                    })
+            }),
+            "{source:?} must report the reserved constraint name"
+        );
     }
 }
 
@@ -90,29 +120,35 @@ fn header_parsing_rejects_selection_alias_to_core_cast_trait_name() {
 }
 
 #[test]
-fn header_parsing_rejects_module_public_surface_re_export_with_core_cast_trait_name() {
-    let sources = vec![
-        (
-            "USER_TRAIT = {\n    to_string {This -> String}\n}\n".to_owned(),
-            "src/helper.moth".to_owned(),
-        ),
-        (
-            "$export\n@helper USER_TRAIT as CASTABLE_TO_STRING\n".to_owned(),
-            "src/@mod.moth".to_owned(),
-        ),
-        ("@helper\n".to_owned(), "src/@entry.moth".to_owned()),
-    ];
+fn header_parsing_rejects_module_public_surface_re_export_with_compiler_owned_name() {
+    for (exported_name, owner) in [
+        ("CASTABLE_TO_STRING", ReservedNameOwner::CoreTrait),
+        ("NOT_FAIL", ReservedNameOwner::ExecutionConstraint),
+    ] {
+        let sources = vec![
+            (
+                "USER_TRAIT = {\n    to_string {This -> String}\n}\n".to_owned(),
+                "src/helper.moth".to_owned(),
+            ),
+            (
+                format!("$export\n@helper USER_TRAIT as {exported_name}\n"),
+                "src/@mod.moth".to_owned(),
+            ),
+            ("@helper\n".to_owned(), "src/@entry.moth".to_owned()),
+        ];
 
-    let (result, _string_table) = parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
-    assert!(
-        result.is_err(),
-        "module public-surface re-export under a core cast trait name must be rejected"
-    );
+        let (result, _string_table) =
+            parse_multi_file_headers_with_result(&sources, "src/@entry.moth");
+        assert!(
+            result.is_err(),
+            "module public-surface re-export as {exported_name} must be rejected"
+        );
 
-    let errors = compact_bag_for_test(result.err().expect("expected parse errors"), None);
-    assert!(errors.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::ReservedNameCollisionView>()
-            .is_some_and(|facts| facts.reserved_by == ReservedNameOwner::CoreTrait)
-    }));
+        let errors = compact_bag_for_test(result.err().expect("expected parse errors"), None);
+        assert!(errors.views().any(|diagnostic| {
+            diagnostic
+                .family_view::<names_declarations::ReservedNameCollisionView>()
+                .is_some_and(|facts| facts.reserved_by == owner)
+        }));
+    }
 }

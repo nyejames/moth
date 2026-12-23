@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0039"]
+message_contains = ["'NOT_SUSPEND' is a reserved execution constraint"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0039"
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 18

@@ -12,10 +12,16 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalCoreTraitIdentity, CanonicalTraitIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidConstraintUseReason};
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintSet, RequiredConstraints, misplaced_constraint_name,
+};
+use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -152,6 +158,8 @@ impl TraitEnvironment {
             receiver,
             parameters: Vec::new(),
             return_contract,
+            constraints: ConstraintSet::default(),
+            constraint_sites: RequiredConstraints::default(),
             span: None,
         };
 
@@ -427,6 +435,33 @@ impl TraitEnvironment {
 
     pub(crate) fn id_for_path(&self, path: &PathId) -> Option<TraitId> {
         self.ids_by_path.get(path).copied()
+    }
+
+    /// Resolves a trait reference authored in a generic bound or conformance.
+    ///
+    /// WHAT: tries the file's visible traits, then the core traits, and diagnoses any other name.
+    /// WHY: bounds, conformances and evidence validation accept exactly the same trait names.
+    pub(crate) fn resolve_visible_trait(
+        &self,
+        name: StringId,
+        span: Option<SourceSpan>,
+        visibility: &FileVisibility,
+        string_table: &StringTable,
+    ) -> Result<TraitId, DiagnosticDraft> {
+        visibility
+            .visible_trait_names
+            .get(&name)
+            .and_then(|path| self.id_for_path(path))
+            .or_else(|| self.core_trait_id_for_name(name, string_table))
+            .ok_or_else(|| {
+                misplaced_constraint_name(
+                    InvalidConstraintUseReason::NameUsedAsTrait,
+                    name,
+                    span,
+                    string_table,
+                )
+                .unwrap_or_else(|| generics_traits_api::unknown_trait(name, span))
+            })
     }
 
     /// Resolves a compiler-owned core trait by source spelling.

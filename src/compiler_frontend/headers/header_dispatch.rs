@@ -51,7 +51,7 @@ use crate::compiler_frontend::headers::types::{
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
-    IdentifierNamingKind, ensure_not_keyword_shadow_identifier, validate_identifier_naming,
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -299,11 +299,7 @@ pub(super) fn create_header(
             )?;
             kind = HeaderKind::TraitIncompatibility { incompatibility };
         } else if trait_declaration {
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
@@ -407,11 +403,7 @@ pub(super) fn create_header(
                 cursor.position().index(),
                 "could not read the opening brace of a callable",
             )?;
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
@@ -487,11 +479,7 @@ pub(super) fn create_header(
                     cursor.position().index(),
                 ) == SymbolStatementStart::Custom =>
         {
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
@@ -529,11 +517,7 @@ pub(super) fn create_header(
         TokenTag::ASSIGN => {}
         // `#` (Hash): compile-time constant declaration `name #= value` or `name #Type = value`.
         TokenTag::HASH => {
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
                 Some(name_span),
@@ -568,11 +552,7 @@ pub(super) fn create_header(
                 ));
             }
 
-            ensure_not_keyword_shadow_identifier(
-                declaration_name,
-                Some(name_span),
-                context.string_table,
-            )?;
+            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
             validate_identifier_naming(
                 declaration_name,
                 Some(name_span),

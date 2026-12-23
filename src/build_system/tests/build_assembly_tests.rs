@@ -553,6 +553,7 @@ fn source_package_facade_rejects_project_context_reachable_private_helper() {
         origin: OriginDeclarationId::Function(exported_origin.clone()),
         synthetic_interface_provenance: SyntheticInterfaceProvenance::empty(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::ConcreteLocal,
             parameters: Vec::new(),
@@ -945,6 +946,7 @@ fn package_facade_rejects_project_context_reachable_private_helper() {
         origin: OriginDeclarationId::Function(exported_origin.clone()),
         synthetic_interface_provenance: SyntheticInterfaceProvenance::empty(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::ConcreteLocal,
             parameters: Vec::new(),
@@ -1168,6 +1170,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
@@ -1185,6 +1188,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
         origin: OriginDeclarationId::Function(make_origin.clone()),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+            constraints: Default::default(),
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::ConcreteLocal,
             parameters: Vec::new(),

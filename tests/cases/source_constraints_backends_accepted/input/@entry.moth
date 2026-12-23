@@ -1,15 +1,23 @@
-$safe_math $infallible
-identity {value I32  -> I32:
+identity {
+    must NOT_USE_FAST_MATH,
+    must NOT_FAIL,
+    value I32 -> I32
+:
     return value
 }
 
-$fast_math $infallible
-wrap_u32 {left U32, right U32  -> U32:
+$fast_math
+wrap_u32 {
+    must NOT_FAIL,
+    left U32, right U32 -> U32
+:
     return left + right
 }
 
-$safe_math
-safe_wrapper {value I32  -> I32:
+safe_wrapper {
+    must NOT_USE_FAST_MATH,
+    value I32 -> I32
+:
     return identity(value)
 }
 

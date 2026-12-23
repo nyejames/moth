@@ -1,0 +1,14 @@
+always_true {  -> Bool:
+    return true
+}
+
+probe {
+    must NOT_FAIL,
+    limit I32 -> I32
+:
+    assert(always_true())
+    return limit
+}
+
+$runtime
+[: [probe(2)]]
