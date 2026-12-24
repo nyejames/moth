@@ -1,0 +1,157 @@
+@facade Maker as Brand, Product, Box, names, makers, stock, flags, outer, repeated, passed, presence, amounts, boxes
+@late plain, called, generic, generic_called, aliased, nested, optional, defaulted, Late, G, Outer, Inner, Opt, Defaulted
+
+-- Local names which collide with the provider's.
+Maker = (rank I32)
+mark #String = [:<i>[from]</i>]
+count #String = [loop from [String] |entry|:{[entry]}]
+
+wrap_b #String = [:<b>[from]</b>]
+wrap_frame #String = [:<[from head]|[from]>]
+wrap_count #String = [loop from [String] |entry|:<[entry]>]
+
+tea #= Product("Tea", 4, true, Brand("Ann"))
+mug #= Product("Mug", 9, false, Brand("Bo"))
+items #[Product] = [tea, mug]
+none_items #[Product] = []
+bits #[Bool] = [true, false]
+extras #[String] = ["a", "b"]
+boxed #[Box of String] = [Box("p"), Box("q")]
+
+-- Each line renders the imported slot loop, then an ordinary loop over the same values.
+line_names #String = [:[names:[items]]|[loop items |p, i|:[i]:[p.name]=[p.price];]]
+line_makers #String = [:[makers:[items]]|[loop items |p|:[p.maker.name],]]
+local_stock #String = [loop from [Product] |product, i|:[if product.in_stock:+[i]][if not product.in_stock:-[product.name]];]
+local_flags #String = [loop from [Bool] |on, i|:[if on:y[i]][if not on:n[i]];]
+line_local #String = [:[local_stock:[items]]|[local_flags:[bits]]]
+local_runtime {values [Product], states [Bool] -> String:
+    return [:[local_stock:[values]]|[local_flags:[states]]]
+}
+line_stock #String = [:[stock:[items]]|[loop items |p, i|:[if p.in_stock:+[i]][if not p.in_stock:-[p.name]];]]
+line_flags #String = [:[flags:[bits]]|[loop bits |on, i|:[if on:y[i]][if not on:n[i]];]]
+line_outer #String = [:[outer:[in rows:[items]][in extras:[extras]]]|[loop items |p|:{[loop extras |e|:[p.maker.name][e][p.price][if p.in_stock:!];]}]]
+line_repeated #String = [:[repeated:[items]]|[loop items |p|:[p.price][p.price][p.name][p.name];]]
+line_passed #String = [:[passed:[items]]|[loop items |p|:[wrap_b:[p.maker.name]][wrap_b, p.name][wrap_frame:[in head:[p.name]][p.price]]]]
+line_presence #String = [:[presence:[items]]|[loop items |p|:([wrap_count:[if p.in_stock:[""]]])]]
+line_empty #String = [:[names:]|[names:[none_items]]|[presence:]|[loop none_items |p|:[p.name]]]
+line_boxes #String = [:[boxes:[boxed]]|[loop boxed |b|:[b.value];]]
+line_direct #String = [:[names:[tea][mug]]|[names:[items]]]
+
+amounts_imported #[I32] = [amounts:[items]]
+
+price_text {values [I32] -> String:
+    return [:[loop values |v|:[v],]]
+}
+names_runtime {values [Product] -> String:
+    return [:[names:[values]]|[loop values |p, i|:[i]:[p.name]=[p.price];]]
+}
+makers_runtime {values [Product] -> String:
+    return [:[makers:[values]]|[loop values |p|:[p.maker.name],]]
+}
+stock_runtime {values [Product] -> String:
+    return [:[stock:[values]]|[loop values |p, i|:[if p.in_stock:+[i]][if not p.in_stock:-[p.name]];]]
+}
+flags_runtime {values [Bool] -> String:
+    return [:[flags:[values]]|[loop values |on, i|:[if on:y[i]][if not on:n[i]];]]
+}
+outer_runtime {values [Product], more [String] -> String:
+    return [:[outer:[in rows:[values]][in extras:[more]]]|[loop values |p|:{[loop more |e|:[p.maker.name][e][p.price][if p.in_stock:!];]}]]
+}
+repeated_runtime {values [Product] -> String:
+    return [:[repeated:[values]]|[loop values |p|:[p.price][p.price][p.name][p.name];]]
+}
+passed_runtime {values [Product] -> String:
+    return [:[passed:[values]]|[loop values |p|:[wrap_b:[p.maker.name]][wrap_b, p.name][wrap_frame:[in head:[p.name]][p.price]]]]
+}
+presence_runtime {values [Product] -> String:
+    return [:[presence:[values]]|[loop values |p|:([wrap_count:[if p.in_stock:[""]]])]]
+}
+boxes_runtime {values [Box of String] -> String:
+    return [:[boxes:[values]]|[loop values |b|:[b.value];]]
+}
+amounts_runtime {values [Product] -> String:
+    prices = [amounts:[values]]
+    return price_text(prices)
+}
+note {seen ~String, value Product -> Product:
+    ~seen = [:[seen][value.name];]
+    return value
+}
+effect_probe {-> String:
+    seen ~= ""
+    rendered = [stock:[note(~seen, mug)][note(~seen, tea)]]
+    return [:[rendered]|[seen]]
+}
+
+opts #[Opt] = [Opt("z"), Opt(none)]
+line_late #String = [:[plain:[Late("l")]]|[called:[Late("c")]]|[generic:[G("g")]]|[generic_called:[G(Late("h"))]]]
+line_late_types #String = [:[aliased:[Late("a")]]|[nested:[Outer(Inner("i", Late("j")))]]|[defaulted:[Defaulted("d")]]]
+line_optional #String = [:[optional:[opts]]|[loop opts |p|:<[p.note]>]]
+optional_runtime {values [Opt] -> String:
+    return [:[optional:[values]]|[loop values |p|:<[p.note]>]]
+}
+
+live_names #{values [Product] -> String:
+    return [:[names:[values]]|[stock:[values]]]
+}
+live_full #= live_names([tea, mug])
+live_empty #= live_names([])
+
+$runtime
+[:[line_names]]
+$runtime
+[:[line_makers]]
+$runtime
+[:[line_stock]]
+$runtime
+[:[line_flags]]
+$runtime
+[:[line_outer]]
+$runtime
+[:[line_repeated]]
+$runtime
+[:[line_passed]]
+$runtime
+[:[line_presence]]
+$runtime
+[:[line_empty]]
+$runtime
+[:[line_boxes]]
+$runtime
+[:[line_direct]]
+$runtime
+[:[price_text(amounts_imported)]]
+$runtime
+[:[names_runtime(items)]]
+$runtime
+[:[makers_runtime(items)]]
+$runtime
+[:[stock_runtime(items)]]
+$runtime
+[:[flags_runtime(bits)]]
+$runtime
+[:[outer_runtime(items, extras)]]
+$runtime
+[:[repeated_runtime(items)]]
+$runtime
+[:[passed_runtime(items)]]
+$runtime
+[:[presence_runtime(items)]]
+$runtime
+[:[boxes_runtime(boxed)]]
+$runtime
+[:[amounts_runtime(items)]]
+$runtime
+[:[effect_probe()]]
+$runtime
+[:[live_full]/[live_empty]]
+$runtime
+[:[line_late]]
+$runtime
+[:[line_late_types]]
+$runtime
+[:[line_optional]]
+$runtime
+[:[optional_runtime(opts)]]
+$runtime
+[:[line_local]/[local_runtime(items, bits)]]

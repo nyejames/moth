@@ -336,8 +336,9 @@ type. An empty colon body needs a structural purpose such as `["[card:]"]`.
 Apply one wrapper per head and nest additional wrappers explicitly.
 
 A slot loop repeats markup for each element supplied to a slot. Its body
-places each item directly. Prepare calculated values with an ordinary loop
-first.
+can place an item, read its common fields and test a `Bool` item or field.
+Prepare calculated values with an ordinary loop first. Use `by` for a constant
+step, and `["[Char]"]` to visit the characters of text.
 
 [codeblock, $code "moth":
     list #= [$html:<ul>[loop from [String] |item|:<li>[item]</li>]</ul>]

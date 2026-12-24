@@ -42,6 +42,7 @@ use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::folded_template::BindingRead;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -396,8 +397,7 @@ fn collect_source_constant_paths(
     reason = "the retained test and the fold owners are independent inputs at this TIR boundary."
 )]
 fn project_binding_test(
-    level: u32,
-    coerced: Option<TypeId>,
+    read: BindingRead<TypeId>,
     test: AuthoredBindingTest,
     body_id: TemplateIrNodeId,
     node_span: Option<SourceSpan>,
@@ -454,7 +454,7 @@ fn project_binding_test(
         return Ok(());
     }
     let body = body_state.projection_pieces.take().unwrap_or_default();
-    output_state.append_binding_test(level, coerced, test, body, node_span)?;
+    output_state.append_binding_test(read, test, body, node_span)?;
     Ok(())
 }
 
@@ -479,16 +479,15 @@ pub(super) fn fold_tir_conditional_with_insertion(
     // A test on an open slot loop's binding is the consumer's to decide.
     if fold_input.projects_pattern()
         && fold_context.open_slot_loops != 0
-        && let Some((subject, coerced, test)) = selector.binding_test(
+        && let Some((read, test)) = selector.binding_test(
             effective_expression,
             fold_context.expression_builder,
             fold_context.const_values,
         )?
-        && let Some(level) = fold_context.open_item_level(subject)
+        && let Some(level) = fold_context.open_item_level(read.subject)
     {
         return project_binding_test(
-            level,
-            coerced,
+            read.at(level),
             test,
             body_id,
             node_span,
@@ -586,6 +585,39 @@ enum TirCollectionSource {
     Live(TirCollectionCapture),
     Folded(Vec<ExprId>),
     Text(StringId, PlainTextCursor),
+}
+
+/// Binds the scalar at `index` of a captured text as one iteration's `Char` item.
+fn text_scalar_binding(
+    text: StringId,
+    cursor: &mut PlainTextCursor,
+    index: usize,
+    fold_context: &mut TirFoldContext<'_>,
+    loop_span: Option<SourceSpan>,
+) -> FoldStep<TemplateBindingValue> {
+    let scalar = cursor
+        .seek(fold_context.string_table.resolve(text), index)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "TIR fold: text cursor left its captured source.",
+            )
+        })?;
+    let value = fold_context
+        .const_values
+        .insert_resolved(
+            builtin_type_ids::CHAR,
+            ConstValuePayload::Char(scalar),
+            loop_span,
+        )
+        .map_err(TemplateError::from)?;
+    let expression = fold_context.expression_builder.constant(
+        value,
+        builtin_type_ids::CHAR,
+        loop_span,
+        crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
+    )?;
+    Ok(TemplateBindingValue::Folded(expression.id()))
 }
 
 /// Folds a TIR loop node, including its aggregate wrapper.
@@ -1081,31 +1113,13 @@ pub(super) fn fold_tir_loop(
                         output_state.record_selected_provenance(&item.provenance)?;
                         Some(TemplateBindingValue::Live(item))
                     }
-                    TirCollectionSource::Text(text, cursor) => {
-                        let scalar = cursor
-                            .seek(fold_context.string_table.resolve(*text), index)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(
-                                    CompilerStage::AstConstruction,
-                                    "TIR fold: text cursor left its captured source.",
-                                )
-                            })?;
-                        let value = fold_context
-                            .const_values
-                            .insert_resolved(
-                                builtin_type_ids::CHAR,
-                                ConstValuePayload::Char(scalar),
-                                loop_span,
-                            )
-                            .map_err(TemplateError::from)?;
-                        let expression = fold_context.expression_builder.constant(
-                            value,
-                            builtin_type_ids::CHAR,
-                            loop_span,
-                            crate::compiler_frontend::value_mode::ValueMode::ImmutableOwned,
-                        )?;
-                        Some(TemplateBindingValue::Folded(expression.id()))
-                    }
+                    TirCollectionSource::Text(text, cursor) => Some(text_scalar_binding(
+                        *text,
+                        cursor,
+                        index,
+                        fold_context,
+                        loop_span,
+                    )?),
                     TirCollectionSource::Folded(items) => {
                         let item = *items.get(index).ok_or_else(|| {
                             InfrastructureFailure::internal(
@@ -1178,6 +1192,14 @@ pub(super) fn fold_tir_loop(
                     "TIR fold: slot loop header lost its TIR source.",
                 )
             })?;
+            // Positioned, so a published pattern keeps the step's dependencies beside its loop.
+            output_state.record_selected_provenance(&slot_source.step_provenance)?;
+            let reads_text = ConstructionOutput::Ordered {
+                collection_type: slot_source.collection_type,
+                element_type: slot_source.element_type,
+            }
+            .slot_loop_source(slot_source.value_lane)
+            .is_text();
             if fold_input.projects_pattern() {
                 let source_result =
                     fold_slot_loop_source(slot_source.source, fold_context, fold_input)?;
@@ -1192,7 +1214,9 @@ pub(super) fn fold_tir_loop(
                     output_state.refusal = Some(reason);
                     return Ok(());
                 }
-                let TemplateEmission::Collection { .. } = source_emission else {
+                // A pattern observes no text: a text source keeps its pieces for the
+                // application which visits them.
+                if !reads_text && !matches!(source_emission, TemplateEmission::Collection { .. }) {
                     return Err(templates::invalid_template_structure(
                         InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
                         loop_span,
@@ -1254,6 +1278,7 @@ pub(super) fn fold_tir_loop(
                     bindings.item.as_ref().map(|binding| binding.id),
                     bindings.index.as_ref().map(|binding| binding.id),
                     slot_source.value_lane,
+                    slot_source.step,
                     body_pieces,
                     loop_span,
                 )?;
@@ -1272,38 +1297,67 @@ pub(super) fn fold_tir_loop(
                 output_state.refusal = Some(reason);
                 return Ok(());
             }
-            let TemplateEmission::Collection { items, .. } = emission else {
-                return Err(templates::invalid_template_structure(
+            let not_const_source = || {
+                templates::invalid_template_structure(
                     InvalidTemplateStructureReason::TemplateLoopSourceNotConst,
                     loop_span,
                 )
-                .into());
             };
             enum SlotLoopSourceItems {
                 Folded(Vec<ConstValueId>),
                 Live(Vec<TirOrderedValue>),
+                Text(StringId, PlainTextCursor),
             }
-            let source_items = match items {
-                OrderedTemplateItems::Folded(items) => SlotLoopSourceItems::Folded(items.values),
-                OrderedTemplateItems::Live(items) => SlotLoopSourceItems::Live(items),
+            let mut source_items = match emission {
+                TemplateEmission::NoOutput if reads_text => SlotLoopSourceItems::Folded(Vec::new()),
+                TemplateEmission::Output(value) if reads_text => {
+                    match concrete_payload_text(
+                        &ConstValuePayload::String(value),
+                        fold_input.receiver_span.or(loop_span),
+                        ConstStringRequirement::CharacterObservation,
+                        fold_context.string_table,
+                    ) {
+                        Ok(Some(text)) => {
+                            SlotLoopSourceItems::Text(text, PlainTextCursor::default())
+                        }
+                        Ok(None) => return Err(not_const_source().into()),
+                        Err(diagnostic) => {
+                            output_state.refusal = Some(
+                                ConstantFoldRefusalReason::StructuralTextUnavailable(diagnostic),
+                            );
+                            return Ok(());
+                        }
+                    }
+                }
+                TemplateEmission::Collection { items, .. } => match items {
+                    OrderedTemplateItems::Folded(items) => {
+                        SlotLoopSourceItems::Folded(items.values)
+                    }
+                    OrderedTemplateItems::Live(items) => SlotLoopSourceItems::Live(items),
+                },
+                _ => return Err(not_const_source().into()),
             };
             let source_len = match &source_items {
                 SlotLoopSourceItems::Folded(values) => values.len(),
                 SlotLoopSourceItems::Live(values) => values.len(),
+                SlotLoopSourceItems::Text(text, _) => {
+                    fold_context.string_table.resolve(*text).chars().count()
+                }
             };
             output_state.record_selected_provenance(&provenance)?;
             // The applying site supplied the elements, so it owns the limit. Every reference
             // to an imported wrapper shares one rebuilt loop node and its first reference's span.
+            let step = i128::from(slot_source.step.get());
             let mut cursor = ConstCollectionCursor::new(
                 source_len,
-                1,
+                step,
                 fold_context.template_const_loop_iteration_limit,
                 None,
                 fold_input.receiver_span.or(loop_span),
             )?;
             let estimated_iterations = estimated_collection_iteration_count(
                 source_len,
-                1,
+                step,
                 fold_context.template_const_loop_iteration_limit,
             );
             let estimated_aggregate = bounded_output_estimate(
@@ -1317,7 +1371,7 @@ pub(super) fn fold_tir_loop(
                 fold_input,
             );
             while let Some(index) = cursor.next_index()? {
-                let item_value = match &source_items {
+                let item_value = match &mut source_items {
                     SlotLoopSourceItems::Folded(values) => {
                         let value = *values.get(index).ok_or_else(|| {
                             InfrastructureFailure::internal(
@@ -1341,6 +1395,14 @@ pub(super) fn fold_tir_loop(
                             .id();
                         Some(TemplateBindingValue::Folded(item_expression))
                     }
+                    SlotLoopSourceItems::Text(..) if bindings.item.is_none() => None,
+                    SlotLoopSourceItems::Text(text, cursor) => Some(text_scalar_binding(
+                        *text,
+                        cursor,
+                        index,
+                        fold_context,
+                        loop_span,
+                    )?),
                     SlotLoopSourceItems::Live(values) => {
                         if bindings.item.is_none() {
                             None

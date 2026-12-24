@@ -1,0 +1,13 @@
+@project name
+
+pick #{s String -> I32:
+    if s is "zz" { return 3 }
+    return 2
+}
+st #I32 = pick(name)
+skip #String = [loop from [String] by st |x|:[x]]
+
+$export
+run {values [String] -> String:
+    return [:[skip:[values]]]
+}

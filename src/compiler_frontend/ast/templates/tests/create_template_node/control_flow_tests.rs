@@ -351,9 +351,9 @@ fn control_flow_suffix_slot_loop_diagnostics_have_expected_reasons_and_spans() {
             "=",
         ),
         (
-            "[loop from rows [String] by 2 |row|:[row]]",
-            InvalidTemplateStructureReason::SlotLoopStepNotSupported,
-            "by",
+            "[loop from rows [String] by 2 = \"fallback\" |row|:[row]]",
+            InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed,
+            "=",
         ),
     ] {
         assert_slot_loop_diagnostic(source, reason, expected);

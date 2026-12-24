@@ -241,6 +241,7 @@ define_stable_reason_keys! {
     &UnsupportedBackendFeatureReason::ProjectedAssignmentTargets => "unsupported_backend_feature.projected_assignment_targets",
     &UnsupportedBackendFeatureReason::CustomTypeCopy => "unsupported_backend_feature.custom_type_copy",
     &UnsupportedBackendFeatureReason::CustomTypeEquality => "unsupported_backend_feature.custom_type_equality",
+    &UnsupportedBackendFeatureReason::ReverseTextIteration => "unsupported_backend_feature.reverse_text_iteration",
     &UnsupportedBackendFeatureReason::PayloadFreeVariantValues => "unsupported_backend_feature.payload_free_variant_values",
     },
 
@@ -576,11 +577,10 @@ define_stable_reason_keys! {
         &InvalidTemplateStructureCode::SlotLoopFixedCapacitySource => "invalid_template_structure.slot_loop_fixed_capacity_source",
         &InvalidTemplateStructureCode::SlotLoopSourceNotCollection => "invalid_template_structure.slot_loop_source_not_collection",
         &InvalidTemplateStructureCode::SlotLoopFallbackNotAllowed => "invalid_template_structure.slot_loop_fallback_not_allowed",
-        &InvalidTemplateStructureCode::SlotLoopStepNotSupported => "invalid_template_structure.slot_loop_step_not_supported",
+        &InvalidTemplateStructureCode::SlotLoopStepNotConstant => "invalid_template_structure.slot_loop_step_not_constant",
         &InvalidTemplateStructureCode::SlotLoopUnsupportedOperation => "invalid_template_structure.slot_loop_unsupported_operation",
         &InvalidTemplateStructureCode::SlotCaptureUnsupportedOperation => "invalid_template_structure.slot_capture_unsupported_operation",
         &InvalidTemplateStructureCode::SlotLoopSharedHead => "invalid_template_structure.slot_loop_shared_head",
-        &InvalidTemplateStructureCode::SlotLoopTextSource => "invalid_template_structure.slot_loop_text_source",
         &InvalidTemplateStructureCode::OrderedConstruction => "invalid_template_structure.ordered_construction",
     },
 

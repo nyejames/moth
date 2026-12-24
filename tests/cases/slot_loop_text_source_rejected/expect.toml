@@ -3,13 +3,36 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022"]
+diagnostic_codes = ["MOTH-RULE-0053", "MOTH-RULE-0053", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0016"]
 
-# `[Char]` is `String`, so its characters are not yet a slot-loop source.
+# Visiting characters observes the text, so a resource is refused at its application.
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.slot_loop_text_source"
-path = "input/@entry.moth"
-line = 1
-column = 28
-count = 1
+code = "MOTH-RULE-0053"
+occurrence = 1
+reason = "compile_time_evaluation_error.structural_string_requires_final_text"
+path = "input/applied/@mod.moth"
+line = 2
+column = 19
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 2
+reason = "compile_time_evaluation_error.structural_string_requires_final_text"
+path = "input/imported/@mod.moth"
+line = 3
+column = 19
+
+# The visit bound counts scalars, and runtime text has none.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 1
+path = "input/over/@mod.moth"
+line = 3
+column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+occurrence = 2
+path = "input/unprovable/@mod.moth"
+line = 4
+column = 20

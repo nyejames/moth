@@ -1,0 +1,2 @@
+spell #String = [loop from [Char] |c|:[c].]
+written #String = [spell:[@assets/value.txt]]

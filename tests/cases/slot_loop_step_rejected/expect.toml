@@ -3,12 +3,87 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022"]
+diagnostic_codes = ["MOTH-SYNTAX-0023", "MOTH-SYNTAX-0023", "MOTH-RULE-0059", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-RULE-0059", "MOTH-SYNTAX-0029", "MOTH-SYNTAX-0029"]
+
+# The step is refused at the wrapper declaration; nothing applies any of these wrappers.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0023"
+occurrence = 2
+path = "input/wrapped/@mod.moth"
+line = 3
+column = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0023"
+occurrence = 1
+path = "input/extra/@mod.moth"
+line = 2
+column = 47
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0059"
+occurrence = 1
+path = "input/float/@mod.moth"
+line = 2
+column = 45
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.slot_loop_step_not_supported"
-path = "input/@entry.moth"
-line = 1
-column = 42
-count = 1
+occurrence = 1
+reason = "invalid_template_structure.slot_loop_step_not_constant"
+path = "input/index/@mod.moth"
+line = 2
+column = 79
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 2
+reason = "invalid_template_structure.slot_loop_step_not_constant"
+path = "input/item/@mod.moth"
+line = 2
+column = 76
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 3
+reason = "invalid_template_structure.slot_loop_step_not_constant"
+path = "input/local/@mod.moth"
+line = 5
+column = 40
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 4
+reason = "invalid_template_structure.slot_loop_step_not_constant"
+path = "input/parameter/@mod.moth"
+line = 3
+column = 40
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+occurrence = 5
+reason = "invalid_template_structure.slot_loop_step_not_constant"
+path = "input/read/@mod.moth"
+line = 2
+column = 46
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0059"
+occurrence = 2
+path = "input/unsigned/@mod.moth"
+line = 3
+column = 45
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0029"
+occurrence = 1
+path = "input/zero/@mod.moth"
+line = 2
+column = 45
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0029"
+occurrence = 2
+path = "input/zero_constant/@mod.moth"
+line = 3
+column = 45

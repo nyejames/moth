@@ -568,7 +568,7 @@ A concrete required edge with no local declaration is a graph diagnostic. A cons
 
 AST consumes the resulting declaration order and retains completed work when exact const prerequisites require later completion. A dependent fact resumes when its particular prerequisites are ready. Local nominal identities are registered before alias targets resolve. Completed member shells follow the alias targets and capacity constants they require. An alias that folds a module constant is published only after its ordered prerequisites complete, never provisionally.
 
-Stage 3 does not order modules or body-local declarations, scan executable bodies or copy dependency symbols into its graph. Ordinary runtime body references do not become declaration-ordering edges. Exact required const prerequisites come from their owning semantic producers and use retained completion work. The dormant entry root is not a dependency participant. Missing structurally knowable local edges belong in preparation. Missing providers belong in Stage 0.
+Stage 3 does not order modules or body-local declarations, scan executable bodies or copy dependency symbols into its graph. Ordinary runtime body references do not become declaration-ordering edges. A slot loop's source type is a prerequisite of the constant or const function which declares it. Exact required const prerequisites come from their owning semantic producers and use retained completion work. The dormant entry root is not a dependency participant. Missing structurally knowable local edges belong in preparation. Missing providers belong in Stage 0.
 
 ### Stage 4: AST semantics
 

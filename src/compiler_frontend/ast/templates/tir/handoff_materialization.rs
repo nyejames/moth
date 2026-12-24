@@ -28,6 +28,7 @@ use crate::compiler_frontend::ast::templates::tir::preparation::{
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, owned_folded_string_from_const_string, owned_folded_string_from_const_value,
+    resolve_const_value,
 };
 use crate::compiler_frontend::type_coercion::string::{
     fold_constant_to_string, fold_lane_to_string, lane_string_member,
@@ -695,6 +696,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 aggregate_wrapper,
                 slot_source,
             } => {
+                let step_provenance = slot_source
+                    .as_ref()
+                    .map(|source| &source.step_provenance)
+                    .filter(|provenance| !provenance.is_empty())
+                    .cloned();
                 let slot_source = slot_source
                     .as_ref()
                     .map(|slot_source| {
@@ -704,6 +710,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                             collection_type: slot_source.collection_type,
                             element_type: slot_source.element_type,
                             source,
+                            step: slot_source.step,
                         })
                     })
                     .transpose()?
@@ -734,12 +741,23 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     None
                 };
 
-                Ok(OwnedRuntimeTemplateNode::Loop {
+                let owned_loop = OwnedRuntimeTemplateNode::Loop {
                     header,
                     slot_source,
                     body: Box::new(body_node),
                     aggregate_wrapper,
                     span: node.span,
+                };
+                // The owned loop keeps only the step's value, so its dependencies travel beside it.
+                Ok(match step_provenance {
+                    Some(provenance) => OwnedRuntimeTemplateNode::Sequence {
+                        children: vec![
+                            OwnedRuntimeTemplateNode::Provenance(provenance),
+                            owned_loop,
+                        ],
+                        span: node.span,
+                    },
+                    None => owned_loop,
                 })
             }
 
@@ -993,11 +1011,25 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         output: ConstructionOutput,
         span: Option<SourceSpan>,
     ) -> Result<OwnedRuntimeTemplateNode, InfrastructureFailure> {
+        // Only an unfilled occurrence reaches here, so only a selected default is recorded.
+        let (_, _, provenance) = resolve_const_value(self.const_values, default)?;
+        let record_selection = |node| {
+            if provenance.is_empty() {
+                node
+            } else {
+                OwnedRuntimeTemplateNode::Sequence {
+                    children: vec![OwnedRuntimeTemplateNode::Provenance(provenance), node],
+                    span,
+                }
+            }
+        };
         if output.is_ordered() {
-            return Ok(OwnedRuntimeTemplateNode::OrderedConstant {
-                value: default,
-                span,
-            });
+            return Ok(record_selection(
+                OwnedRuntimeTemplateNode::OrderedConstant {
+                    value: default,
+                    span,
+                },
+            ));
         }
         // A typed default is stored in its ordered lane, which a text read renders.
         let members = match self.const_values.payload(default) {
@@ -1028,7 +1060,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 self.string_table,
             )?
         };
-        Ok(OwnedRuntimeTemplateNode::Text { text })
+        Ok(record_selection(OwnedRuntimeTemplateNode::Text { text }))
     }
 
     fn get_slot_plan<'store>(

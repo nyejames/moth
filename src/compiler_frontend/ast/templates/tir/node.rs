@@ -51,6 +51,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use std::num::NonZeroI64;
 
 // -------------------------
 //  Top-Level Template IR
@@ -232,6 +233,9 @@ impl TemplateIrNode {
     }
 }
 
+/// The stride of a slot loop which authored no `by`.
+pub(crate) const FORWARD_SLOT_STEP: NonZeroI64 = NonZeroI64::new(1).unwrap();
+
 /// One slot loop's TIR-local source identity.
 #[derive(Clone, Debug)]
 pub(crate) struct TirSlotLoopSource {
@@ -243,6 +247,10 @@ pub(crate) struct TirSlotLoopSource {
     /// The source is one value slot's lane, so the body runs at most once over a
     /// hidden item which only its predicate reads.
     pub(crate) value_lane: bool,
+    /// The signed source stride, resolved under the wrapper declaration's visibility.
+    pub(crate) step: NonZeroI64,
+    /// Dependencies of the constants the step read. Fold and handoff position them beside the loop.
+    pub(crate) step_provenance: SyntheticInterfaceProvenance,
 }
 
 // -------------------------
@@ -381,7 +389,7 @@ pub(crate) enum TemplateIrNodeKind {
         /// WHY: the shared `TemplateLoopHeader` stays free of TIR IDs. Existing owners traverse
         ///      this child for schema, composition, capture, folding and handoff, and runtime
         ///      handoff lowers it once into the collection value the ordinary loop iterates.
-        slot_source: Option<TirSlotLoopSource>,
+        slot_source: Option<Box<TirSlotLoopSource>>,
     },
 
     /// Marker for the position of the loop aggregate output inside an

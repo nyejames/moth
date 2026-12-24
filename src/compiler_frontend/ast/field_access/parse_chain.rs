@@ -36,6 +36,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidTemplateStructureReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -402,6 +403,10 @@ pub(super) fn with_stored_insert_declaration(
 ///       imported template so wrapper composition sees template semantics.
 /// WHY: composition consumers need the template root to route insert contributions and apply
 ///      wrappers. A folded constant alone carries neither TIR identity.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the constant and the AST owners its rebuild borrows are independent inputs."
+)]
 pub(crate) fn materialize_constant_template_expression(
     expression: OwnedExpr,
     context: &ScopeContext,
@@ -409,6 +414,7 @@ pub(crate) fn materialize_constant_template_expression(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    type_environment: &TypeEnvironment,
     base_span: Option<SourceSpan>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
     let expression_id = expression.id();
@@ -437,6 +443,7 @@ pub(crate) fn materialize_constant_template_expression(
             const_values,
             string_table,
             path_fork,
+            type_environment,
             base_span,
         )?
     };
@@ -467,6 +474,7 @@ pub(crate) fn reference_expression_from_declaration(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    type_environment: &TypeEnvironment,
     base_span: Option<SourceSpan>,
     stored_template_use: StoredTemplateUse,
 ) -> Result<OwnedExpr, ExpressionParseError> {
@@ -591,6 +599,7 @@ pub(crate) fn reference_expression_from_declaration(
                     const_values,
                     string_table,
                     path_fork,
+                    type_environment,
                     base_span,
                 )?
             };
@@ -643,6 +652,7 @@ fn receiver_reference_node(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    type_environment: &TypeEnvironment,
     base_span: Option<SourceSpan>,
     stored_template_use: StoredTemplateUse,
 ) -> Result<AstNode, ExpressionParseError> {
@@ -656,6 +666,7 @@ fn receiver_reference_node(
                 const_values,
                 string_table,
                 path_fork,
+                type_environment,
                 base_span,
                 stored_template_use,
             )?
@@ -1317,6 +1328,7 @@ fn parse_field_access_with_receiver_access(
             const_values,
             string_table,
             path_fork,
+            type_interner.environment(),
             base_span,
             stored_template_use,
         )?,
@@ -1358,6 +1370,7 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
         const_values,
         string_table,
         path_fork,
+        type_interner.environment(),
         base_span,
         StoredTemplateUse::ORDINARY,
     )?;

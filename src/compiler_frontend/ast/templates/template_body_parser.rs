@@ -907,6 +907,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 key,
                 source,
                 output,
+                step,
+                step_provenance,
             } => {
                 let ConstructionOutput::Ordered {
                     collection_type,
@@ -926,6 +928,8 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                         collection_type,
                         element_type,
                         value_lane: false,
+                        step,
+                        step_provenance,
                     },
                     body_node_id,
                     input.span,
@@ -2111,6 +2115,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             self.const_values,
             self.string_table,
             self.path_fork,
+            self.type_interner.environment(),
             span,
         )?;
         let expression = self.expression_builder.view_owned(expression)?;

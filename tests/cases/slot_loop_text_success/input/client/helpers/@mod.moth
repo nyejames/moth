@@ -1,0 +1,20 @@
+-- `[Char]` is `String`, so each loop reads the ordinary text slot and visits its scalars.
+$export
+spell #String = [loop from [Char] |c, i|:[i]=[c];]
+$export
+spell_dot #String = [loop from [Char] |c|:[c].]
+-- Nothing applies this, so nothing reads the text it would be given.
+unapplied #String = [spell:[from]]
+$export
+every_second #String = [loop from [Char] by 2 |c, i|:[i]=[c];]
+$export
+backwards #String = [loop from [Char] by -1 |c, i|:[i]=[c];]
+$export
+back_second #String = [loop from [Char] by -2 |c, i|:[i]=[c];]
+boxed #String = [:{[from]}]
+$export
+named #String = [:[from n]|[loop from n [Char] |c|:[c].]|[loop from n [Char] by -1 |c|:[c]]]
+$export
+mixed #String = [:<[from]>[loop from [Char] |c|:([boxed:[c]])]<[from]>]
+$export
+rows #String = [loop from rows [String] |row|:{[row]}[loop from [Char] |c|:[c].]]

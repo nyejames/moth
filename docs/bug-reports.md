@@ -60,6 +60,9 @@ Syntax Phase 8 publishes each exported template's declaration and slot sites, so
 - Confirmed during the V4.3a r3 audit. At depth 12, borrow validation exceeded 1.5 s on base `db667b80b` when the construction had an explicit receiver. AST replay did not account for the slowdown.
 - The typed baseline repro in debug `moth check --terse` is `probe {n I64 -> I32:` followed by `items [I64] = [:[:[:[:[:[:[:[:[:[:[:[:[n]]]]]]]]]]]]]`, `return items.length()` and the closing `}`.
 - A slot-free probe on `d67d73cfb` shows the same scaling with repeated runtime loops. In `@entry.moth` declare `rows {r [I32], rs [[I32]] -> [[I32]]: return [r, ..rs]}`. In one `~[:...]` body repeat `[loop rows([1, 2], [[3], [4, 5]]) |row|:([loop row |cell|:[cell]])]` two, four or eight times. Isolated debug checks took 167 ms, 1.89 s and more than 6 s, respectively. A larger slot-free fragment used to compare S17 lowering spent 460 ms in borrow convergence and took 570 ms end-to-end on the base compiler. Inspect how returned collection aliases interact with successive loop joins.
+- Slot loops used to add far more of this growth than ordinary loops. Each one copied its source twice, and a constant step kept runtime zero and direction branches. With both removed, `w #String = [loop from [String] by 2 |x|:[x]]` applied as `[:[w:[values]]|[w:[values]]|[w:[values]]|[w:[values]]]` in one function takes 48 ms in a release check rather than 6.4 s. Without a step, or with `by 1`, it takes about 14 ms rather than 415 ms.
+- The shared growth remains. Ordinary loops over a fresh `[..values]` with `by 2` take 61 ms for four in one expression, 440 ms for five and 3.1 s for six. The matching slot loops take 48 ms, 315 ms and 2.2 s. Loops over `values` itself stay flat, and so do applications in separate statements.
+- A debug profile spends all its time in `stabilize_call_metadata_attributed`, mostly in `BorrowChecker::evaluate_sparse_replay`. It replays each distinct borrow state separately until the function boundary. Each loop in the expression probably multiplies those states. Merging them could lose alias facts, so a fix needs its own design and soundness tests.
 
 The same-source receiverless timings used the following declaration and 100 copies of `f0` with distinct names.
 
@@ -83,7 +86,14 @@ f0 {:
 The base renders the receiverless probes as text. Those rows compare the same source, not the same result type. Check how nested collection materialisation grows the borrow validator's input on the explicitly typed probe.
 
 - Repeated catches inside collection loops grow faster still. Found during the 8B slot loop work and reproduced on `9dcc0cff7`. Debug `moth check --terse` on a function `probe {matrix [[I32]] -> String:` holding two, four or six distinct copies of `first [I32] = [loop matrix |row|:[row.get(0) catch then 0]]` took 0.05 s, 0.83 s and 35.6 s. The same count of plain mapping loops stayed near 0.1 s at four copies. Profile which validation stage owns the growth before changing it.
-- Runtime slot-loop applications compound the same growth. One function that built three `[String]` values with ordinary loops and returned `[:[cells:[a]]|[cells:[b]]|[cells:[c]]]`, where `cells` is a stored `[loop from [String] |cell, index|:...]` wrapper, took about 20 s to check. Each loop and application in its own function took 0.75 s in total. `slot_loop_local` keeps the split form.
+- Runtime slot loop applications compound the same growth. `slot_loop_local` was split into several functions after one function which built three `[String]` values with ordinary loops and returned `[:[cells:[a]]|[cells:[b]]|[cells:[c]]]` took about 20 s to check. A reconstruction of that shape now takes 63 ms in a release check, down from 1.8 s before the lowering change, or 324 ms with `by 2`, down from 14.7 s.
+
+### Editing a removed Custom Type and pushing it back is a compiler error
+
+- Confirmed during the slot loop review, with the same result before and after its lowering change.
+- Repro: with `P = (n String)`, a function taking `m ~[P]` runs `~m.push(P("q"))`, `x ~= ~m.remove(0) catch then P("none")`, `~x.n = "EDIT"` and `~m.push(x)`. The probe called it inside a slot loop body.
+- Observed: "public call summary allocation facts: invalid typed postcondition shape or reference".
+- Not checked: whether the slot loop call is needed to trigger it.
 
 ### JavaScript text may allocate cells on a final named handoff
 
@@ -418,4 +428,4 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Found: 2026-12 constraint contracts measurement. It predates that work: `bf97dd981` gives the same times.
 - Where: not located. Generic materialisation is the first place to look.
 - Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
-- Investigate: which stage repeats work over every other template or instance.
+- Investigate: which stage repeats work over every other template or instance. The roadmap schedules this after structural matching and reusable generics, so don't optimise the Alpha generic paths for it.

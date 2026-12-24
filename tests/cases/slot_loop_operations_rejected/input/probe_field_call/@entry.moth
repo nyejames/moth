@@ -1,0 +1,6 @@
+Product = (name String)
+
+w #String = [loop from [Product] |product|:
+    [product.name.length()]
+]
+[:[w:]]

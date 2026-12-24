@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0064"]
+
+# The Wasm text cursor only moves forward, so a backwards stride is refused at its loop.
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0064"
+reason = "unsupported_backend_feature.reverse_text_iteration"
+path = "input/@entry.moth"
+line = 1
+column = 22

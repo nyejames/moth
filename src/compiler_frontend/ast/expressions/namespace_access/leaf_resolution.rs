@@ -164,6 +164,7 @@ fn resolve_source_value_member(
             const_values,
             string_table,
             path_fork,
+            type_interner.environment(),
             member_span,
             StoredTemplateUse::at_reference(token_stream, *stored_template_use),
         )?;

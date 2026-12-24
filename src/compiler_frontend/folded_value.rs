@@ -923,6 +923,7 @@ impl TemplateExport<'_, '_> {
                 source,
                 bindings,
                 value_lane,
+                step,
                 body,
             } => TemplatePiece::SlotLoop {
                 key: self.key(key),
@@ -930,18 +931,11 @@ impl TemplateExport<'_, '_> {
                 source: self.pieces(source)?,
                 bindings: *bindings,
                 value_lane: *value_lane,
+                step: *step,
                 body: self.pieces(body)?,
             },
-            TemplatePiece::BindingTest {
-                level,
-                coerced,
-                test,
-                body,
-            } => TemplatePiece::BindingTest {
-                level: *level,
-                coerced: coerced
-                    .map(|type_id| self.type_identity(type_id))
-                    .transpose()?,
+            TemplatePiece::BindingTest { read, test, body } => TemplatePiece::BindingTest {
+                read: read.try_map(|type_id| self.type_identity(*type_id))?,
                 test: test.try_map(
                     |type_id| self.type_identity(*type_id),
                     |constant| {
@@ -954,16 +948,9 @@ impl TemplateExport<'_, '_> {
                 )?,
                 body: self.pieces(body)?,
             },
-            TemplatePiece::LoopItem {
-                role,
-                level,
-                coerced,
-            } => TemplatePiece::LoopItem {
+            TemplatePiece::LoopItem { role, read } => TemplatePiece::LoopItem {
                 role: *role,
-                level: *level,
-                coerced: coerced
-                    .map(|type_id| self.type_identity(type_id))
-                    .transpose()?,
+                read: read.try_map(|type_id| self.type_identity(*type_id))?,
             },
             TemplatePiece::LoopIndex {
                 role,

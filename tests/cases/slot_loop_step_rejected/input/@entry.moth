@@ -1,3 +1,2 @@
-cells #String = [loop from rows [String] by 2 |row|:[row]]
 $runtime
-[:[cells:]]
+[:ok]

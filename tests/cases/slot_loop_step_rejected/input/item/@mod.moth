@@ -1,0 +1,2 @@
+$export
+cells #String = [loop from rows [I32] |item|:[loop from extras [String] by item |x|:[x]]]

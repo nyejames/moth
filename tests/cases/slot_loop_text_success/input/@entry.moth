@@ -1,0 +1,73 @@
+@client spell
+@client spell_dot
+@client every_second
+@client backwards
+@client back_second
+@client named
+@client mixed
+@client rows
+
+-- The exact fit counts scalars: `é.€.` is four, and seven bytes.
+fit [4 Char] = [spell_dot:é€]
+
+plain {value String -> String:
+    return [loop value |c, i|:[i]=[c];]
+}
+plain_second {value String -> String:
+    return [loop value by 2 |c, i|:[i]=[c];]
+}
+plain_back {value String -> String:
+    return [loop value by -1 |c, i|:[i]=[c];]
+}
+plain_back_second {value String -> String:
+    return [loop value by -2 |c, i|:[i]=[c];]
+}
+run {value String -> String:
+    return [:[spell:[:[value]]]]
+}
+run_two {a String, b String -> String:
+    return [:[spell:[:[a]][:[b]]]]
+}
+run_second {value String -> String:
+    return [:[every_second:[value]]]
+}
+run_back {value String -> String:
+    return [:[backwards:[value]]]
+}
+run_back_second {value String -> String:
+    return [:[back_second:[value]]]
+}
+run_named {value String -> String:
+    return [:[named:[in n:[value]]]]
+}
+run_mixed {value String -> String:
+    return [:[mixed:[value]]]
+}
+run_rows {value String -> String:
+    return [:[rows:[in rows:[value]][in rows:["c"]][:d][:[value]]]]
+}
+-- Scalars of one, two, three and four bytes, then a combining mark of its own.
+text = "aé€😀é"
+$runtime
+[:[spell:aé€😀é]|[run(text)]|[plain(text)]]
+$runtime
+[:[spell:[:a][:é€]]|[run_two("a", "é€")]|[plain("aé€")]]
+$runtime
+[:[spell:]|[spell:[""]]|[run("")]|[plain("")]]
+$runtime
+[:[every_second:abcdef]|[run_second("abcdef")]|[plain_second("abcdef")]]
+$runtime
+[:[backwards:abcd]|[run_back("abcd")]|[plain_back("abcd")]]
+$runtime
+[:[back_second:abcdef]|[run_back_second("abcdef")]|[plain_back_second("abcdef")]]
+$runtime
+[:[named:[in n:xy]]|[run_named("xy")]]
+$runtime
+[:[mixed:xy]|[run_mixed("xy")]]
+$runtime
+[:[rows:[in rows:["ab"]][in rows:["c"]][:d][:ab]]|[run_rows("ab")]]
+$runtime
+[:[fit]|[spell:[12][true]]|[spell_dot:[spell_dot:ab]]]
+-- A resource keeps its structure until the running program reads its characters.
+$runtime
+[:[spell:[@assets/value.txt]]|[run(@assets/value.txt)]|[plain(@assets/value.txt)]]

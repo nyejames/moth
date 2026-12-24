@@ -20,7 +20,7 @@ supplies one string and produces one cell. Each cell receives the same
 The header names the slot, then its collection type, then the bindings.
 
 [codeblock, $code "text":
-    [loop from [key] [Type] |item, index|: body]
+    [loop from [key] [Type] [by step] |item, index|: body]
 ]
 
 Leave the key out to read the default slot.
@@ -36,12 +36,44 @@ Quoted keys and zero are invalid. Every slot loop states the collection
 type, even when another occurrence of the same key has already done so. The
 bindings are immutable and follow the type, never the key. The first names the
 item. The optional second is the item's `I32` index in the supplied collection.
+The item type can be declared before or after the wrapper. As with a type
+annotation, that type can't depend on a constant that needs the wrapper.
+
+Add `by` to skip elements or walk backwards.
+
+[codeblock, $code "moth":
+    [loop from [String] by 2 |item, index|:[index]=[item];]
+    [loop from [String] by -1 |item|:[item]]
+]
+
+With `a`, `b` and `c`, the first writes `0=a;2=c;` and the second writes `cba`.
+The step follows the rules for ordinary collection loops, but it must be a
+compile-time value where the wrapper is declared. A zero step is an error
+even if nothing applies the wrapper. See @../loops/#collection-loops (Collection loops).
 
 The source must be a growable ordered collection such as `["[String]"]`,
 `["[I32]"]` or a collection of a Custom Type. Maps and fixed-capacity
 collections are rejected. A fixed collection can still contribute to a growable
 source through ordinary composition. A source takes no fallback. When the caller
 supplies nothing, the loop receives an empty collection and runs no iterations.
+
+### Characters
+
+Use `["[Char]"]` to visit the characters of text. The loop type always needs its own
+brackets, so write `["[Char]"]` rather than its alias `String`.
+
+[codeblock, $code "moth":
+    spell #= [:[loop from [Char] |letter, index|:[index]=[letter];]]
+    [spell:hé!]     -- 0=h;1=é;2=!;
+]
+
+The slot composes its text in the usual way first. The loop then visits one `Char`
+at a time and the index counts characters rather than bytes. Combining marks are
+characters of their own. A `["[String]"]` source still yields whole strings.
+
+A compile-time loop can't read text that contains an unresolved resource or
+site-root path. HTML-Wasm rejects a negative step over text that's only known at
+runtime.
 
 ### Supplying elements
 
@@ -95,30 +127,50 @@ own class.
 A slot loop body can:
 
 - place the item or index directly, including more than once
+- place a common field of the item, such as `["[product.price]"]`
+- test a `Bool` item or a `Bool` field, optionally with `not`
 - contain literal text, completed constants and nested markup
 - read other slots and test them with `if from`
 - apply other wrappers to those pieces
 - contain another slot loop over a different slot
 
-A slot loop body cannot perform new work on an item or index. Field reads, indexing,
-arithmetic, calls using an item, conditions that depend on an item and a `by`
-step are rejected. The same limits apply to private, stored, imported and
-re-exported wrappers. A wrapper is checked even when every known application
-supplies an empty collection.
+Field reads can follow several common fields, as in `product.maker.name`.
+A field works wherever its item does.
+
+[codeblock, $code "moth":
+    Product = (name String, price I32, in_stock Bool)
+
+    product_rows #String = [$html:
+        [loop from [Product] |product|:<li>[product.name]: [product.price] GBP[if product.in_stock:, in stock]</li>]
+    ]
+
+    [product_rows:[Product("Tea", 4, true)][Product("Mug", 9, false)]]
+]
+
+Only the first row includes `, in stock`. Moth checks each field where the
+wrapper is declared. A caller in another package doesn't need to import
+`Product` to apply it.
+
+A slot loop body cannot perform any other work on an item or index. Indexing,
+arithmetic, comparisons and calls using an item are rejected. So is a loop over
+one of the item's fields, or a step taken from an item. The same limits apply to private,
+stored, imported and re-exported wrappers. A wrapper is checked even when
+every known application supplies an empty collection.
 
 Prepare such values with an ordinary loop, then supply the strings.
 
 [codeblock, $code "moth":
     Product = (name String, price I32)
+    format_price #{price I32 -> String: return [:[price] GBP]}
     cells #String = [$html:[loop from [String] |cell|:<td>[cell]</td>]]
 
-    -- Invalid: a slot loop cannot read a field of its item.
-    priced #String = [$html:[loop from [Product] |product|:<td>[product.price]</td>]]
+    -- Invalid: a slot loop cannot call a function with its item.
+    priced #String = [$html:[loop from [Product] |product|:<td>[format_price(product.price)]</td>]]
 
     price_cells {
         products [Product] -> String
     :
-        prices [String] = [loop products |product|:[:[product.price] GBP]]
+        prices [String] = [loop products |product|:[format_price(product.price)]]
         return [cells:[prices]]
     }
 ]
@@ -127,9 +179,7 @@ The diagnostic marks the unsupported operation, labels the slot loop and
 suggests this preparation. In a constant context the prepared values and their
 formatting must also be compile-time values.
 
-A slot loop cannot iterate the characters of text. Take a `["[String]"]` source
-or loop over the `String` value with an ordinary loop. A slot loop also needs
-its own bracket. It can share its head with a formatter such as `$html`, but
+A slot loop also needs its own bracket. It can share its head with a formatter such as `$html`, but
 not with values or a receiver. Put it inside the wrapper body, as in
 `["[:P[loop from [String] |item|:[item]]]"]`.
 

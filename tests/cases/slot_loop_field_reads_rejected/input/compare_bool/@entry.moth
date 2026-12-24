@@ -1,0 +1,6 @@
+Product = (flag Bool)
+
+w #String = [loop from [Product] |product|:
+    [if product.flag is true:yes]
+]
+[:[w:]]

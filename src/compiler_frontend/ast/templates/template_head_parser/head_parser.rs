@@ -1406,6 +1406,41 @@ fn parse_head_items(
 
         let item_start = token_stream.position();
         let prescanned = token_stream.head_roles().borrow_mut().remove(&item_start);
+        // A constant that hasn't folded has no role yet, and learning it changes which parser
+        // takes this item. Wait before parsing, so no parser is left suspended inside it.
+        if prescanned.is_none()
+            && context.lookups.is_none()
+            && context.has_active_declaration_schedule()
+            && let Some((reference, _)) = complete_head_operand(token_stream, item_start)
+            && token_stream
+                .token_ref_at(*reference.start())
+                .is_some_and(|operand| operand.tag() != TokenTag::TEMPLATE_HEAD)
+        {
+            let lookup = TemplateHeadLookup {
+                context,
+                expression_builder,
+                const_values,
+                path_fork,
+                environment: type_interner.environment(),
+            };
+            if let PrescannedHeadRole::Pending(declaration) = lookup.reference_role(
+                token_stream,
+                *reference.start(),
+                *reference.end(),
+                string_table,
+                false,
+            )? {
+                return Err(
+                    crate::compiler_frontend::ast::directive_wait::DirectiveWait::for_fact(
+                        crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact::Declaration(
+                            declaration,
+                        ),
+                        Some(token_stream.current_span()),
+                    )
+                    .into(),
+                );
+            }
+        }
         let grouped = token == TokenTag::OPEN_PARENTHESIS;
         let complete_operand = (grouped
             || token == TokenTag::PATH
@@ -1487,6 +1522,7 @@ fn parse_head_items(
                         const_values,
                         string_table,
                         path_fork,
+                        type_interner.environment(),
                         span.anchor,
                     )?,
                     None,
@@ -1756,6 +1792,7 @@ fn parse_head_items(
                             const_values,
                             string_table,
                             path_fork,
+                            type_interner.environment(),
                             value_span,
                         )?;
                         rebuilt_template.as_ref()
@@ -3200,6 +3237,36 @@ pub(super) fn parse_directive_operand_expression_with_resources(
     parse_structural_directive_operand(resources, StoredTemplateUse::ORDINARY)
 }
 
+/// Parses one operand which owns every token in its window, so a second value reports the
+/// ordinary missing operator instead of ending the operand, on the same line or a later one.
+pub(super) fn parse_bounded_operand_expression_with_resources(
+    resources: ExpressionParseResources<'_, '_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let token_stream = resources.token_stream;
+    let operand = parse_head_expression_with_resources_and_boundary(
+        ExpressionParseResources {
+            token_stream: &mut *token_stream,
+            ..resources
+        },
+        StoredTemplateUse::ORDINARY,
+        false,
+        false,
+        None,
+        None,
+    )?;
+
+    token_stream.skip_newlines();
+    if !token_stream.is_at_end() && token_stream.current_tag() != TokenTag::EOF {
+        return Err(token_lexical::invalid_expression(
+            InvalidExpressionReason::ExpectedOperatorBeforeExpression,
+            Some(token_stream.current_span()),
+        )
+        .into());
+    }
+
+    Ok(operand)
+}
+
 /// Parses the single operand of a structural directive from prepared resources.
 ///
 /// The caller supplies the receiving type and value mode. This parser owns only
@@ -3244,7 +3311,7 @@ fn parse_head_expression_with_resources_and_boundary(
         ExpressionParseResources {
             token_stream,
             scope_context: context,
-            type_interner,
+            type_interner: &mut *type_interner,
             expression_builder: &mut *expression_builder,
             const_values: &mut *const_values,
             expected_type,
@@ -3310,6 +3377,7 @@ fn parse_head_expression_with_resources_and_boundary(
             const_values,
             string_table,
             path_fork,
+            type_interner.environment(),
             span,
         )?
     } else {

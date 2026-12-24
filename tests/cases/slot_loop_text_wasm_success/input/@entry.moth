@@ -1,0 +1,16 @@
+spell #String = [loop from [Char] |c, i|:[i]=[c];]
+every_second #String = [loop from [Char] by 2 |c, i|:[i]=[c];]
+back_second #String = [loop from [Char] by -2 |c, i|:[i]=[c];]
+
+run {value String -> String:
+    return [:[spell:[value]]]
+}
+run_second {value String -> String:
+    return [:[every_second:[value]]]
+}
+-- Folded here, so the page only reads their text.
+folded #String = [spell:aé€😀]
+backwards #String = [back_second:abcdef]
+
+$runtime
+[:[folded]|[backwards]|[run("aé€😀")]|[run_second("aébcd")]]

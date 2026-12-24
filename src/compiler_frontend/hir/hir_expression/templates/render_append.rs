@@ -502,6 +502,56 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
+    /// The completed scratch collection of a source which is exactly one contribution.
+    ///
+    /// WHY: a capture is finished before its wrapper runs and nothing writes to it later, so
+    /// the loop can read it in place. Splicing it into a second scratch collection adds
+    /// another loop, which borrow analysis pays for in every combination of paths.
+    fn captured_slot_source(
+        &self,
+        source: &OwnedRuntimeTemplateNode,
+        context: Option<RuntimeTemplateAppendContext<'_>>,
+        collection_type: TypeId,
+    ) -> Result<Option<LocalId>, HirConstructionFailure> {
+        let Some(context) = context else {
+            return Ok(None);
+        };
+        let mut node = source;
+        loop {
+            node = match node {
+                OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &template.body {
+                    OwnedRuntimeTemplateBody::Render(node) => node,
+                    OwnedRuntimeTemplateBody::RuntimeSlotApplication(_) => return Ok(None),
+                },
+                OwnedRuntimeTemplateNode::Ordered {
+                    capacity_bound: None,
+                    body,
+                    ..
+                } => body,
+                OwnedRuntimeTemplateNode::Sequence { children, .. } => match children.as_slice() {
+                    [node] => node,
+                    _ => return Ok(None),
+                },
+                OwnedRuntimeTemplateNode::RuntimeSlotSite { site, .. } => {
+                    match context.slot_sites.and_then(|sites| sites.get(site.0)) {
+                        Some(site) => &site.render_root,
+                        None => return Ok(None),
+                    }
+                }
+                OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } => {
+                    let Some(RuntimeSlotSourceCapture::Accumulator(locals)) =
+                        context.source_capture(*source)
+                    else {
+                        return Ok(None);
+                    };
+                    let captured_type = self.local_type_id_or_error(locals.accumulator)?;
+                    return Ok((captured_type == collection_type).then_some(locals.accumulator));
+                }
+                _ => return Ok(None),
+            };
+        }
+    }
+
     pub(super) fn lower_slot_collection_loop_source(
         &mut self,
         slot_source: &OwnedRuntimeSlotLoopSource,
@@ -515,16 +565,26 @@ impl<'a> HirBuilder<'a> {
         >,
     ) -> Result<(), HirConstructionFailure> {
         let parent = parent.map(RuntimeTemplateAppendContext::without_output_tracking);
-        let mut lowered =
-            self.lower_ordered_child(&slot_source.source, anchor, parent, span_ref)?;
-        self.flush_expression_prelude(&mut lowered.prelude)?;
         let collection_type = self.lower_type_id(slot_source.collection_type)?;
+        let source =
+            match self.captured_slot_source(&slot_source.source, parent, collection_type)? {
+                Some(captured) => {
+                    let region = self.current_region_or_error()?;
+                    self.make_local_load_expression(captured, collection_type, span_ref, region)?
+                }
+                None => {
+                    let mut lowered =
+                        self.lower_ordered_child(&slot_source.source, anchor, parent, span_ref)?;
+                    self.flush_expression_prelude(&mut lowered.prelude)?;
+                    lowered.value
+                }
+            };
         let element_type = self.lower_type_id(slot_source.element_type)?;
         self.lower_slot_collection_loop_from_value(
             bindings,
-            lowered.value,
-            collection_type,
-            element_type,
+            source,
+            (collection_type, element_type),
+            slot_source.step,
             &span_ref.or(anchor.span()),
             emitter,
         )

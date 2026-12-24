@@ -1,0 +1,90 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = [
+    "MOTH-SYNTAX-0022", "MOTH-SYNTAX-0022", "MOTH-TYPE-0001", "MOTH-RULE-0048",
+    "MOTH-RULE-0048", "MOTH-RULE-0048", "MOTH-RULE-0082", "MOTH-RULE-0082",
+    "MOTH-RULE-0033",
+]
+
+# A comparison stays refused, on a Bool field too.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_loop_unsupported_operation"
+occurrence = 1
+path = "input/compare_bool/@entry.moth"
+line = 4
+column = 22
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/compare_bool/@entry.moth"
+line = 3
+
+# A value predicate's capture keeps its direct-read rule.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.slot_capture_unsupported_operation"
+occurrence = 2
+path = "input/predicate/@entry.moth"
+line = 3
+column = 60
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/predicate/@entry.moth"
+line = 3
+
+# Ordinary member and type errors, at the donor, when applications supply nothing.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+occurrence = 1
+path = "input/condition/@entry.moth"
+line = 4
+column = 17
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0048"
+occurrence = 1
+path = "input/discarded/@entry.moth"
+line = 4
+column = 24
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0048"
+occurrence = 2
+path = "input/payload/@entry.moth"
+line = 4
+column = 12
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0048"
+occurrence = 3
+path = "input/unknown/@entry.moth"
+line = 4
+column = 14
+
+# Private field and item types stay behind the wrapper's public surface.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 1
+path = "input/field_lib/@mod.moth"
+line = 3
+column = 12
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 2
+path = "input/item_lib/@mod.moth"
+line = 3
+column = 24
+
+# A default which builds its own type through the wrapper is still an ordinary cycle.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0033"
+occurrence = 1
+path = "input/cycle/@entry.moth"
+line = 3
+column = 32

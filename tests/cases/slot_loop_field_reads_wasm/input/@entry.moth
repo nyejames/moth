@@ -1,0 +1,6 @@
+@lib Product, rows
+
+line #String = [:[rows:[Product("Tea", true)][Product("Mug", false)]]]
+
+$runtime
+[:[line]]

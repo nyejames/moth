@@ -297,6 +297,7 @@ fn rebuilt_supplied_guard_body_inherits_the_receiving_output() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -416,6 +417,7 @@ fn rebuilt_schema_restores_a_selected_away_value_consumer() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -498,6 +500,7 @@ fn rebuilt_receiver_sites_keep_their_own_donor_owner() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -546,6 +549,7 @@ fn rebuilt_owned_default_becomes_local_string_constant() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -592,6 +596,7 @@ fn rebuilt_structural_default_preserves_piece_identity() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("structural template payload rebuilds")
@@ -641,6 +646,7 @@ fn rebuilt_default_retains_synthetic_interface_provenance() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -675,6 +681,7 @@ fn rebuilt_explicit_empty_default_stays_present() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -728,6 +735,7 @@ fn rebuilt_supplied_guard_resolves_on_application() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("template payload rebuilds")
@@ -976,6 +984,7 @@ fn projected_no_output_child_guard_survives_projection_and_rebuild() {
             &mut const_values,
             &mut string_table,
             &mut PathInternerFork::empty(),
+            &TypeEnvironment::new(),
             None,
         )
         .expect("template payload rebuilds")
@@ -1527,6 +1536,7 @@ fn rebuilt_guarded_receiver_keeps_inert_false_occurrence_and_replay() {
         &mut const_values,
         &mut string_table,
         &mut PathInternerFork::empty(),
+        &TypeEnvironment::new(),
         None,
     )
     .expect("guarded template rebuilds")
@@ -1664,6 +1674,8 @@ fn local_rebuild_keeps_a_selected_away_guarded_occurrence_inert() {
             }],
             receivers: &receivers,
             published_runs: Vec::new(),
+            type_environment: &TypeEnvironment::new(),
+            path_fork: &PathInternerFork::empty(),
         },
     )
     .expect("local pattern rebuilds");

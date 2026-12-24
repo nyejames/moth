@@ -15,6 +15,8 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     BindingTest, LocalBindingTest,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use std::num::NonZeroI64;
 use std::rc::Rc;
 
 use super::ids::{SlotOccurrenceId, TemplateIrId, TemplateIrNodeId};
@@ -35,7 +37,7 @@ use crate::compiler_frontend::ast::const_values::{
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView,
+    AstExpressionBuilder, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::file_value_resolution::structural_string;
 use crate::compiler_frontend::ast::templates::template::{
@@ -50,10 +52,11 @@ use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotReceiving
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver, SlotReceiverDefault,
-    TemplatePatternKind, TemplatePiece, TemplateSlot,
+    BindingRead, ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver,
+    SlotReceiverDefault, TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -254,6 +257,10 @@ fn local_slot_occurrence_exists(
 ///       memoised TIR root for every later reference.
 /// WHY: all references to one constant must share one TIR root, matching the single authored
 ///      initializer that imported references inline.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the published value, template store and AST owners are independent inputs."
+)]
 pub(crate) fn rebuild_const_template_reference(
     value: ConstValueId,
     store: &mut TemplateIrStore,
@@ -261,6 +268,7 @@ pub(crate) fn rebuild_const_template_reference(
     const_values: &mut ConstValueStore,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
+    type_environment: &TypeEnvironment,
     span: Option<SourceSpan>,
 ) -> Result<Option<Template>, ExpressionParseError> {
     if let Some(ConstValuePayload::Template {
@@ -339,7 +347,8 @@ pub(crate) fn rebuild_const_template_reference(
                 expression_builder: &mut *expression_builder,
                 const_values: &mut *const_values,
                 string_table: &mut *string_table,
-                path_fork: Some(path_fork),
+                paths: RebuildPaths::Consumer(path_fork),
+                type_environment,
                 published_insert: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
                     .then_some(value),
                 authored_body: matches!(pattern.kind, TemplatePatternKind::SlotInsert(_))
@@ -387,13 +396,39 @@ struct LoopBindingContext {
     index: Option<(PathId, TypeId)>,
 }
 
+/// An index read has no field chain.
+fn index_read(level: u32, coerced: Option<TypeId>) -> BindingRead<TypeId> {
+    BindingRead {
+        level,
+        fields: Box::default(),
+        coerced,
+    }
+}
+
+/// The path interner a rebuild reads field names from. Only a consumer rebuild of a published
+/// pattern interns fresh binding paths in it.
+enum RebuildPaths<'a> {
+    Consumer(&'a mut PathInternerFork),
+    Local(&'a PathInternerFork),
+}
+
+impl RebuildPaths<'_> {
+    fn get(&self) -> &PathInternerFork {
+        match self {
+            Self::Consumer(paths) => paths,
+            Self::Local(paths) => paths,
+        }
+    }
+}
+
 /// Borrowed services for one rebuild pass.
 struct Rebuild<'a> {
     store: &'a mut TemplateIrStore,
     expression_builder: &'a mut AstExpressionBuilder,
     const_values: &'a mut ConstValueStore,
     string_table: &'a mut StringTable,
-    path_fork: Option<&'a mut PathInternerFork>,
+    paths: RebuildPaths<'a>,
+    type_environment: &'a TypeEnvironment,
     published_insert: Option<ConstValueId>,
     /// Set for an insert whose pieces are its authored body, so their text is body layout.
     authored_body: bool,
@@ -410,6 +445,8 @@ pub(crate) struct LocalPatternRebuild<'a> {
     pub(crate) pieces: Vec<FoldedConstTemplatePiece>,
     pub(crate) receivers: &'a [SlotReceiver<LocalLeaves>],
     pub(crate) published_runs: Vec<ConstValueId>,
+    pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) path_fork: &'a PathInternerFork,
 }
 
 /// Install the selected local declaration once, before the constant binder
@@ -436,6 +473,8 @@ pub(crate) fn rebuild_local_pattern(
         pieces,
         receivers,
         published_runs,
+        type_environment,
+        path_fork,
     } = input;
     let mut completed = FxHashSet::default();
     let mut published_runs = published_runs.into_iter();
@@ -445,7 +484,8 @@ pub(crate) fn rebuild_local_pattern(
         expression_builder,
         const_values,
         string_table,
-        path_fork: None,
+        paths: RebuildPaths::Local(path_fork),
+        type_environment,
         published_insert: None,
         authored_body: false,
         span: template.span,
@@ -564,6 +604,7 @@ impl Rebuild<'_> {
                     item_path,
                     index_path,
                     value_lane,
+                    step,
                     body,
                     span,
                 } => {
@@ -579,9 +620,10 @@ impl Rebuild<'_> {
                         .into());
                     };
                     let span = span.or(self.span);
+                    let source_output = loop_output.slot_loop_source(value_lane);
                     let source_root =
-                        self.local_root(source_pieces, loop_output, completed, published_runs)?;
-                    let source = self.push_slot_source_child(source_root, loop_output, span)?;
+                        self.local_root(source_pieces, source_output, completed, published_runs)?;
+                    let source = self.push_slot_source_child(source_root, source_output, span)?;
                     let item = item_path.map(|path| (path, element_type));
                     let index = index_path
                         .map(|path| (path, builtin_type_ids::fixed_scalar(FixedScalar::I32)));
@@ -597,13 +639,13 @@ impl Rebuild<'_> {
                         item,
                         index,
                         value_lane,
+                        step,
                         body,
                         span,
                     )?
                 }
                 Piece::BindingTest {
-                    level,
-                    coerced,
+                    read,
                     test,
                     body,
                     span,
@@ -613,18 +655,16 @@ impl Rebuild<'_> {
                     let body_result = self.local_root(body, output, completed, published_runs);
                     self.pop_capture_binding(&test);
                     let body = body_result?;
-                    self.binding_test_node(level, coerced, test, body, span)?
+                    self.binding_test_node(&read, test, body, span)?
                 }
-                Piece::LoopItem {
-                    role,
-                    level,
-                    coerced,
-                } => self.loop_binding_read(false, level, coerced, output, role)?,
+                Piece::LoopItem { role, read } => {
+                    self.loop_binding_read(false, &read, output, role)?
+                }
                 Piece::LoopIndex {
                     role,
                     level,
                     coerced,
-                } => self.loop_binding_read(true, level, coerced, output, role)?,
+                } => self.loop_binding_read(true, &index_read(level, coerced), output, role)?,
                 Piece::SuppliedGuard { key, body, span } => {
                     self.guard_path.push(key);
                     let path = self.guard_path.clone();
@@ -1035,8 +1075,8 @@ impl Rebuild<'_> {
             }
             TemplatePiece::InsertValue { value, whole } => {
                 // A body's only child stays a direct interpolation for the importer's receiver.
-                let present_payload_binding = match self.path_fork.as_deref_mut() {
-                    Some(path_fork) if !*whole => Some(
+                let present_payload_binding = match &mut self.paths {
+                    RebuildPaths::Consumer(path_fork) if !*whole => Some(
                         path_fork
                             .try_intern_child(PathId::ROOT, self.string_table.intern("$present"))
                             .ok_or_else(token_lexical::logical_path_capacity)?,
@@ -1138,12 +1178,14 @@ impl Rebuild<'_> {
                 source,
                 bindings,
                 value_lane,
+                step,
                 body,
             } => {
+                let loop_output = ConstructionOutput::from_pattern_output(loop_output);
                 let ConstructionOutput::Ordered {
                     collection_type,
                     element_type,
-                } = ConstructionOutput::from_pattern_output(loop_output)
+                } = loop_output
                 else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -1151,10 +1193,7 @@ impl Rebuild<'_> {
                     )
                     .into());
                 };
-                let source_output = ConstructionOutput::Ordered {
-                    collection_type,
-                    element_type,
-                };
+                let source_output = loop_output.slot_loop_source(*value_lane);
                 let source_root = self.pieces_root(source, source_output)?;
                 let source = self.push_slot_source_child(source_root, source_output, self.span)?;
                 let occurrence = self.store.next_slot_occurrence_id();
@@ -1183,16 +1222,12 @@ impl Rebuild<'_> {
                     item,
                     index,
                     *value_lane,
+                    *step,
                     body,
                     self.span,
                 )
             }
-            TemplatePiece::BindingTest {
-                level,
-                coerced,
-                test,
-                body,
-            } => {
+            TemplatePiece::BindingTest { read, test, body } => {
                 let test = test.try_map(
                     |&type_id| {
                         let occurrence = self.store.next_slot_occurrence_id();
@@ -1205,18 +1240,16 @@ impl Rebuild<'_> {
                 let body_result = self.pieces_root(body, output);
                 self.pop_capture_binding(&test);
                 let body = body_result?;
-                self.binding_test_node(*level, *coerced, test, body, self.span)
+                self.binding_test_node(read, test, body, self.span)
             }
-            TemplatePiece::LoopItem {
-                role,
-                level,
-                coerced,
-            } => self.loop_binding_read(false, *level, *coerced, output, *role),
+            TemplatePiece::LoopItem { role, read } => {
+                self.loop_binding_read(false, read, output, *role)
+            }
             TemplatePiece::LoopIndex {
                 role,
                 level,
                 coerced,
-            } => self.loop_binding_read(true, *level, *coerced, output, *role),
+            } => self.loop_binding_read(true, &index_read(*level, *coerced), output, *role),
         }
     }
 
@@ -1306,7 +1339,7 @@ impl Rebuild<'_> {
         let component = self
             .string_table
             .intern(&format!("$slot_loop_{role}_{}", occurrence.index()));
-        let Some(path_fork) = self.path_fork.as_deref_mut() else {
+        let RebuildPaths::Consumer(path_fork) = &mut self.paths else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
                 "Published slot loop rebuild has no consumer path interner.",
@@ -1331,6 +1364,7 @@ impl Rebuild<'_> {
         item: Option<(PathId, TypeId)>,
         index: Option<(PathId, TypeId)>,
         value_lane: bool,
+        step: NonZeroI64,
         body: TemplateIrNodeId,
         span: Option<SourceSpan>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
@@ -1356,13 +1390,16 @@ impl Rebuild<'_> {
                 header_sites,
                 body,
                 aggregate_wrapper: None,
-                slot_source: Some(TirSlotLoopSource {
+                slot_source: Some(Box::new(TirSlotLoopSource {
                     key,
                     source,
                     collection_type,
                     element_type,
                     value_lane,
-                }),
+                    step,
+                    // The pattern positions the dependencies beside the loop, as its own piece.
+                    step_provenance: SyntheticInterfaceProvenance::empty(),
+                })),
             },
             span,
         )))
@@ -1386,26 +1423,17 @@ impl Rebuild<'_> {
 
     fn binding_test_node(
         &mut self,
-        level: u32,
-        coerced: Option<TypeId>,
+        read: &BindingRead<TypeId>,
         test: LocalBindingTest,
         body: TemplateIrNodeId,
         span: Option<SourceSpan>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
-        let subject = self
-            .loop_bindings
-            .get(level as usize)
-            .and_then(|context| context.item)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Binding test reached rebuild without its lexical binding.",
-                )
-            })?;
+        let (subject, subject_type) =
+            self.binding_value(false, read, span, ValueMode::ImmutableReference)?;
         let selector = TemplateBranchSelector::for_binding_test(
             test,
             subject,
-            coerced,
+            subject_type,
             span,
             self.expression_builder,
             self.const_values,
@@ -1421,40 +1449,64 @@ impl Rebuild<'_> {
         )))
     }
 
+    /// The expression a read denotes, built over its lexical binding with ordinary typed field
+    /// accesses, and that expression's type.
+    fn binding_value(
+        &mut self,
+        index: bool,
+        read: &BindingRead<TypeId>,
+        span: Option<SourceSpan>,
+        value_mode: ValueMode,
+    ) -> Result<(OwnedExpr, TypeId), ExpressionParseError> {
+        let broken = |message: &'static str| {
+            InfrastructureFailure::internal(CompilerStage::AstConstruction, message)
+        };
+        let context = self
+            .loop_bindings
+            .get(read.level as usize)
+            .ok_or_else(|| broken("Slot read reached rebuild without a lexical binding."))?;
+        let (path, mut type_id) = if index { context.index } else { context.item }
+            .ok_or_else(|| broken("Slot read reached rebuild without its declared binding."))?;
+        let mut expression = self
+            .expression_builder
+            .reference_with_type_id(path, type_id, span, value_mode)?;
+        for &common_index in &read.fields {
+            let field = self
+                .type_environment
+                .fields_for(type_id)
+                .and_then(|fields| fields.get(common_index as usize))
+                .ok_or_else(|| broken("Slot field read lost its field in the owner type."))?;
+            let name = self
+                .paths
+                .get()
+                .component(field.name)
+                .ok_or_else(|| broken("Slot field read lost its field name."))?;
+            type_id = field.type_id;
+            expression = self.expression_builder.field_access(
+                expression,
+                name,
+                common_index,
+                type_id,
+                span,
+                value_mode,
+            )?;
+        }
+        if let Some(coerced) = read.coerced {
+            expression = self.expression_builder.coerced(expression, coerced)?;
+            type_id = coerced;
+        }
+        Ok((expression, type_id))
+    }
+
     fn loop_binding_read(
         &mut self,
         index: bool,
-        level: u32,
-        coerced: Option<TypeId>,
+        read: &BindingRead<TypeId>,
         output: ConstructionOutput,
         role: Option<OrderedContributionRole>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {
-        let context = self
-            .loop_bindings
-            .get(level as usize)
-            .copied()
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Slot loop read reached rebuild without a lexical loop binding.",
-                )
-            })?;
-        let (path, type_id) =
-            if index { context.index } else { context.item }.ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Slot loop read reached rebuild without its declared binding.",
-                )
-            })?;
-        let mut expression = self.expression_builder.reference_with_type_id(
-            path,
-            type_id,
-            self.span,
-            ValueMode::ImmutableOwned,
-        )?;
-        if let Some(coerced) = coerced {
-            expression = self.expression_builder.coerced(expression, coerced)?;
-        }
+        let (expression, _) =
+            self.binding_value(index, read, self.span, ValueMode::ImmutableOwned)?;
         let mut node = TemplateIrNode::new(
             TemplateIrNodeKind::DynamicExpression {
                 expression: expression.id(),

@@ -1,0 +1,6 @@
+Product = (tags [String])
+
+w #String = [loop from [Product] |product|:
+    [loop product.tags |tag|:[tag]]
+]
+[:[w:]]

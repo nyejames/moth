@@ -1,0 +1,2 @@
+$export
+spell #String = [loop from [Char] |c|:[c].]

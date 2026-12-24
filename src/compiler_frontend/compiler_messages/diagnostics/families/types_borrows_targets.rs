@@ -154,6 +154,7 @@ unit_code! {
         PayloadFreeVariantValues = 27,
         CustomTypeCopy = 28,
         CustomTypeEquality = 29,
+        ReverseTextIteration = 30,
     }
 }
 

@@ -1,0 +1,21 @@
+@project name
+
+pick #{s String -> I32:
+    if s is "zz" { return 3 }
+    return 2
+}
+st #I32 = pick(name)
+skip #String = [loop from [String] by st |x|:[x]]
+lab #String = [:x[name]]
+defaulted #String = [:[from t = lab][from]]
+-- A filled slot leaves its project-derived default behind.
+$export
+filled {v String -> String:
+    return [:[defaulted:[in t:[v]][v]]]
+}
+$export
+filled_const #String = [defaulted:[in t:y][:z]]
+$export
+shown #String = [skip:[["a", "b", "c"]]]
+$export
+plain #String = [loop from [String] by 2 |x|:[x]]

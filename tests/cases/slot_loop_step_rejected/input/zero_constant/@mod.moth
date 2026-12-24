@@ -1,0 +1,3 @@
+none_left #I32 = 1 - 1
+$export
+cells #String = [loop from rows [String] by none_left |x|:[x]]

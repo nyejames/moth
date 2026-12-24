@@ -1,0 +1,29 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''0=a;2=c;4=e;|0=a;2=c;4=e;
+4=e;3=d;2=c;1=b;0=a;|4=e;3=d;2=c;1=b;0=a;
+5=f;3=d;1=b;|5=f;3=d;1=b;
+0=a;|0=a;
+4=e;1=b;|4=e;1=b;
+4=e;|4=e;
+0=a;|0=a;
+0=a;2=c;4=e;|0=a;2=c;4=e;|0=a;2=c;4=e;|0=a;2=c;4=e;
+0=a;0=a;|0=a;
+|
+edcba|edcba
+4=e;2=c;0=a;
+4=e;2=c;0=a;|4=e;2=c;0=a;
+0:Tea=4Tea;2:Pot=7Pot;|0:Tea=4Tea;2:Pot=7Pot;
+{20Potx7,22Potz7,}{10Mugx9,12Mugz9,}{00Teax4,02Teaz4,}|{20Potx7,22Potz7,}{10Mugx9,12Mugz9,}{00Teax4,02Teaz4,}
+0=a;2=c;4=e;|0=a;2=c;4=e;
+5=f;4=e;3=d;2=c;1=b;0=a;|5=f;3=d;1=b;|5=f;3=d;1=b;
+0=a;|0=a;|0=a;|||||
+4=e;1=b;|4=e;|0=a;|0=a;
+0:Tea=4Tea;2:Pot=7Pot;|0:Tea=4Tea;2:Pot=7Pot;
+{20Potx7,22Potz7,}{10Mugx9,12Mugz9,}{00Teax4,02Teaz4,}|{20Potx7,22Potz7,}{10Mugx9,12Mugz9,}{00Teax4,02Teaz4,}
+ace|e
+0=a;2=c;4=e;6=g;8=i;
+0=a;2=c;4=e;|5=f;3=d;1=b;|0=a;1=b;2=c;3=d;4=e;5=f;|0=a;2=c;4=e;'''

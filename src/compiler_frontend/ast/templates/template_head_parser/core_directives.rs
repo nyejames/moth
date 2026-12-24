@@ -11,7 +11,10 @@
 
 use super::control_flow_suffix::inline_token_range_span;
 use super::directive_args::{declaration_operand, reject_directive_operand};
-use super::head_parser::parse_directive_operand_expression_with_resources;
+use super::head_parser::{
+    parse_bounded_operand_expression_with_resources,
+    parse_directive_operand_expression_with_resources,
+};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstBodyPreparationError, ConstBodyReferenceScope, ConstExecutionServices,
@@ -29,6 +32,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
+use crate::compiler_frontend::ast::statements::loop_headers::validate_collection_step;
 use crate::compiler_frontend::ast::statements::match_patterns::{
     OptionCaptureBinding, parse_option_capture_binding,
 };
@@ -39,6 +43,7 @@ use crate::compiler_frontend::ast::templates::template::{
     BodyWhitespacePolicy, SlotDeclaration, SlotKey, SlotParameter,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
+use crate::compiler_frontend::ast::templates::template_control_flow::inline_source_consts_for_const_required_expression;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, collection_receiver_output,
 };
@@ -64,6 +69,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{
     FrozenStringTable, StringId, StringTable,
 };
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenIndex, TokenRange, TokenTag};
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_declared_type;
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -72,6 +78,7 @@ use crate::compiler_frontend::type_coercion::parse_context::{
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::grammar::{NumericLiteralKind, NumericLiteralSign};
 use rustc_hash::FxHashMap;
+use std::num::NonZeroI64;
 use std::sync::Arc;
 
 /// Typed result for the connected core-directive family.
@@ -1018,6 +1025,123 @@ fn parse_slot_default(
             parameter_default(parameter.lane, value, const_values)?
         }
     }))
+}
+
+/// Resolves a slot loop's `by` operand to its exact value under the wrapper declaration's
+/// visibility, with the dependencies of every constant it read.
+///
+/// WHAT: the operand is one compile-time value of a type ordinary collection loops accept.
+/// WHY: the published wrapper keeps only the number, so anything which differs between
+///      applications has no place to live.
+///
+/// `token_stream` holds exactly the operand's tokens.
+pub(super) fn parse_slot_loop_step(
+    directive_name: StringId,
+    token_stream: &mut AstCursor<'_>,
+    services: DeferredExpressionServices<'_, '_>,
+) -> CoreDirectiveResult<(NonZeroI64, SyntheticInterfaceProvenance)> {
+    let DeferredExpressionServices {
+        context: scope_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    } = services;
+    let operand_span = Some(token_stream.current_span());
+    let mut expected_type = ExpectedType::Infer;
+    let mut cast_target_context = CastTargetContext::None;
+    let value_mode = &ValueMode::ImmutableOwned;
+    let operand = match declaration_operand(
+        directive_name,
+        ExpressionParseResources {
+            token_stream,
+            scope_context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type: &mut expected_type,
+            cast_target_context: &mut cast_target_context,
+            value_mode,
+            string_table,
+            path_fork,
+        },
+        parse_bounded_operand_expression_with_resources,
+    ) {
+        Ok(operand) => operand,
+        // A runtime value, a parameter or an enclosing loop's binding, or arithmetic whose
+        // type only a function body could select.
+        Err(
+            ExpressionParseError::NonConstantReferenceInConstant(_)
+            | ExpressionParseError::NumericDeferral(_),
+        ) => {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SlotLoopStepNotConstant,
+                operand_span,
+            )
+            .into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let expression = expression_builder.view_owned(operand)?;
+    let span = expression.span().or(operand_span);
+    let root = expression.id();
+    let resolved = inline_source_consts_for_const_required_expression(
+        root,
+        scope_context,
+        expression_builder,
+        const_values,
+        string_table,
+        path_fork,
+    )?;
+
+    let not_constant = || {
+        templates::invalid_template_structure(
+            InvalidTemplateStructureReason::SlotLoopStepNotConstant,
+            span,
+        )
+    };
+    let expression = expression_builder.view(resolved)?;
+    let mut unwrapped = expression;
+    while let ExpressionOperationView::Coerce { value, .. } = unwrapped.operation() {
+        unwrapped = value;
+    }
+    let ExpressionOperationView::Constant(value) = unwrapped.operation() else {
+        return Err(not_constant().into());
+    };
+    validate_collection_step(expression, type_interner.environment(), const_values)?;
+
+    let value = const_values.with_occurrence_provenance(expression, value)?;
+    let provenance = const_values
+        .metadata(value)
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "a slot loop step lost its constant metadata",
+            )
+        })?
+        .synthetic_interface_provenance
+        .clone();
+    let mut payload = const_values.payload(value);
+    while let Some(ConstValuePayload::Coerced(inner)) = payload {
+        payload = const_values.payload(*inner);
+    }
+    let step = match payload {
+        Some(ConstValuePayload::FixedScalar(scalar)) => scalar.as_i64(),
+        Some(ConstValuePayload::Number(number)) => number
+            .to_integer_exact()
+            .ok()
+            .and_then(|integer| i64::try_from(integer).ok()),
+        _ => None,
+    };
+    let Some(step) = step.and_then(NonZeroI64::new) else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "a validated slot loop step had no nonzero integer value",
+        )
+        .into());
+    };
+    Ok((step, provenance))
 }
 
 /// Reads the constant `String` id behind a compile-time expression.

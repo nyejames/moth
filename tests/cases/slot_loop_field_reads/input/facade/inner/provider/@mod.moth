@@ -1,0 +1,31 @@
+$export
+Maker = (name String)
+$export
+Product = (name String, price I32, in_stock Bool, maker Maker)
+$export
+Box type T = (value T)
+
+mark #String = [:<b>[from]</b>]
+frame #String = [:<[from head]|[from]>]
+count #String = [loop from [String] |entry|:<[entry]>]
+
+$export
+names #String = [loop from [Product] |product, index|:[index]:[product.name]=[product.price];]
+$export
+makers #String = [loop from [Product] |product|:[product.maker.name],]
+$export
+stock #String = [loop from [Product] |product, i|:[if product.in_stock:+[i]][if not product.in_stock:-[product.name]];]
+$export
+flags #String = [loop from [Bool] |on, i|:[if on:y[i]][if not on:n[i]];]
+$export
+outer #String = [loop from rows [Product] |product|:{[loop from extras [String] |extra|:[product.maker.name][extra][product.price][if product.in_stock:!];]}]
+$export
+repeated #String = [loop from 1 [Product] |product|:[product.price][product.price][product.name][product.name];]
+$export
+passed #String = [loop from [Product] |product|:[mark:[product.maker.name]][mark, product.name][frame:[in head:[product.name]][product.price]]]
+$export
+presence #String = [loop from [Product] |product|:([count:[if product.in_stock:[""]]])]
+$export
+amounts #[I32] = [loop from [Product] |product|:[product.price]]
+$export
+boxes #String = [loop from [Box of String] |box|:[box.value];]

@@ -1,0 +1,3 @@
+stride #U32 = 2
+$export
+cells #String = [loop from rows [String] by stride |x|:[x]]

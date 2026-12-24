@@ -25,6 +25,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidTemplateStructureReason, TypeMismatchContext,
 };
+use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_template::TemplateOutput;
@@ -61,6 +62,21 @@ pub(crate) enum ContributionPosition {
 }
 
 impl ConstructionOutput {
+    /// The output a slot loop's source composes, from the collection the loop declares.
+    ///
+    /// `[Char]` is `String`, so its source is the ordinary text slot and the loop visits the
+    /// scalars of that text. A value lane holds one member of its element type, `Char` included.
+    pub(crate) fn slot_loop_source(self, value_lane: bool) -> Self {
+        match self {
+            Self::Ordered { element_type, .. }
+                if !value_lane && element_type == builtin_type_ids::CHAR =>
+            {
+                Self::Text
+            }
+            output => output,
+        }
+    }
+
     /// The stored-pattern form of this output.
     pub(crate) fn pattern_output(self) -> TemplateOutput<TypeId> {
         match self {

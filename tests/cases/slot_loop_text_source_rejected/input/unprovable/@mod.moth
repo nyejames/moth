@@ -1,0 +1,6 @@
+spell #String = [loop from [Char] |c|:[c].]
+
+f {v String -> String:
+    fit [6 Char] = [spell:[v]]
+    return "done"
+}

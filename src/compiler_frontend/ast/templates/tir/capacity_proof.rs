@@ -583,7 +583,8 @@ impl<'a> Proof<'a> {
                 }
                 let mut source_awaits = false;
                 let count = match slot_source {
-                    // The owned source construction bounds the elements the loop visits.
+                    // The owned source construction bounds the elements, and the stride how
+                    // many of them the loop visits.
                     Some(source) => {
                         let bound = self.node(view, source.source, input)?;
                         source_awaits = bound.awaits_call;
@@ -592,6 +593,7 @@ impl<'a> Proof<'a> {
                             // A value lane holds exactly one member.
                             _ => source.value_lane.then_some(1),
                         }
+                        .map(|length| length.div_ceil(u128::from(source.step.get().unsigned_abs())))
                     }
                     None => self.loop_count(view, header)?,
                 };

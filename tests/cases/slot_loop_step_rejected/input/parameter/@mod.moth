@@ -1,0 +1,5 @@
+$export
+make {stride I32, rows [String] -> String:
+    w #String = [loop from [String] by stride |x|:[x]]
+    return [:[w:[rows]]]
+}

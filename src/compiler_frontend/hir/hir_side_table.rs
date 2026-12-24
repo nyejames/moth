@@ -651,6 +651,8 @@ pub(crate) struct HirSideTable {
     /// Subjects whose selection remains relevant to each projected capture alias.
     pattern_capture_subjects: FxHashMap<LocalId, HirPlace>,
     guarded_text_iterations: FxHashSet<LocalId>,
+    /// Guarded text captures whose loop visits scalars from the end, with that loop's site.
+    reverse_text_iterations: FxHashMap<LocalId, Option<SourceSpan>>,
     /// Authored place text for call-operand captures, such as `holder.items`. Kept apart from
     /// `local_names`, which also feeds backend identifiers.
     operand_capture_displays: FxHashMap<LocalId, PathId>,
@@ -733,6 +735,7 @@ impl HirSideTable {
         self.local_origins.clear();
         self.pattern_capture_subjects.clear();
         self.guarded_text_iterations.clear();
+        self.reverse_text_iterations.clear();
         self.generated_collection_calls.clear();
         self.operand_capture_displays.clear();
         self.call_operands.rows = None;
@@ -807,6 +810,8 @@ impl HirSideTable {
             .retain(|id, _| live_locals.contains(id));
         self.guarded_text_iterations
             .retain(|id| live_locals.contains(id));
+        self.reverse_text_iterations
+            .retain(|id, _| live_locals.contains(id));
         self.generated_collection_calls
             .retain(|id| live_statements.contains(id));
         self.operand_capture_displays
@@ -1108,6 +1113,18 @@ impl HirSideTable {
     /// Mark the immutable source captured by a loop whose CFG guards every scalar index.
     pub(crate) fn record_guarded_text_iteration(&mut self, source: LocalId) {
         self.guarded_text_iterations.insert(source);
+    }
+
+    pub(crate) fn record_reverse_text_iteration(
+        &mut self,
+        source: LocalId,
+        span: Option<SourceSpan>,
+    ) {
+        self.reverse_text_iterations.insert(source, span);
+    }
+
+    pub(crate) fn reverse_text_iteration(&self, source: LocalId) -> Option<Option<SourceSpan>> {
+        self.reverse_text_iterations.get(&source).copied()
     }
 
     pub(crate) fn is_guarded_text_iteration(&self, source: LocalId) -> bool {

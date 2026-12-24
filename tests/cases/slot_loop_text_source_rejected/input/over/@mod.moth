@@ -1,0 +1,3 @@
+spell #String = [loop from [Char] |c|:[c].]
+-- `é.€.` is four scalars.
+fit #[3 Char] = [spell:é€]

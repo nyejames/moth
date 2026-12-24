@@ -1,0 +1,9 @@
+@project name
+
+lab #String = [:x[name]]
+w #String = [:[from t String = lab][from]]
+
+$export
+run {v String -> String:
+    return [:[w:[v]]]
+}

@@ -13,10 +13,12 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
-    ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
-    for_each_named_type_in_parsed_ref,
+    ParsedNamedTypeReference, TypeAnnotationContext, TypeLineBreaks,
+    collect_capacity_references_in_parsed_ref, for_each_named_type_in_parsed_ref,
+    parse_type_annotation_cursor,
 };
 use crate::compiler_frontend::headers::binding_environment::{
     HeaderBindingEnvironment, ResolvedQualifiedTarget,
@@ -37,7 +39,9 @@ use crate::compiler_frontend::paths::file_references::{
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenCursor, TokenRange};
+use crate::compiler_frontend::tokenizer::tokens::{
+    SourceTokens, TokenCursor, TokenRange, TokenTag,
+};
 use crate::compiler_frontend::utilities::token_scan::InitializerReference;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashSet;
@@ -84,6 +88,76 @@ pub(super) fn collect_constant_type_hints(
         &declaration_syntax.type_annotation,
         capacity_references,
     );
+    Ok(())
+}
+
+/// Collect ordering hints for the types slot loops iterate, spelled `loop from [T]` inside a
+/// constant's initializer or a const function's body.
+///
+/// WHY: the wrapper reads fields of `T` while it is built, so `T` and every type its members
+/// reach must publish their members first, however the declarations are ordered. A nominal
+/// named only inside an expression creates no edge of its own.
+///
+/// `tokens` starts at or before the authored code and `end` bounds it. Malformed syntax is left
+/// to the expression parser, which reports it.
+pub(super) fn collect_slot_source_type_hints(
+    mut tokens: DeclarationCursor<'_>,
+    end: usize,
+    context: &mut HeaderBuildContext<'_>,
+    hints: &mut HashSet<LocalDeclarationOrderingHint>,
+) -> Result<(), HeaderParseFailure> {
+    while tokens.position() < end && tokens.current_tag() != TokenTag::EOF {
+        if tokens.current_tag() != TokenTag::LOOP {
+            tokens.advance();
+            continue;
+        }
+        tokens.advance();
+        tokens.skip_newlines();
+        if tokens.current_tag() != TokenTag::FROM {
+            continue;
+        }
+        // Step over the optional slot key to the `[T]` source type.
+        while !matches!(
+            tokens.current_tag(),
+            TokenTag::TEMPLATE_HEAD
+                | TokenTag::START_TEMPLATE_BODY
+                | TokenTag::TEMPLATE_CLOSE
+                | TokenTag::EOF
+        ) {
+            tokens.advance();
+        }
+        if tokens.current_tag() != TokenTag::TEMPLATE_HEAD {
+            continue;
+        }
+        let source_type = match parse_type_annotation_cursor(
+            &mut tokens,
+            TypeAnnotationContext::SignatureParameter,
+            context.string_table,
+            TypeLineBreaks::Whitespace,
+        ) {
+            Ok(source_type) => source_type,
+            Err(HeaderParseFailure::Diagnostic(_)) => continue,
+            Err(failure) => return Err(failure),
+        };
+        let mut hint_error = None;
+        for_each_named_type_in_parsed_ref(&source_type, &mut |type_reference| {
+            if hint_error.is_none() {
+                hint_error = collect_named_type_ordering_hint(
+                    type_reference,
+                    context.file_dependency_clauses,
+                    context.dependency_selections,
+                    context.source_file,
+                    context.string_table,
+                    context.path_fork,
+                    hints,
+                )
+                .err();
+            }
+        });
+        if let Some(error) = hint_error {
+            return Err(error);
+        }
+    }
     Ok(())
 }
 

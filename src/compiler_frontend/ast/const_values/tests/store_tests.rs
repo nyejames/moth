@@ -609,6 +609,7 @@ fn template_default_height_counts_nested_lists_fallbacks_and_coercions() {
                     index: false,
                 },
                 value_lane: false,
+                step: crate::compiler_frontend::ast::templates::tir::FORWARD_SLOT_STEP,
                 body: vec![TemplatePiece::Splice(coerced)],
             }],
         }];

@@ -340,6 +340,7 @@ pub enum UnsupportedBackendFeatureReason {
     PayloadFreeVariantValues,
     CustomTypeCopy,
     CustomTypeEquality,
+    ReverseTextIteration,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -377,6 +378,7 @@ impl UnsupportedBackendFeatureReason {
             Self::PayloadFreeVariantValues => "payload-free variant values",
             Self::CustomTypeCopy => "copying Custom Type values",
             Self::CustomTypeEquality => "comparing Custom Type values for equality",
+            Self::ReverseTextIteration => "reverse text iteration",
         }
     }
 }
@@ -1240,8 +1242,8 @@ pub enum InvalidTemplateStructureReason {
     SlotLoopSourceNotCollection,
     /// A slot loop source carried a fallback value.
     SlotLoopFallbackNotAllowed,
-    /// A slot loop source carried a `by` step.
-    SlotLoopStepNotSupported,
+    /// A slot loop `by` step was not a compile-time value.
+    SlotLoopStepNotConstant,
     /// A slot-loop body performs an operation V1 cannot publish or rebuild.
     SlotLoopUnsupportedOperation {
         operation: SlotLoopOperation,
@@ -1252,8 +1254,6 @@ pub enum InvalidTemplateStructureReason {
     },
     /// A slot loop shares its template head with values, spreads or a receiver.
     SlotLoopSharedHead,
-    /// A slot loop names `[Char]`, which is `String`, as its source.
-    SlotLoopTextSource,
     OrderedConstruction {
         restriction: OrderedConstructionRestriction,
     },

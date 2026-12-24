@@ -320,7 +320,7 @@ dispatch, implicit dependencies in config or callbacks into the parser.
 ## Outside this design
 
 - Computation on each item of a slot loop. The
-  [slot loop plan](roadmap/plans/slot-loop-expansion-plan.md) owns it.
+  [roadmap](roadmap/roadmap.md#slot-loop-operations) records the evidence it needs.
 - Public SDK registration of root destinations and reads of their values. The
   [typed builder SDK plan](roadmap/plans/typed-builder-sdk-plan.md) owns both.
 - Stored inserts and open wrappers inside a const function.

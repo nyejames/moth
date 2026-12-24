@@ -39,6 +39,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{TestOperand, constant_leaf};
+use crate::compiler_frontend::ast::templates::tir::FORWARD_SLOT_STEP;
 use crate::compiler_frontend::ast::templates::tir::ids::{
     ExpressionSiteId, NumericTemplateIntakeSiteId, SlotOccurrenceId, TemplateIrId,
     TemplateIrNodeId, TemplateSlotPlanId,
@@ -69,6 +70,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -1068,7 +1070,7 @@ impl TemplateIrStore {
             return Err(broken().into());
         };
         let span = conditional.span;
-        let (_, coerced, test) = selector
+        let (read, test) = selector
             .binding_test(selector.condition_expression(), expressions, const_values)?
             .ok_or_else(broken)?;
         // A predicate's constants are the completed literals its parser built.
@@ -1085,10 +1087,20 @@ impl TemplateIrStore {
                 Ok(constant_leaf(view, value, const_values)?)
             },
         )?;
+        // The predicate tests its parameter directly, never one of its fields.
+        let mut subject = expressions.reference_with_type_id(
+            item,
+            parameter.type_id,
+            span,
+            ValueMode::ImmutableReference,
+        )?;
+        if let Some(coerced) = read.coerced {
+            subject = expressions.coerced(subject, coerced)?;
+        }
         let selector = TemplateBranchSelector::for_binding_test(
             test,
-            (item, parameter.type_id),
-            coerced,
+            subject,
+            read.coerced.unwrap_or(parameter.type_id),
             span,
             expressions,
             const_values,
@@ -1145,7 +1157,7 @@ impl TemplateIrStore {
                 header_sites,
                 body,
                 aggregate_wrapper: None,
-                slot_source: Some(source),
+                slot_source: Some(Box::new(source)),
             },
             span,
         ))
@@ -1303,6 +1315,8 @@ impl TemplateIrStore {
                         collection_type,
                         element_type: parameter.type_id,
                         value_lane: true,
+                        step: FORWARD_SLOT_STEP,
+                        step_provenance: SyntheticInterfaceProvenance::empty(),
                     },
                     conditional,
                     span,

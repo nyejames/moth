@@ -2264,6 +2264,58 @@ pub(crate) fn fold_expression_with_bindings(
     walk.finish()
 }
 
+/// Selects the member at `index` from the completed record a field read's `base` holds.
+///
+/// The replacement keeps the read's authored metadata and carries the returned dependencies of
+/// every traversed value. `None` means the base is not a completed record.
+pub(crate) fn project_completed_field(
+    authored: ExprId,
+    base: ExprId,
+    index: usize,
+    builder: &mut AstExpressionBuilder,
+    constants: &ConstValueStore,
+) -> Result<Option<(ExprId, SyntheticInterfaceProvenance)>, ConstantFoldError> {
+    let lost = || {
+        InfrastructureFailure::internal(
+            CompilerStage::ConstantEvaluation,
+            "Field projection lost its completed record member.",
+        )
+    };
+    let base = builder.view(base)?;
+    let mut value = match base.operation() {
+        ExpressionOperationView::Constant(value) => value,
+        ExpressionOperationView::Reference(path) => {
+            let Some(value) = constants.value_for_path(&path) else {
+                return Ok(None);
+            };
+            value
+        }
+        _ => return Ok(None),
+    };
+    let mut provenance = base
+        .occurrence_facts()
+        .map(|facts| facts.provenance.clone())
+        .unwrap_or_default();
+    let field = loop {
+        let metadata = constants.metadata(value).ok_or_else(lost)?;
+        provenance = provenance.union(&metadata.synthetic_interface_provenance);
+        match constants.payload(value) {
+            Some(ConstValuePayload::Coerced(inner)) => value = *inner,
+            Some(ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. }) => {
+                break fields.get(index).ok_or_else(lost)?.value;
+            }
+            _ => return Ok(None),
+        }
+    };
+    let metadata = constants.metadata(field).ok_or_else(lost)?;
+    provenance = provenance.union(&metadata.synthetic_interface_provenance);
+    let view = builder.view(authored)?;
+    let selected = builder.constant(field, metadata.type_id, view.span(), view.value_mode())?;
+    let selected = builder.with_synthetic_interface_provenance(selected, provenance.clone())?;
+    let selected = builder.preserve_authored_metadata(selected, builder.own(authored))?;
+    Ok(Some((selected.id(), provenance)))
+}
+
 impl SubstituteWalk {
     pub(crate) fn new(root: ExprId) -> Self {
         Self {
@@ -2326,7 +2378,25 @@ impl SubstituteWalk {
                 } => {
                     let root = builder.own(expression);
                     let replacements = builder.own_slice(&self.results[base..]);
-                    let result = rewrite_expression_children(builder, root, replacements)?.id();
+                    let mut result = rewrite_expression_children(builder, root, replacements)?.id();
+                    // A field read of a substituted record binding selects its member.
+                    if result != expression
+                        && matches!(folding.coverage, BindingFoldCoverage::Changed)
+                        && let ExpressionOperationView::FieldAccess {
+                            base, common_index, ..
+                        } = builder.view(result)?.operation()
+                    {
+                        let base = base.id();
+                        if let Some((selected, _)) = project_completed_field(
+                            result,
+                            base,
+                            common_index as usize,
+                            builder,
+                            constants,
+                        )? {
+                            result = selected;
+                        }
+                    }
                     let result = if can_fold
                         && (result != expression
                             || matches!(folding.coverage, BindingFoldCoverage::All))

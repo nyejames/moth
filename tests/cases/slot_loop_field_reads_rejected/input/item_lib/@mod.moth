@@ -1,0 +1,3 @@
+Product = (name String)
+$export
+w #String = [loop from [Product] |product|:[product.name]]

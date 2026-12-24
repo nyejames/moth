@@ -12,7 +12,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    AuthoredBindingTest, BindingTest,
+    AuthoredBindingTest, BindingTest, binding_projection,
 };
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateBranchSelector, TemplateLoopHeader, collect_pattern_capture_binding_paths,
@@ -744,21 +744,26 @@ impl PreparationWalk<'_> {
                                 self.expressions,
                                 self.const_values,
                             )?
-                            .filter(|(subject, _, _)| {
+                            .filter(|(read, _)| {
                                 self.slot_captures
                                     .iter()
                                     .rev()
-                                    .any(|capture| capture.path == *subject)
+                                    .any(|capture| capture.path == read.subject)
                             })
                     };
+                    // A value predicate's capture admits direct tests only. A loop item and its
+                    // fields admit a Boolean read and the optional read that interpolates them.
                     let tested = match tested {
-                        Some((subject, coerced, test))
-                            if self.is_predicate_capture(subject)
-                                || self.selects_only_payload(view, *body, &test)? =>
-                        {
-                            Some((subject, coerced, test))
+                        Some((read, test)) => {
+                            let admitted = if self.is_predicate_capture(read.subject) {
+                                read.fields.is_empty()
+                            } else {
+                                matches!(test, BindingTest::Is(_))
+                                    || self.selects_only_payload(view, *body, &test)?
+                            };
+                            admitted.then_some(test)
                         }
-                        _ => None,
+                        None => None,
                     };
                     if tested.is_none() {
                         self.validate_slot_operation(
@@ -781,7 +786,7 @@ impl PreparationWalk<'_> {
                         self.record_runtime(RuntimeTemplateReason::RuntimeExpression);
                     }
                     let inherited = self.slot_captures.len();
-                    if let Some((_, _, BindingTest::Present((path, _)))) = tested {
+                    if let Some(BindingTest::Present((path, _))) = tested {
                         self.slot_captures.push(SlotCapture {
                             path,
                             header: node.span,
@@ -1095,7 +1100,15 @@ impl PreparationWalk<'_> {
                 | ExpressionOperationView::Template(_)
                 | ExpressionOperationView::RuntimeTemplate(_)
                 | ExpressionOperationView::RuntimeSlotApplication(_) => return Ok(()),
-                ExpressionOperationView::FieldAccess { .. } => SlotLoopOperation::Field,
+                ExpressionOperationView::FieldAccess { .. } => {
+                    // A loop item's common-field chain is placed like the item itself.
+                    if binding_projection(operation)?
+                        .is_some_and(|read| !self.is_predicate_capture(read.subject))
+                    {
+                        return Ok(());
+                    }
+                    SlotLoopOperation::Field
+                }
                 ExpressionOperationView::Call(_)
                 | ExpressionOperationView::MethodCall { .. }
                 | ExpressionOperationView::CollectionBuiltin { .. }
@@ -1322,6 +1335,14 @@ impl PreparationWalk<'_> {
                         )
                     ),
                     ExpressionOperationView::Reference(path) => loop_binding_paths.contains(&path),
+                    // Folding projects the field once its root binding is substituted.
+                    ExpressionOperationView::FieldAccess { .. } => {
+                        let facts =
+                            self.walk_expression(view, *scrutinee, loop_binding_paths, role)?;
+                        let is_const = facts.const_evaluable;
+                        selector_facts.merge(facts);
+                        is_const
+                    }
                     ExpressionOperationView::Coerce { value, .. } => {
                         let value_facts =
                             self.walk_expression(view, value.id(), loop_binding_paths, role)?;

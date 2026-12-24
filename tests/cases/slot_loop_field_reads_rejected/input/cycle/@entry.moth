@@ -1,0 +1,3 @@
+w #String = [loop from [Product] |product|:[product.name]]
+[:ok]
+Product = (name String = [:[w:[Product()]]])

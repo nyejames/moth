@@ -27300,3 +27300,94 @@ path = "source_constraint_not_fail_error_slot_unhandled_rejected"
 tags = ["integration", "language", "constraints", "results", "diagnostics"]
 contract = "language.constraints.not_fail_keeps_callable_contract"
 role = "boundary"
+
+[[case]]
+id = "slot_loop_field_reads"
+path = "slot_loop_field_reads"
+tags = ["integration", "templates", "slots", "imports", "const", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_field_reads_rejected"
+path = "slot_loop_field_reads_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_field_reads_wasm"
+path = "slot_loop_field_reads_wasm"
+tags = ["integration", "templates", "slots", "imports", "const", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_field_reads_runtime_wasm_rejected"
+path = "slot_loop_field_reads_runtime_wasm_rejected"
+tags = ["integration", "templates", "slots", "imports", "const", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step"
+path = "slot_loop_step"
+tags = ["integration", "templates", "slots", "imports", "const", "runtime"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step_project_constant_rejected"
+path = "slot_loop_step_project_constant_rejected"
+tags = ["integration", "templates", "slots", "imports", "const", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step_project_runtime_rejected"
+path = "slot_loop_step_project_runtime_rejected"
+tags = ["integration", "templates", "slots", "imports", "const", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step_project_imported_rejected"
+path = "slot_loop_step_project_imported_rejected"
+tags = ["integration", "templates", "slots", "imports", "const", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_step_project_private"
+path = "slot_loop_step_project_private"
+tags = ["integration", "templates", "slots", "imports", "const", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_default_project_runtime_rejected"
+path = "slot_default_project_runtime_rejected"
+tags = ["integration", "templates", "slots", "imports", "const", "diagnostics"]
+contract = "language.templates.slot_default_type"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_text_success"
+path = "slot_loop_text_success"
+tags = ["integration", "templates", "slots", "loops", "imports", "resources"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_text_wasm_success"
+path = "slot_loop_text_wasm_success"
+tags = ["integration", "templates", "slots", "loops", "wasm"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "slot_loop_text_wasm_reverse_rejected"
+path = "slot_loop_text_wasm_reverse_rejected"
+tags = ["integration", "templates", "slots", "loops", "wasm", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"

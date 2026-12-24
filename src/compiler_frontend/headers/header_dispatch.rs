@@ -44,7 +44,7 @@ use super::trait_headers::{
 };
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::ordering_hints::{
-    collect_constant_type_hints, collect_named_type_ordering_hint,
+    collect_constant_type_hints, collect_named_type_ordering_hint, collect_slot_source_type_hints,
 };
 use crate::compiler_frontend::headers::types::{
     Header, HeaderBuildContext, HeaderExportMode, HeaderKind, LocalDeclarationOrderingHint,
@@ -452,12 +452,22 @@ pub(super) fn create_header(
                 )?;
             }
 
+            let body_start = DeclarationCursor::new(*cursor);
             body_range = capture_function_body_range_from_cursor(
                 cursor,
                 file_id,
                 opening,
                 context.string_table,
             )?;
+            // A const function builds its slot loops while constants fold.
+            if evaluation == CallableEvaluation::Const {
+                collect_slot_source_type_hints(
+                    body_start,
+                    DeclarationCursor::new(*cursor).position(),
+                    context,
+                    &mut local_ordering_hints,
+                )?;
+            }
 
             kind = HeaderKind::Function {
                 generic_parameters,
@@ -849,7 +859,8 @@ fn create_constant_header_payload(
         )
         .into());
     };
-    let (declaration_syntax, cursor_position) = {
+    let declaration_start = *cursor;
+    let (declaration_syntax, cursor_position, declaration_end) = {
         let mut declaration_cursor = DeclarationCursor::new(*cursor);
         let mut declaration_syntax = parse_declaration_syntax(
             &mut declaration_cursor,
@@ -868,7 +879,11 @@ fn create_constant_header_payload(
                 collect_scanned_symbol_references(facts, file_id, context.string_table);
         }
         let cursor_position = declaration_cursor.canonical_cursor().position();
-        (declaration_syntax, cursor_position)
+        (
+            declaration_syntax,
+            cursor_position,
+            declaration_cursor.position(),
+        )
     };
     set_cursor_position(
         cursor,
@@ -899,6 +914,14 @@ fn create_constant_header_payload(
         local_ordering_hints,
         capacity_references,
     )?;
+    if !declaration_syntax.initializer_references.is_empty() {
+        collect_slot_source_type_hints(
+            DeclarationCursor::new(declaration_start),
+            declaration_end,
+            context,
+            local_ordering_hints,
+        )?;
+    }
 
     Ok(declaration_syntax)
 }

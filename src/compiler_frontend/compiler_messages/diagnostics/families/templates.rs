@@ -596,10 +596,9 @@ unit_code! {
         SlotLoopFixedCapacitySource = 55,
         SlotLoopSourceNotCollection = 56,
         SlotLoopFallbackNotAllowed = 57,
-        SlotLoopStepNotSupported = 58,
+        SlotLoopStepNotConstant = 58,
         SlotLoopUnsupportedOperation = 59,
         SlotLoopSharedHead = 60,
-        SlotLoopTextSource = 61,
         SlotLoopMissingItemBinding = 62,
         SlotCaptureUnsupportedOperation = 63,
         MissingRequiredBuilderRootSlot = 64,
@@ -838,8 +837,8 @@ impl InvalidTemplateStructureCode {
             InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed => {
                 (Self::SlotLoopFallbackNotAllowed, None, None)
             }
-            InvalidTemplateStructureReason::SlotLoopStepNotSupported => {
-                (Self::SlotLoopStepNotSupported, None, None)
+            InvalidTemplateStructureReason::SlotLoopStepNotConstant => {
+                (Self::SlotLoopStepNotConstant, None, None)
             }
             InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation } => (
                 Self::SlotLoopUnsupportedOperation,
@@ -853,9 +852,6 @@ impl InvalidTemplateStructureCode {
             ),
             InvalidTemplateStructureReason::SlotLoopSharedHead => {
                 (Self::SlotLoopSharedHead, None, None)
-            }
-            InvalidTemplateStructureReason::SlotLoopTextSource => {
-                (Self::SlotLoopTextSource, None, None)
             }
             InvalidTemplateStructureReason::OrderedConstruction { restriction } => (
                 Self::OrderedConstruction,
@@ -1025,8 +1021,8 @@ impl InvalidTemplateStructureCode {
             Self::SlotLoopFallbackNotAllowed => {
                 InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed
             }
-            Self::SlotLoopStepNotSupported => {
-                InvalidTemplateStructureReason::SlotLoopStepNotSupported
+            Self::SlotLoopStepNotConstant => {
+                InvalidTemplateStructureReason::SlotLoopStepNotConstant
             }
             Self::SlotLoopUnsupportedOperation => {
                 InvalidTemplateStructureReason::SlotLoopUnsupportedOperation {
@@ -1039,7 +1035,6 @@ impl InvalidTemplateStructureCode {
                 }
             }
             Self::SlotLoopSharedHead => InvalidTemplateStructureReason::SlotLoopSharedHead,
-            Self::SlotLoopTextSource => InvalidTemplateStructureReason::SlotLoopTextSource,
             Self::OrderedConstruction => InvalidTemplateStructureReason::OrderedConstruction {
                 restriction: ordered_construction_restriction_from_code(limit?)?,
             },

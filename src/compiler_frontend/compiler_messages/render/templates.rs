@@ -711,15 +711,15 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
         InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed => {
             "A slot loop source cannot have a fallback. Supply the collection when applying the wrapper.".to_string()
         }
-        InvalidTemplateStructureReason::SlotLoopStepNotSupported => {
-            "A slot loop does not support a `by` step.".to_string()
+        InvalidTemplateStructureReason::SlotLoopStepNotConstant => {
+            "A slot loop `by` step must be a compile-time value, known when the wrapper is declared. Use an ordinary loop for a step known only later.".to_string()
         }
         InvalidTemplateStructureReason::SlotLoopSharedHead => {
             "A slot loop cannot share its template head with values or a receiver yet. Put the loop in its own template inside the wrapper body.".to_string()
         }
         InvalidTemplateStructureReason::SlotLoopUnsupportedOperation { operation } => {
             let action = match operation {
-                SlotLoopOperation::Field => "read a field of",
+                SlotLoopOperation::Field => "read a field of a value computed from",
                 SlotLoopOperation::Call => "call a function or method with",
                 SlotLoopOperation::Arithmetic => "perform arithmetic on",
                 SlotLoopOperation::Condition => "test a condition using",
@@ -740,9 +740,6 @@ pub(crate) fn invalid_template_structure_message(reason: InvalidTemplateStructur
                 SlotLoopOperation::Other => "perform this operation on",
             };
             format!("A template cannot {action} a slot's captured value yet. Read it directly, or compare it with a constant using `is` or `is not`. Prepare any other value before supplying it to the wrapper.")
-        }
-        InvalidTemplateStructureReason::SlotLoopTextSource => {
-            "A slot loop cannot iterate the characters of text yet. Take a `[String]` source, or loop over a `String` value with an ordinary loop.".to_string()
         }
         InvalidTemplateStructureReason::OrderedConstruction { restriction } => {
             ordered_construction_restriction_message(restriction).to_owned()

@@ -17,6 +17,7 @@ use crate::compiler_frontend::ast::expressions::expression_rpn::{
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOperationView, ExpressionView,
+    OwnedExpr,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, DeferredNumericExpression, DeferredRangeHeader, NumericBindingId,
@@ -31,12 +32,14 @@ use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_domain;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use crate::compiler_frontend::folded_template::{LocalLeaves, SlotValue};
+use crate::compiler_frontend::folded_template::{BindingRead, LocalLeaves, SlotValue};
 use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use std::num::NonZeroI64;
 /// Supported template branch selectors.
 #[derive(Clone, Debug)]
 pub(crate) enum TemplateBranchSelector {
@@ -121,6 +124,8 @@ pub(crate) enum TemplateLoopHeaderDraft {
     /// Slot loop whose key, type and bindings parsed and whose source child is in the TIR store.
     SlotCollection {
         bindings: Box<LoopBindings>,
+        step: NonZeroI64,
+        step_provenance: SyntheticInterfaceProvenance,
         key: SlotKey,
         source: TemplateIrNodeId,
         output: ConstructionOutput,
@@ -318,22 +323,12 @@ impl TemplateBranchSelector {
     /// Builds the selection which applies `test` to the binding `subject`.
     pub(crate) fn for_binding_test(
         test: LocalBindingTest,
-        (subject, subject_type): (PathId, TypeId),
-        coerced: Option<TypeId>,
+        subject: OwnedExpr,
+        subject_type: TypeId,
         span: Option<SourceSpan>,
         expressions: &mut AstExpressionBuilder,
         const_values: &mut ConstValueStore,
     ) -> Result<Self, ExpressionConstructionFailure> {
-        let mut subject = expressions.reference_with_type_id(
-            subject,
-            subject_type,
-            span,
-            ValueMode::ImmutableReference,
-        )?;
-        if let Some(coerced) = coerced {
-            subject = expressions.coerced(subject, coerced)?;
-        }
-        let subject_type = coerced.unwrap_or(subject_type);
         let (constant, constant_type, operator) = match test {
             BindingTest::Present((binding_path, inner_type_id)) => {
                 return Ok(Self::Pattern {
@@ -346,6 +341,29 @@ impl TemplateBranchSelector {
                         binding_span: span,
                     }),
                 });
+            }
+            // Keep the authored shape, so a rebuilt selection reads back as the same test.
+            // An optional subject still compares with its payload below.
+            BindingTest::Is(true) if subject_type == builtin_type_ids::BOOL => {
+                return Ok(Self::Bool(subject.id()));
+            }
+            BindingTest::Is(false) if subject_type == builtin_type_ids::BOOL => {
+                let negation = ResolvedOperation {
+                    operator: Operator::Not,
+                    span,
+                    result_type: builtin_type_ids::BOOL,
+                    left_type: subject_type,
+                    right_type: None,
+                    kind: ResolvedOperationKind::NonNumeric,
+                    failure: None,
+                };
+                let condition = expressions.resolved_operation(
+                    subject,
+                    None,
+                    negation,
+                    ValueMode::ImmutableOwned,
+                )?;
+                return Ok(Self::Bool(condition.id()));
             }
             BindingTest::Is(value) => (
                 expressions.bool(const_values, value, span, ValueMode::ImmutableOwned)?,
@@ -402,17 +420,16 @@ impl TemplateBranchSelector {
         Ok(Self::Bool(condition.id()))
     }
 
-    /// Reads a selection which tests one binding directly: the binding itself, its equality
+    /// Reads a selection which tests one binding read directly: the read itself, its equality
     /// or inequality with a constant of its type, their negations, or its present capture.
     ///
-    /// `condition` is this selector's effective condition or scrutinee. The second result
-    /// is the type the binding is coerced to before the test reads it.
+    /// `condition` is this selector's effective condition or scrutinee.
     pub(crate) fn binding_test(
         &self,
         condition: ExprId,
         expressions: &AstExpressionBuilder,
         const_values: &ConstValueStore,
-    ) -> Result<Option<(PathId, Option<TypeId>, AuthoredBindingTest)>, InfrastructureFailure> {
+    ) -> Result<Option<(BindingProjection, AuthoredBindingTest)>, InfrastructureFailure> {
         fn uncoerced(mut view: ExpressionView<'_>) -> ExpressionView<'_> {
             while let ExpressionOperationView::Coerce { value, .. } = view.operation() {
                 view = value;
@@ -441,7 +458,7 @@ impl TemplateBranchSelector {
                 },
                 _ => return Ok(None),
             };
-            return Ok(binding_read(authored)?.map(|(subject, coerced)| (subject, coerced, test)));
+            return Ok(binding_projection(authored)?.map(|read| (read, test)));
         }
         let mut negated = false;
         while let ExpressionOperationView::LogicalNot { operand } = condition.operation() {
@@ -449,8 +466,10 @@ impl TemplateBranchSelector {
             condition = uncoerced(operand);
         }
         let (left, right, operator) = match condition.operation() {
-            ExpressionOperationView::Reference(subject) => {
-                return Ok(Some((subject, None, BindingTest::Is(!negated))));
+            ExpressionOperationView::Reference(_) | ExpressionOperationView::FieldAccess { .. } => {
+                return Ok(
+                    binding_projection(condition)?.map(|read| (read, BindingTest::Is(!negated)))
+                );
             }
             ExpressionOperationView::Compare { left, right, facts }
                 if matches!(facts.operator, Operator::Equality | Operator::NotEqual) =>
@@ -465,7 +484,7 @@ impl TemplateBranchSelector {
             (true, false) => (right, left),
             _ => return Ok(None),
         };
-        let Some((subject, coerced)) = binding_read(subject_view)? else {
+        let Some(read) = binding_projection(subject_view)? else {
             return Ok(None);
         };
         let constant_view = uncoerced(constant_view);
@@ -484,8 +503,7 @@ impl TemplateBranchSelector {
             return Ok(None);
         }
         Ok(Some((
-            subject,
-            coerced,
+            read,
             BindingTest::Equals {
                 value: TestOperand::Expression(constant_view.id()),
                 negated: negated != (*operator == Operator::NotEqual),
@@ -508,23 +526,53 @@ fn is_constant_operand(view: ExpressionView<'_>, const_values: &ConstValueStore)
     }
 }
 
-/// A read of one binding, with the type it is coerced to when that isn't the binding's own.
-fn binding_read(
-    mut view: ExpressionView<'_>,
-) -> Result<Option<(PathId, Option<TypeId>)>, InfrastructureFailure> {
-    let mut coerced = None;
-    loop {
-        match view.operation() {
-            ExpressionOperationView::Reference(path) => return Ok(Some((path, coerced))),
-            ExpressionOperationView::Coerce { value, .. } => {
-                if coerced.is_none() {
-                    coerced = Some(view.value_type_id()?);
-                }
-                view = value;
-            }
-            _ => return Ok(None),
+/// A read of one binding, whole or through common fields, before its level is known.
+pub(crate) struct BindingProjection {
+    pub(crate) subject: PathId,
+    /// Common-field indices, outermost owner first.
+    pub(crate) fields: Box<[u32]>,
+    /// The type the read is coerced to, when it isn't the value's own.
+    pub(crate) coerced: Option<TypeId>,
+}
+
+impl BindingProjection {
+    pub(crate) fn at(self, level: u32) -> BindingRead<TypeId> {
+        BindingRead {
+            level,
+            fields: self.fields,
+            coerced: self.coerced,
         }
     }
+}
+
+/// Recognises an optionally coerced chain of common-field reads rooted at a reference.
+pub(crate) fn binding_projection(
+    mut view: ExpressionView<'_>,
+) -> Result<Option<BindingProjection>, InfrastructureFailure> {
+    let mut coerced = None;
+    while let ExpressionOperationView::Coerce { value, .. } = view.operation() {
+        if coerced.is_none() {
+            coerced = Some(view.value_type_id()?);
+        }
+        view = value;
+    }
+    let mut fields = Vec::new();
+    while let ExpressionOperationView::FieldAccess {
+        base, common_index, ..
+    } = view.operation()
+    {
+        fields.push(common_index);
+        view = base;
+    }
+    let ExpressionOperationView::Reference(subject) = view.operation() else {
+        return Ok(None);
+    };
+    fields.reverse();
+    Ok(Some(BindingProjection {
+        subject,
+        fields: fields.into_boxed_slice(),
+        coerced,
+    }))
 }
 
 /// The comparison facts equality needs: numbers of one type compare in their own domain.

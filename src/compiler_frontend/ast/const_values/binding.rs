@@ -258,6 +258,7 @@ pub(crate) fn const_template_value_from_projection(
             },
             pattern: Box::new(pattern),
             sites,
+            provenance: projected.provenance,
         });
     }
     if projected.kind == TemplateConstValueKind::RenderableString
@@ -453,6 +454,8 @@ pub(crate) fn complete_initializer_template(
                 pieces: pattern.pieces,
                 receivers: &published.receivers,
                 published_runs,
+                type_environment: types,
+                path_fork: paths,
             },
         )?;
         // The rebuilt root keeps the authored receiving contract, including guard ancestry
@@ -493,6 +496,8 @@ pub(crate) fn complete_initializer_template(
                 kind: ConstValueKind::TemplateWrapper,
                 pattern: Box::new(published),
                 sites,
+                // The completed expression already carries the pattern's dependencies.
+                provenance: SyntheticInterfaceProvenance::empty(),
             },
         )?;
         let replacement = builder.constant(value, output.result_type(), span, mode)?;
@@ -657,7 +662,7 @@ fn project_prepared_const_template_with_types(
             local: Some(local),
             folded: None,
             skipped_inline: false,
-            provenance: SyntheticInterfaceProvenance::empty(),
+            provenance: projected.provenance,
         });
     }
     if root.output.constructs_collection() {
@@ -999,10 +1004,12 @@ impl PatternProjection<'_, '_, '_, '_> {
                     item_path,
                     index_path,
                     value_lane,
+                    step,
                     body,
                     ..
                 } => {
-                    let source = self.pieces(source, *loop_output, None)?;
+                    let source =
+                        self.pieces(source, loop_output.slot_loop_source(*value_lane), None)?;
                     let body = self.pieces(body, output, None)?;
                     projected.push(TemplatePiece::SlotLoop {
                         key: *key,
@@ -1013,18 +1020,14 @@ impl PatternProjection<'_, '_, '_, '_> {
                             index: index_path.is_some(),
                         },
                         value_lane: *value_lane,
+                        step: *step,
                         body,
                     });
                 }
                 Piece::BindingTest {
-                    level,
-                    coerced,
-                    test,
-                    body,
-                    ..
+                    read, test, body, ..
                 } => projected.push(TemplatePiece::BindingTest {
-                    level: *level,
-                    coerced: *coerced,
+                    read: read.clone(),
                     test: test
                         .try_map(
                             |&(_, type_id)| Ok::<_, std::convert::Infallible>(type_id),
@@ -1033,14 +1036,9 @@ impl PatternProjection<'_, '_, '_, '_> {
                         .unwrap_or_else(|never| match never {}),
                     body: self.pieces(body, output, None)?,
                 }),
-                Piece::LoopItem {
-                    role,
-                    level,
-                    coerced,
-                } => projected.push(TemplatePiece::LoopItem {
+                Piece::LoopItem { role, read } => projected.push(TemplatePiece::LoopItem {
                     role: *role,
-                    level: *level,
-                    coerced: *coerced,
+                    read: read.clone(),
                 }),
                 Piece::LoopIndex {
                     role,

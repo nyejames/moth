@@ -334,6 +334,7 @@ pub(super) fn parse_copy_place_expression(
                     const_values,
                     string_table,
                     path_fork,
+                    type_interner.environment(),
                     reference_span,
                     StoredTemplateUse::at_reference(token_stream, StoredTemplateUse::ORDINARY),
                 )?;

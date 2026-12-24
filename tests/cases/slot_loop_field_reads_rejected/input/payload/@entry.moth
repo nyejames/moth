@@ -1,0 +1,6 @@
+Shape = (: Circle = ( radius I32 ), Empty)
+
+w #String = [loop from [Shape] |shape|:
+    [shape.radius]
+]
+[:[w:]]

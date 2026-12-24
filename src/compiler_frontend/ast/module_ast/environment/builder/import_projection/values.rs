@@ -30,9 +30,9 @@ use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_cap
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotReceiver, SlotValue,
-    TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites,
-    TemplateSlot,
+    BindingRead, ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotReceiver,
+    SlotValue, TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite,
+    TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicFoldedField,
@@ -787,8 +787,7 @@ enum ImportParent<'a> {
     /// A binding test's compared constant, whose body is materialized after it.
     BindingConstant {
         list: PieceList<'a>,
-        level: u32,
-        coerced: Option<TypeId>,
+        read: BindingRead<TypeId>,
         negated: bool,
         type_id: TypeId,
         provenance: SyntheticInterfaceProvenance,
@@ -797,8 +796,7 @@ enum ImportParent<'a> {
     },
     BindingBody(
         PieceList<'a>,
-        u32,
-        Option<TypeId>,
+        BindingRead<TypeId>,
         BindingTest<TypeId, SlotValue<LocalLeaves>>,
     ),
 }
@@ -969,8 +967,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             }
             P::BindingConstant {
                 list,
-                level,
-                coerced,
+                read,
                 negated,
                 type_id,
                 provenance,
@@ -988,10 +985,8 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     negated,
                 };
                 let output = list.output;
-                self.budget.push(
-                    &mut self.parents,
-                    P::BindingBody(list, level, coerced, test),
-                )?;
+                self.budget
+                    .push(&mut self.parents, P::BindingBody(list, read, test))?;
                 Ok(ImportStep::Pieces(PieceList::new(body, output)))
             }
             P::Template(..) | P::Nested(..) | P::BindingBody(..) => {
@@ -1599,6 +1594,17 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             },
         ))
     }
+    fn binding_read(
+        &mut self,
+        read: &BindingRead<CanonicalTypeIdentity>,
+    ) -> Result<BindingRead<TypeId>, ConstValueStoreError> {
+        self.budget
+            .charge_scratch(std::mem::size_of_val::<[u32]>(&read.fields))?;
+        read.try_map(|identity| {
+            self.materialiser
+                .intern_canonical_type(identity, self.strings)
+        })
+    }
     fn optional_type(
         &mut self,
         identity: Option<&CanonicalTypeIdentity>,
@@ -1704,13 +1710,8 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                         .push(&mut self.parents, ImportParent::Nested(list, piece, None))?;
                     return Ok(ImportStep::Pieces(PieceList::new(body, output)));
                 }
-                TemplatePiece::BindingTest {
-                    level,
-                    coerced,
-                    test,
-                    body,
-                } => {
-                    let coerced = self.optional_type(coerced.as_ref())?;
+                TemplatePiece::BindingTest { read, test, body } => {
+                    let read = self.binding_read(read)?;
                     let test = match test {
                         BindingTest::Is(value) => BindingTest::Is(*value),
                         BindingTest::Present(identity) => BindingTest::Present(
@@ -1727,8 +1728,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                                 &mut self.parents,
                                 ImportParent::BindingConstant {
                                     list,
-                                    level: *level,
-                                    coerced,
+                                    read,
                                     negated: *negated,
                                     type_id,
                                     provenance: value.provenance.clone(),
@@ -1746,18 +1746,13 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     let output = list.output;
                     self.budget.push(
                         &mut self.parents,
-                        ImportParent::BindingBody(list, *level, coerced, test),
+                        ImportParent::BindingBody(list, read, test),
                     )?;
                     return Ok(ImportStep::Pieces(PieceList::new(body, output)));
                 }
-                TemplatePiece::LoopItem {
-                    role,
-                    level,
-                    coerced,
-                } => TemplatePiece::LoopItem {
+                TemplatePiece::LoopItem { role, read } => TemplatePiece::LoopItem {
                     role: *role,
-                    level: *level,
-                    coerced: self.optional_type(coerced.as_ref())?,
+                    read: self.binding_read(read)?,
                 },
                 TemplatePiece::LoopIndex {
                     role,
@@ -1785,10 +1780,9 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 return self.insert(metadata, payload);
             }
             ImportParent::Nested(list, piece, source) => (list, piece, source),
-            ImportParent::BindingBody(mut list, level, coerced, test) => {
+            ImportParent::BindingBody(mut list, read, test) => {
                 let built = TemplatePiece::BindingTest {
-                    level,
-                    coerced,
+                    read,
                     test,
                     body: pieces,
                 };
@@ -1818,6 +1812,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 output,
                 bindings,
                 value_lane,
+                step,
                 body,
                 ..
             } => {
@@ -1835,6 +1830,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     source,
                     bindings: *bindings,
                     value_lane: *value_lane,
+                    step: *step,
                     body: pieces,
                 }
             }

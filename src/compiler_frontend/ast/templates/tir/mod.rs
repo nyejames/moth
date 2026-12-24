@@ -131,8 +131,8 @@ pub(crate) use expression_sites::{
 #[cfg(test)]
 pub(crate) use node::TemplateLoopHeaderExpressionSites;
 pub(crate) use node::{
-    RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr, TemplateIrNode,
-    TemplateIrNodeKind, TirSlotLoopSource,
+    FORWARD_SLOT_STEP, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIr,
+    TemplateIrNode, TemplateIrNodeKind, TirSlotLoopSource,
 };
 pub(crate) use store::{ControlFlowBodyKind, TemplateIrStore};
 #[cfg(test)]

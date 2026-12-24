@@ -1,0 +1,8 @@
+@lib Product, rows
+
+render {items [Product] -> String:
+    return [:[rows:[items]]]
+}
+
+$runtime
+[:[render([Product("Tea", true)])]]

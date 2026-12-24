@@ -33,8 +33,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Extend slot loops beyond direct placement](./plans/slot-loop-expansion-plan.md) - **Queued next.** Prove portable field reads and conditions first, then qualify constant signed steps and character sources. Decide computed expressions, private calls, per-item iteration and dynamic steps individually. Preserve caller order, donor diagnostics, fixed bounds and target limits.
-
 - [Constrained closures](./plans/constrained-closures.md) - Queued after the coordinated grammar, unified Custom Type construction/publication, pattern-place capabilities and retained `must` contracts. Reuse ordinary callable bodies for contextual callbacks with complete result/error contracts, finite nested receiving signatures and ordinary input defaults. Deliver call-bounded callbacks and owner-retained handlers, including declared common/payload slots and borrowed slot captures. Exposing either form requires validated call effects, independent callable control/numeric ownership and borrow evidence. Retention also requires verified lifetime and cleanup across module boundaries. Consume the delivered shared grammar and nested guarantee contracts. Prove callback requirements on admission, forwarding and replacement and supply the shared non-suspension evidence before invocation is supported.
 
 - [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Queued after constrained closures. Reuse the qualified syntax, Custom Types, const preparation and typed entry destinations. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
@@ -51,6 +49,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Accepted design, queued.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent required trait inputs on ordinary free functions. Keep linked results named. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
 
+- Bounded generic scaling - **Queued.** Start after structural matching and reusable generics have replaced the Alpha generic paths, and finish before the work below that uses them. Rewrite the [reported case](../bug-reports.md#many-distinct-generic-types-compile-far-worse-than-linearly) in the delivered syntax. Measure release `moth check` time, peak memory and work per stage at 20, 40, 80 and 160 distinct bundles. Compare them with matched files that share one generic type or use no bounds. Remove the repeated work this finds, then add a scaling check for distinct bundles. Keep the existing `generic_scaling` benchmark, which covers many uses of shared generics.
+
 - [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
@@ -61,7 +61,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Memory safety foundations](./plans/final-memory-management-redesign-and-implementation-plan.md#pre-channels-design-and-safety-foundation-checkpoint) - Deliver production borrow/last-use, provenance, retention and mandatory local/link lifetime topology proof plus the conservative validated JS memory handoff. Review and validate before Channels activation. Boracle research informs this work; no alternate channel checker.
 
-- [Channels V1](./plans/channels-v1-implementation-plan.md) - [Review child dispatch syntax before activation](./plans/channels-v1-implementation-plan.md#before-activation). Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Extend the shared `NOT_SUSPEND` proof to these delivered effects. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
+- [Channels V1](./plans/channels-v1-implementation-plan.md) - Queued. Prefix `>>` is the accepted child dispatch syntax. Deliver structured function-owned tasks, inferred suspension, typed channels, bounded buffering, selection, cancellation, error propagation, host-integrated HTML-JS and a validated portable Wasm handoff. Consume delivered Custom Type message construction, repeated statement predicates, shared arm grammar and memory safety foundations. Consume the parsed `when` arms of a subjectless `if` statement for fair atomic offers with an optional nonblocking fallback. Ordered `case` predicates keep their required fallback. The Channels runtime owns stream-draining, suspension, exhaustion and invocation joins. Extend the shared `NOT_SUSPEND` proof to these delivered effects. Plain scopes add no task join. No full-control collector-free or full Wasm implementation prerequisite.
 
 - [Memory management implementation](../developer-docs/memory-management) - Review the delivered Channels runtime and its lifetime/cleanup facts, then complete physical memory planning, declared-region and REC lowering, precision and collector-free verification before full Wasm backend implementation. Reuse the completed memory safety foundations. Declared regions consume the syntax coordinator's `$region name` attachment and retained body structure. Memory phases 7-8 own placement, per-body lifetime metadata and exit requirements. Phases 9-10 validate physical plans and deliver runtime activation and cleanup, while plain scopes retain their ordinary lexical meaning.
 
@@ -84,7 +84,7 @@ contextual constants are useful for things like components that want to use buil
 
 - [Verified constraints with Moth predicates](../verified-constraints-proposal.md) - **Pending design, reopen in late beta after built-in testing.** Explore user-authored ALL_CAPS constraint declarations with typed Bool predicate bodies, ordinary module/package selection and `must` application. Try the scalar proof and counterexample witnesses before settling the final design. Consider parameterised specifications and richer mathematical properties later. This is a design review point, not a scheduled implementation.
 
-- [Value-producing scopes](./plans/value-producing-scopes-draft.md) - **Pending design, review only.** Revisit `result = { ... then value }` at closed receiving sites after the preceding work. Check the proposal against the delivered grammar and value flow before turning it into an implementation plan.
+- [Value-producing scopes](./plans/value-producing-scopes-draft.md) - **Pending design, review only.** Revisit `result = { ... then value }` at closed receiving sites in a later design wave. It needs a thorough review of its grammar and implementation before it can become a plan. No other entry here waits for it, including Wasm backend hardening.
 
 ## Adding and maintaining plans
 
@@ -118,6 +118,24 @@ accumulator inside a value-producing scope. In this sketch, `then` appends
 one element and ends the iteration. Fallthrough and `continue` skip it.
 `break` finishes with the accumulated collection. This proposal stays
 separate from ordinary loops, which block an outer `then`.
+
+## Slot loop operations
+
+A slot loop places items, reads their common fields, tests a `Bool` item or
+field, takes a constant step and visits characters. The operations below stay
+rejected at the wrapper declaration, and an ordinary loop prepares the values
+first. Reopen one only for a real package that reads worse with that preparation,
+and only without a second evaluator or executable code in the published pattern.
+
+| Operation | Evidence needed to reopen |
+| --- | --- |
+| Indexing, arithmetic and computed conditions | Ordinary typing, checked failure and recovery rules, with evaluation counts and constraint evidence through imports. |
+| Calls, including private helpers | Allowed targets, retained call contracts, donor reachability, effect order and package privacy without exposing private names. |
+| Iteration over a collection inside an item | Binding levels, shared access, zero trips and combined expansion limits. |
+| Dynamic steps | Source and step timing, visibility, failure ownership and publication, with zero on empty input and signed extremes. |
+
+HTML-Wasm refuses slot loops that need runtime collections, including over empty
+input, and negative steps over runtime text. Recheck those refusals when general runtime collections reach the target.
 
 ## Never return proof follow-ups
 

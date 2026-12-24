@@ -1,0 +1,12 @@
+$export
+stride #I32 = 2
+$export
+Product = (name String, price I32)
+
+-- A private constant the published wrapper keeps as a number.
+back #I64 = -2
+
+$export
+skip #String = [loop from rows [String] by back |x, i|:[i]=[x];]
+$export
+names #String = [loop from [Product] by stride |p, i|:[i]:[p.name]=[p.price][p.name];]

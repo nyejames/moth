@@ -448,6 +448,84 @@ fn slot_loop_private_body_edits_change_the_interface_and_moves_do_not() {
     );
 }
 
+/// WHAT: changing only which field a published slot loop reads, or only the order of the item
+///       type's fields, changes the provider interface and keeps the consumer's output right.
+/// WHY:  a published read holds field indices, which are meaningful only beside the type surface
+///       published with them.
+#[test]
+fn donor_slot_loop_field_edits_and_reorders_change_the_interface() {
+    let compile = |fields: &str, read: &str| {
+        let child = format!(
+            "$export\nProduct = ({fields})\n$export\nrows #String = [loop from [Product] |product|:[product.{read}];]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            (
+                "src/@entry.moth",
+                "@child Product, rows\n[:[rows:[Product(name = \"n\", title = \"t\")]]]\n",
+            ),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile("name String, title String", "name");
+    let reread = compile("name String, title String", "title");
+    let reordered = compile("title String, name String", "name");
+
+    assert_entry_folded_output(&base, "n;");
+    assert_entry_folded_output(&reread, "t;");
+    assert_entry_folded_output(&reordered, "n;");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&reread, "child")),
+        "the field a slot loop reads is part of the published template"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&reordered, "child")),
+        "field order is part of the published type a field read indexes"
+    );
+}
+
+/// WHAT: changing only a slot loop's step changes the provider interface and the consumer's
+///       output; the same step written another way changes neither.
+/// WHY:  only the exact stride is published, so consumers rebuild for it and nothing else.
+#[test]
+fn donor_slot_loop_step_edits_change_the_interface() {
+    let compile = |step: &str| {
+        let child = format!(
+            "two #I8 = 2\n$export\nrows #String = [loop from [String] by {step} |x|:[x]]\n"
+        );
+        compile_fixture(&[
+            ("src/@mod.moth", "$export\nunrelated #= 1\n"),
+            (
+                "src/@entry.moth",
+                "@child rows\n[:[rows:[\"a\"][\"b\"][\"c\"][\"d\"][\"e\"][\"f\"]]]\n",
+            ),
+            ("src/child/@mod.moth", &child),
+        ])
+    };
+    let base = compile("2");
+    let respelled = compile("two");
+    let reversed = compile("-2");
+
+    assert_entry_folded_output(&base, "ace");
+    assert_entry_folded_output(&respelled, "ace");
+    // A backward stride starts at the last member, so it is not `ace` reversed.
+    assert_entry_folded_output(&reversed, "fdb");
+    let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
+    assert_eq!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&respelled, "child")),
+        "an equal step is the same published template however it was written"
+    );
+    assert_ne!(
+        base_interface,
+        interface_fingerprint_content(normal_interface_for(&reversed, "child")),
+        "the step is part of the published template"
+    );
+}
+
 /// WHAT: changing only an exported wrapper's predicate, or only a resource its predicate body
 ///       holds, changes the provider interface and the consumer's folded output.
 /// WHY:  consumers rebuild only when the provider public-interface fingerprint changes, so the

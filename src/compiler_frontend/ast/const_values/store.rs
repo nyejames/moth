@@ -110,6 +110,8 @@ pub(crate) enum ConstTemplateValue {
         kind: ConstValueKind,
         pattern: Box<ConstTemplatePattern<LocalLeaves>>,
         sites: Box<LocalTemplateSites>,
+        /// What the published pattern depends on, which its authored expression may not.
+        provenance: SyntheticInterfaceProvenance,
     },
     Portable {
         template: Box<ConstTemplatePattern<LocalLeaves>>,
@@ -2384,6 +2386,7 @@ fn const_template_content(
             kind,
             pattern,
             sites,
+            provenance,
         } => (
             ConstValuePayload::Template {
                 template: StoredConstTemplate::Local {
@@ -2396,7 +2399,7 @@ fn const_template_content(
                 folded: None,
             },
             kind,
-            SyntheticInterfaceProvenance::empty(),
+            provenance,
         ),
     };
     let mut metadata = ConstValueStore::metadata_from_view(expression, kind)?;

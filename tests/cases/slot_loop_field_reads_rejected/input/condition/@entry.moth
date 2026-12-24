@@ -1,0 +1,6 @@
+Product = (price I32)
+
+w #String = [loop from [Product] |product|:
+    [if product.price:yes]
+]
+[:[w:]]

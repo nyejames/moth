@@ -116,7 +116,7 @@ Edges include facts AST needs before linear consumption:
 - local constant initializer references
 - local trait and generic limit ordering where required
 
-**Function-body references do not create ordering edges.** Bodies may call functions declared later in the file. Only the top-level shape needs a stable process order.
+**Function-body references do not create ordering edges.** Bodies may call functions declared later in the file. Only the top-level shape needs a stable process order. A slot loop's source type is the exception. A wrapper needs that type while its pattern is prepared, so naming it in a constant or a const function body makes the type a prerequisite.
 
 A qualified reference inside a constant initializer or a `.mtf` template head contributes the selected same-module declaration to that containing declaration's existing local edge. A cross-module selection uses the provider edge Stage 0 already established. The occurrence itself never becomes a declaration-graph node.
 

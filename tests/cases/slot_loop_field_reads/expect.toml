@@ -1,0 +1,34 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''0:Tea=4;1:Mug=9;|0:Tea=4;1:Mug=9;
+Ann,Bo,|Ann,Bo,
++0;-Mug;|+0;-Mug;
+y0;n1;|y0;n1;
+{Anna4!;Annb4!;}{Boa9;Bob9;}|{Anna4!;Annb4!;}{Boa9;Bob9;}
+44TeaTea;99MugMug;|44TeaTea;99MugMug;
+<b>Ann</b><b>Tea</b><Tea|4><b>Bo</b><b>Mug</b><Mug|9>|<b>Ann</b><b>Tea</b><Tea|4><b>Bo</b><b>Mug</b><Mug|9>
+(<>)()|(<>)()
+|||
+p;q;|p;q;
+0:Tea=4;1:Mug=9;|0:Tea=4;1:Mug=9;
+4,9,
+0:Tea=4;1:Mug=9;|0:Tea=4;1:Mug=9;
+Ann,Bo,|Ann,Bo,
++0;-Mug;|+0;-Mug;
+y0;n1;|y0;n1;
+{Anna4!;Annb4!;}{Boa9;Bob9;}|{Anna4!;Annb4!;}{Boa9;Bob9;}
+44TeaTea;99MugMug;|44TeaTea;99MugMug;
+<b>Ann</b><b>Tea</b><Tea|4><b>Bo</b><b>Mug</b><Mug|9>|<b>Ann</b><b>Tea</b><Tea|4><b>Bo</b><b>Mug</b><Mug|9>
+(<>)()|(<>)()
+p;q;|p;q;
+4,9,
+-Mug;+1;|Mug;Tea;
+0:Tea=4;1:Mug=9;|+0;-Mug;/|
+l;|c<x>;|g;|h<g>;
+a<a>;|ij<n>;|d;
+<z><>|<z><>
+<z><>|<z><>
++0;-Mug;|y0;n1;/+0;-Mug;|y0;n1;'''

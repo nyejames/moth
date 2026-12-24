@@ -1220,6 +1220,12 @@ fn search_statement(
     let expressions = &hir.expressions;
     match &statement.kind {
         HirStatementKind::Write { target, value } => {
+            // The Wasm text cursor only moves forward through its captured source.
+            if let HirWriteTarget::DefineLocal(local) = target
+                && let Some(span) = hir.side_table.reverse_text_iteration(*local)
+            {
+                search.record(UnsupportedBackendFeatureReason::ReverseTextIteration, span);
+            }
             if let HirWriteTarget::AssignPlace(place) = target
                 && !expressions.projections(place.projections).is_empty()
             {

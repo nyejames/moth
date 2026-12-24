@@ -1,0 +1,2 @@
+$export
+cells #String = [loop from rows [String] by [from step] |x|:[x]]

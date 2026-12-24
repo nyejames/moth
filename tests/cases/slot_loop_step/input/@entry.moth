@@ -1,0 +1,140 @@
+@facade stride as hop, Product, skip, names
+@steps deep
+
+two #I32 = 2
+eight #I8 = -3
+low #I64 = -9223372036854775808
+high #I64 = 9223372036854775807
+pick #{ -> I64: return 2 }
+scaled #{ by_count I32 -> I32: return by_count }
+
+forward #String = [loop from rows [String] by two |x, i|:[i]=[x];]
+reverse #String = [loop from rows [String] by -1 |x, i|:[i]=[x];]
+reverse_two #String = [loop from [String] by 0 - two |x, i|:[i]=[x];]
+wide #String = [loop from [String] by 100 |x, i|:[i]=[x];]
+narrow #String = [loop from [String] by eight |x, i|:[i]=[x];]
+lowest #String = [loop from [String] by low |x, i|:[i]=[x];]
+highest #String = [loop from [String] by high |x, i|:[i]=[x];]
+called #String = [loop from [String] by pick() |x, i|:[i]=[x];]
+-- An `=` which names an argument is part of the step, not a fallback.
+named #String = [loop from [String] by scaled(by_count = 2) |x, i|:[i]=[x];]
+imported #String = [loop from [String] by hop |x, i|:[i]=[x];]
+elsewhere #String = [loop from [String] by deep |x|:[x]]
+grid_cells #[String] = [loop from rows [Product] by 2 |p|:[loop from extras [String] by -4 |e|:[p.name][e]]]
+grid #String = [loop from rows [Product] by -1 |p, i|:{[loop from extras [String] by two |e, j|:[i][j][p.name][e][p.price],]}]
+
+-- A function body may name a constant declared after it.
+late_step {values [String] -> String:
+    w #String = [loop from [String] by later |x, i|:[i]=[x];]
+    return [:[w:[values]]]
+}
+later #I32 = -2
+
+letters #[String] = ["a", "b", "c", "d", "e"]
+six #[String] = ["a", "b", "c", "d", "e", "f"]
+one #[String] = ["a"]
+nothing #[String] = []
+extras #[String] = ["x", "y", "z"]
+products #[Product] = [Product("Tea", 4), Product("Mug", 9), Product("Pot", 7)]
+
+-- Each constant line renders the slot loop, then an ordinary loop with the same stride.
+line_forward #String = [:[forward:[in rows:[letters]]]|[loop letters by 2 |x, i|:[i]=[x];]]
+line_reverse #String = [:[reverse:[in rows:[letters]]]|[loop letters by -1 |x, i|:[i]=[x];]]
+line_reverse_two #String = [:[reverse_two:[six]]|[loop six by -2 |x, i|:[i]=[x];]]
+line_wide #String = [:[wide:[letters]]|[loop letters by 100 |x, i|:[i]=[x];]]
+line_narrow #String = [:[narrow:[letters]]|[loop letters by eight |x, i|:[i]=[x];]]
+line_lowest #String = [:[lowest:[letters]]|[loop letters by low |x, i|:[i]=[x];]]
+line_highest #String = [:[highest:[letters]]|[loop letters by high |x, i|:[i]=[x];]]
+line_called #String = [:[called:[letters]]|[named:[letters]]|[imported:[letters]]|[loop letters by 2 |x, i|:[i]=[x];]]
+line_one #String = [:[forward:[in rows:[one]]][reverse_two:[one]]|[loop one by -2 |x, i|:[i]=[x];]]
+line_empty #String = [:[forward:][reverse_two:[nothing]][lowest:]|]
+line_elsewhere #String = [:[elsewhere:[letters]]|[loop letters by deep |x|:[x]]]
+line_skip #String = [:[skip:[in rows:[letters]]]|[loop letters by -2 |x, i|:[i]=[x];]]
+line_names #String = [:[names:[products]]|[loop products by 2 |p, i|:[i]:[p.name]=[p.price][p.name];]]
+line_grid #String = [:[grid:[in rows:[products]][in extras:[extras]]]|[loop products by -1 |p, i|:{[loop extras by 2 |e, j|:[i][j][p.name][e][p.price],]}]]
+
+-- The stride lets exactly the visited members fill fixed storage.
+every_other #[String] = [loop from rows [String] by 2 |x, i|:[x]]
+last_only #[String] = [loop from [String] by low |x, i|:[x]]
+half #[3 String] = [every_other:[in rows:[letters]]]
+extreme #[1 String] = [last_only:[letters]]
+pairs #[8 String] = [grid_cells:[in rows:[products]][in extras:[letters]]]
+-- Five visits of ten members stay within the configured limit of five.
+ten #[String] = ["a","b","c","d","e","f","g","h","i","j"]
+within #String = [forward:[in rows:[ten]]]
+
+forward_runtime {values [String] -> String:
+    return [:[forward:[in rows:[values]]]|[loop values by 2 |x, i|:[i]=[x];]]
+}
+reverse_runtime {values [String] -> String:
+    return [:[reverse:[in rows:[values]]]|[reverse_two:[values]]|[loop values by -2 |x, i|:[i]=[x];]]
+}
+-- Two applications to a function keep borrow checking fast.
+negative_runtime {values [String] -> String:
+    return [:[narrow:[values]]|[lowest:[values]]]
+}
+positive_runtime {values [String] -> String:
+    return [:[highest:[values]]|[wide:[values]]]
+}
+names_runtime {values [Product] -> String:
+    return [:[names:[values]]|[loop values by 2 |p, i|:[i]:[p.name]=[p.price][p.name];]]
+}
+grid_runtime {values [Product], more [String] -> String:
+    return [:[grid:[in rows:[values]][in extras:[more]]]|[loop values by -1 |p, i|:{[loop more by 2 |e, j|:[i][j][p.name][e][p.price],]}]]
+}
+
+odd_cells #String = [:[loop from [String] by 2 |x, i|:[i]=[x];]]
+back_cells #String = [:[loop from [String] by -2 |x, i|:[i]=[x];]]
+all_cells #String = [:[loop from [String] |x, i|:[i]=[x];]]
+-- Several applications in one expression each read their own finished source.
+repeated_runtime {values [String] -> String:
+    return [:[odd_cells:[values]]|[back_cells:[values]]|[all_cells:[values]]|[odd_cells:[values]]]
+}
+$runtime
+[:[line_forward]]
+$runtime
+[:[line_reverse]]
+$runtime
+[:[line_reverse_two]]
+$runtime
+[:[line_wide]]
+$runtime
+[:[line_narrow]]
+$runtime
+[:[line_lowest]]
+$runtime
+[:[line_highest]]
+$runtime
+[:[line_called]]
+$runtime
+[:[line_one]]
+$runtime
+[:[line_empty]]
+$runtime
+[:[line_elsewhere]]
+$runtime
+[:[late_step(letters)]]
+$runtime
+[:[line_skip]]
+$runtime
+[:[line_names]]
+$runtime
+[:[line_grid]]
+$runtime
+[:[forward_runtime(letters)]]
+$runtime
+[:[reverse_runtime(six)]]
+$runtime
+[:[reverse_runtime(one)]|[forward_runtime(nothing)]|[reverse_runtime(nothing)]]
+$runtime
+[:[negative_runtime(letters)]|[positive_runtime(letters)]]
+$runtime
+[:[names_runtime(products)]]
+$runtime
+[:[grid_runtime(products, extras)]]
+$runtime
+[:[loop half |v|:[v]]|[loop extreme |v|:[v]]]
+$runtime
+[:[within]]
+$runtime
+[:[repeated_runtime(six)]]

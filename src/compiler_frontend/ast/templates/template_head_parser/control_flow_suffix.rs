@@ -8,14 +8,16 @@
 use super::core_directives::{
     PredicateSyntax, PredicateTestSyntax, imply_absent_default, value_slot_parameter,
 };
-use super::core_directives::{SlotKeyForm, parse_slot_key, parse_slot_type};
+use super::core_directives::{SlotKeyForm, parse_slot_key, parse_slot_loop_step, parse_slot_type};
 use crate::compiler_frontend::ast::ast_nodes::LoopBindings;
 use crate::compiler_frontend::ast::const_values::store::ConstValuePayload;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
+use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
 use crate::compiler_frontend::ast::field_access::project_explicit_const_record_field;
+use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, PendingOptionPattern, StatementExpression,
 };
@@ -41,7 +43,7 @@ use crate::compiler_frontend::ast::templates::template_control_flow::{
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::{
-    ConstructionOutput, TemplateIrNodeId, TirSlotLoopSource,
+    ConstructionOutput, FORWARD_SLOT_STEP, TemplateIrNodeId, TirSlotLoopSource,
 };
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateConstructionContext, slot_item_binding,
@@ -50,18 +52,23 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::InvalidLoopHeaderReason;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateDirectiveReason;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    choices_control_flow, templates,
+};
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::utilities::token_scan::NestingDepth;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::num::NonZeroI64;
 
 /// Template head control flow joins ordinary expression parsing with template construction. It
 /// preserves both authored diagnostics and retained-data infrastructure failures until the
@@ -401,10 +408,16 @@ pub(super) fn parse_slot_predicate_suffix(
             )
         }
     };
+    let subject = expression_builder.reference_with_type_id(
+        item.id,
+        element_type,
+        test_span,
+        ValueMode::ImmutableReference,
+    )?;
     let selector = TemplateBranchSelector::for_binding_test(
         test,
-        (item.id, element_type),
-        None,
+        subject,
+        element_type,
         test_span,
         expression_builder,
         const_values,
@@ -423,6 +436,8 @@ pub(super) fn parse_slot_predicate_suffix(
                     collection_type,
                     element_type,
                     value_lane: true,
+                    step: FORWARD_SLOT_STEP,
+                    step_provenance: SyntheticInterfaceProvenance::empty(),
                 },
             })),
         },
@@ -495,7 +510,6 @@ pub(crate) fn parse_loop_suffix(
         .span_at(body_start_index.saturating_sub(1))
         .unwrap_or_else(|| SourceSpan::new(token_stream.source_id(), marker_span));
     let mut window = window.with_synthetic_eof_span(eof_span);
-    use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
     let header_context = if let Some(DirectiveFrame::LoopScope(saved)) =
         context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LoopScope(_)))
     {
@@ -563,6 +577,8 @@ pub(crate) fn parse_loop_suffix(
             key: slot_header.key,
             source: slot_header.source,
             output: slot_header.output,
+            step: slot_header.step,
+            step_provenance: slot_header.step_provenance,
         },
         ParsedTemplateLoopHeader::Ordinary(parsed_header) => match parsed_header {
             ParsedLoopHeader::Conditional { condition } => match condition {
@@ -740,6 +756,8 @@ struct ParsedSlotLoopHeader {
     key: SlotKey,
     source: TemplateIrNodeId,
     output: ConstructionOutput,
+    step: NonZeroI64,
+    step_provenance: SyntheticInterfaceProvenance,
 }
 
 /// Parsed loop header before body construction.
@@ -946,46 +964,110 @@ fn parse_slot_loop_header(
             )
             .into());
         };
-        // `[Char]` is `String`, whose text contract an ordered source receiver cannot share.
-        if element_type == environment.builtins().char {
-            return Err(templates::invalid_template_structure(
-                InvalidTemplateStructureReason::SlotLoopTextSource,
-                type_span,
-            )
-            .into());
-        }
         element_type
     };
 
+    // Only a top-level `=` is a fallback: a step may name arguments inside its own brackets.
+    let mut depth = NestingDepth::default();
     for index in type_end..header_end {
-        match token_tag_in_window(token_stream, index) {
-            Some(TokenTag::BY) => {
-                return Err(templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::SlotLoopStepNotSupported,
-                    token_stream.span_at(index),
-                )
-                .into());
-            }
-            Some(TokenTag::ASSIGN) => {
-                return Err(templates::invalid_template_structure(
-                    InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed,
-                    token_stream.span_at(index),
-                )
-                .into());
-            }
-            _ => {}
+        let Some(tag) = token_tag_in_window(token_stream, index) else {
+            continue;
+        };
+        if tag == TokenTag::ASSIGN && depth.is_top_level() {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SlotLoopFallbackNotAllowed,
+                token_stream.span_at(index),
+            )
+            .into());
         }
+        depth.step_tag(tag);
     }
 
-    // Unlike an ordinary collection loop, a slot loop must name its item. The colon
-    // is just outside the bounded header, even when newlines follow the type.
-    let Some(binding_start) = first_near_token(token_stream, type_end, header_end) else {
-        return Err(templates::invalid_template_structure(
+    let missing_item_binding = || {
+        templates::invalid_template_structure(
             InvalidTemplateStructureReason::SlotLoopMissingItemBinding,
             body_separator,
         )
-        .into());
     };
+    // Unlike an ordinary collection loop, a slot loop must name its item. The colon
+    // is just outside the bounded header, even when newlines follow the type.
+    let Some(mut binding_start) = first_near_token(token_stream, type_end, header_end) else {
+        return Err(missing_item_binding().into());
+    };
+    let (mut step, mut step_provenance) =
+        (FORWARD_SLOT_STEP, SyntheticInterfaceProvenance::empty());
+    // The header which the binding parser splits ends its source part before the pipes.
+    let mut header_start = type_index;
+    if token_tag_in_window(token_stream, binding_start) == Some(TokenTag::BY) {
+        let by_index = binding_start;
+        let by_span = token_stream.span_at(by_index);
+        let pipe = (by_index + 1..header_end).find(|index| {
+            token_tag_in_window(token_stream, *index) == Some(TokenTag::TYPE_PARAMETER_BRACKET)
+        });
+        let step_end = pipe.unwrap_or(header_end);
+        if first_near_token(token_stream, by_index + 1, step_end).is_none() {
+            return Err(choices_control_flow::invalid_loop_header(
+                InvalidLoopHeaderReason::MissingCollectionStep,
+                by_span,
+            )
+            .into());
+        }
+        if let Some(repeated) = (by_index + 1..step_end)
+            .find(|index| token_tag_in_window(token_stream, *index) == Some(TokenTag::BY))
+        {
+            return Err(choices_control_flow::invalid_loop_header(
+                InvalidLoopHeaderReason::RepeatedLoopStep,
+                token_stream.span_at(repeated),
+            )
+            .into());
+        }
+        let Some(pipe) = pipe else {
+            return Err(missing_item_binding().into());
+        };
+        // A slot read is never compile-time, and its own rules would hide that.
+        if let Some(read) = (by_index + 1..pipe)
+            .find(|index| token_tag_in_window(token_stream, *index) == Some(TokenTag::FROM))
+        {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::SlotLoopStepNotConstant,
+                token_stream.span_at(read),
+            )
+            .into());
+        }
+        let eof_span = token_stream.span_at(pipe).unwrap_or(loop_span);
+        let mut step_window = token_stream
+            .subcursor_window(by_index + 1, pipe)?
+            .with_synthetic_eof_span(eof_span);
+        step_window
+            .set_position(by_index + 1)
+            .map_err(TemplateError::from)?;
+        step_window.skip_newlines();
+        let resolved = parse_slot_loop_step(
+            string_table.intern("loop from"),
+            &mut step_window,
+            DeferredExpressionServices {
+                context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        );
+        (step, step_provenance) = match resolved {
+            Ok(resolved) => resolved,
+            // Resuming re-enters this header, so keep the scope which names its bindings.
+            Err(TemplateError::DirectiveOperand(mut wait)) => {
+                wait.frames.push(DirectiveFrame::LoopScope(Box::new(
+                    header_context.suspend(),
+                )));
+                return Err(TemplateError::DirectiveOperand(wait));
+            }
+            Err(error) => return Err(error),
+        };
+        binding_start = pipe;
+        header_start = pipe - 1;
+    }
     if token_tag_in_window(token_stream, binding_start) != Some(TokenTag::TYPE_PARAMETER_BRACKET) {
         return Err(templates::invalid_template_structure(
             InvalidTemplateStructureReason::UnexpectedTokenAfterControlFlowSuffix,
@@ -995,7 +1077,7 @@ fn parse_slot_loop_header(
     }
     let (bindings, header_context) = parse_slot_loop_bindings_cursor(
         token_stream,
-        type_index,
+        header_start,
         header_end,
         header_context,
         element_type,
@@ -1014,7 +1096,14 @@ fn parse_slot_loop_header(
     let source = context
         .template_ir_store
         .borrow_mut()
-        .push_slot_lane_source(key, None, None, output, type_span, Some(loop_span))?;
+        .push_slot_lane_source(
+            key,
+            None,
+            None,
+            output.slot_loop_source(false),
+            type_span,
+            Some(loop_span),
+        )?;
 
     Ok((
         ParsedSlotLoopHeader {
@@ -1022,6 +1111,8 @@ fn parse_slot_loop_header(
             key,
             source,
             output,
+            step,
+            step_provenance,
         },
         header_context,
     ))

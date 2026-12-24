@@ -21,6 +21,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
+use std::num::NonZeroI64;
 /// Owned runtime slot-application plan prepared for HIR lowering.
 ///
 /// WHAT: mirrors the routed source/site shape of a runtime slot plan, replacing
@@ -194,6 +195,7 @@ pub(crate) struct OwnedRuntimeSlotLoopSource {
     pub(crate) collection_type: TypeId,
     pub(crate) element_type: TypeId,
     pub(crate) source: OwnedRuntimeTemplateNode,
+    pub(crate) step: NonZeroI64,
 }
 
 /// Owned source-accumulator plan for one runtime slot contribution.

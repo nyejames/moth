@@ -1,0 +1,35 @@
+-- Every wrapper precedes the types it reads, so publication cannot rely on source order.
+f #{s String -> String: return [:<[s]>]}
+
+$export
+plain #String = [loop from [Late] |p|:[p.v];]
+$export
+called #String = [loop from [Late] |p|:[p.v][f("x")];]
+$export
+generic #String = [loop from [G of String] |p|:[p.v];]
+$export
+generic_called #String = [loop from [G of Late] |p|:[p.v.v][f("g")];]
+$export
+aliased #String = [loop from [Alias] |p|:[p.v][f("a")];]
+$export
+nested #String = [loop from [Outer] |p|:[p.inner.v][p.inner.tag.v][f("n")];]
+$export
+optional #String = [loop from [Opt] |p|:<[p.note]>]
+$export
+defaulted #String = [loop from [Defaulted] |p|:[p.v];]
+
+$export
+Late = (v String)
+$export
+Alias as Late
+$export
+Outer = (inner Inner)
+$export
+Inner = (v String, tag Alias)
+$export
+Opt = (note String?)
+-- A default may apply the wrapper which loops over its own type.
+$export
+Defaulted = (v String, own String = [:[defaulted:]])
+$export
+G type T = (v T)

@@ -518,6 +518,8 @@ fn copy_tir_node_with_active_slot_plan(
                             collection_type: slot_source.collection_type,
                             element_type: slot_source.element_type,
                             value_lane: slot_source.value_lane,
+                            step: slot_source.step,
+                            step_provenance: slot_source.step_provenance,
                         },
                     )
                 })
@@ -553,7 +555,7 @@ fn copy_tir_node_with_active_slot_plan(
                     header_sites,
                     body: new_body,
                     aggregate_wrapper: new_aggregate_wrapper,
-                    slot_source: new_slot_source,
+                    slot_source: new_slot_source.map(Box::new),
                 },
                 span,
             ));

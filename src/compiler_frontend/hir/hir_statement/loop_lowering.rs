@@ -40,6 +40,7 @@ use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass, FixedScalarValue};
+use std::num::NonZeroI64;
 
 /// Jump targets of the range-loop CFG pipeline. These are destinations only. The module header
 /// explains why the source of each edge is read live instead of stored here.
@@ -155,6 +156,18 @@ struct CollectionLoopBlocks {
     exit: BlockId,
 }
 
+/// The stride a stepped collection loop evaluates.
+#[derive(Clone, Copy)]
+enum CollectionLoopStep<'source> {
+    /// An authored runtime expression.
+    Authored(ExpressionView<'source>),
+    /// A slot loop's stride, already exact at the wrapper declaration.
+    Constant {
+        value: NonZeroI64,
+        span: Option<SourceSpan>,
+    },
+}
+
 /// The collection loop's one execution mode.
 ///
 /// The default `+1` loop keeps a lean repeated header comparing the index with the captured
@@ -170,8 +183,8 @@ enum CollectionLoopMode<'source> {
         header: BlockId,
     },
     Stepped {
-        /// Authored step expression, evaluated exactly once after the source and length snapshot.
-        step: ExpressionView<'source>,
+        /// Evaluated exactly once after the source and length snapshot.
+        step: CollectionLoopStep<'source>,
         blocks: CollectionLoopStepBlocks,
         locals: CollectionLoopSteppedLocals,
     },
@@ -179,14 +192,20 @@ enum CollectionLoopMode<'source> {
 
 #[derive(Clone, Copy)]
 struct CollectionLoopStepBlocks {
-    zero_check: BlockId,
-    zero_failure: BlockId,
+    /// Absent for a constant step, whose sign and nonzero value are already known.
+    authored: Option<AuthoredStepBlocks>,
     empty_check: BlockId,
-    seed_selector: BlockId,
-    seed_positive: BlockId,
-    seed_negative: BlockId,
+    seed: BlockId,
     step_candidate: BlockId,
     step_commit: BlockId,
+}
+
+#[derive(Clone, Copy)]
+struct AuthoredStepBlocks {
+    zero_check: BlockId,
+    zero_failure: BlockId,
+    seed_positive: BlockId,
+    seed_negative: BlockId,
 }
 
 #[derive(Clone, Copy)]
@@ -1532,16 +1551,21 @@ impl<'a> HirBuilder<'a> {
         &mut self,
         bindings: &LoopBindings,
         source: HirValueId,
-        collection_type: TypeId,
-        element_type: TypeId,
+        // The source collection type, then its element type.
+        types: (TypeId, TypeId),
+        step: NonZeroI64,
         span_ref: &Option<SourceSpan>,
         emitter: LoopBodyEmitter<
             '_,
             impl FnMut(&mut HirBuilder<'_>) -> Result<(), HirConstructionFailure>,
         >,
     ) -> Result<(), HirConstructionFailure> {
-        let runtime =
-            self.create_collection_loop_runtime((collection_type, element_type), None, span_ref)?;
+        // A forward stride of one is the default header.
+        let step = (step.get() != 1).then_some(CollectionLoopStep::Constant {
+            value: step,
+            span: *span_ref,
+        });
+        let runtime = self.create_collection_loop_runtime(types, step, span_ref)?;
         let LoopBodyEmitter {
             first_entry,
             mut body,
@@ -1589,7 +1613,9 @@ impl<'a> HirBuilder<'a> {
         // evaluation and jump edges are compiler scaffolding and stay spanless. Authored spans
         // stay on the header/emptiness check and on loop-step failures.
         let types = self.collection_iteration_types(iterable)?;
-        let step = step.map(|step| iterable.bind(step)).transpose()?;
+        let step = step
+            .map(|step| iterable.bind(step).map(CollectionLoopStep::Authored))
+            .transpose()?;
         let runtime = self.create_collection_loop_runtime(types, step, span_ref)?;
         let span = match origin {
             CollectionIterationOrigin::Statement(span) => span,
@@ -1734,7 +1760,10 @@ impl<'a> HirBuilder<'a> {
                     locals,
                 } => {
                     // The authored step position anchors the candidate that a target may reject.
-                    let step_span = step.span();
+                    let step_span = match step {
+                        CollectionLoopStep::Authored(step) => step.span(),
+                        CollectionLoopStep::Constant { span, .. } => span,
+                    };
                     self.emit_collection_loop_stepped_step(
                         runtime, blocks, locals, span_ref, &step_span,
                     )?;
@@ -1750,7 +1779,7 @@ impl<'a> HirBuilder<'a> {
     fn create_collection_loop_runtime<'source>(
         &mut self,
         (iterable_type, element_type): (TypeId, TypeId),
-        step: Option<ExpressionView<'source>>,
+        step: Option<CollectionLoopStep<'source>>,
         span_ref: &Option<SourceSpan>,
     ) -> Result<CollectionLoopRuntime<'source>, HirConstructionFailure> {
         let parent_region = self.current_region_or_error()?;
@@ -1775,14 +1804,26 @@ impl<'a> HirBuilder<'a> {
 
         let mode = match step {
             Some(step) => {
-                let (step_type, step_scalar) = self.resolve_collection_loop_step_types(step)?;
+                let (step_type, step_scalar) = match step {
+                    CollectionLoopStep::Authored(step) => {
+                        self.resolve_collection_loop_step_types(step)?
+                    }
+                    CollectionLoopStep::Constant { .. } => (
+                        self.lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::I64))?,
+                        FixedScalar::I64,
+                    ),
+                };
                 let last = self.allocate_temp_local(types.index, None)?;
                 let step_local = self.allocate_temp_local(step_type, None)?;
                 let next_value = self.allocate_temp_local(types.index, None)?;
                 let candidate_in_range = self.allocate_temp_local(types.bool_type, None)?;
                 CollectionLoopMode::Stepped {
                     step,
-                    blocks: self.create_collection_loop_step_blocks(parent_region, span_ref),
+                    blocks: self.create_collection_loop_step_blocks(
+                        matches!(step, CollectionLoopStep::Authored(_)),
+                        parent_region,
+                        span_ref,
+                    ),
                     locals: CollectionLoopSteppedLocals {
                         last,
                         step: LoopStepOperand {
@@ -1818,26 +1859,22 @@ impl<'a> HirBuilder<'a> {
 
     fn create_collection_loop_step_blocks(
         &mut self,
+        authored: bool,
         parent_region: RegionId,
         span_ref: &Option<SourceSpan>,
     ) -> CollectionLoopStepBlocks {
-        CollectionLoopStepBlocks {
-            zero_check: self.create_block(
-                parent_region,
-                span_ref,
-                "loop-collection-step-zero-check",
-            ),
-            zero_failure: self.create_block(
-                parent_region,
-                span_ref,
-                "loop-collection-step-zero-failure",
-            ),
-            empty_check: self.create_block(parent_region, span_ref, "loop-collection-empty-check"),
-            seed_selector: self.create_block(
-                parent_region,
-                span_ref,
-                "loop-collection-seed-selector",
-            ),
+        // Allocation order is observable in HIR snapshots and must remain stable.
+        let zero = authored.then(|| {
+            (
+                self.create_block(parent_region, span_ref, "loop-collection-step-zero-check"),
+                self.create_block(parent_region, span_ref, "loop-collection-step-zero-failure"),
+            )
+        });
+        let empty_check = self.create_block(parent_region, span_ref, "loop-collection-empty-check");
+        let seed = self.create_block(parent_region, span_ref, "loop-collection-seed-selector");
+        let authored = zero.map(|(zero_check, zero_failure)| AuthoredStepBlocks {
+            zero_check,
+            zero_failure,
             seed_positive: self.create_block(
                 parent_region,
                 span_ref,
@@ -1848,6 +1885,11 @@ impl<'a> HirBuilder<'a> {
                 span_ref,
                 "loop-collection-seed-negative",
             ),
+        });
+        CollectionLoopStepBlocks {
+            authored,
+            empty_check,
+            seed,
             step_candidate: self.create_block(
                 parent_region,
                 span_ref,
@@ -1880,6 +1922,16 @@ impl<'a> HirBuilder<'a> {
         if runtime.types.iterable == crate::compiler_frontend::datatypes::builtin_type_ids::STRING {
             self.side_table
                 .record_guarded_text_iteration(runtime.locals.iterable);
+            // An authored stride is only known when the loop runs.
+            if let CollectionLoopMode::Stepped {
+                step: CollectionLoopStep::Constant { value, .. },
+                ..
+            } = runtime.mode
+                && value.get() < 0
+            {
+                self.side_table
+                    .record_reverse_text_iteration(runtime.locals.iterable, *span_ref);
+            }
         }
 
         let length_region = self.current_region_or_error()?;
@@ -1980,16 +2032,32 @@ impl<'a> HirBuilder<'a> {
     /// exits, then the sign chooses the first and inclusive final source index.
     fn emit_collection_loop_stepped_prefix(
         &mut self,
-        step_view: ExpressionView<'_>,
+        step: CollectionLoopStep<'_>,
         runtime: CollectionLoopRuntime,
         stepped_blocks: CollectionLoopStepBlocks,
         stepped_locals: CollectionLoopSteppedLocals,
         span_ref: &Option<SourceSpan>,
         header_span: Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
-        let lowered_step = self.lower_expression_value_to_current_block(step_view)?;
-        let lowered_step = self.snapshot_loop_operand(lowered_step)?;
-        let step_span = step_view.span();
+        let (lowered_step, step_span) = match step {
+            CollectionLoopStep::Authored(view) => {
+                let lowered = self.lower_expression_value_to_current_block(view)?;
+                (self.snapshot_loop_operand(lowered)?, view.span())
+            }
+            CollectionLoopStep::Constant { value, span } => {
+                let literal = FixedScalarValue::signed(FixedScalar::I64, value.get())
+                    .expect("every I64 is representable in I64");
+                let region = self.current_region_or_error()?;
+                let lowered = self.make_expression(
+                    span_ref,
+                    HirExpressionKind::FixedScalar(literal),
+                    stepped_locals.step.ty,
+                    ValueKind::Const,
+                    region,
+                )?;
+                (lowered, span)
+            }
+        };
         self.emit_statement_kind(
             HirStatementKind::Write {
                 target: HirWriteTarget::DefineLocal(stepped_locals.step.local),
@@ -1998,25 +2066,33 @@ impl<'a> HirBuilder<'a> {
             span_ref,
         )?;
 
-        self.emit_jump_from_current_block(
-            stepped_blocks.zero_check,
-            span_ref,
-            "loop.collection.step.enter",
-        )?;
-        self.emit_loop_zero_step_guard(
-            stepped_locals.step,
-            stepped_blocks.zero_check,
-            stepped_blocks.zero_failure,
-            stepped_blocks.empty_check,
-            NumericSemantics::Ordinary,
-            span_ref,
-            &step_span,
-            "loop.collection.step.zero",
-            "loop.collection.step.non_zero",
-        )?;
+        if let Some(authored) = stepped_blocks.authored {
+            self.emit_jump_from_current_block(
+                authored.zero_check,
+                span_ref,
+                "loop.collection.step.enter",
+            )?;
+            self.emit_loop_zero_step_guard(
+                stepped_locals.step,
+                authored.zero_check,
+                authored.zero_failure,
+                stepped_blocks.empty_check,
+                NumericSemantics::Ordinary,
+                span_ref,
+                &step_span,
+                "loop.collection.step.zero",
+                "loop.collection.step.non_zero",
+            )?;
+        } else {
+            self.emit_jump_from_current_block(
+                stepped_blocks.empty_check,
+                span_ref,
+                "loop.collection.step.enter",
+            )?;
+        }
 
         self.emit_collection_loop_empty_check(runtime, stepped_blocks, span_ref, header_span)?;
-        self.emit_collection_loop_sign_seed(runtime, stepped_locals, stepped_blocks, span_ref)
+        self.emit_collection_loop_sign_seed(step, runtime, stepped_locals, stepped_blocks, span_ref)
     }
 
     /// Exits before the first visit when the captured source length is zero.
@@ -2052,7 +2128,7 @@ impl<'a> HirBuilder<'a> {
             HirTerminator::If {
                 condition: is_empty,
                 then_block: runtime.blocks.exit,
-                else_block: stepped_blocks.seed_selector,
+                else_block: stepped_blocks.seed,
             },
             span_ref,
             header_span,
@@ -2064,7 +2140,7 @@ impl<'a> HirBuilder<'a> {
         );
         self.log_control_flow_edge(
             stepped_blocks.empty_check,
-            stepped_blocks.seed_selector,
+            stepped_blocks.seed,
             "loop.collection.non_empty",
         );
         Ok(())
@@ -2077,12 +2153,13 @@ impl<'a> HirBuilder<'a> {
     ///       final index and resets the final index to zero.
     fn emit_collection_loop_sign_seed(
         &mut self,
+        step: CollectionLoopStep<'_>,
         runtime: CollectionLoopRuntime,
         stepped_locals: CollectionLoopSteppedLocals,
         stepped_blocks: CollectionLoopStepBlocks,
         span_ref: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
-        self.set_current_block(stepped_blocks.seed_selector)?;
+        self.set_current_block(stepped_blocks.seed)?;
         let selector_region = self.current_region_or_error()?;
         let collection_length = self.emit_loop_local_load(
             runtime.locals.length,
@@ -2110,6 +2187,19 @@ impl<'a> HirBuilder<'a> {
             span_ref,
         )?;
 
+        let Some(authored) = stepped_blocks.authored else {
+            let CollectionLoopStep::Constant { value, .. } = step else {
+                return Err(InfrastructureFailure::hir_transformation(
+                    "Authored collection-loop step lost its sign blocks",
+                )
+                .into());
+            };
+            return if value.get() > 0 {
+                self.emit_collection_loop_positive_seed(runtime, span_ref)
+            } else {
+                self.emit_collection_loop_negative_seed(runtime, stepped_locals, span_ref)
+            };
+        };
         let step_is_positive = self.emit_loop_step_positive_test(
             stepped_locals.step,
             runtime.types.bool_type,
@@ -2118,14 +2208,25 @@ impl<'a> HirBuilder<'a> {
         )?;
         self.emit_loop_branch(
             step_is_positive,
-            stepped_blocks.seed_positive,
-            stepped_blocks.seed_negative,
+            authored.seed_positive,
+            authored.seed_negative,
             span_ref,
             "loop.collection.step.positive",
             "loop.collection.step.negative",
         )?;
 
-        self.set_current_block(stepped_blocks.seed_positive)?;
+        self.set_current_block(authored.seed_positive)?;
+        self.emit_collection_loop_positive_seed(runtime, span_ref)?;
+        self.set_current_block(authored.seed_negative)?;
+        self.emit_collection_loop_negative_seed(runtime, stepped_locals, span_ref)
+    }
+
+    /// Starts at zero. The captured final index already bounds a positive step.
+    fn emit_collection_loop_positive_seed(
+        &mut self,
+        runtime: CollectionLoopRuntime,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
         let positive_region = self.current_region_or_error()?;
         let zero_index = self.emit_collection_index_literal(0, span_ref, positive_region)?;
         self.emit_statement_kind(
@@ -2139,9 +2240,16 @@ impl<'a> HirBuilder<'a> {
             runtime.blocks.body,
             span_ref,
             "loop.collection.seed.body",
-        )?;
+        )
+    }
 
-        self.set_current_block(stepped_blocks.seed_negative)?;
+    /// Starts at the captured final index and makes zero the final one.
+    fn emit_collection_loop_negative_seed(
+        &mut self,
+        runtime: CollectionLoopRuntime,
+        stepped_locals: CollectionLoopSteppedLocals,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<(), HirConstructionFailure> {
         let negative_region = self.current_region_or_error()?;
         let last_index = self.make_expression(
             span_ref,

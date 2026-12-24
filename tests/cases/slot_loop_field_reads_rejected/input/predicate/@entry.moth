@@ -1,0 +1,4 @@
+Product = (price I32)
+
+w #String = [:[if from item Product? is |product|:[product.price]]]
+[:[w:]]

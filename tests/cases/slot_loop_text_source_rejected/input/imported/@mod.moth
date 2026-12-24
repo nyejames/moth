@@ -1,0 +1,3 @@
+@helpers spell
+
+written #String = [spell:[@assets/value.txt]]

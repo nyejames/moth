@@ -1,0 +1,4 @@
+$export
+Product = (name String, in_stock Bool)
+$export
+rows #String = [loop from [Product] |product|:[if product.in_stock:[product.name];]]

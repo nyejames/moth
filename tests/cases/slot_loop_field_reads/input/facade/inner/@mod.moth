@@ -1,0 +1,2 @@
+$export
+@provider Maker, Product, Box, names, makers, stock, flags, outer, repeated, passed, presence, amounts, boxes

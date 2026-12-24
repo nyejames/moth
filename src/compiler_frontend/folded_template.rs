@@ -10,6 +10,7 @@
 
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::num::NonZeroI64;
 
 use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::const_values::store::{ConstStringPiece, ConstStringValue};
@@ -206,6 +207,32 @@ pub(crate) struct TemplateLoopBindings {
     pub(crate) index: bool,
 }
 
+/// A read of the lexical slot binding at `level`, counted from the outermost.
+///
+/// `fields` are common-field indices in each owner's type, outermost owner first. An empty
+/// chain reads the binding itself. The canonical nominal surface travels with the pattern, so
+/// the rebuilding side derives each field's name and type from its own type environment.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BindingRead<T> {
+    pub(crate) level: u32,
+    pub(crate) fields: Box<[u32]>,
+    /// The type the read is coerced to, when it isn't the value's own.
+    pub(crate) coerced: Option<T>,
+}
+
+impl<T> BindingRead<T> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        map: impl FnOnce(&T) -> Result<U, E>,
+    ) -> Result<BindingRead<U>, E> {
+        Ok(BindingRead {
+            level: self.level,
+            fields: self.fields.clone(),
+            coerced: self.coerced.as_ref().map(map).transpose()?,
+        })
+    }
+}
+
 /// One authored text run, contribution or unresolved composition boundary.
 ///
 /// WHAT: carries text runs, completed splices, grouped members, slots, direct insert children
@@ -262,23 +289,21 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         bindings: TemplateLoopBindings,
         /// See [`TirSlotLoopSource::value_lane`](crate::compiler_frontend::ast::templates::tir::TirSlotLoopSource).
         value_lane: bool,
+        /// See [`TirSlotLoopSource::step`](crate::compiler_frontend::ast::templates::tir::TirSlotLoopSource).
+        step: NonZeroI64,
         body: Vec<TemplatePiece<L>>,
     },
-    /// A selection on the lexical binding at `level`. A present capture binds the payload
-    /// one level deeper than every enclosing binding.
+    /// A selection on a read of a lexical binding. A present capture binds the payload one
+    /// level deeper than every enclosing binding.
     BindingTest {
-        level: u32,
-        /// The type the tested binding is coerced to, when the test doesn't read it as bound.
-        coerced: Option<L::Type>,
+        read: BindingRead<L::Type>,
         test: BindingTest<L::Type, SlotValue<L>>,
         body: Vec<TemplatePiece<L>>,
     },
-    /// Item read of the enclosing slot loop at `level`, counted from the outermost loop.
+    /// Item read of an enclosing slot loop, whole or through its common fields.
     LoopItem {
         role: Option<OrderedContributionRole>,
-        level: u32,
-        /// The type this read is coerced to, when it isn't the binding's own.
-        coerced: Option<L::Type>,
+        read: BindingRead<L::Type>,
     },
     /// Index read of the enclosing slot loop at `level`, counted from the outermost loop.
     LoopIndex {
@@ -350,14 +375,18 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
         TemplatePiece::InsertChild { body }
         | TemplatePiece::InsertControl { body }
         | TemplatePiece::SuppliedGuard { body, .. }
-        | TemplatePiece::BindingTest { body, .. }
         | TemplatePiece::Member { body, .. }
         | TemplatePiece::Group { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
+        TemplatePiece::BindingTest { read, body, .. } => {
+            std::mem::size_of_val::<[u32]>(&read.fields)
+                .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
+        }
         TemplatePiece::SlotLoop { source, body, .. } => {
             cloned_slice_bytes(source, local_piece_bytes)
                 .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
         }
-        TemplatePiece::LoopItem { .. } | TemplatePiece::LoopIndex { .. } => 0,
+        TemplatePiece::LoopItem { read, .. } => std::mem::size_of_val::<[u32]>(&read.fields),
+        TemplatePiece::LoopIndex { .. } => 0,
         TemplatePiece::Slot(slot) => slot
             .default
             .as_ref()
@@ -390,7 +419,11 @@ fn visit_piece_types(
     for piece in pieces {
         match piece {
             TemplatePiece::Text(_) | TemplatePiece::Provenance(_) => {}
-            TemplatePiece::LoopItem { coerced, .. } | TemplatePiece::LoopIndex { coerced, .. } => {
+            TemplatePiece::LoopItem {
+                read: BindingRead { coerced, .. },
+                ..
+            }
+            | TemplatePiece::LoopIndex { coerced, .. } => {
                 if let Some(type_id) = coerced {
                     type_id.visit(visitor);
                 }
@@ -415,13 +448,8 @@ fn visit_piece_types(
                 output.visit(&mut |identity| identity.visit(visitor));
                 visit_piece_types(body, visitor);
             }
-            TemplatePiece::BindingTest {
-                coerced,
-                test,
-                body,
-                ..
-            } => {
-                if let Some(type_id) = coerced {
+            TemplatePiece::BindingTest { read, test, body } => {
+                if let Some(type_id) = &read.coerced {
                     type_id.visit(visitor);
                 }
                 if let BindingTest::Present(type_id) = test {

@@ -1,0 +1,5 @@
+Secret = (name String)
+$export
+Product = (secret Secret)
+$export
+w #String = [loop from [Product] |product|:[product.secret.name]]

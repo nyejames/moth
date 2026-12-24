@@ -1,0 +1,7 @@
+backwards #String = [loop from [Char] by -1 |c|:[c]]
+
+run {value String -> String:
+    return [:[backwards:[value]]]
+}
+$runtime
+[:[run("aé")]]

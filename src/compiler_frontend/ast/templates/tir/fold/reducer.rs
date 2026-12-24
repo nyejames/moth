@@ -11,7 +11,7 @@
 use crate::compiler_frontend::ast::const_eval::{
     BindingFold, ConstBudgetCategory, ConstBudgetExhaustion, ConstBudgetUnit, ConstantFoldError,
     ConstantFoldOutcome, ConstantFoldRefusalReason, FoldRequirement, FoldServices, SubstituteWalk,
-    constant_fold,
+    constant_fold, project_completed_field,
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
     EagerOrderedPublication, TirOrderedValue, publish_eager_ordered, publish_eager_ordered_string,
@@ -32,7 +32,7 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributi
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBindingValue;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
-    LocalBindingTest, TestOperand, constant_leaf,
+    LocalBindingTest, TestOperand, binding_projection, constant_leaf,
 };
 use crate::compiler_frontend::ast::templates::template_folding::{
     FoldInterrupt, FoldStep, FoldedOrderedMembers, OrderedTemplateItems, TemplateEmission,
@@ -60,7 +60,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
-use crate::compiler_frontend::folded_template::{LocalLeaves, SlotValue};
+use crate::compiler_frontend::folded_template::{BindingRead, LocalLeaves, SlotValue};
 use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::instrumentation::{
     AstCounter, add_ast_counter, increment_ast_counter,
@@ -75,6 +75,7 @@ use crate::compiler_frontend::type_coercion::string::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
+use std::num::NonZeroI64;
 use std::rc::Rc;
 
 use super::control_flow::{fold_tir_conditional_with_insertion, fold_tir_loop};
@@ -265,20 +266,19 @@ pub(crate) enum FoldedConstTemplatePiece {
         item_path: Option<PathId>,
         index_path: Option<PathId>,
         value_lane: bool,
+        step: NonZeroI64,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     },
     BindingTest {
-        level: u32,
-        coerced: Option<TypeId>,
+        read: BindingRead<TypeId>,
         test: LocalBindingTest,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     },
     LoopItem {
         role: Option<OrderedContributionRole>,
-        level: u32,
-        coerced: Option<TypeId>,
+        read: BindingRead<TypeId>,
     },
     LoopIndex {
         role: Option<OrderedContributionRole>,
@@ -1106,8 +1106,7 @@ impl FoldOutputState {
     /// Append one selection on a lexical binding with its already-folded body projection.
     pub(super) fn append_binding_test(
         &mut self,
-        level: u32,
-        coerced: Option<TypeId>,
+        read: BindingRead<TypeId>,
         test: LocalBindingTest,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
@@ -1115,8 +1114,7 @@ impl FoldOutputState {
         self.charge_piece()?;
         if let Some(pieces) = &mut self.projection_pieces {
             pieces.push(FoldedConstTemplatePiece::BindingTest {
-                level,
-                coerced,
+                read,
                 test,
                 body,
                 span,
@@ -1139,6 +1137,7 @@ impl FoldOutputState {
         item_path: Option<PathId>,
         index_path: Option<PathId>,
         value_lane: bool,
+        step: NonZeroI64,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     ) -> Result<(), TemplateError> {
@@ -1151,6 +1150,7 @@ impl FoldOutputState {
                 item_path,
                 index_path,
                 value_lane,
+                step,
                 body,
                 span,
             });
@@ -2209,7 +2209,7 @@ pub(super) fn fold_tir_node_into_buffer(
                 *header_sites,
                 *body,
                 *aggregate_wrapper,
-                slot_source.as_ref(),
+                slot_source.as_deref(),
                 target,
                 context,
                 fold_input,
@@ -2690,52 +2690,18 @@ fn project_selected_field(
     output: &mut FoldOutputState,
     context: &mut TirFoldContext<'_>,
 ) -> FoldStep<ExprId> {
-    let base = context.expression_builder.view(base)?;
-    let mut value = match base.operation() {
-        ExpressionOperationView::Constant(value) => value,
-        ExpressionOperationView::Reference(path) => {
-            let Some(value) = context.const_values.value_for_path(&path) else {
-                return Ok(authored);
-            };
-            value
-        }
-        _ => return Ok(authored),
+    let Some((selected, provenance)) = project_completed_field(
+        authored,
+        base,
+        index,
+        context.expression_builder,
+        context.const_values,
+    )?
+    else {
+        return Ok(authored);
     };
-    let mut provenance = expression_provenance(base).clone();
-    let field = loop {
-        let metadata = context
-            .const_values
-            .metadata(value)
-            .ok_or_else(ordered_lane_mismatch)?;
-        provenance = provenance.union(&metadata.synthetic_interface_provenance);
-        match context.const_values.payload(value) {
-            Some(ConstValuePayload::Coerced(inner)) => value = *inner,
-            Some(ConstValuePayload::Record(fields) | ConstValuePayload::Choice { fields, .. }) => {
-                break fields.get(index).ok_or_else(ordered_lane_mismatch)?.value;
-            }
-            _ => return Ok(authored),
-        }
-    };
-    let metadata = context
-        .const_values
-        .metadata(field)
-        .ok_or_else(ordered_lane_mismatch)?;
-    provenance = provenance.union(&metadata.synthetic_interface_provenance);
     output.record_selected_provenance(&provenance)?;
-    let view = context.expression_builder.view(authored)?;
-    let selected = context.expression_builder.constant(
-        field,
-        metadata.type_id,
-        view.span(),
-        view.value_mode(),
-    )?;
-    let selected = context
-        .expression_builder
-        .with_synthetic_interface_provenance(selected, provenance)?;
-    Ok(context
-        .expression_builder
-        .preserve_authored_metadata(selected, context.expression_builder.own(authored))?
-        .id())
+    Ok(selected)
 }
 
 fn materialize_selected_aggregate(
@@ -3472,49 +3438,39 @@ fn fold_child_view(
     }
 }
 
-/// A read of an open slot loop's binding, kept with any coercion its position applies.
+/// A read of an open slot loop's binding, kept with its field chain and any coercion its
+/// position applies.
 fn projected_loop_read(
     expression: ExprId,
     ordered_role: Option<OrderedContributionRole>,
     fold_context: &TirFoldContext<'_>,
 ) -> Result<Option<FoldedConstTemplatePiece>, TemplateError> {
-    let mut view = fold_context.expression_builder.view(expression)?;
-    let mut coerced = None;
-    loop {
-        match view.operation() {
-            ExpressionOperationView::Reference(path) => {
-                let binding = fold_context
-                    .bindings
-                    .iter()
-                    .rev()
-                    .find(|binding| binding.path == path);
-                return Ok(match binding.map(|binding| &binding.value) {
-                    Some(TemplateBindingValue::LoopItem { level, .. }) => {
-                        Some(FoldedConstTemplatePiece::LoopItem {
-                            role: ordered_role,
-                            level: *level,
-                            coerced,
-                        })
-                    }
-                    Some(TemplateBindingValue::LoopIndex { level, .. }) => {
-                        Some(FoldedConstTemplatePiece::LoopIndex {
-                            role: ordered_role,
-                            level: *level,
-                            coerced,
-                        })
-                    }
-                    _ => None,
-                });
-            }
-            ExpressionOperationView::Coerce { value, .. } => {
-                if coerced.is_none() {
-                    coerced = Some(view.value_type_id()?);
-                }
-                view = value;
-            }
-            _ => return Ok(None),
+    let view = fold_context.expression_builder.view(expression)?;
+    let Some(read) = binding_projection(view)? else {
+        return Ok(None);
+    };
+    let binding = fold_context
+        .bindings
+        .iter()
+        .rev()
+        .find(|binding| binding.path == read.subject);
+    Ok(match binding.map(|binding| &binding.value) {
+        Some(TemplateBindingValue::LoopItem { level, .. }) => {
+            Some(FoldedConstTemplatePiece::LoopItem {
+                role: ordered_role,
+                read: read.at(*level),
+            })
         }
-    }
+        // The index is a scalar, so it never has a field chain.
+        Some(TemplateBindingValue::LoopIndex { level, .. }) => {
+            Some(FoldedConstTemplatePiece::LoopIndex {
+                role: ordered_role,
+                level: *level,
+                coerced: read.coerced,
+            })
+        }
+        _ => None,
+    })
 }
 
 pub(super) fn fold_slot_loop_source(
