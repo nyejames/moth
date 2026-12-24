@@ -825,6 +825,9 @@ fn dispatch_non_group_expression_token(
                 )
                 .into());
             }
+            if frame_is_empty(state.expression, state.group_frames) {
+                return Err(unexpected_token_at_current(token_stream, token, string_table)?.into());
+            }
             Ok(ExpressionTokenStep::Break)
         }
 
@@ -2062,7 +2065,14 @@ fn dispatch_delimiter_token(
 ) -> Result<ExpressionTokenStep, ExpressionParseError> {
     if matches!(
         token_tag,
-        TokenTag::COMMA | TokenTag::ARROW | TokenTag::TEMPLATE_CLOSE
+        TokenTag::COMMA
+            | TokenTag::ARROW
+            | TokenTag::TEMPLATE_CLOSE
+            | TokenTag::CASE
+            | TokenTag::WHEN
+            | TokenTag::START_TEMPLATE_BODY
+            | TokenTag::COLON
+            | TokenTag::ELSE
     ) && frame_is_empty(state.expression, state.group_frames)
     {
         return Err(unexpected_token_at_current(token_stream, token_tag, string_table)?.into());
@@ -2074,6 +2084,12 @@ fn dispatch_delimiter_token(
             Some(token_stream.current_span()),
         )
         .into());
+    }
+
+    // Breaking on a delimiter before any operand enters the root fragment leaves
+    // expression ordering with zero nodes. Reject the authored delimiter here.
+    if frame_is_empty(state.expression, state.group_frames) {
+        return Err(unexpected_token_at_current(token_stream, token_tag, string_table)?.into());
     }
 
     Ok(ExpressionTokenStep::Break)

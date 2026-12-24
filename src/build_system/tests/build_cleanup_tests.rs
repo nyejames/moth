@@ -68,7 +68,6 @@ fn valid_manifest(paths: Vec<PathBuf>, profile: BuildProfile) -> ManifestReadRes
     ManifestReadResult::Valid(BuildManifest {
         paths,
         owner: html_owner(profile),
-        managed_extensions: html_active_extensions(),
     })
 }
 
@@ -1677,7 +1676,6 @@ fn manifest_reader_returns_manifest_owner_without_comparing_active_owner() {
                 builder: BuilderIdentity::test(),
                 profile: BuildProfile::Dev,
             },
-            managed_extensions: [".html"].into_iter().map(String::from).collect(),
             paths: vec![PathBuf::from("index.html")],
         })
     );

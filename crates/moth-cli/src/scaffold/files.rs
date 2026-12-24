@@ -8,7 +8,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::scaffold::{
-    CreateProjectReport, prompt::Prompt, start_page_scaffolding, target::ResolvedProjectTarget,
+    CreateProjectReport, SkipReason, SkippedEntry, prompt::Prompt, start_page_scaffolding,
+    target::ResolvedProjectTarget,
 };
 use moth::projects::settings::CONFIG_FILE_NAME;
 use tempfile::NamedTempFile;
@@ -412,36 +413,36 @@ pub(crate) fn write_scaffold(
     write_scaffold_file(ENTRY_FILE, start_page_scaffolding::page_template())?;
 
     // 4. .gitignore (handled separately; --force never replaces it).
-    let gitignore = handle_gitignore(project_dir, prompt)?;
-
-    if let Some(path) = gitignore.created {
-        created.push(path);
+    let mut updated = Vec::new();
+    let mut skipped = Vec::new();
+    match handle_gitignore(project_dir, prompt)? {
+        GitignoreOutcome::Created(path) => created.push(path),
+        GitignoreOutcome::Updated(path) => updated.push(path),
+        GitignoreOutcome::Skipped(entry) => skipped.push(entry),
     }
 
     Ok(CreateProjectReport {
         project_path: project_dir.clone(),
         project_name: target.project_name.clone(),
         created,
-        updated: gitignore.updated.into_iter().collect(),
-        skipped: gitignore.skipped.into_iter().collect(),
+        updated,
+        skipped,
         replaced,
     })
 }
 
-/// Result of handling `.gitignore` during scaffold creation.
-struct GitignoreResult {
-    created: Option<PathBuf>,
-    updated: Option<PathBuf>,
-    skipped: Option<PathBuf>,
+/// Outcome of handling `.gitignore` during scaffold creation.
+enum GitignoreOutcome {
+    Created(PathBuf),
+    Updated(PathBuf),
+    Skipped(SkippedEntry),
 }
 
 /// Handle `.gitignore` creation or append.
-///
-/// Returns a `GitignoreResult` where at most one field is Some.
 fn handle_gitignore(
     project_dir: &Path,
     prompt: &mut impl Prompt,
-) -> Result<GitignoreResult, String> {
+) -> Result<GitignoreOutcome, String> {
     let gitignore_path = project_dir.join(GITIGNORE_FILE);
 
     let metadata = entry_metadata(&gitignore_path, GITIGNORE_FILE)?;
@@ -456,17 +457,12 @@ fn handle_gitignore(
             .map_err(|error| {
                 format!("{error}\nSome scaffold files may already have been written.")
             })?;
-            return Ok(GitignoreResult {
-                created: Some(PathBuf::from(GITIGNORE_FILE)),
-                updated: None,
-                skipped: None,
-            });
+            return Ok(GitignoreOutcome::Created(PathBuf::from(GITIGNORE_FILE)));
         }
-        return Ok(GitignoreResult {
-            created: None,
-            updated: None,
-            skipped: Some(PathBuf::from(GITIGNORE_FILE)),
-        });
+        return Ok(GitignoreOutcome::Skipped(SkippedEntry {
+            path: PathBuf::from(GITIGNORE_FILE),
+            reason: SkipReason::DeclinedGitignoreCreation,
+        }));
     };
 
     let kind = ScaffoldEntryKind::from_metadata(&metadata);
@@ -483,11 +479,10 @@ fn handle_gitignore(
     })?;
 
     if existing_contains_moth_output_block(&existing) {
-        return Ok(GitignoreResult {
-            created: None,
-            updated: None,
-            skipped: Some(PathBuf::from(GITIGNORE_FILE)),
-        });
+        return Ok(GitignoreOutcome::Skipped(SkippedEntry {
+            path: PathBuf::from(GITIGNORE_FILE),
+            reason: SkipReason::GitignoreDefaultsAlreadyListed,
+        }));
     }
 
     let should_append = prompt.confirm(
@@ -517,11 +512,10 @@ fn handle_gitignore(
             )
         })?;
         if existing_contains_moth_output_block(&current) {
-            return Ok(GitignoreResult {
-                created: None,
-                updated: None,
-                skipped: Some(PathBuf::from(GITIGNORE_FILE)),
-            });
+            return Ok(GitignoreOutcome::Skipped(SkippedEntry {
+                path: PathBuf::from(GITIGNORE_FILE),
+                reason: SkipReason::GitignoreDefaultsAlreadyListed,
+            }));
         }
 
         let mut appended = current;
@@ -540,18 +534,13 @@ fn handle_gitignore(
         replace_existing_regular_file(&gitignore_path, &appended, GITIGNORE_FILE).map_err(
             |error| format!("{error}\nSome scaffold files may already have been written."),
         )?;
-        return Ok(GitignoreResult {
-            created: None,
-            updated: Some(PathBuf::from(GITIGNORE_FILE)),
-            skipped: None,
-        });
+        return Ok(GitignoreOutcome::Updated(PathBuf::from(GITIGNORE_FILE)));
     }
 
-    Ok(GitignoreResult {
-        created: None,
-        updated: None,
-        skipped: Some(PathBuf::from(GITIGNORE_FILE)),
-    })
+    Ok(GitignoreOutcome::Skipped(SkippedEntry {
+        path: PathBuf::from(GITIGNORE_FILE),
+        reason: SkipReason::DeclinedGitignoreAppend,
+    }))
 }
 
 /// Check whether an existing `.gitignore` already contains the Moth output rules.

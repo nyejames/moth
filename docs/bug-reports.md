@@ -6,10 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### A head that starts with `else` can crash the compiler
-
-- Confirmed on `2a30812c5` and unchanged since. `x = [else]` in an entry file reports an internal compiler error, "No nodes found in expression". `[:[else]]` correctly reports MOTH-SYNTAX-0002 "Unexpected token `else`". A head which is only `[else]` reaches expression ordering with no operand, so refuse the token where the head parser hands over (`src/compiler_frontend/ast/expressions/eval_expression/ordering.rs:31`).
-
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
@@ -90,10 +86,16 @@ The base renders the receiverless probes as text. Those rows compare the same so
 
 ### Editing a removed Custom Type and pushing it back is a compiler error
 
-- Confirmed during the slot loop review, with the same result before and after its lowering change.
-- Repro: with `P = (n String)`, a function taking `m ~[P]` runs `~m.push(P("q"))`, `x ~= ~m.remove(0) catch then P("none")`, `~x.n = "EDIT"` and `~m.push(x)`. The probe called it inside a slot loop body.
-- Observed: "public call summary allocation facts: invalid typed postcondition shape or reference".
-- Not checked: whether the slot loop call is needed to trigger it.
+- Confirmed during the slot loop review, with the same result before and after its lowering change. Re-checked against `486f1efba`.
+- Owner: typed call-summary postcondition validation (`src/compiler_frontend/public_call_summary/typed/validation.rs:2133`).
+- Observed: `MOTH-INFRA-0001` (`public call summary allocation facts: invalid typed postcondition shape or reference`).
+- Minimal witnesses (no slot loop, `run` caller, `catch then` or push-back required), each with `P = (n String)`:
+  - `mutate {m ~[P]: x ~= ~m.remove(0) catch then P("none"); ~x.n = "EDIT"}` (ICE)
+  - `mutate {m ~[P]: x ~= m.get(0) catch then P("none"); ~x.n = "EDIT"}` (ICE)
+  - `mutate {m ~[P] -> Error!: x ~= ~m.remove(0)!; ~x.n = "EDIT"}` (ICE)
+- Passing controls:
+  - `mutate {m ~[P]: x ~= P("none"); ~x.n = "EDIT"}`
+  - `mutate {m ~[P]: x ~= ~m.remove(0) catch then P("none"); ~m.push(x)}`
 
 ### JavaScript text may allocate cells on a final named handoff
 
@@ -192,26 +194,11 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Found: Syntax Phase 0 Comments audit at `c62a51bbd` (AUD-0091). `freeze_live_values` in `src/compiler_frontend/ast/const_values/const_execution/values.rs` checks live access before staging, but validates ordered result types during staging, before publication.
 - Verify: `shared_result_validator_refuses_invalid_live_and_staged_slots_without_publishing` exercises the valid-access, mistyped-result path. Correct the comment in a separate const-execution change; no behavior failure was found.
 
-### Scaffold prompts treat end of input as an answer
+### Scaffold confirmation prompts treat invalid yes/no input as No
 
-- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace; no process-level test was run.
-- Where: `TerminalPrompt::ask` and `confirm` in `crates/moth-cli/src/scaffold/prompt.rs`, and the existing-directory menu in `scaffold/target.rs`.
-- Observed: both prompt methods discard the byte count returned by `read_line`. End of input looks like an empty line, so the menu can keep prompting and other questions can accept defaults without an answer. The test double errors when its input runs out, masking the difference.
-- Verify: check that the real CLI exits promptly when input closes at the menu, and distinguishes end of input from pressing Enter where a default is offered. Separately, consider reporting an invalid yes/no answer rather than silently treating a typo as No.
-
-### “Create a new child folder” can reuse an existing empty folder
-
-- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
-- Where: the existing-directory menu in `crates/moth-cli/src/scaffold/target.rs`.
-- Observed: after validating the folder name, the menu returns the joined child path. An existing empty child does not trigger the non-empty directory warning, so it is reused without confirmation despite the menu promising a new folder.
-- Verify: exercise the child-folder option with an existing empty child. Require an explicit reuse choice or reject the existing name.
-
-### Scaffold summaries do not explain why `.gitignore` was skipped
-
-- Found: read-only CLI scaffold review on `4c29a006`. Confirmed by source trace.
-- Where: `crates/moth-cli/src/scaffold/files.rs` and the summary in `scaffold/mod.rs`.
-- Observed: declining creation, declining an append, and already having the default rules all print `Skipped: .gitignore`. A user cannot tell whether generated output is already ignored or still needs rules.
-- Verify: use real scaffold outcomes to test that the summary distinguishes rules already present from rules the user declined to add.
+- Unchanged UX lead retained when the scaffold EOF bug was fixed.
+- Where: `TerminalPrompt::confirm` in `crates/moth-cli/src/scaffold/prompt.rs`.
+- Observed: any response other than `y` or `yes` (case-insensitive) returns `Ok(false)`. Consider reporting an invalid answer rather than silently treating a typo as No.
 
 ### Duplicate-declaration label wording resolves the primary site per label
 

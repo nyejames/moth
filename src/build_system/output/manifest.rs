@@ -36,7 +36,7 @@ use super::output_path::{
     output_path_identity, parse_native_relative_path, path_starts_with_component_identity,
     relative_path_contains_symlink_component,
 };
-use super::policy::{join_extensions_csv, normalize_managed_extension};
+use super::policy::{format_managed_extensions_csv, normalize_managed_extension};
 use super::writer::OutputRejectionReason;
 
 /// Manifest file written to the output root to track which managed build artifacts exist.
@@ -160,7 +160,6 @@ pub(crate) enum ManifestReadResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuildManifest {
     pub(crate) owner: OutputOwner,
-    pub(crate) managed_extensions: BTreeSet<String>,
     pub(crate) paths: Vec<PathBuf>,
 }
 
@@ -189,8 +188,8 @@ impl ManifestRecoveryReason {
                 active_extensions,
             } => format!(
                 "build manifest managed extensions {} do not match active extensions {}",
-                describe_extension_set(manifest_extensions),
-                describe_extension_set(active_extensions)
+                format_managed_extensions_csv(manifest_extensions),
+                format_managed_extensions_csv(active_extensions)
             ),
         }
     }
@@ -906,11 +905,7 @@ where
         Err(()) => return invalid_manifest_metadata_with_owner(owner),
     };
 
-    ManifestReadResult::Valid(BuildManifest {
-        owner,
-        managed_extensions: active_policy.managed_extensions.clone(),
-        paths,
-    })
+    ManifestReadResult::Valid(BuildManifest { owner, paths })
 }
 
 /// Parses the v3 builder identity while preserving recovery for its active builder.
@@ -1007,15 +1002,6 @@ fn parse_manifest_managed_extensions(raw_value: &str) -> Option<BTreeSet<String>
     Some(managed_extensions)
 }
 
-/// Render a managed-extension set for a diagnostic description, using `(none)` for the empty set.
-fn describe_extension_set(extensions: &BTreeSet<String>) -> String {
-    if extensions.is_empty() {
-        String::from(super::policy::NO_MANAGED_EXTENSIONS)
-    } else {
-        join_extensions_csv(extensions)
-    }
-}
-
 fn manifest_owner_conflict_failure(
     output_root: &Path,
     existing_builder: &str,
@@ -1084,7 +1070,7 @@ fn remove_empty_parent_dirs(
             break;
         }
 
-        if remove_empty_dir_if_safe(&current).is_err() {
+        if fs::remove_dir(&current).is_err() {
             break;
         }
 
@@ -1413,10 +1399,4 @@ fn windows_paths_equal(left: &Path, right: &Path) -> bool {
             _ => return false,
         }
     }
-}
-
-/// Attempt to remove a directory only if it is empty. Returns `Ok(())` if removed, `Err`
-/// otherwise.
-fn remove_empty_dir_if_safe(path: &Path) -> io::Result<()> {
-    fs::remove_dir(path)
 }

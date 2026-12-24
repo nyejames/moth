@@ -127,7 +127,26 @@ fn handle_existing_directory(path: &Path, prompt: &mut impl Prompt) -> Result<Pa
                          without path separators, parent traversal or an absolute path."
                     ));
                 }
-                return Ok(path.join(trimmed));
+                let child_path = path.join(trimmed);
+                // Use `symlink_metadata` so dangling symlinks are detected as occupied too.
+                match std::fs::symlink_metadata(&child_path) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "Cannot create new child folder because {} already exists. \
+                             Choose a different folder name or target that directory directly.",
+                            child_path.display()
+                        ));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(child_path);
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "Failed to inspect child folder path {}: {error}.",
+                            child_path.display()
+                        ));
+                    }
+                }
             }
             "3" => return Err("Cancelled project creation.".to_string()),
             _ => continue,

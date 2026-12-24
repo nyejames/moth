@@ -1,6 +1,7 @@
-//! Tests for the shared `ScriptedPrompt` test helper.
+//! Tests for `read_prompt_line` and the shared `ScriptedPrompt` test helper.
 //!
-//! `ScriptedPrompt` is shared by every `new_html_project` test module, so these
+//! `read_prompt_line` owns terminal line reading and EOF detection.
+//! `ScriptedPrompt` is shared by every `new_html_project` test module, so its
 //! tests own only the behaviour all of those modules depend on: ordered
 //! response consumption and exhaustion across `ask` and `confirm`, prompt
 //! message capture, yes/y/no normalisation, and the two empty-response defaults.
@@ -109,4 +110,38 @@ fn scripted_prompt_confirm_uses_default_on_empty_response() {
             "default {default}"
         );
     }
+}
+
+#[test]
+fn read_prompt_line_distinguishes_eof_from_empty_line() {
+    use crate::scaffold::prompt::read_prompt_line;
+    use std::io::Cursor;
+
+    let mut eof_reader = Cursor::new(b"");
+    let mut output = Vec::new();
+    let error = read_prompt_line(&mut eof_reader, &mut output, "Name: ").unwrap_err();
+    assert_eq!(error, "Input ended before a response was received.");
+    assert_eq!(String::from_utf8(output).unwrap(), "Name: ");
+
+    for (raw, expected) in [
+        (b"\n".as_slice(), ""),
+        (b"\r\n".as_slice(), ""),
+        (b"my_site\r\n".as_slice(), "my_site"),
+        (b"my_site".as_slice(), "my_site"),
+    ] {
+        let mut reader = Cursor::new(raw);
+        let mut output = Vec::new();
+        let value = read_prompt_line(&mut reader, &mut output, "Name: ").unwrap();
+        assert_eq!(value, expected, "raw input {raw:?}");
+        assert_eq!(String::from_utf8(output).unwrap(), "Name: ");
+    }
+
+    // After reading one line without a trailing newline, the next call sees EOF.
+    let mut reader = Cursor::new(b"yes");
+    let mut output = Vec::new();
+    assert_eq!(
+        read_prompt_line(&mut reader, &mut output, "First: ").unwrap(),
+        "yes"
+    );
+    assert!(read_prompt_line(&mut reader, &mut output, "Second: ").is_err());
 }

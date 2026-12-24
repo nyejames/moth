@@ -9,8 +9,8 @@ use super::super::reporting::{
     format_case_listing,
 };
 use super::super::types::{
-    DiagnosticAssertion, ExactWarningExpectation, GoldenExpectation, RenderedOutputExpectation,
-    SuccessContract,
+    ArtifactKind, DiagnosticAssertion, ExactWarningExpectation, GoldenExpectation, GoldenFile,
+    GoldenFileInventory, GoldenMode, RenderedOutputExpectation, SuccessContract,
 };
 use super::super::{
     BackendId, CaseRole, DiagnosticMatchMode, ExpectedOutcome, FailureExpectation,
@@ -180,6 +180,7 @@ fn inventory_json_groups_backend_metadata_under_one_canonical_case() {
         Some(2)
     );
     assert_eq!(json["cases"][0]["backends"][0]["backend"], "html");
+    assert_eq!(json["cases"][0]["backends"][0]["warning_mode"], "forbid");
     assert_eq!(json["cases"][0]["backends"][0]["baseline_applied"], false);
     assert_eq!(
         json["cases"][0]["backends"][0]["diagnostic_match"],
@@ -198,6 +199,7 @@ fn inventory_json_groups_backend_metadata_under_one_canonical_case() {
         serde_json::json!(["diagnostic_codes", "diagnostic_assertions"])
     );
     assert_eq!(json["cases"][0]["backends"][1]["backend"], "html_wasm");
+    assert_eq!(json["cases"][0]["backends"][1]["warning_mode"], "forbid");
     assert_eq!(json["cases"][0]["backends"][1]["baseline_applied"], true);
     assert_eq!(json["cases"][0]["backends"][1]["golden_present"], false);
     assert_eq!(
@@ -507,6 +509,7 @@ fn inventory_counts_authored_expected_warning_as_a_contract() {
     let json = serde_json::to_value(&report).expect("inventory should serialize");
 
     assert_eq!(json["summary"]["expected_warning_backend_blocks"], 1);
+    assert_eq!(json["cases"][0]["backends"][0]["warning_mode"], "exact");
     assert_eq!(
         json["cases"][0]["backends"][0]["warning_codes"],
         serde_json::json!(["MOTH-RULE-0022"])
@@ -733,6 +736,9 @@ fn inventory_reports_every_weak_contract_a_case_may_legally_declare() {
     assert_eq!(json["summary"]["diagnostic_contains_backend_blocks"], 1);
     assert_eq!(json["summary"]["weak_contract_review_backend_blocks"], 3);
 
+    assert_eq!(json["cases"][0]["backends"][0]["warning_mode"], "forbid");
+    assert_eq!(json["cases"][1]["backends"][0]["warning_mode"], "ignore");
+    assert_eq!(json["cases"][2]["backends"][0]["warning_mode"], "ignore");
     assert_eq!(
         json["cases"][0]["backends"][0]["weak_contract_reviews"],
         serde_json::json!(["acceptance_only_success"])
@@ -822,4 +828,92 @@ fn the_run_identity_names_the_features_the_binary_was_built_with() {
 
     assert!(!run.completed, "a started run has not finished");
     assert!(run.completed().completed, "completing a run marks it done");
+}
+
+#[test]
+fn inventory_projects_golden_mode_and_failure_expected_warning_labels() {
+    let golden_file = |name: &str| GoldenFile {
+        relative_path: name.to_owned(),
+        absolute_path: PathBuf::from(name),
+        expected_kind: ArtifactKind::Html,
+    };
+    let cases = [
+        case(
+            "strict_golden_case",
+            BackendId::Html,
+            &["integration"],
+            None,
+            None,
+            ExpectedOutcome::Success(SuccessExpectation {
+                warnings: WarningExpectation::Forbid,
+                success_contract: None,
+                artifact_assertions: Vec::new(),
+                golden: GoldenExpectation {
+                    inventory: GoldenFileInventory {
+                        files: vec![golden_file("index.html")],
+                    },
+                    mode: Some(GoldenMode::Strict),
+                },
+                rendered_output: RenderedOutputExpectation::default(),
+                artifacts_must_not_exist: Vec::new(),
+            }),
+        ),
+        case(
+            "normalized_golden_case",
+            BackendId::Html,
+            &["integration"],
+            None,
+            None,
+            ExpectedOutcome::Success(SuccessExpectation {
+                warnings: WarningExpectation::Forbid,
+                success_contract: None,
+                artifact_assertions: Vec::new(),
+                golden: GoldenExpectation {
+                    inventory: GoldenFileInventory {
+                        files: vec![golden_file("index.html")],
+                    },
+                    mode: Some(GoldenMode::Normalized),
+                },
+                rendered_output: RenderedOutputExpectation::default(),
+                artifacts_must_not_exist: Vec::new(),
+            }),
+        ),
+        case(
+            "failure_expected_warning_case",
+            BackendId::Html,
+            &["integration"],
+            Some("diagnostics.failure_expected_warning"),
+            Some(CaseRole::Boundary),
+            ExpectedOutcome::Failure(FailureExpectation {
+                warnings: WarningExpectation::Exact(ExactWarningExpectation {
+                    expected_codes: vec!["MOTH-RULE-0022".to_owned()],
+                }),
+                message_contains: Vec::new(),
+                diagnostic_codes: vec!["MOTH-RULE-0001".to_owned()],
+                diagnostic_assertions: Vec::new(),
+                diagnostic_match: DiagnosticMatchMode::Exact,
+                diagnostic_match_reason: None,
+            }),
+        ),
+    ];
+
+    let json = serde_json::to_value(report_for_cases(&cases, RepositoryRevision::NotARepository))
+        .expect("report should serialize");
+
+    assert_eq!(json["summary"]["golden_backend_blocks"], 2);
+    assert_eq!(json["cases"][0]["backends"][0]["golden_present"], true);
+    assert_eq!(json["cases"][0]["backends"][0]["golden_mode"], "strict");
+    assert_eq!(json["cases"][1]["backends"][0]["golden_present"], true);
+    assert_eq!(json["cases"][1]["backends"][0]["golden_mode"], "normalized");
+
+    assert_eq!(json["summary"]["expected_warning_backend_blocks"], 1);
+    assert_eq!(json["cases"][2]["backends"][0]["warning_mode"], "exact");
+    assert_eq!(
+        json["cases"][2]["backends"][0]["warning_codes"],
+        serde_json::json!(["MOTH-RULE-0022"])
+    );
+    assert_eq!(
+        json["cases"][2]["backends"][0]["assertion_kinds"],
+        serde_json::json!(["diagnostic_codes", "expected_warning"])
+    );
 }

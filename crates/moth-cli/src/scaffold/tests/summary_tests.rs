@@ -4,7 +4,7 @@
 //! file-action sections, empty-section omission, the cd-conditional next-step
 //! block, and the always-present next steps.
 
-use super::{CreateProjectReport, render_summary};
+use super::{CreateProjectReport, SkipReason, SkippedEntry, render_summary};
 use std::path::{Path, PathBuf};
 
 fn dummy_report() -> CreateProjectReport {
@@ -35,7 +35,20 @@ fn summary_lists_each_file_action_section() {
         created: vec![PathBuf::from("@config.moth"), PathBuf::from("@entry.moth")],
         updated: vec![PathBuf::from(".gitignore")],
         replaced: vec![PathBuf::from("old-config.moth")],
-        skipped: vec![PathBuf::from("README.md")],
+        skipped: vec![
+            SkippedEntry {
+                path: PathBuf::from(".gitignore"),
+                reason: SkipReason::DeclinedGitignoreCreation,
+            },
+            SkippedEntry {
+                path: PathBuf::from(".gitignore"),
+                reason: SkipReason::DeclinedGitignoreAppend,
+            },
+            SkippedEntry {
+                path: PathBuf::from(".gitignore"),
+                reason: SkipReason::GitignoreDefaultsAlreadyListed,
+            },
+        ],
     };
     let summary = render_summary(&report, None);
 
@@ -47,7 +60,9 @@ fn summary_lists_each_file_action_section() {
     assert!(summary.contains("Replaced:"));
     assert!(summary.contains("  old-config.moth"));
     assert!(summary.contains("Skipped:"));
-    assert!(summary.contains("  README.md"));
+    assert!(summary.contains("  .gitignore (declined creation)"));
+    assert!(summary.contains("  .gitignore (declined adding missing Moth defaults)"));
+    assert!(summary.contains("  .gitignore (Moth defaults already listed)"));
 }
 
 #[test]
@@ -172,11 +187,16 @@ fn summary_escapes_controls_and_omits_the_directory_command() {
     report.project_path = report.project_path.join("bad\u{202e}path");
     report.project_name = String::from("site\u{7}");
     report.created.push(PathBuf::from("file\r.moth"));
+    report.skipped.push(SkippedEntry {
+        path: PathBuf::from(".git\rignore"),
+        reason: SkipReason::DeclinedGitignoreCreation,
+    });
     let summary = render_summary(&report, None);
 
     assert!(summary.contains(r"bad\u{202e}path"));
     assert!(summary.contains(r"site\u{7}"));
     assert!(summary.contains(r"file\r.moth"));
+    assert!(summary.contains(r".git\rignore (declined creation)"));
     assert!(!summary.lines().any(is_directory_command));
     assert!(summary.ends_with(
         "Next:\n  Open the project directory in your terminal before running these commands:\n  moth check .\n  moth dev ."

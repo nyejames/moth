@@ -927,3 +927,182 @@ fn check_only_shared_helper_rejects_lateral_support_import() {
         "expected shared-helper support rejection, got: {report}"
     );
 }
+
+fn run_scaffold_with_stdin(
+    current_dir: &Path,
+    arguments: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_moth"));
+    command
+        .current_dir(current_dir)
+        .args(arguments)
+        .env_remove("MOTH_BENCH_STATUS")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if stdin_bytes.is_some() {
+        command.stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+
+    let mut child = command.spawn().expect("moth new subprocess should start");
+    if let Some(bytes) = stdin_bytes {
+        let mut stdin = child.stdin.take().expect("stdin should be piped");
+        stdin
+            .write_all(bytes)
+            .expect("should write scripted stdin to scaffold");
+        drop(stdin);
+    }
+
+    for _ in 0..500 {
+        if child
+            .try_wait()
+            .expect("should poll scaffold subprocess")
+            .is_some()
+        {
+            return child
+                .wait_with_output()
+                .expect("should collect scaffold subprocess output");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("moth new {arguments:?} did not exit before timeout");
+}
+
+#[test]
+fn scaffold_existing_directory_menu_exits_promptly_on_eof() {
+    let root = tempdir().expect("temporary directory should be created");
+    let existing = root.path().join("existing");
+    fs::create_dir(&existing).expect("existing directory should be created");
+    let existing_arg = existing.to_str().expect("path should be UTF-8");
+
+    let output = run_scaffold_with_stdin(root.path(), &["new", "html", existing_arg], None);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "EOF at existing-directory menu must exit 1, got stdout: {stdout}"
+    );
+    assert_eq!(
+        stdout.matches("Choose [1/2/3]:").count(),
+        1,
+        "menu must print once before exiting on EOF, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("Input ended before a response was received."),
+        "expected EOF message, got: {stdout}"
+    );
+    assert_eq!(
+        fs::read_dir(&existing).expect("dir readable").count(),
+        0,
+        "EOF must not create files inside existing directory"
+    );
+}
+
+#[test]
+fn scaffold_existing_directory_child_folder_prompt_exits_on_eof() {
+    let root = tempdir().expect("temporary directory should be created");
+    let existing = root.path().join("existing");
+    fs::create_dir(&existing).expect("existing directory should be created");
+    let existing_arg = existing.to_str().expect("path should be UTF-8");
+
+    let output = run_scaffold_with_stdin(root.path(), &["new", "html", existing_arg], Some(b"2\n"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "EOF at child-folder prompt must exit 1, got stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Project folder name:"),
+        "expected child-folder prompt before EOF, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("Input ended before a response was received."),
+        "expected EOF message, got: {stdout}"
+    );
+    assert_eq!(
+        fs::read_dir(&existing).expect("dir readable").count(),
+        0,
+        "EOF must not create a child folder"
+    );
+}
+
+#[test]
+fn scaffold_project_name_prompt_rejects_eof_without_accepting_default() {
+    let root = tempdir().expect("temporary directory should be created");
+    let project = root.path().join("demo_app");
+    fs::create_dir(&project).expect("project directory should be created");
+
+    let output = run_scaffold_with_stdin(&project, &["new", "html", "."], None);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "EOF at project name prompt must exit 1, got stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Project name (press Enter to use demo_app):"),
+        "expected project name prompt before EOF, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("Input ended before a response was received."),
+        "expected EOF message, got: {stdout}"
+    );
+    assert!(
+        !project.join("@config.moth").exists()
+            && !project.join("@entry.moth").exists()
+            && !project.join(".gitignore").exists(),
+        "EOF must not scaffold project files"
+    );
+}
+
+#[test]
+fn scaffold_gitignore_confirm_rejects_eof_without_accepting_default() {
+    let root = tempdir().expect("temporary directory should be created");
+    let project = root.path().join("demo_app");
+    fs::create_dir(&project).expect("project directory should be created");
+
+    // First newline accepts the default project name; EOF follows at `.gitignore [Y/n]`.
+    let output = run_scaffold_with_stdin(&project, &["new", "html", "."], Some(b"\n"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "EOF at .gitignore confirmation must exit 1, got stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("Add a .gitignore with Moth defaults? [Y/n]:"),
+        "expected .gitignore confirmation prompt before EOF, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("Input ended before a response was received."),
+        "expected EOF message, got: {stdout}"
+    );
+    assert!(
+        !project.join(".gitignore").exists(),
+        "EOF must not silently accept default=true and create .gitignore"
+    );
+}
+
+#[test]
+fn scaffold_empty_lines_still_accept_default_name_and_gitignore() {
+    let root = tempdir().expect("temporary directory should be created");
+    let project = root.path().join("demo_app");
+    fs::create_dir(&project).expect("project directory should be created");
+
+    // Two explicit Enter presses accept the proposed project name and `.gitignore [Y/n]`.
+    let output = run_scaffold_with_stdin(&project, &["new", "html", "."], Some(b"\n\n"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "empty lines should accept defaults, got stdout: {stdout}, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(project.join("@config.moth").is_file());
+    assert!(project.join("@entry.moth").is_file());
+    assert!(project.join(".gitignore").is_file());
+}

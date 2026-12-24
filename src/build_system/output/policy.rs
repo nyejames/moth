@@ -132,10 +132,7 @@ impl CleanupPolicy {
     }
 
     pub(crate) fn manifest_extensions_csv(&self) -> String {
-        if self.managed_extensions.is_empty() {
-            return NO_MANAGED_EXTENSIONS.to_owned();
-        }
-        join_extensions_csv(&self.managed_extensions)
+        format_managed_extensions_csv(&self.managed_extensions)
     }
 }
 
@@ -363,7 +360,11 @@ fn relative_path_extension(path: &Path) -> Option<String> {
         .map(|extension| format!(".{}", extension.to_ascii_lowercase()))
 }
 
-pub(crate) fn join_extensions_csv(extensions: &BTreeSet<String>) -> String {
+pub(crate) fn format_managed_extensions_csv(extensions: &BTreeSet<String>) -> String {
+    if extensions.is_empty() {
+        return NO_MANAGED_EXTENSIONS.to_owned();
+    }
+
     extensions
         .iter()
         .map(String::as_str)

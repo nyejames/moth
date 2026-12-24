@@ -2191,3 +2191,54 @@ fn rejects_map_value_that_does_not_match_explicit_map_type() {
         .expect("the diagnostic is a type mismatch");
     assert_eq!(facts.context, TypeMismatchContext::MapValue);
 }
+
+#[test]
+fn bracket_head_rejects_leading_delimiters_with_unexpected_token() {
+    use crate::compiler_frontend::compiler_messages::DiagnosticToken;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+        UnexpectedTokenShape, UnexpectedTokenView,
+    };
+    use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+
+    for (source, token_text, expected_tag) in [
+        ("x = [else]\n", "else", TokenTag::ELSE),
+        ("x = [1, else]\n", "else", TokenTag::ELSE),
+        ("x = [else = 1]\n", "else", TokenTag::ELSE),
+        ("x = [\"a\" = else]\n", "else", TokenTag::ELSE),
+        ("x = [\"a\" = ;]\n", ";", TokenTag::END),
+        ("x = [case]\n", "case", TokenTag::CASE),
+        ("x = [when]\n", "when", TokenTag::WHEN),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+        assert!(
+            matches!(
+                diagnostic.family_view::<UnexpectedTokenView>().unwrap().shape,
+                UnexpectedTokenShape::Token(found)
+                    if found == DiagnosticToken::from_static_tag(expected_tag)
+            ),
+            "{source}"
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first(token_text).span_in(source)),
+            "{source}"
+        );
+    }
+
+    // Valid `else`, inline `then ... else ...` and `case ... else:` stay accepted.
+    parse_single_file_ast(concat!(
+        "pick {flag Bool, score I32 -> String:\n",
+        "    label = if flag then \"yes\" else \"no\"\n",
+        "    if flag {\n",
+        "        io.line(label)\n",
+        "    else:\n",
+        "        io.line(\"other\")\n",
+        "    }\n",
+        "    return if score {\n",
+        "        case < 0: then \"low\"\n",
+        "        else: then label\n",
+        "    }\n",
+        "}\n",
+    ));
+}

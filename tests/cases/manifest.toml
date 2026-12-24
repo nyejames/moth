@@ -27391,3 +27391,10 @@ path = "slot_loop_text_wasm_reverse_rejected"
 tags = ["integration", "templates", "slots", "loops", "wasm", "diagnostics"]
 contract = "language.templates.typed_slot_publication"
 role = "boundary"
+
+[[case]]
+id = "bracket_head_else_rejected"
+path = "bracket_head_else_rejected"
+tags = ["integration", "collections", "templates", "diagnostics"]
+contract = "language.collections.leading_delimiter_rejected"
+role = "primary"

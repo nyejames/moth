@@ -4,7 +4,7 @@
 //!       stable output shapes.
 //! WHY: keeping reporting here means the runner only coordinates loading, selection and execution.
 
-use super::types::{DiagnosticMatchMode, SuccessContract};
+use super::types::{DiagnosticMatchMode, GoldenMode, SuccessContract, WarningMode};
 use super::{
     BackendId, CaseExecutionResult, CaseRole, ExpectedOutcome, FailureExpectation, FailureKind,
     FailureTriageEntry, FailureTriageReport, SEPARATOR_LINE_LENGTH, SuccessExpectation,
@@ -201,7 +201,7 @@ pub(crate) struct InventoryBackend {
     pub mode: &'static str,
     pub baseline_applied: bool,
     pub acceptance_only: bool,
-    pub warning_mode: &'static str,
+    pub warning_mode: WarningMode,
     pub warning_codes: Option<Vec<String>>,
     pub diagnostic_match: Option<DiagnosticMatchMode>,
     pub diagnostic_match_reason: Option<String>,
@@ -213,7 +213,7 @@ pub(crate) struct InventoryBackend {
     /// and justified contains-matching are all legal. Hard policy stays in the suite policy
     /// evaluator; this field only makes the weak contracts findable in one pass.
     pub weak_contract_reviews: Vec<&'static str>,
-    pub golden_mode: Option<&'static str>,
+    pub golden_mode: Option<GoldenMode>,
     pub golden_present: bool,
     pub artifact_assertion_count: usize,
     pub rendered_output_assertion_count: usize,
@@ -294,13 +294,11 @@ fn build_inventory_summary(cases: &[InventoryCase]) -> InventorySummary {
         let has_artifacts = backend.artifact_assertion_count > 0;
         let has_golden = backend.golden_present;
         let has_absence = backend.artifact_absence_assertion_count > 0;
-        let has_expected_warning = backend.assertion_kinds.contains(&"expected_warning");
-        let ignores_warnings = backend.weak_contract_reviews.contains(&"warnings_ignored");
 
         if backend.acceptance_only {
             summary.acceptance_only_backend_blocks += 1;
         }
-        if ignores_warnings {
+        if backend.warning_mode == WarningMode::Ignore {
             summary.warning_ignore_backend_blocks += 1;
         }
         if backend.diagnostic_match == Some(DiagnosticMatchMode::Contains) {
@@ -336,7 +334,7 @@ fn build_inventory_summary(cases: &[InventoryCase]) -> InventorySummary {
         if has_absence {
             summary.absence_backend_blocks += 1;
         }
-        if has_expected_warning {
+        if backend.warning_mode == WarningMode::Exact {
             summary.expected_warning_backend_blocks += 1;
         }
     }
@@ -345,20 +343,20 @@ fn build_inventory_summary(cases: &[InventoryCase]) -> InventorySummary {
 }
 
 fn build_backend_inventory(case: &TestCaseSpec) -> InventoryBackend {
-    match &case.expected {
+    let mut inventory = match &case.expected {
         ExpectedOutcome::Success(expectation) => InventoryBackend {
             backend: case.backend_id.as_str().to_owned(),
             mode: "success",
             baseline_applied: case.backend_id.has_universal_baseline(),
             acceptance_only: expectation.success_contract == Some(SuccessContract::AcceptanceOnly),
-            warning_mode: warning_mode_label(&expectation.warnings),
+            warning_mode: expectation.warnings.mode(),
             warning_codes: warning_codes(&expectation.warnings),
             diagnostic_match: None,
             diagnostic_match_reason: None,
             structured_diagnostic_assertions: false,
             assertion_kinds: success_assertion_kinds(case, expectation),
             weak_contract_reviews: success_weak_contract_reviews(expectation),
-            golden_mode: expectation.golden.mode.map(golden_mode_label),
+            golden_mode: expectation.golden.mode,
             golden_present: expectation.golden.is_present(),
             artifact_assertion_count: expectation.artifact_assertions.len(),
             rendered_output_assertion_count: expectation.rendered_output.assertion_count(),
@@ -388,7 +386,7 @@ fn build_backend_inventory(case: &TestCaseSpec) -> InventoryBackend {
             mode: "failure",
             baseline_applied: false,
             acceptance_only: false,
-            warning_mode: warning_mode_label(&expectation.warnings),
+            warning_mode: expectation.warnings.mode(),
             warning_codes: warning_codes(&expectation.warnings),
             diagnostic_match: Some(expectation.diagnostic_match),
             diagnostic_match_reason: expectation.diagnostic_match_reason.clone(),
@@ -408,7 +406,16 @@ fn build_backend_inventory(case: &TestCaseSpec) -> InventoryBackend {
             rendered_output_runtime_trap_contains_count: 0,
             artifact_absence_assertion_count: 0,
         },
+    };
+
+    if inventory.warning_mode == WarningMode::Exact {
+        inventory.assertion_kinds.push("expected_warning");
     }
+    if inventory.warning_mode == WarningMode::Ignore {
+        inventory.weak_contract_reviews.push("warnings_ignored");
+    }
+
+    inventory
 }
 
 fn success_assertion_kinds(
@@ -464,9 +471,6 @@ fn success_assertion_kinds(
     if !expectation.artifacts_must_not_exist.is_empty() {
         kinds.push("artifact_absence");
     }
-    if matches!(&expectation.warnings, WarningExpectation::Exact(_)) {
-        kinds.push("expected_warning");
-    }
     kinds
 }
 
@@ -481,9 +485,6 @@ fn success_weak_contract_reviews(expectation: &SuccessExpectation) -> Vec<&'stat
     if expectation.success_contract == Some(SuccessContract::AcceptanceOnly) {
         reviews.push("acceptance_only_success");
     }
-    if matches!(expectation.warnings, WarningExpectation::Ignore) {
-        reviews.push("warnings_ignored");
-    }
 
     reviews
 }
@@ -494,9 +495,6 @@ fn failure_weak_contract_reviews(expectation: &FailureExpectation) -> Vec<&'stat
 
     if expectation.diagnostic_match == DiagnosticMatchMode::Contains {
         reviews.push("diagnostic_match_contains");
-    }
-    if matches!(expectation.warnings, WarningExpectation::Ignore) {
-        reviews.push("warnings_ignored");
     }
 
     reviews
@@ -513,31 +511,13 @@ fn failure_assertion_kinds(expectation: &FailureExpectation) -> Vec<&'static str
     if !expectation.message_contains.is_empty() {
         kinds.push("message_contains");
     }
-    if matches!(&expectation.warnings, WarningExpectation::Exact(_)) {
-        kinds.push("expected_warning");
-    }
     kinds
-}
-
-fn warning_mode_label(expectation: &WarningExpectation) -> &'static str {
-    match expectation {
-        WarningExpectation::Ignore => "ignore",
-        WarningExpectation::Forbid => "forbid",
-        WarningExpectation::Exact(_) => "exact",
-    }
 }
 
 fn warning_codes(expectation: &WarningExpectation) -> Option<Vec<String>> {
     match expectation {
         WarningExpectation::Exact(exact) => Some(exact.expected_codes.clone()),
         WarningExpectation::Ignore | WarningExpectation::Forbid => None,
-    }
-}
-
-fn golden_mode_label(mode: super::GoldenMode) -> &'static str {
-    match mode {
-        super::GoldenMode::Strict => "strict",
-        super::GoldenMode::Normalized => "normalized",
     }
 }
 

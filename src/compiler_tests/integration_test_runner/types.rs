@@ -110,14 +110,7 @@ pub(crate) struct RenderedOutputExpectation {
 impl RenderedOutputExpectation {
     // Host inputs such as math_random_samples configure execution, but are not assertions.
     pub(crate) fn is_present(&self) -> bool {
-        self.exact.is_some()
-            || !self.contains.is_empty()
-            || !self.not_contains.is_empty()
-            || !self.contains_in_order.is_empty()
-            || !self.contains_exactly_once.is_empty()
-            || !self.runtime_error_contains.is_empty()
-            || !self.runtime_trap_contains.is_empty()
-            || self.entry_error_code.is_some()
+        self.assertion_count() > 0
     }
 
     pub(crate) fn assertion_count(&self) -> usize {
@@ -198,11 +191,29 @@ pub(crate) struct ExactWarningExpectation {
     pub expected_codes: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WarningMode {
+    Ignore,
+    Forbid,
+    Exact,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WarningExpectation {
     Ignore,
     Forbid,
     Exact(ExactWarningExpectation),
+}
+
+impl WarningExpectation {
+    pub(crate) fn mode(&self) -> WarningMode {
+        match self {
+            Self::Ignore => WarningMode::Ignore,
+            Self::Forbid => WarningMode::Forbid,
+            Self::Exact(_) => WarningMode::Exact,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,11 +224,21 @@ pub(crate) enum ArtifactKind {
     Binary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum GoldenMode {
     #[default]
     Strict,
     Normalized,
+}
+
+impl GoldenMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Normalized => "normalized",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

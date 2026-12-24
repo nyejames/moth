@@ -1206,13 +1206,6 @@ fn parse_literal_entry(
         )?);
     }
 
-    // `;` closes a scope, never a literal entry. Name it before the expression parser runs, which
-    // would otherwise receive an empty fragment and report a compiler invariant
-    // instead of the authored token.
-    if token_stream.current_tag() == TokenTag::END {
-        return Err(unexpected_statement_end(token_stream));
-    }
-
     let mut entry_context = context.new_child_expression(expectation.expected_types.clone());
     // Propagate the parent context kind so that constant-context restrictions apply to entries.
     entry_context.kind = context.kind.clone();

@@ -35,7 +35,7 @@ The candidates describe regression gaps, not failures of the current selector. S
 
 ### AUD-0114-F01: Exact-match tests lack near misses
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -70,9 +70,13 @@ Run `cargo test -p moth --lib integration_test_runner::tests::selection`. The st
 
 AUD-0114-F02 shares the fixture set.
 
+#### Resolution
+
+Accepted as a test-only fix and resolved on `fix/bounded-regressions-dec24` (after `392fc465e`) in `src/compiler_tests/integration_test_runner/tests/selection.rs` without changing selector production policy. Added prefix, substring, case-variant and display-name decoys for `case_id` and prefix, substring, case-variant and `None` decoys for `contract`, while preserving the `"unrelated display name [html]"` decoy and exact order checks. Verified by `CARGO_BUILD_JOBS=1 MOTH_TEST_THREADS=1 RUST_TEST_THREADS=1 RAYON_NUM_THREADS=1 MATRIX_WORKERS=1 cargo test -p moth --lib integration_test_runner::tests::selection` (`5 passed; 0 failed; 0 ignored; 0 measured; 8991 filtered out`) and an independent read-only QA review confirming mutation resistance against `starts_with`, `contains`, `eq_ignore_ascii_case`, `None` and omitted predicates.
+
 ### AUD-0114-F02: Tag tests cannot detect OR or ignored tags
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -106,6 +110,10 @@ Run `cargo test -p moth --lib integration_test_runner::tests::selection`. The st
 #### Linked findings
 
 AUD-0114-F01 shares the fixture set.
+
+#### Resolution
+
+Accepted as a test-only fix and resolved on `fix/bounded-regressions-dec24` (after `392fc465e`) in `src/compiler_tests/integration_test_runner/tests/selection.rs` without changing selector production policy. Added `case_c` (both tags), `case_c_borrows_only` (first-only), `case_c_diagnostics_only` (second-only) and `case_c_neither_tag` (neither) sharing `contract = Some("language.case_c")` and `BackendId::Html`, plus `case_c [html_wasm]` and `case_d [html]` decoys, and verified both standalone tag conjunction and composed tag/contract/backend filtering. Added a non-`"integration"` entry to the order test so the tag predicate discriminates while preserving manifest-then-backend order. Verified by `CARGO_BUILD_JOBS=1 MOTH_TEST_THREADS=1 RUST_TEST_THREADS=1 RAYON_NUM_THREADS=1 MATRIX_WORKERS=1 cargo test -p moth --lib integration_test_runner::tests::selection` (`5 passed; 0 failed; 0 ignored; 0 measured; 8991 filtered out`) and an independent read-only QA review confirming mutation resistance against `any(...)`, single-tag and omitted predicates.
 
 ### AUD-0114-F03: Filtered execution and no-match rejection lack runner coverage
 

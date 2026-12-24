@@ -759,3 +759,85 @@ fn copy_place_resume_reuses_saved_root_without_materialising_it_again() {
         "copy resume must emit only the copy expression, not materialise its saved root again"
     );
 }
+
+// ----------------------------------
+//  Leading catch and delimiter errors
+// ----------------------------------
+
+#[test]
+fn leading_catch_in_binding_reports_unexpected_token() {
+    let failure = parse_single_file_ast_diagnostic("x = catch { then 1 }");
+    assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+}
+
+#[test]
+fn leading_catch_in_map_value_reports_unexpected_token() {
+    let failure = parse_single_file_ast_diagnostic("x = [\"a\" = catch { then 1 }]");
+    assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+}
+
+#[test]
+fn leading_catch_in_return_reports_unexpected_token() {
+    let failure = parse_single_file_ast_diagnostic("f { -> I32: return catch { then 1 } }");
+    assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+}
+
+#[test]
+fn leading_catch_in_group_reports_catch_outside_boundary() {
+    let failure = parse_single_file_ast_diagnostic("x = (catch { then 1 })");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0051",
+        Some("invalid_fallible_handling.catch_outside_boundary"),
+    );
+}
+
+#[test]
+fn fallible_call_catch_in_binding_map_and_return_parses() {
+    let _ = parse_single_file_ast(
+        r#"
+load {-> I32, Error!:
+    return 1
+}
+a = load() catch then 0
+b = load() catch |err| {
+    then 0
+}
+m1 = ["a" = load() catch then 0]
+m2 = [
+    "a" = load() catch {
+        then 0
+    },
+    "b" = load() catch |err| {
+        then 0
+    },
+]
+f {-> I32:
+    return load() catch then 0
+}
+g {-> I32:
+    return load() catch |err| {
+        then 0
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn grouped_else_in_list_reports_unexpected_token() {
+    let failure = parse_single_file_ast_diagnostic("x = [(else)]");
+    assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
+}
+
+#[test]
+fn named_field_in_const_tuple_reports_missing_closing_parenthesis() {
+    let failure = parse_single_file_ast_diagnostic("stats #= (1, b = 2)");
+    assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0012", None);
+}
+
+#[test]
+fn grouped_expressions_in_list_parse() {
+    let _ = parse_single_file_ast("x = [(1)]");
+    let _ = parse_single_file_ast("x = [(1 + 2)]");
+}

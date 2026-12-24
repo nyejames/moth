@@ -15,7 +15,10 @@ use crate::scaffold::prompt::Prompt;
 use crate::scaffold::prompt_tests::ScriptedPrompt;
 use crate::scaffold::start_page_scaffolding;
 use crate::scaffold::target::ResolvedProjectTarget;
-use crate::scaffold::{NewHtmlProjectOptions, create_html_project_template_with_prompt};
+use crate::scaffold::{
+    NewHtmlProjectOptions, SkipReason, SkippedEntry, create_html_project_template_with_prompt,
+    render_summary,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -441,6 +444,54 @@ fn end_to_end_conflict_without_force_performs_no_writes() {
 }
 
 #[test]
+fn end_to_end_child_option_rejects_existing_empty_child_without_writes() {
+    for force in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let existing = temp.path().join("existing");
+        let empty_child = existing.join("empty_child");
+        fs::create_dir_all(&empty_child).unwrap();
+
+        let options = NewHtmlProjectOptions {
+            raw_path: Some(existing.to_string_lossy().to_string()),
+            force,
+        };
+        let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("empty_child")]);
+
+        let error = create_html_project_template_with_prompt(options, &mut prompt).unwrap_err();
+        assert!(
+            error.contains(&empty_child.to_string_lossy().to_string()),
+            "force={force}: {error}"
+        );
+        assert!(!empty_child.join("@config.moth").exists());
+        assert!(!empty_child.join("@entry.moth").exists());
+        assert!(!empty_child.join(".gitignore").exists());
+        assert_eq!(fs::read_dir(&empty_child).unwrap().count(), 0);
+    }
+
+    // Control: option 2 with a vacant child name scaffolds normally.
+    let temp = tempfile::tempdir().unwrap();
+    let existing = temp.path().join("existing");
+    let vacant_child = existing.join("vacant");
+    fs::create_dir(&existing).unwrap();
+
+    let options = NewHtmlProjectOptions {
+        raw_path: Some(existing.to_string_lossy().to_string()),
+        force: false,
+    };
+    let mut prompt = ScriptedPrompt::new(vec![
+        String::from("2"),
+        String::from("vacant"),
+        String::new(),
+        String::from("y"),
+    ]);
+
+    let result = create_html_project_template_with_prompt(options, &mut prompt);
+    assert!(result.is_ok(), "expected success, got: {result:?}");
+    assert!(vacant_child.join("@config.moth").exists());
+    assert!(vacant_child.join("@entry.moth").exists());
+}
+
+#[test]
 fn end_to_end_directory_scaffold_paths_block_before_writes() {
     for relative in ["@config.moth", "@entry.moth"] {
         for force in [false, true] {
@@ -653,6 +704,14 @@ fn gitignore_is_created_when_absent_and_confirmed_or_skipped_when_declined() {
         start_page_scaffolding::gitignore_template()
     );
     assert!(report.created.contains(&PathBuf::from(".gitignore")));
+    assert!(report.skipped.is_empty());
+    let summary = render_summary(&report, Some(&project_dir));
+    assert!(
+        summary.contains("Created:") && summary.contains("  .gitignore"),
+        "expected created .gitignore in summary, got:\n{summary}"
+    );
+    assert!(!summary.contains("Skipped:"));
+    assert!(!summary.contains("Updated:"));
 
     // Absent .gitignore plus decline skips it and writes nothing.
     let temp = tempfile::tempdir().unwrap();
@@ -663,7 +722,20 @@ fn gitignore_is_created_when_absent_and_confirmed_or_skipped_when_declined() {
 
     let report = write_scaffold(&target, false, &mut prompt).unwrap();
     assert!(!project_dir.join(".gitignore").exists());
-    assert!(report.skipped.contains(&PathBuf::from(".gitignore")));
+    assert_eq!(
+        report.skipped,
+        vec![SkippedEntry {
+            path: PathBuf::from(".gitignore"),
+            reason: SkipReason::DeclinedGitignoreCreation,
+        }]
+    );
+    let summary = render_summary(&report, Some(&project_dir));
+    assert!(
+        summary.contains("Skipped:\n  .gitignore (declined creation)"),
+        "expected declined creation reason, got:\n{summary}"
+    );
+    assert!(!summary.contains("Moth defaults already listed"));
+    assert!(!summary.contains("missing Moth defaults"));
 }
 
 #[test]
@@ -683,6 +755,13 @@ fn gitignore_appends_when_present_without_moth_output_block_or_skips_when_declin
     assert!(content.lines().any(|line| line.trim() == "/_dev"));
     assert!(content.lines().any(|line| line.trim() == "/_release"));
     assert!(report.updated.contains(&PathBuf::from(".gitignore")));
+    assert!(report.skipped.is_empty());
+    let summary = render_summary(&report, Some(&project_dir));
+    assert!(
+        summary.contains("Updated:\n  .gitignore"),
+        "expected updated .gitignore in summary, got:\n{summary}"
+    );
+    assert!(!summary.contains("Skipped:"));
 
     // Existing .gitignore without the Moth output rules: decline leaves it unchanged.
     let temp = tempfile::tempdir().unwrap();
@@ -697,7 +776,20 @@ fn gitignore_appends_when_present_without_moth_output_block_or_skips_when_declin
         fs::read_to_string(project_dir.join(".gitignore")).unwrap(),
         "node_modules/\n"
     );
-    assert!(report.skipped.contains(&PathBuf::from(".gitignore")));
+    assert_eq!(
+        report.skipped,
+        vec![SkippedEntry {
+            path: PathBuf::from(".gitignore"),
+            reason: SkipReason::DeclinedGitignoreAppend,
+        }]
+    );
+    let summary = render_summary(&report, Some(&project_dir));
+    assert!(
+        summary.contains("Skipped:\n  .gitignore (declined adding missing Moth defaults)"),
+        "expected declined append reason, got:\n{summary}"
+    );
+    assert!(!summary.contains("Moth defaults already listed"));
+    assert!(!summary.contains("declined creation"));
 }
 
 #[test]
@@ -775,7 +867,20 @@ fn gitignore_is_skipped_when_moth_output_block_already_present() {
             fs::read_to_string(project_dir.join(".gitignore")).unwrap(),
             existing
         );
-        assert!(report.skipped.contains(&PathBuf::from(".gitignore")));
+        assert!(prompt.messages.is_empty());
+        assert_eq!(
+            report.skipped,
+            vec![SkippedEntry {
+                path: PathBuf::from(".gitignore"),
+                reason: SkipReason::GitignoreDefaultsAlreadyListed,
+            }]
+        );
+        let summary = render_summary(&report, Some(&project_dir));
+        assert!(
+            summary.contains("Skipped:\n  .gitignore (Moth defaults already listed)"),
+            "expected defaults already listed reason, got:\n{summary}"
+        );
+        assert!(!summary.contains("declined"));
     }
 }
 
@@ -1038,7 +1143,18 @@ fn gitignore_is_never_overwritten_even_with_force() {
 
     let content = fs::read_to_string(project_dir.join(".gitignore")).unwrap();
     assert_eq!(content, "custom\n");
-    assert!(report.skipped.contains(&PathBuf::from(".gitignore")));
+    assert_eq!(
+        report.skipped,
+        vec![SkippedEntry {
+            path: PathBuf::from(".gitignore"),
+            reason: SkipReason::DeclinedGitignoreAppend,
+        }]
+    );
+    let summary = render_summary(&report, Some(&project_dir));
+    assert!(
+        summary.contains("Skipped:\n  .gitignore (declined adding missing Moth defaults)"),
+        "expected declined append reason with --force, got:\n{summary}"
+    );
 }
 
 #[test]
@@ -1178,8 +1294,21 @@ fn gitignore_completed_after_confirmation_is_skipped_without_rewriting() {
     let report = write_scaffold(&target, false, &mut prompt).unwrap();
 
     assert_eq!(fs::read(&gitignore).unwrap(), b"/_dev\n/_release\n");
-    assert!(report.skipped.contains(&PathBuf::from(".gitignore")));
+    assert_eq!(
+        report.skipped,
+        vec![SkippedEntry {
+            path: PathBuf::from(".gitignore"),
+            reason: SkipReason::GitignoreDefaultsAlreadyListed,
+        }]
+    );
     assert!(report.updated.is_empty());
+    let summary = render_summary(&report, Some(gitignore.parent().unwrap()));
+    assert!(
+        summary.contains("Skipped:\n  .gitignore (Moth defaults already listed)"),
+        "expected defaults already listed reason after reread, got:\n{summary}"
+    );
+    assert!(!summary.contains("Updated:"));
+    assert!(!summary.contains("declined"));
 }
 
 #[test]

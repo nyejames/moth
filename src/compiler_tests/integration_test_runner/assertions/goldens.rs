@@ -26,7 +26,7 @@ pub(crate) fn discover_golden_expectation(
             return Err(FixtureLoadError::fixture_contract(format!(
                 "Golden directory '{}' has golden_mode = \"{}\" but contains no golden files.",
                 golden_dir.display(),
-                golden_mode_label(mode)
+                mode.as_str()
             )));
         }
 
@@ -203,13 +203,6 @@ fn golden_artifact_kind(relative_path: &str) -> ArtifactKind {
         Some("js") => ArtifactKind::Js,
         Some("wasm") => ArtifactKind::Wasm,
         _ => ArtifactKind::Binary,
-    }
-}
-
-fn golden_mode_label(mode: GoldenMode) -> &'static str {
-    match mode {
-        GoldenMode::Strict => "strict",
-        GoldenMode::Normalized => "normalized",
     }
 }
 

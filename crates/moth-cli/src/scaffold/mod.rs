@@ -22,8 +22,36 @@ pub struct CreateProjectReport {
     pub project_name: String,
     pub created: Vec<PathBuf>,
     pub updated: Vec<PathBuf>,
-    pub skipped: Vec<PathBuf>,
+    pub skipped: Vec<SkippedEntry>,
     pub replaced: Vec<PathBuf>,
+}
+
+/// One path skipped during scaffolding together with the reason it was skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedEntry {
+    pub path: PathBuf,
+    pub reason: SkipReason,
+}
+
+/// Why a scaffold path was skipped without writing to disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// User declined to create a new `.gitignore` with Moth defaults.
+    DeclinedGitignoreCreation,
+    /// User declined to append missing Moth defaults to an existing `.gitignore`.
+    DeclinedGitignoreAppend,
+    /// Existing `.gitignore` already lists Moth's default output rules.
+    GitignoreDefaultsAlreadyListed,
+}
+
+impl SkipReason {
+    fn summary_text(self) -> &'static str {
+        match self {
+            Self::DeclinedGitignoreCreation => "declined creation",
+            Self::DeclinedGitignoreAppend => "declined adding missing Moth defaults",
+            Self::GitignoreDefaultsAlreadyListed => "Moth defaults already listed",
+        }
+    }
 }
 
 /// Create a new HTML project using the terminal for prompts.
@@ -96,8 +124,13 @@ pub fn render_summary(report: &CreateProjectReport, current_dir: Option<&Path>) 
     if !report.skipped.is_empty() {
         lines.push(String::new());
         lines.push(String::from("Skipped:"));
-        for path in &report.skipped {
-            push_summary_line(&mut lines, "  ", &path.to_string_lossy());
+        for entry in &report.skipped {
+            let text = format!(
+                "{} ({})",
+                entry.path.to_string_lossy(),
+                entry.reason.summary_text()
+            );
+            push_summary_line(&mut lines, "  ", &text);
         }
     }
 

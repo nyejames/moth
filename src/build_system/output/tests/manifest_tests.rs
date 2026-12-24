@@ -161,7 +161,6 @@ fn empty_managed_extension_policy_round_trips_its_manifest_identity() {
         panic!("an explicit empty managed-extension policy must remain readable");
     };
 
-    assert!(manifest.managed_extensions.is_empty());
     assert_eq!(manifest.paths, vec![std::path::PathBuf::from("game.wasm")]);
 }
 

@@ -368,6 +368,129 @@ fn existing_directory_child_name_must_be_one_normal_component() {
 }
 
 #[test]
+fn existing_directory_child_option_rejects_occupied_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let existing = temp.path().join("existing");
+    fs::create_dir(&existing).unwrap();
+    let current = temp.path().to_path_buf();
+
+    // Existing empty child directory is rejected without asking for a project name.
+    let empty_child = existing.join("empty_child");
+    fs::create_dir(&empty_child).unwrap();
+    let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("empty_child")]);
+    let error =
+        resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
+    assert!(
+        error.contains(&empty_child.to_string_lossy().to_string()),
+        "empty child error should contain child path: {error}"
+    );
+    assert_eq!(fs::read_dir(&empty_child).unwrap().count(), 0);
+    assert!(
+        prompt
+            .messages
+            .iter()
+            .all(|message| !message.contains("Project name")),
+        "occupied child path must fail before prompting for a project name: {:?}",
+        prompt.messages
+    );
+
+    // Existing non-empty child directory is rejected and its contents remain untouched.
+    let non_empty_child = existing.join("non_empty_child");
+    fs::create_dir(&non_empty_child).unwrap();
+    let existing_file = non_empty_child.join("keep.txt");
+    fs::write(&existing_file, b"keep me").unwrap();
+    let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("non_empty_child")]);
+    let error =
+        resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
+    assert!(
+        error.contains(&non_empty_child.to_string_lossy().to_string()),
+        "non-empty child error should contain child path: {error}"
+    );
+    assert_eq!(fs::read(&existing_file).unwrap(), b"keep me");
+
+    // Existing regular file at child name is rejected and left untouched.
+    let regular_file = existing.join("regular_file");
+    fs::write(&regular_file, b"file bytes").unwrap();
+    let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("regular_file")]);
+    let error =
+        resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
+    assert!(
+        error.contains(&regular_file.to_string_lossy().to_string()),
+        "regular file child error should contain child path: {error}"
+    );
+    assert_eq!(fs::read(&regular_file).unwrap(), b"file bytes");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        // Existing live symlink at child name is rejected and symlink/target remain untouched.
+        let live_target = temp.path().join("live_target.txt");
+        fs::write(&live_target, b"target bytes").unwrap();
+        let live_link = existing.join("live_link");
+        symlink(&live_target, &live_link).unwrap();
+        let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("live_link")]);
+        let error = resolve_project_target(Some(String::from("existing")), &current, &mut prompt)
+            .unwrap_err();
+        assert!(
+            error.contains(&live_link.to_string_lossy().to_string()),
+            "live symlink child error should contain child path: {error}"
+        );
+        assert!(
+            fs::symlink_metadata(&live_link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&live_target).unwrap(), b"target bytes");
+
+        // Existing dangling symlink at child name is rejected and symlink stays untouched.
+        let dangling_target = temp.path().join("missing_target");
+        let dangling_link = existing.join("dangling_link");
+        symlink(&dangling_target, &dangling_link).unwrap();
+        let mut prompt =
+            ScriptedPrompt::new(vec![String::from("2"), String::from("dangling_link")]);
+        let error = resolve_project_target(Some(String::from("existing")), &current, &mut prompt)
+            .unwrap_err();
+        assert!(
+            error.contains(&dangling_link.to_string_lossy().to_string()),
+            "dangling symlink child error should contain child path: {error}"
+        );
+        assert!(
+            fs::symlink_metadata(&dangling_link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!dangling_target.exists());
+    }
+
+    // Positive controls: vacant child name, option 1 on parent, and option 1 directly on child.
+    let mut prompt = ScriptedPrompt::new(vec![
+        String::from("2"),
+        String::from("vacant"),
+        String::new(),
+    ]);
+    let resolved =
+        resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap();
+    assert_eq!(resolved.project_dir, existing.join("vacant"));
+
+    let mut prompt = ScriptedPrompt::new(vec![String::from("1"), String::new()]);
+    let resolved =
+        resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap();
+    assert_eq!(resolved.project_dir, existing);
+
+    let mut prompt = ScriptedPrompt::new(vec![String::from("1"), String::new()]);
+    let resolved = resolve_project_target(
+        Some(String::from("existing/empty_child")),
+        &current,
+        &mut prompt,
+    )
+    .unwrap();
+    assert_eq!(resolved.project_dir, empty_child);
+}
+
+#[test]
 fn missing_directory_confirms_or_cancels() {
     let temp = tempfile::tempdir().unwrap();
     let current = temp.path().to_path_buf();
