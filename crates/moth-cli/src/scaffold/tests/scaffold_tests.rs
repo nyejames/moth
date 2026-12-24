@@ -15,6 +15,7 @@ use crate::scaffold::prompt::Prompt;
 use crate::scaffold::prompt_tests::ScriptedPrompt;
 use crate::scaffold::start_page_scaffolding;
 use crate::scaffold::target::ResolvedProjectTarget;
+use crate::scaffold::target_tests::assert_child_already_exists_error;
 use crate::scaffold::{
     NewHtmlProjectOptions, SkipReason, SkippedEntry, create_html_project_template_with_prompt,
     render_summary,
@@ -458,10 +459,7 @@ fn end_to_end_child_option_rejects_existing_empty_child_without_writes() {
         let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("empty_child")]);
 
         let error = create_html_project_template_with_prompt(options, &mut prompt).unwrap_err();
-        assert!(
-            error.contains(&empty_child.to_string_lossy().to_string()),
-            "force={force}: {error}"
-        );
+        assert_child_already_exists_error(&error, &empty_child, &format!("force={force}"));
         assert!(!empty_child.join("@config.moth").exists());
         assert!(!empty_child.join("@entry.moth").exists());
         assert!(!empty_child.join(".gitignore").exists());

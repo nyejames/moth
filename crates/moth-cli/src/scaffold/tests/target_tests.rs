@@ -10,7 +10,7 @@
 use crate::scaffold::prompt_tests::ScriptedPrompt;
 use crate::scaffold::target::{HomeEnv, expand_tilde, normalize_path, resolve_project_target};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use std::collections::HashMap;
 
@@ -367,6 +367,34 @@ fn existing_directory_child_name_must_be_one_normal_component() {
     }
 }
 
+/// Normalise path separators for cross-platform assertion comparison.
+///
+/// On Windows, `normalize_path` inserts `/` for the root separator while `Path::join`
+/// appends `\`, so diagnostics can contain mixed separators for the same path. On Unix,
+/// backslashes are legal filename characters and must be preserved verbatim.
+fn comparable_path_text(text: &str) -> String {
+    #[cfg(windows)]
+    {
+        text.replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        text.to_owned()
+    }
+}
+
+/// Assert that a child-folder refusal names the exact expected child path and reason.
+pub(super) fn assert_child_already_exists_error(error: &str, child_path: &Path, context: &str) {
+    let actual = comparable_path_text(error);
+    let expected_path = comparable_path_text(&child_path.to_string_lossy());
+    assert!(
+        actual.contains(&format!(
+            "Cannot create new child folder because {expected_path} already exists."
+        )),
+        "{context}: {error}"
+    );
+}
+
 #[test]
 fn existing_directory_child_option_rejects_occupied_paths() {
     let temp = tempfile::tempdir().unwrap();
@@ -380,9 +408,10 @@ fn existing_directory_child_option_rejects_occupied_paths() {
     let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("empty_child")]);
     let error =
         resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
-    assert!(
-        error.contains(&empty_child.to_string_lossy().to_string()),
-        "empty child error should contain child path: {error}"
+    assert_child_already_exists_error(
+        &error,
+        &empty_child,
+        "empty child error should contain child path",
     );
     assert_eq!(fs::read_dir(&empty_child).unwrap().count(), 0);
     assert!(
@@ -402,9 +431,10 @@ fn existing_directory_child_option_rejects_occupied_paths() {
     let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("non_empty_child")]);
     let error =
         resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
-    assert!(
-        error.contains(&non_empty_child.to_string_lossy().to_string()),
-        "non-empty child error should contain child path: {error}"
+    assert_child_already_exists_error(
+        &error,
+        &non_empty_child,
+        "non-empty child error should contain child path",
     );
     assert_eq!(fs::read(&existing_file).unwrap(), b"keep me");
 
@@ -414,9 +444,10 @@ fn existing_directory_child_option_rejects_occupied_paths() {
     let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("regular_file")]);
     let error =
         resolve_project_target(Some(String::from("existing")), &current, &mut prompt).unwrap_err();
-    assert!(
-        error.contains(&regular_file.to_string_lossy().to_string()),
-        "regular file child error should contain child path: {error}"
+    assert_child_already_exists_error(
+        &error,
+        &regular_file,
+        "regular file child error should contain child path",
     );
     assert_eq!(fs::read(&regular_file).unwrap(), b"file bytes");
 
@@ -432,9 +463,10 @@ fn existing_directory_child_option_rejects_occupied_paths() {
         let mut prompt = ScriptedPrompt::new(vec![String::from("2"), String::from("live_link")]);
         let error = resolve_project_target(Some(String::from("existing")), &current, &mut prompt)
             .unwrap_err();
-        assert!(
-            error.contains(&live_link.to_string_lossy().to_string()),
-            "live symlink child error should contain child path: {error}"
+        assert_child_already_exists_error(
+            &error,
+            &live_link,
+            "live symlink child error should contain child path",
         );
         assert!(
             fs::symlink_metadata(&live_link)
@@ -452,9 +484,10 @@ fn existing_directory_child_option_rejects_occupied_paths() {
             ScriptedPrompt::new(vec![String::from("2"), String::from("dangling_link")]);
         let error = resolve_project_target(Some(String::from("existing")), &current, &mut prompt)
             .unwrap_err();
-        assert!(
-            error.contains(&dangling_link.to_string_lossy().to_string()),
-            "dangling symlink child error should contain child path: {error}"
+        assert_child_already_exists_error(
+            &error,
+            &dangling_link,
+            "dangling symlink child error should contain child path",
         );
         assert!(
             fs::symlink_metadata(&dangling_link)
