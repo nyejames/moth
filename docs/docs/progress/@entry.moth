@@ -1,784 +1,282 @@
-@core/html span
 @core/css center
-@docs_styles navbar, title, section, styled_table, header, data, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
+@docs_styles navbar, title, section, matrix_table, matrix_legend_table, matrix_header, matrix_data, progress_matrix_head, sidebar, sync_navigation, sidebar_id, status_partial, status_experimental, status_deferred
 
-[in title:["Progress Matrix"]]
-[in description:["Current implementation status, coverage and feature progress for the Moth compiler."]]
-[in head:[theme_head]]
-
-red #= [$css "inline": background-color: rgb(239, 112, 112); color: black;]
-pink #= [$css "inline": background-color: rgb(231, 133, 218); color: black;]
-orange #= [$css "inline": background-color: rgb(223, 162, 100); color: black;]
-green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
+[in title:["Compiler Progress"]]
+[in description:["Summary of completed Alpha compiler capabilities and register of remaining gaps, experimental backends and deferred work."]]
+[in head:[progress_matrix_head]]
 
 [:[navbar]]
 [:[sidebar]]
 listed = sync_navigation(sidebar_id)!
-[title, center: PROGRESS MATRIX]
+[title, center: COMPILER PROGRESS]
 [section, $md:
-    The guides describe Moth's syntax and semantics. This matrix tells you
-    which examples the compiler can run. See @./packages-and-builders
-    (Packages and Builders Progress) for package APIs and project builders.
+    This page summarises what the current Alpha compiler delivers and lists
+    partial capabilities, experimental backends, material limitations and
+    deferred work. Completed features link to the canonical guides instead of
+    repeating the language reference or exhaustive fixture lists. See
+    @./packages-and-builders (Packages and Builders Progress) for Core and
+    Builder packages, HTML builder behaviour and `moth dev` reporting.
 
-    ## Reading the examples
+    ## Alpha scope vs accepted final design
 
-    `String` is a transparent alias for
-    `["[Char]"]` and works with generic collection functions.
-    Support below refers to Alpha unless a row says otherwise.
-    The coordinated Moth and MON migration covers braced callables, Custom
-    Types, trait declarations, captures, `through` ranges, unified text,
-    bracket construction and the `$runtime` fragment directive. Moth and MON
-    reserve `from`, `in`, `case`, `when`, `into` and `through`. `select`, `async`,
-    `yield` and `checked` are available as names. Moth checks naming after
-    classification: snake_case for values, including constants, PascalCase
-    for types and variants, and UPPER_CASE for traits. Aliases follow the
-    resolved declaration category. MON has no category casing rules.
-    Alpha uses declaration-local `type` and `is` bounds. Reusable declarations
-    and the release of `type` as a name come later. The accepted design uses
-    `Item = {}` for an unrestricted generic.
-    Channel execution, closure execution and declared regions have their own rows.
-
-    See @../design-scope/ (Design scope) for the language boundaries and
-    @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the borrow checker tracker)
-    for production proof and Boracle work.
-
-    Exact numeric types are delivered. The integration suite, harness, benchmarks, first-party sources and executable documentation use exact numeric types, and the harness rejects the retired `numeric_profile` key. The delivered cast and external-boundary contracts use one plain `cast` spelling, exact source/target evidence, occurrence-local authored safety catches and precision-aware foreign float validation. The frontend and HTML-JS use exact-width numeric identities, I32/F64 defaults, type-preserving equal-width arithmetic and body-local numeric constraints through known shapes, generic signatures and direct generic constructors. Receiver conflicts report their witnesses in authored order. Handler fallback constraints participate before defaulting, while every authored group receives validation without dead groups contributing to inference. Core Math, Random and Text registrations use exact F64/I32 types, and numeric proofs carry no profile stamp. Build inputs accept every fixed integer and binary-float contract and keep command numbers as literals until the exact contract materialises them; MON exposes only exact-width values; no numeric profile selection remains. HTML-Wasm rejects every user aggregate holding a fixed-width scalar before lowering, and it cannot interpolate a runtime Bool into a template.
-
-    JS/HTML delivers most of the accepted implicit-failure and entry [$html:<code>Error!</code>]
-    contract: private propagation, expression-wide catches, eligible authored safety catches,
-    success-only runtime fragment publication and [$html:<code>moth dev</code>] entry-error
-    reporting. Wasm rejects recoverable numeric failure explicitly; a safety catch whose handler
-    is pruned after convergence publishes no backend requirement and does not gate Wasm.
-    Conservative proof discharges Add, Subtract, Multiply and Negate over fixed-width integer
-    domains with full-range containment; other domains are
-    excluded from that discharge; the @../numbers/#checked-arithmetic (checked-arithmetic reference) states which operations can fail.
-    HTML-JS lowers total and proven numeric operations and proven narrowings to plain values
-    without recoverable carriers or dead error branches. Both backends treat that discharge as a proof.
-
-    The compact typed-expression foundation, type and folding reductions,
-    trusted Core constant evaluation and owner hardening are implemented. Fresh Windows Canvas/frontend proof remains pending.
-
-    Use this together with `tests/cases/manifest.toml` when changing language features.
-
-    ## How to read and edit this page
-
-    - Keep rows focused on current compiler, core build-system and backend behavior.
-    - Put package and project-builder status in @./packages-and-builders (Packages and Builders Progress).
-    - Put user-facing explanations and examples in docs pages under `docs/docs/**`.
-    - Put implementation sequencing, active project plans and proposals that have
-      not been accepted as design in `docs/roadmap/roadmap.md`.
-    - Put accepted end-state architecture in the relevant compiler, memory or
-      language design reference even when the implementation is incomplete.
-    - Put compiler architecture and stage ownership in `docs/compiler-design-overview.md`.
-    - Put contributor workflow, benchmarking and tooling details in `CONTRIBUTING.md`.
-    - Prefer short coverage summaries over long fixture lists unless fixture names identify a fragile surface.
-    - Use the status labels from this page's legend. Put nuance such as removed, reserved,
-      not Alpha or backend-specific in the notes column instead of inventing new status labels.
-
-    ## Alpha target
-
-    The supported Alpha target is:
-
-    - frontend parsing and diagnostics
-    - typed AST construction
-    - HIR lowering
-    - borrow validation
-    - JavaScript backend
-    - HTML project builder
-    - docs-style static site generation
+    - **Current Alpha** targets frontend parsing, diagnostics, typed AST, HIR,
+      Alpha borrow checking, the JavaScript backend, HTML builds and docs-style
+      static site generation. HTML-Wasm remains experimental behind
+      `--html-wasm`.
+    - **Alpha vs final design:** Alpha still uses declaration-local `type` and
+      `is` bounds and explicit trait conformance. Accepted final design uses
+      reusable generics (`Item = {}`) and structural traits, both deferred.
+      Value-producing scopes (`{ ... then value }`) remain pending design.
+      Channel syntax (`>>`, `<<`, `when`) is accepted design with deferred
+      execution. Constrained closures and `must NOT_SUSPEND` stay deferred.
+    - **Trackers:** see @../design-scope/ (Design scope) for language
+      boundaries,
+      @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md
+      (the production borrow checker tracker) for Stage 6 proof and Boracle
+      work and
+      @https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md
+      (the roadmap) for sequencing.
 ]
 
 [section, $md:
-    ## Status legend
+    ## Completed Alpha capabilities
 
-    [styled_table:
-        [header:[: Status][: Meaning]]
+    Everything below is validated on Frontend and HTML-JS unless a narrower
+    stage or target gap appears in the tables that follow. Wasm-specific target
+    gates live under **Wasm payload/runtime parity** below.
 
-        [data:
-            [: Supported]
-            [: Implemented for the Alpha surface and expected to compile, type check, lower and run through the JS / HTML pipeline.]
-        ]
-
-        [data:
-            [: Partial]
-            [: A useful subset is implemented, but some sub-surfaces are intentionally deferred, target-gated or still being shaped before Alpha.]
-        ]
-
-        [data:
-            [: Experimental]
-            [: Present in the repo, but not part of the Alpha stability promise.]
-        ]
-
-        [data:
-            [: In progress]
-            [: Accepted design published and implementation underway. No part of the surface is delivered yet.]
-        ]
-
-        [data:
-            [: Deferred]
-            [: Planned or design-compatible, but not part of the current implemented Alpha surface.]
-        ]
-    ]
-
-    ## Coverage legend
-
-    [styled_table:
-        [header:[: Coverage][: Meaning]]
-
-        [data:
-            [: Broad]
-            [: Multiple focused cases exist, including success and failure coverage.]
-        ]
-
-        [data:
-            [: Targeted]
-            [: Dedicated coverage exists, but not across all important edges.]
-        ]
-
-        [data:
-            [: Thin]
-            [: Coverage exists indirectly or through only a small number of cases.]
-        ]
-
-        [data:
-            [: None]
-            [: No clear canonical coverage found.]
-        ]
-    ]
+    - **Core syntax, bindings and control flow:** lexical scope, mutability and
+      leading `~` writes with new-binding collision checks (`MOTH-RULE-0002`,
+      Core trait reservations `MOTH-RULE-0039`), multi-bind staging (once-only
+      production, all results before writes), logical and short-circuit
+      expressions, `if` and `match` conditions (strict `Bool` outside selectors),
+      braced controls, ordered `case` (predicate depth capped at 64,
+      `MOTH-SYNTAX-0037`), pattern loops, `loop {}`, `assert` (statement-only,
+      always checked, unrecoverable, `assert(false)` terminal, lazy JS failure
+      messages, literal-true messages pruned to typed `none`), named arguments
+      with call-site `~` for existing mutable places, compile-time parameter
+      and field defaults (`=`), `Char` (minor malformed-char diagnostics remain
+      cleanup) and `as` keyword domains. See @../language-overview/ (Language
+      basics), @../bindings/ (Values and bindings), @../branching/ (Branching),
+      @../loops/ (Loops) and @../functions/ (Functions).
+    - **Data, types and constants:** exact numeric types (`I32`/`F64` defaults,
+      no `numeric_profile`), plain `cast`, exact-boundary type checking,
+      module constants with value-producing `if` and `#` locals, whole-value
+      constant Custom Types, field-only and variant-bearing Custom Types
+      (same-file receiver methods travel with values across boundaries,
+      external packages do not expose receiver methods, dot access selects
+      common fields only), anonymous Custom Type literals,
+      unified text (`String` aliases `["[Char]"]`, escape decoding limited to
+      `\\`, `\"`, `\n`, `\r` and `\t`, `+` never concatenates text), bracket
+      construction with one-level `..` spreads, fixed and growable collections
+      (`get`, `set`, `push`, `remove`, `length` with infallible growable `push`
+      and fallible fixed `push`), generic `TypeId` infrastructure and
+      declaration-site `is` bounds over `type` parameters. See @../numbers/
+      (Numbers), @../casts/ (Casts), @../constants/ (Constants),
+      @../custom-types/ (Custom Types), @../collections/ (Collections and
+      maps), @../aliases/ (Aliases) and @../generics/ (Generics).
+    - **Errors and options:** builtin `Error` (`message String`, `code U32 = 0`),
+      typed results and options, postfix `?` and `!` through HIR `Invoke`,
+      multiple returns and multi-bind, expression-wide `catch` with
+      unreachable-handler pruning and authored-order failure reachability,
+      export and custom-error discharge diagnostics (up to three private hops,
+      cause codes and elided-hop count) and static `Bool` `if` specialisation
+      before HIR. See @../errors/ (Errors, options and assertions).
+    - **Templates and `.mtf` content assets:** const/runtime templates with
+      symbol slots, typed value slots, predicates, `if from` guards, `in`
+      inserts, direct `T?` interpolation, frontend-owned formatters (`$md`,
+      `$code`, `$raw`, `$html`, `$css`, `$escape_html`, with `$code "moth"`
+      using lexical classes only), diagnostics for removed markers and
+      `$(source)` (`MOTH-SYNTAX-0007`) and fixed `.mtf` content assets
+      (`content #String`, must fully fold, flat `@core/html` and `@core/css`
+      facade-root prelude only with nested routes, local packages, runtime
+      values, types and root-locals excluded). See @../templates/ (Templates),
+      @../template-directives/ (Template directives) and @../moth-templates/
+      (Moth template files).
+    - **Project model, modules and directives:** selected-directory project
+      roots (hidden `_` excluded), flat `@config.moth` settings and `$config`
+      contracts, fixed root roles (`@mod.moth`, `@package.moth`, `@entry.moth`
+      with unnamed compiler entry and builtin `Error!`, `start` ordinary),
+      per-item `$export` facades and single `@route` re-exports (legacy
+      `export:` removed, wildcard and automatic method re-exports rejected),
+      shallow source namespaces and nested external paths, `@path symbol`
+      qualified expression references, Stage 0 file-value paths (`String`,
+      superseded `Path` type removed), `$` directives including `$runtime`
+      and retained `["--[...]"]` doc-comment metadata (not yet consumed by
+      tools). See @../project-structure/ (Project structure), @../packages/
+      (Packages and dependencies), @../directives/ (Directives) and
+      @../resources/ (Resources and file values).
+    - **Diagnostics and compiler lanes:** structured `DiagnosticDraft`,
+      `DiagnosticBag`, `DiagnosticStore`, `TypeDisplaySnapshot` and
+      `DiagnosticView` records with `ForeignSiteRecord` identity references,
+      distinct `InfrastructureFailure` / `InfrastructureErrors` operational
+      failures and host-rendered compiler-bug reports. Fatal CLI commands exit
+      2 while `moth dev` publishes the failed-build page and keeps watching.
+      See @../../developer-docs/compiler-design (Compiler design).
 ]
 
 [section, $md:
-    ## Core Alpha surface
+    ## Gap register legend
 
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes]]
+    Fully implemented Alpha surfaces appear in the summary above rather than as
+    table rows. The tables below track only open gaps, experimental targets and
+    deferred work.
 
-        [data:
-            [: Fixed root roles, presence-based entries and compiler-owned entry]
-            [: Supported]
-            [: Broad root-role combinations, closed filename rejection, root-local isolation, helper sharing across roots, dependency-sort, API-root runtime rejection, imported-root suppression, fragment-order and API-only artefact-filtering coverage. Targeted empty, static-only and metadata-only entries, zero-entry checks and entryless package builds, descendant-only HTML builds, single-file synthetic entries and compiler-owned entry Error! with exact source spans.]
-            [: Frontend / HTML builder]
-            [: A directory recognises only [$html:<code>@mod.moth</code>], [$html:<code>@package.moth</code>] and [$html:<code>@entry.moth</code>] as optional roots. Only [$html:<code>@entry.moth</code>] owns dormant compiler-owned entry work with builtin [$html:<code>Error!</code>], and entry assembly activates it exactly once. Imported modules expose public interfaces without activating root work. API facades remain dependency-bindable and emit no HTML page artefact. A project with a project package surface and no entry compiles as an entryless package build target, while HTML build and dev still report the no-entry diagnostic. Entry changes do not alter API fingerprints. The generated caller records returned entry failure structurally and reports a fixed notice independently of [$html:<code>Error.code</code>]. The entry has no source-level name, so [$html:<code>start</code>] is an ordinary identifier that code may declare, call, export and import.]
+    [matrix_legend_table:
+        [matrix_header:[: Status][: Meaning]]
+
+        [matrix_data:
+            [:[status_partial]]
+            [: A usable subset is implemented and validated on the listed stage or target, while specific sub-surfaces, operations or targets remain gated, incomplete or deferred.]
         ]
 
-        [data:
-            [: Structured diagnostics]
-            [: Supported]
-            [: Broad dependency, config, project-structure, syntax, type, rule, borrow, backend-feature and warning coverage plus targeted compiler-owned reason and primary/secondary source-remapping assertions. Synthetic discovery failures retain earlier and failed source snapshots under final identities without repeating preparation. Targeted mixed-cause transport, source/frozen ownership, failed-freeze retention and terminal/terse/dev classification coverage.]
-            [: Frontend]
-            [: User-facing failures are produced as typed [$html:<code>DiagnosticDraft</code>] values and accumulated in [$html:<code>DiagnosticBag</code>]. Boundary freezing builds compact [$html:<code>DiagnosticStore</code>] records and [$html:<code>TypeDisplaySnapshot</code>] data in reports, with read-only [$html:<code>DiagnosticView</code>] family views. Foreign-site references use report-owned frozen identity-context references indexed by [$html:<code>ForeignSiteRecord</code>]. Diagnostic codes and reason keys are stable identifiers, and each family descriptor declares its default severity. The three failure lanes are user-facing diagnostic reports, infrastructure failures and compiler-bug reports. Infrastructure uses [$html:<code>InfrastructureFailure</code>] / [$html:<code>InfrastructureErrors</code>]. The owning host renders each compiler-bug report once. Fatal CLI [$html:<code>build</code>], [$html:<code>check</code>] and [$html:<code>Boracle</code>] commands exit with status 2. [$html:<code>moth dev</code>] renders the report, publishes the failed-build page and keeps watching. No legacy diagnostic model or adapter remains.]
+        [matrix_data:
+            [:[status_experimental]]
+            [: Present behind an experimental flag or migration scaffolding. Outside the Alpha stability promise.]
         ]
 
-        [data:
+        [matrix_data:
+            [:[status_deferred]]
+            [: Accepted design or planned direction not yet implemented for execution. Any frontend-only parsing or deferred-feature diagnostics are stated explicitly in Validated on.]
+        ]
+    ]
+
+    **Validated on** lists only the compiler stages, backends or targets where
+    a surface is implemented and validated today. A row marked `Frontend` or
+    `Frontend (deferred diagnostics)` has no JavaScript, HTML or Wasm execution
+    promise.
+]
+
+[section, $md:
+    ## Partial capabilities and material limitations
+
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
+
+        [matrix_data:
             [: Diagnostic recovery and error budgets]
-            [: Partial]
-            [$md: Targeted coverage of ordinary-body recovery, module allowances, the work guard, the project cutoff and stop metadata. Default and explicitly disabled limits and in-process request isolation are covered by the `diagnostic_recovery_default_module_limit` and `diagnostic_recovery_unlimited_error_limits` cases and the `diagnostic_recovery_request_policy_isolation` test. Focused AST recovery, capacity and discovery-stop tests sit with their owners, with further cases for independent bodies, a module limit of one, preparation allowance, a repaired source, a project soft cutoff inside a source package, deferred package check-only work, resource association isolation and the stop line on every failure surface, including the SDK error text and the dev server browser page.]
-            [: Frontend / build system]
-            [$md: Ordinary concrete function bodies each report their first primary error independently, bounded by the [$html:<code>max_errors_per_module</code>] allowance and a compiler-owned 4096-token work guard. The [$html:<code>max_errors_per_project</code>] threshold is a soft scheduling cutoff, not a result cap, and work already running keeps its errors. Stop metadata distinguishes the module allowance, work guard and project cutoff and never counts as a diagnostic. Any AST error still rejects the whole module before finalisation, HIR, borrowing and later stages. Generic templates, const templates and the compiler-owned entry remain fail-fast. Statement-level and broader AST recovery and borrow recovery remain deferred. See @../project-structure/#diagnostic-limits (Diagnostic limits).]
+            [:[status_partial]]
+            [: Frontend / Build]
+            [$md: Concrete bodies report their first primary error independently within `max_errors_per_module` and a 4096-token work guard. `max_errors_per_project` is a soft scheduling cutoff. Any AST error still rejects the module before finalisation and HIR. Generic/const templates and entry remain fail-fast. Statement-level, broader AST and borrow recovery remain deferred. See @../project-structure/#diagnostic-limits (Diagnostic limits).]
         ]
 
-        [data:
-            [: Variables, assignment and lexical scope]
-            [: Partial]
-            [$md: Broad declaration, reassignment, mutability, structured-control-flow scope, shadowing, undefined-mutation and diagnostic coverage. Targeted new-binding collision cases cover parameters, range and collection bindings, collection source indices, range ordinals, option and choice captures and inline catches. Coverage includes local, parameter and capture matrices for file-visible aliases, traits, forward declarations and Core reservations, plus hidden-name and mutable-update positives. Concrete choice, pending generic-choice and pending optional-field captures have exact rejection sites and distinct checked owners. Focused CLI checks and all 2784 integration target results pass. File-reservation rejections now also assert authored secondary labels for the conflicting declaration in @https://github.com/nyejames/moth/tree/b4930f0e3f601b0778c2bef72f9ed35e03ad827b/tests/cases/body_local_file_visible_names_rejected (body_local_file_visible_names_rejected). Block catches and template binders share checked owners without dedicated collision cases. Explicit HIR definitions and updates cover place/value initialisers, caller-result binding freshness and all-results-before-writes multi-bind staging. Re-entered loop binders and body-local aliases have HTML runtime coverage.]
-            [: JS / HTML]
-            [: New-binding checks cover locals, source-visible values and nominal types, type aliases, traits, builtins, dependency bindings, prelude symbols, namespaces and reserved names. The existing guard and binding visibility cover aliases and traits, including forward declarations and Core traits, without a separate name registry. Hidden original names and namespace members remain unavailable as bare names. Existing single-place direct and compound writes require a leading [$html:<code>~</code>] on the whole target, including fields and mutable receiver fields. Mutable aliases require a mutable source at declaration and write through to the referent. Multi-bind prefixes each existing target independently and preserves unmarked new declarations, once-only production and all-results-before-writes staging. Ordinary call-argument syntax retains its existing rules. Source/import collisions use MOTH-RULE-0002 at the authored name, with a previous-declaration label when the earlier binding has an authored location, and a conflicting-declaration label when the reserved site is authored after the rejected name in the same source. Core trait reservations use MOTH-RULE-0039. Syntax-accepted multi-bind collisions reach semantic validation. Structured control flow owns lexical scope, and statically selected Bool branches retain their authored child scope before HIR. Plain braces introduce a lexical scope without adding a control-flow label.]
-        ]
-
-        [data:
-            [: Control flow]
-            [: Supported]
-            [$md: Braced controls, plain scopes, ordered `case` decisions, repeated pattern loops and `loop {}` have frontend coverage, including linked nested-helper returns and loop continuation with exact computed output. @https://github.com/nyejames/moth/tree/main/tests/cases/fixed_numeric_range_runtime (fixed_numeric_range_runtime) covers exact integer and binary-float ranges on HTML and recoverable-failure rejection on HTML-Wasm. Constant and source-order range fixtures cover folding and evaluation order. Signed range and collection step fixtures cover positive, negative and omitted steps, wrong-direction and equal-bound outcomes, full-width endpoints, actual stepped collection indices, static and dynamic zero steps and const/runtime parity. Functions, branches, loops and block catches close with `}`, including at entry. Sibling arms begin on a new logical line. Diagnostics distinguish a missing opening brace, a stray semicolon and an unclosed body, labelling the unmatched opener. A false guard preserves its effects before the next arm runs. A guard cannot replace the selected subject, including through a mutable alias. The compiler accepts up to 64 ordered predicates on one path, counting earlier failed cases and enclosing ordered decisions. A deeper case reports `MOTH-SYNTAX-0037`.]
-            [: JS / HTML]
-            [$md: Exact numeric range domains, signed steps and I32 indices follow @../loops/#range-loops (Range loops). HTML-JS keeps 64-bit counters and steps exact through BigInt and delivers dynamic zero-step and float no-progress failures through the enclosing failure lane. HTML-Wasm lowers integer, F32 and F64 range counters, rejects F16 counters and rejects recoverable loop-step failure delivery rather than replacing it with a trap. Unstepped integer ranges without an emitted ordinal update now lower on HTML-Wasm, so a const template whose open range loop binds no ordinal (or whose body never reaches the step block) renders there (@https://github.com/nyejames/moth/tree/main/tests/cases/template_runtime_const_range_loop (template_runtime_const_range_loop)).]
-        ]
-
-        [data:
-            [: Assertions]
-            [: Partial]
-            [: Broad parser, diagnostics, HIR lowering, backend artefact and integration coverage. Dynamic default-message failures execute on HTML and instantiated HTML-Wasm with distinct Error and trap observations. Targeted final generated-demand coverage retains active message providers and removes literal-true validation-only sidecars and assets.]
-            [: Frontend / HIR / JS / HTML / HTML-Wasm]
-            [: [$html:<code>assert</code>] is a statement-only language intrinsic. It is always checked, unrecoverable and accepts named/default typed messages. JavaScript and HTML evaluate reachable runtime messages lazily on the failure edge; HTML-Wasm accepts default, fully folded and unreachable literal-true runtime messages but rejects reachable runtime construction. Literal-true messages are fully type/generic/evidence checked and normalized, then replaced with typed [$html:<code>none</code>] before HIR, so no TIR, runtime handoff, generated request or executable fact is published. Message construction cannot escape its evaluation through [$html:<code>!</code>], [$html:<code>?</code>], return, break or continue. Authored propagation locations remain distinct from ordinary call mapping. [$html:<code>assert(false)</code>] is statically terminal.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Functions and calls]
-            [: Partial]
-            [: Broad declaration, terminality, call validation, named and positional arguments, defaults, parameter passing, external calls and return coverage.]
-            [: Frontend / HIR / JS / HTML]
-            [: Declarations use braced heads, [$html:<code>name {parameters -&gt; results: body}</code>]. Statement scopes, loops, conditionals and block catches use braces. A colon ends a case, offer or fallback header. Named calls and defaulted parameters are supported. Source function and generic declarations are module-top-level only. A declaration header inside an executable body is rejected with a structured placement diagnostic. Non-unit success-return functions are validated for all-path terminality before HIR. External and compiler-owned builtin calls remain positional-only. Source-authored return-alias syntax has been removed. HIR signatures, calls and returns preserve ordered success slots separately from an optional error channel. Ordinary return preserves allocation identity, explicit [$html:<code>copy</code>] creates independence and each call result receives a separate caller binding. Separate slots do not prove distinct allocation origins; current multi-return alias analysis keeps conservative root unions, which can produce stricter alias diagnostics. Never return contracts have a dedicated row.]
-        ]
-
-        [data:
-            [: Const functions]
-            [: Partial]
-            [: Required const declaration/call execution, statement matches, multiple success slots, multi-bind and value-producing blocks in const bodies, stepped collection loops, deterministic work and allocation budgets and cross-module publication. Source cases cover projected receivers, default and named arguments, multiple results and invalidated receivers. Receiver cases cover a selected method whose capacity is still pending through a chain, a bridge call and an alias, and its genuine cycle. Range cases check the order of start, end and step failures and the authored step site for computed zero and stalled floating-point updates. Collection loop cases check const/runtime parity for signed steps (including `I8`, `I64`, multibyte text, overshoot, nested loops, `break`/`continue` and actual source indices), captured length, source-before-step order, empty-source step evaluation, dynamic zero step before emptiness and shared-access invalidation on mutation. JavaScript cases check shared backing for capacity-erased collection views, sharing within named results from directly exported and re-exported const callables and independent storage across identical calls. Dev and release cases check that after a runtime join, a forwarded alias of a shared const result stops blocking mutation at its last use. Ordinary calls stay runtime calls in every build profile.]
+            [:[status_partial]]
             [: Frontend / HIR / HTML-JS]
-            [$md: `name #{args -> Return: ...}` declares a callable whose every call executes at compile time. It admits immutable ordinary-value parameters and one or more ordinary success slots. It rejects zero success slots, runtime arguments, mutable parameters, fallible contracts and dependency cycles. Nested calls share live storage and deliver ordered results without rebuilding them as AST expressions. Const functions emit no runtime symbol. An overlapping write invalidates earlier immutable references during evaluation. A later use reports the invalid access. Supported folded graphs preserve shared allocations within and across result slots when they become runtime data. Separate evaluations create independent storage and ordinary runtime borrow rules apply. HTML-Wasm can use folded text results but still rejects non-empty general runtime collections. Local and imported nominal structs and choices carry immutable const methods. The receiver is evaluated once before explicit arguments and checked again at dispatch. A call can select a const method whose signature still needs a fixed collection capacity. That capacity completes before the arguments are typed, and a genuine capacity cycle is rejected. Constants of named Custom Types retain their runtime methods. Anonymous types have no attached methods. See @../functions/#function-declarations (Function declarations) and @../constants/#constant-folding (Constant folding).]
+            [$md: Top-level declarations only. External and builtin calls remain positional-only. Multi-return alias analysis keeps conservative root unions, which can tighten alias diagnostics. See @../functions/ (Functions) and Never return contracts below for `-> !`.]
         ]
 
-        [data:
-            [: Optional post-semantic ordinary-function folding]
-            [: Deferred]
-            [: No implementation of optional whole-function folding after semantic verification, and no ordinary-call folding before it.]
-            [: Future optimisation / backend]
-            [$md: Intended low-priority post-HIR or backend-adjacent optimisation. Required const functions and deterministic pure expression folding remain separate Stage 4 operations. Revisit only after measured compilation/runtime benefit beyond backend/Wasm optimisation justifies maintaining compiler-owned metadata or a dedicated pass. Source validity, selected fast semantics, static selection, validated HIR, constraints and interface summaries must remain independent of optimiser profile. See @../constants/#constant-folding (Constant folding).]
+        [matrix_data:
+            [: Const functions]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS, HTML-Wasm (folded text)]
+            [$md: Compile-time `name #{args -> Return: ...}` supports immutable value parameters, one or more success slots, `if`/`match`/`catch` value blocks and stepped loops. Rejects zero slots, runtime arguments, mutable parameters, fallible contracts and cycles and cannot construct or operate on maps. Value-producing scopes (`{ ... then value }`) remain deferred. See @../functions/#function-declarations (Function declarations) and @../constants/#constant-folding (Constant folding).]
         ]
 
-        [data:
+        [matrix_data:
             [: Never return contracts]
-            [: Partial]
-            [: Broad frontend, HIR, borrow, Boracle, JavaScript and current Wasm coverage, including standalone-call placement, body-proof diagnostics, trait and external contract matching and defensive unreachable lowering.]
-            [: Frontend / HIR / JS / HTML / HTML-Wasm]
-            [: Source syntax is [$html:<code>-> !</code>]. It is a whole callable contract, not a first-class type or Never [$html:<code>TypeId</code>]. Calls are standalone terminating statements and cannot be consumed as values or continued with [$html:<code>!</code>], [$html:<code>?</code>], [$html:<code>catch</code>] or member access. Explicit contracts propagate through local, interned function types, cross-module, generic, trait and binding-backed surfaces. Core proof covers false assertions, explicit Never calls, normalised-true no-break loops, lexical scopes, branches and exhaustive matches. Recursive Never proof cycles are rejected with [$html:<code>MOTH-RULE-0055</code>] ([$html:<code>invalid_return_shape.never_proof_depends_on_cycle</code>]), including cycles that close through a trait-bound call in a generic body. HIR uses [$html:<code>HirFunctionReturnContract::Never</code>] and [$html:<code>HirTerminator::NeverCall</code>]. JavaScript throws after the call. Current Wasm emits a zero-result call then [$html:<code>unreachable</code>]. Ordinary typed functions may currently diverge without becoming Never to callers. Accepted proof gaps: direct and mutual recursion proof for declared Never bodies, richer data-flow proof of permanently true runtime loop conditions, and broader deterministic structural, SCC or whole-program non-termination proof.]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS, HTML-Wasm (experimental)]
+            [$md: Whole-callable `-> !` lowers via `HirTerminator::NeverCall` (JS throws after the call, Wasm emits a zero-result call then `unreachable`). Proof covers `assert(false)`, Never calls, normalised-true no-break loops, scopes, branches and exhaustive matches. Gaps: recursive proof (`MOTH-RULE-0055`), data-flow true-loop proof and broader non-termination proof.]
         ]
 
-        [data:
-            [: Default arguments and field defaults]
-            [: Partial]
-            [$md: Broad function parameter and struct field default coverage, including exact declared types, omission versus explicit optional overrides, named and constructor default skipping and diagnostics. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_declaration_boundaries_runtime (numeric_declaration_boundaries_runtime) covers a full-range U64 field default. @https://github.com/nyejames/moth/tree/b4930f0e3f601b0778c2bef72f9ed35e03ad827b/tests/cases/struct_default_supplied_const_body_success (struct_default_supplied_const_body_success) covers a supplied slot completing inside a const body. @https://github.com/nyejames/moth/tree/b4930f0e3f601b0778c2bef72f9ed35e03ad827b/tests/cases/struct_default_pending_constructor_success (struct_default_pending_constructor_success) covers omitted and supplied named slots across pending constructor calls. @https://github.com/nyejames/moth/tree/main/tests/cases/custom_field_default_supplied_dependency (custom_field_default_supplied_dependency) covers a cross-file field default whose constant supplies that field, and @https://github.com/nyejames/moth/tree/main/tests/cases/custom_field_default_omitted_dependency_cycle (custom_field_default_omitted_dependency_cycle) rejects the omitted form as one cycle.]
-            [: Frontend / JS / HTML]
-            [$md: Function parameters and struct fields can define defaults with [$html:<code>=</code>]. A supplied argument does not depend on its default. An omitted argument that requires its own unfinished default reports a cycle. Every authored default still receives validation. See @../functions/#parameters-and-defaults (Parameters and defaults).]
-        ]
-
-        [data:
-            [: Templates and style directives]
-            [: Supported]
-            [: Broad template parsing, directive, slot, const/runtime fragment, template control-flow, markdown inline-code, link-separator and explicit section-marker, diagnostics and JS/HTML integration coverage. Computed String and fixed character insertions keep their Markdown paragraph and inline code boundaries. Empty slots inside code preserve a single span. Outside code, slots separate paragraphs. Focused literal [$html:<code>$code</code>] preservation, single-arm Bool and option inclusion, lazy loops, structural no-output, empty-string and whitespace slot replay, per-occurrence named defaults, named-slot wrapper composition, runtime-dependent standalone [$html:<code>in</code>] rejection, direct composition of local, namespace and const-record stored inserts and rejection as ordinary arguments or operands. Invalid imported insert defaults point to the consumer and the defining insert, including through re-exports. Folded stored inserts retain project fields read by the selector, including empty output, so a dependent package export is diagnosed. Discarded bodies contribute no project dependency. Apply stored inserts to a wrapper before constructing an ordinary collection, even a compile-time collection. Presence-only [$html:<code>if from</code>] guards preserve discarded-payload laziness and reject projection. Const and runtime template loops share the signed-step contract, including source indices, visited-iteration limits and const zero, no-progress and non-constant step diagnostics. Dependent const-loop headers can read enclosing iteration and option-capture bindings. Runtime failures follow the slot plan, resolved slot and aggregate loop edges that the handoff renders, while absent guard bodies stay unexecuted. Open-slot assertion messages that fold before emission own no runtime loop guard, while messages that reach a runtime handoff reject the generated failure. Normal grammar rejects removed template markers. Scanner and HTML fixtures cover accepted Moth words, braced headers, nested callback signatures, contextual closures, bracket construction and channel operators. Comments in heads and comment-only brackets are covered in slots, loops, collections, maps, bracketed types and Markdown, with their highlighting.]
-            [: HTML / JS]
-            [: Main Alpha surface. Supported shapes include const and runtime templates, symbol-named slots with per-occurrence compile-time defaults, typed value slots, [$html:<code>in name</code>] inserts, slot loops, presence-only [$html:<code>if from</code>] guards that share a head only with a formatter, value predicates on typed slots, [$html:<code>$md</code>], [$html:<code>$code</code>], [$html:<code>$raw</code>], [$html:<code>$html</code>], [$html:<code>$css</code>] and [$html:<code>$escape_html</code>] formatters owned by the frontend and available under every builder, single-arm template Bool and option-present inclusion, template loops, runtime slot applications, dependency namespace member access in template heads and const expansion guards. Template [$html:<code>&#91;else&#93;</code>], [$html:<code>&#91;else if ...&#93;</code>], [$html:<code>&#91;break&#93;</code>] and [$html:<code>&#91;continue&#93;</code>] are removed and rejected by the ordinary grammar. Removed [$html:<code>from(...)</code>], [$html:<code>$insert(...)</code>] and [$html:<code>$children(...)</code>] forms have no alias. The call spellings [$html:<code>$code(...)</code>] and [$html:<code>$css(...)</code>] are rejected in favour of one bare operand. False or absent conditions and zero-output loops suppress dependent wrappers. Structural output remains distinct from emitted empty strings, and slot replay preserves authored whitespace. Static [$html:<code>$md</code>] headings and implicit [$html:<code>$md</code>] in [$html:<code>.mtf</code>] files use explicit [$html:<code>@#id</code>] section markers for fragment IDs, and plain [$html:<code>.md</code>] files keep their separate renderer without section markers. Post-TIR performance follow-ups remain accepted deferred implementation tracked below and in the roadmap. [$html:<code>$code "moth"</code>] uses compiler-owned word classes with presentation adjustments for accepted syntax, lexical token roles and shared code presentation classes, and performs no semantic symbol resolution. Former dollar binding/parameter forms and [$html:<code>$(source)</code>] interpolation receive [$html:<code>MOTH-SYNTAX-0007</code>] at the dollar marker, with lexer and source-case coverage. The retired [$html:<code>$slot</code>], [$html:<code>$supplied</code>], [$html:<code>$in</code>], [$html:<code>$before</code>], [$html:<code>$after</code>] and [$html:<code>$fresh</code>] directives report targeted diagnostics and have no alias. The
-An ordinary body child contains one expression. Use adjacent children for text composition. A known open wrapper followed by arguments applies without a colon, so [$html:<code>&#91;card, value&#93;</code>] and [$html:<code>&#91;card, value:&#93;</code>] are the same application. A colon needs content unless it applies a structural form such as a wrapper, insert or guard. Formatters need a body. Ordered collection bodies work with a declared receiver or when their authored contributions establish the element type. A fixed receiver requires a proven output bound. Local typed wrappers route each argument to the type of its slot. Typed defaults are compile-time values. Ordered bodies support named inserts, presence guards and slot loops. Typed wrappers, typed inserts and named or guarded helpers can be exported. They apply through direct imports, namespaces, re-exporting facades and stored projections, and inside generic, const function and content-file captures. Maps use keyed literals and do not take bodies. Presentation roles preview braced callable declarations, trait assignment, [$html:<code>..</code>] head spread, [$html:<code>case</code>], [$html:<code>into</code>], [$html:<code>through</code>], channel type heads and canonical [$html:<code>Dec</code>] scale names. The highlighter colours [$html:<code>when</code>] and [$html:<code>type</code>] as keywords. The highlighter gives the exact alias [$html:<code>String</code>] the same type colour as [$html:<code>Char</code>]. The compiler and highlighter treat [$html:<code>select</code>], [$html:<code>async</code>], [$html:<code>yield</code>] and [$html:<code>checked</code>] as ordinary names. Semicolons remain plain. A shared error role marks Moth [$html:<code>!</code>] alongside JS/TS [$html:<code>throw</code>]/[$html:<code>catch</code>] and Python [$html:<code>raise</code>]. Template bodies stay plain authored text around highlighted heads and interpolations.
-A whole empty collection passed to an ordered slot stores one empty member when the member type is itself a collection. Otherwise it splices zero elements.
-An inline wrapper can read a numerically inferred local after the application captures its arguments, even without a result annotation. In an annotated row collection, a head wrapper receives the whole collection type if it declares a slot or presence guard or forwards one through a nested application. If the nested receiver discards the slot, a closed head item still contributes one row. This distinction also sets the target of earlier entry casts. Slots and presence guards inside a conditional or loop receive arguments even when its numeric header is inferred. Repeated slots reuse the captured value of a fresh collection or generic call without repeating argument effects. A slot supplies the numeric width of a fresh nested body or collection and the target of an entry cast. A directly placed numeric binding can receive that width before defaulting. A cast source or an operand inside a named calculation keeps its own type. A value argument forwards slots only through occurrences that survive presence guards. A loop sharing the receiver’s head keeps its body slots and effects even when the receiver discards the aggregate.
-Write fills for the same receiver as siblings. A fill inside another fill must target an inner wrapper that declares the slot. Local compile-time bindings and record fields can store individual fills, including non-emitting ones.
-A named inline [$html:<code>in</code>] used only for presence checks required calls without running them. A separately stored constant insert still folds at its declaration.
-Stored inserts keep direct children separate through storage, projection and import. A formatted insert is finished text and fills only character-text slots.
-Closed compile-time text and ordered collection applications evaluate retained slot arguments once in source order. A value argument still runs when an absent guard hides all its occurrences. Guard-only payloads remain unevaluated.
-Scheduled local ordered wrappers retain selected declaration results across applications, including different values from successive loop iterations. Tests cover repeated guards, nested rows and project dependencies from hidden value arguments.
-Typed slot defaults can call a const method declared later. Each default runs once at declaration, even if a supplied empty fill suppresses it.
-Templates in ordinary functions' local constants and direct entry fragments execute only selected calls. Inside a const function, an explicit local [$html:<code>#</code>] binding can call a const function or method with compile-time arguments. The enclosing function’s parameters are not available to that initializer. Slot defaults inside const functions can also call const functions and methods with compile-time arguments. They are checked even when the function is unused or a slot loop runs zero times.
-Ordinary runtime templates skip const calls under statically false conditions and proven empty loops, even alongside runtime output. A runtime-dependent condition still requires its const calls to complete at compile time.
-Skipped calls still check their arguments. Slot defaults complete even inside a skipped body.
-Typed value slots, written [$html:<code>&#91;from key T&#93;</code>], [$html:<code>&#91;from, T&#93;</code>] or [$html:<code>&#91;from 1 T&#93;</code>] with an optional default, take exactly one value shared by all reads of the key. An untyped slot still collects. Cases template_value_slot_application, template_value_slot_donor_modes and template_value_slot_named_types cover local and imported wrappers on HTML. The template_value_slot_supply_rejected, template_value_slot_imported_supply_rejected, template_value_slot_shape_rejected, template_value_slot_declaration_rejected, template_value_slot_construction_rejected, template_value_slot_body_rejected and template_value_slot_optional_capacity_rejected cases cover diagnostics. Value predicates, written [$html:<code>&#91;if from key T is true&#93;</code>] with [$html:<code>false</code>], [$html:<code>none</code>] or a [$html:<code>&#124;name&#124;</code>] capture, test a value slot at compile time or runtime and pass through imports, re-exports and constant publication. Cases template_value_predicate, template_value_predicate_rejected, template_value_predicate_capture_rejected, template_value_predicate_facade and template_value_predicate_facade_runtime cover them. Captured values allow direct reads, Boolean conditions, [$html:<code>not</code>] and comparisons with constants, including variants without a payload, using [$html:<code>is</code>] or [$html:<code>is not</code>]. Cases template_value_predicate_bodies and template_value_predicate_supply_rejected cover selected bodies. Static applications work on HTML and HTML-Wasm, while HTML-Wasm rejects the runtime shape.
-A direct [$html:<code>T?</code>] body interpolation contributes its present payload once and nothing for [$html:<code>none</code>], unless the receiver takes the option itself. Cases template_optional_interpolation and template_optional_interpolation_rejected cover local and imported use, constants and runtime on HTML. HTML-Wasm supports the constant form.
-An open wrapper written inline needs an application before it can be an entry fragment, as template_value_slot_entry_fragment_rejected checks.
-In an ordinary call, return, constructor or template, the compiler completes every slot default before executing calls in the enclosing arguments. Selected arguments run once in written order, including named arguments supplied out of parameter order. In a template loop, the header determines entry first. The first iteration captures value-consuming head arguments before the body, even if nothing is emitted. Zero iterations skip those arguments. Presence-only arguments are checked but never evaluated. A fixed receiver inside a skipped body still needs a bound from static evidence. A skipped contribution to an enclosing receiver counts as zero. Runtime arguments can use runtime-only casts even when only a presence guard consumes the slot.
-An imported insert declared with a collection type, such as [$html:<code>#&#91;I32&#93;</code>], fills a matching ordered slot. An imported body insert is checked like a local one, with two exceptions. A formatted insert fills only character-text slots, and content removed by a constant condition or an empty loop isn't checked.
-A local typed wrapper can share an [$html:<code>if</code>] or [$html:<code>loop</code>] head. A loop wraps the combined output once, including a selected empty value. No iterations or no selected output means no wrapper.
-An open wrapper or named insert is a composition helper, not an ordinary value. Keep helpers in named compile-time constants or their compile-time record fields. Apply a wrapper as [$html:<code>&#91;card:&#93;</code>] to use its defaults or [$html:<code>&#91;card:&#91;""&#93;&#93;</code>] to supply empty text. Completed constructions can be stored and exported as ordinary values. HTML and HTML-Wasm tests cover settled reads and direct applications in both const and runtime templates.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Structural slots and collection loops]
-            [: Partial]
-            [: Slot loops work in local and imported wrappers on HTML. Cases slot_loop_local and slot_loop_publication cover zero elements, one empty text, several strings, grouping, splices, named and positional sources, guards, nested markup, completed const calls, sibling and nested loops, forwarding, ordered results and runtime inputs. Case slot_loop_ordering checks effect order, zero trips, absent guards, guard-only payloads, first failure, source indices, defaults, resources and identity through aliases, namespaces, facades, packages, stored values and generic capture. Case slot_loop_table composes table, row and cell helpers with CSS inserts, record sources, fixed destinations and exceptional markup composed beside slot-loop applications in constants and runtime conditions. Case slot_loop_field_reads compares common-field reads, `Bool` conditions and optional fields with ordinary loops, through generics, facades and both declaration orders. Case slot_loop_operations_rejected checks unsupported operations, including a nested source in a discarded argument. Case slot_loop_field_reads_rejected covers missing, payload and private members, non-`Bool` conditions, predicate captures and an ordering cycle. Case slot_loop_step compares constant positive and negative steps with ordinary stepped loops, including even lengths, wide strides, imported constants and fixed capacity. Case slot_loop_step_rejected covers zero, wrongly typed and non-constant steps. Cases slot_loop_text_success and slot_loop_text_wasm_success compare character sources with ordinary text loops. Unresolved resource text is rejected in constants, and HTML-Wasm rejects negative steps over runtime text. Case template_loop_collection_compile_time covers named constant collections inside text and slot loops. Case template_settlement_publication compares constant and runtime aggregate selection for whitespace. Cases slot_loop_runtime_wasm_rejected and slot_loop_empty_runtime_wasm_rejected check HTML output and the HTML-Wasm MOTH-RULE-0064 rejection with and without cells. Negative cases cover missing item bindings, missing, map and fixed source types, fallbacks, spread, receiver and insert prefixes sharing a head, nested shadowing, private source types across surfaces and donors, fixed overflow, loop limits, capacity dependencies and bad fills across modules. Cases template_slot_keywords_reserved_from_rejected and template_slot_keywords_reserved_in_rejected cover the reserved words. Cases template_slot_keywords_retired_slot_rejected, template_slot_keywords_retired_supplied_rejected and template_slot_keywords_retired_in_rejected cover the retired slot directives. Cases template_retired_before, template_retired_after and template_retired_fresh cover the retired child decorators. Cases template_slot_keywords_piped_keys_rejected and template_slot_keywords_outside_template_head_rejected cover misplaced keys and keywords.]
-            [: Frontend / HTML / JS]
-            [$md: Templates use `from` for slot reads, `if from` for presence guards and `in` for inserts, including direct entry-root builder inserts. `in` takes a colon body or one whole value, as in [$html:<code>&#91;in title, value&#93;</code>]. A stored whole value is checked where it's declared and keeps its type when imported. Moth and MON reserve `from` and `in` across ASCII case and leading underscores. Quoted data stays legal. The retired `$slot`, `$supplied` and `$in` directives report targeted diagnostics naming the replacement. `$before`, `$after` and `$fresh` are retired with child decoration and are also diagnosed. Untyped reads infer their type. A guard is a body child, takes no fallback and shares its head only with a preceding formatter. A slot loop names an optional key, then an explicit growable collection type and its bindings. V1 bodies place the item and index directly and may contain literals, completed constants, other slots, guards, nested markup, wrapper applications and nested slot loops over other slots. Calls, arithmetic, comparisons and other computed conditions on a binding are rejected with a suggestion to prepare the values with an ordinary loop first. A slot loop shares its head only with a formatter. Core HTML `table`, `th` and `td` keep their API and loop over a default list of strings, one cell or row per element. Core `td` keeps the leading space before each cell. HTML-Wasm reports MOTH-RULE-0064 when a slot loop requires runtime collection operations, even if no cells are supplied. Bodies also read common fields and test `Bool` items or fields. Constant `by` steps and character sources work.]
+            [:[status_partial]]
+            [: HTML-JS, HTML-Wasm (text subset, runtime collections rejected)]
+            [$md: Uses `from`, `if from` and `in` (colon body or whole value `["[in title, value]"]`). Moth and MON reserve `from` and `in` across ASCII case and leading underscores (quoted data stays legal). Retired `$slot`, `$supplied`, `$in`, `$before` and `$after` name replacements while `$fresh` reports removal with no replacement. V1 allows direct item/index, literals, constants, slots, guards, markup, wrappers, nested slot loops over other slots, common fields, `Bool` tests, constant `by` steps and character sources. Calls, arithmetic, comparisons and computed conditions on bindings are rejected. Slot loops share heads only with formatters. Core HTML `table`, `th` and `td` keep their API and loop over a default list of strings (`td` keeps its leading space). Unresolved resource text fails in constants. HTML-Wasm rejects runtime collections (`MOTH-RULE-0064`, even empty) and negative steps over runtime text. See @../templates/ (Templates).]
         ]
 
-        [data:
-            [: Moth template [$html:<code>.mtf</code>] content assets]
-            [: Partial]
-            [: Targeted compiler-integrated dependency binding, synthetic content constant, markdown folding, explicit section IDs and marker diagnostics, direct API source snapshots and cross-document warning contexts, diagnostics and integration coverage. Directory, single-file and check-only units cover direct Moth template file values, qualified helper selection including the [$html:<code>namespaced_public_exports</code>] route-qualified const-function call, the combined [$html:<code>@core/html</code>] and [$html:<code>@core/css</code>] prelude with nested route exports excluded by [$html:<code>template_prelude_tests</code>], builder parity and final source-identity rebinding. Collision fixtures name both prelude packages before consumer bodies evaluate.]
-            [: Every builder / frontend]
-            [: [$html:<code>.mtf</code>] is a fixed compiler-supported source kind under every builder, including custom SDK builders, and synthesizes one private compile-time [$html:<code>content #String</code>] constant from an implicit [$html:<code>$md</code>] template body. Headings, paragraphs and list items use explicit [$html:<code>@#id</code>] markers for fragment IDs; unmarked blocks have none. Nested templates with no explicit directive also default to [$html:<code>$md</code>], and any explicit nested directive overrides that default. They bind extensionlessly into [$html:<code>.moth</code>], can be re-exported through a facade [$html:<code>$export</code>]-marked direct-selection dependency clause, and must fully fold. Template bodies reach application values through explicit qualified provider occurrences, including routed constants and const-function calls that fold, and through the fixed flat prelude of facade-root exports from the official [$html:<code>@core/html</code>] and [$html:<code>@core/css</code>] Core/MothSource packages. Nested route exports, project-local packages, runtime values, types, private constants and imported aliases never enter the flat prelude. Root-local declarations in [$html:<code>@mod.moth</code>], [$html:<code>@package.moth</code>] and [$html:<code>@entry.moth</code>] remain inaccessible. A qualified selection creates no name binding, while a real colliding binding keeps ordinary collision diagnostics. A public constant exported by both prelude packages is an internal header-binding failure that names both packages and the name before any consumer body evaluates.]
-        ]
-
-        [data:
-            [: Field-only Custom Types]
-            [: Supported]
-            [: Broad parser, constructor, default, receiver, cross-file, borrow and diagnostics coverage. Runtime tests distinguish the written order of named operands from field layout.]
-            [: JS / HTML]
-            [: Source-authored receiver methods are statically resolved and belong to the same file as their nominal receiver type. External packages do not expose receiver methods.]
-        ]
-
-        [data:
-            [: Variant-bearing Custom Types]
-            [: Supported]
-            [: Broad declaration, constructor, dependency, return, assignment, match, payload, JS carrier-shape and equality coverage. Runtime tests distinguish the written order of named payload operands from payload layout. Adversarial traces exercise every loop variant, nested handlers and successful/caught choice results.]
-            [: JS / HTML]
-            [: A variant may have a payload as well as shared fields. Dot access selects common fields only. Match arms and predicates can select common and active payload fields by name. Mutable captures write through to an existing mutable place. Nested patterns and recursive types remain deferred.]
-        ]
-
-        [data:
-            [: Named and anonymous Custom Types]
-            [: Partial]
-            [: Construction tests cover argument order, nested defaults, contextual literals and generic members. Whole-value constant tests cover imports, shared children and independent materialisations.]
-            [: Frontend / HIR / JS / HTML]
-            [$md: Named declarations and inline children have distinct nominal identities. Anonymous literals use their receiving type. Only constant literals can introduce a distinct identity without a receiver. Eligible values support equality and explicit copy on HTML-JS. HTML-Wasm rejects reachable unsupported aggregate operations. See @../custom-types (Custom Types) and @../constants/#constant-custom-values (Constant Custom Type values).]
-        ]
-
-        [data:
+        [matrix_data:
             [: Pattern matching]
-            [: Partial]
-            [$md: Coverage includes literal and relational patterns, exhaustive decisions, selective captures and guard effects. Guards can update an uncaptured sibling through a disjoint alias on both named types and their generic instances. @https://github.com/nyejames/moth/tree/main/tests/cases/custom_type_pattern_hosts (custom_type_pattern_hosts) checks option writes, ordered predicates, repeated matches and conditional template output. The nested option match runs both inner arms, a later outer case and the outer fallback. Parser tests reject a stray delimiter, a missing colon and a same-line sibling. @https://github.com/nyejames/moth/tree/main/tests/cases/match_optional_u8_literal_pattern_success (match_optional_u8_literal_pattern_success) covers exact optional numeric payload patterns. Fixed-width and Byte typing fixtures cover range and category diagnostics.]
-            [: Frontend / HIR / JS / HTML]
-            [: Literal patterns, choice variants, payload extraction, relational patterns, guards and fallback arms work on HTML-JS. Pipes select common fields, active payload fields or an option’s present value. A guard sees readonly captures. Only unguarded arms count toward coverage. General bare-name captures and String relational subjects receive diagnostics. Closed receivers support inline and block single-predicate value matches. Full relational overlap analysis and nested choice payload patterns remain deferred. Fixed numeric scalar patterns do not grant HTML-Wasm aggregate support.]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS]
+            [: Literal, choice variant, payload, relational, guard and fallback patterns work on HTML-JS. Bare-name captures and String relational subjects are rejected. Full relational overlap analysis and nested payload patterns remain deferred.]
         ]
 
-        [data:
-            [: Unified text and bracket construction]
-            [: Partial]
-            [: Targeted const, runtime, borrow, generic import and backend coverage]
-            [: Frontend / HIR / JS / Wasm / HTML]
-            [$md: One-level `..` spreads add the immediate members of fixed and growable collections in heads or append characters in a text construction. An ordinary text head takes one character per item. Use `..` to add a `String`. Text bodies and slots can also format other supported values. A head can apply one open wrapper. To apply another, nest it in the body. An empty application settles the receiver's slots and uses any defaults. Colon bodies build ordered collections at compile time and on HTML-JS using either a declared receiver or consistent immediate element evidence. Fixed receivers require a proven output bound. Quoted text and templates can construct `["[N Char]"]` directly, counting decoded scalars and each repeated slot emission. `String` and `["[Char]"]` share compact text storage and count Unicode scalars. HTML-Wasm supports compact text construction, equality, length and scalar iteration without `by`, including over computed text. Push is limited to direct locals. HTML-Wasm diagnoses unsupported fixed collection layouts separately from compact text. Projected places and recoverable errors also remain unsupported there. Local ordered slots store one element for a value of type `T` and splice the elements of a collection of type [$html:<code>&#91;T&#93;</code>]. Named inserts fill only the immediate receiver. Write sibling fills for the same receiver. A nested fill cannot reach an outer wrapper through another fill. An empty or non-emitting fill suppresses the slot's defaults. A presence guard runs its body when the key receives a fill. If the key has no value consumer, the fill payload is not evaluated. An imported typed collection insert can fill a matching ordered slot. An imported formatted insert requires a character-text receiver, even for a presence-only key. Other imported inserts are checked like local ones. A slot loop over an ordered source yields one element per supplied value and counts each iteration towards fixed bounds. A typed wrapper in a loop head receives the aggregate once. A guard-only receiver still runs its owning loop, but a loop inside an unused insert never runs. Typed open wrappers keep their slot contracts across imports and re-exports. MON never expands spreads or evaluates templates.]
-        ]
-
-        [data:
-            [: Collections]
-            [: Supported]
-            [$md: Broad literal, mutation, indexing, loop, fixed-capacity, failure and diagnostics coverage, including multiline qualified choice constructors retained through header discovery. Concrete function parameters and constructor fields supply types for empty collection and map arguments. Tests distinguish a present empty argument from `none`. A stray closing bracket in place of a value is a syntax error. An unfinished call inside a bracket points back to its own opening parenthesis. Fixed-bound cases cover structural rows with their own capacities, bounded sources, inferred operands and rejection of unknown and overflowing bounds. A deterministic fulfilment ledger checks stock conservation across repeated updates, partial requests, returns and caught helper errors. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_collection_runtime (aggregate_late_u64_collection_runtime) covers body-local numeric leaf inference. Concrete element mismatch fixtures reject storage widening.]
-            [: JS / HTML / Wasm text subset]
-            [$md: Collection types use [$html:<code>&#91;T&#93;</code>] or [$html:<code>&#91;N T&#93;</code>] for a fixed capacity. Value brackets store elements in order, including one element in [$html:<code>&#91;8&#93;</code>]. An empty collection needs a receiving element type. A sibling can supply it in either order, including for an empty nested row or an empty collection on the value side of a map. Numeric element inference follows @../collections/#collection-literals (Collection literals). Fixed construction stores only emitted members, with no padding or implicit capacity conversion. Growable push remains infallible and returns no value. Fixed push, get, set and remove retain their documented failure contracts. HTML-Wasm supports compact text and empty [$html:<code>&#91;String&#93;</code>] literals through `VecNew`, not general collection lowering.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Hash maps]
-            [: Partial]
-            [$md: Broad frontend, HIR, borrow, JS and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/aggregate_late_u64_map_keys_runtime (aggregate_late_u64_map_keys_runtime) and duplicate-key fixtures cover numeric key inference. @https://github.com/nyejames/moth/tree/main/tests/cases/hashmap_named_key_duplicate_rejected (hashmap_named_key_duplicate_rejected) covers named and imported constant keys. @https://github.com/nyejames/moth/tree/main/tests/cases/hashmap_const_folded_runtime (hashmap_const_folded_runtime) covers folded map constants across imports, defaults, body-local bindings and runtime copies. The frontend rejects floating-point keys before target validation.]
-            [: JS / HTML / backend validation for other targets]
-            [$md: HTML-JS supports insertion-ordered map literals with fixed integer, Byte and String keys, exact typed lookup and duplicate rejection. A named constant key collides with an equal literal key. Write [$html:<code>&#91;=&#93;</code>] with a known key and value type for an empty map. Map constants fold, export and import as ordinary values, including field and parameter defaults and body-local constants. Const functions can pass an existing map value through but cannot construct one or call a map operation. F16/F32/F64 and Dec keys remain unsupported. Numeric leaves follow @../collections/#hash-maps (Hash maps). HTML-Wasm rejects map lowering.]
+            [:[status_partial]]
+            [: HTML-JS (Wasm rejected)]
+            [$md: Insertion-ordered maps support fixed integer, `Char`, `Bool`, `Byte` and `String` keys (compared by content on HTML-JS, blocking edits while a lookup can read the retained key), duplicate rejection and folded/exported constants. Const functions can pass existing maps through only. Floating-point and `Dec` keys remain unsupported. See @../collections/#hash-maps (Hash maps).]
         ]
 
-        [data:
-            [: Results, options, multiple returns and multi-bind]
-            [: Supported]
-            [$md: Broad options, propagation, catches, value blocks, multiple returns, multi-bind and diagnostics coverage. Deferred collections and template contributions retain typed failures for an enclosing catch. Single-value receivers reject zero or multiple success slots with factual arity diagnostics. @https://github.com/nyejames/moth/tree/main/tests/cases/success_shape_matching_multi_bind_runtime (success_shape_matching_multi_bind_runtime) covers ordered, exactly-once production before target writes. @https://github.com/nyejames/moth/tree/main/tests/cases/grouped_multi_bind_call_group_runtime (grouped_multi_bind_call_group_runtime) covers a parenthesised pending call accepted by a matching multi-bind. @https://github.com/nyejames/moth/tree/main/tests/cases/optional_propagation_contract_runtime (optional_propagation_contract_runtime) covers HTML execution and pins the existing HTML-Wasm mutable-local-binding-alias gate's exact reason and source site. Both target assertions pass in the integrated gate. @https://github.com/nyejames/moth/tree/main/tests/cases/catch_fallback_u64_constrains_pending_arithmetic_runtime (catch_fallback_u64_constrains_pending_arithmetic_runtime) covers handler constraints. @https://github.com/nyejames/moth/tree/main/tests/cases/value_catch_unreachable_map_fallback_runtime (value_catch_unreachable_map_fallback_runtime) covers HTML-Wasm handler pruning.]
-            [: Frontend / HIR / JS / HTML]
-            [$md: HTML-JS delivers typed errors, options, private inferred failure lanes and authored safety catches with expression-wide recovery. HIR uses native ordered result slots and edge-defined success/error destinations rather than semantic tuples or fallible carriers. JavaScript packing stays at ABI boundaries. Postfix propagation keeps the enclosing callable contract in nested branches. Optional [$html:<code>?</code>] rejects multiple success returns with their authored count, separately from a missing optional return. Entry [$html:<code>!</code>] rejects an incompatible custom error separately from a function without an error slot. Handlers contribute constraints and undergo source validation before unreachable handlers disappear. Eligibility and delivery follow @../errors/#catch-and-recovery (Catch and recovery). Value-producing if and match work at declaration, assignment, return and multi-bind receivers. Nested then receivers remain deferred. HTML-Wasm rejects recoverable numeric failure but a pruned handler adds no target requirement.]
-        ]
-
-        [data:
-            [: Constants and compile-time folding]
-            [: Supported]
-            [$md: Broad constant, dependency sorting, template, numeric, Custom Type, external constant, config and diagnostic coverage. Const fragment controls reject forward references in selectors, loop sources, bounds and steps even in inactive branches. Cycle tests cover typed slot defaults and fixed capacities. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_module_constants_generic_identity_runtime (numeric_module_constants_generic_identity_runtime) covers imported exact identities. Constant inference boundary fixtures reject later retyping. Body-local constant fixtures reject ordinary locals and parameters, including a mutated text binding in a template head. They cover retained allocation identity, loop re-entry and independent default applications.]
-            [: Frontend]
-            [$md: Module constants accept value-producing `if` blocks. All arms are checked, but only the selected arm produces the result. Constants fully fold and resolve numeric types at their declaration boundary. Later runtime receivers cannot retype them. A body-local constant may reference only compile-time values, so ordinary locals and parameters are rejected at the operand. A folded collection literal and the equivalent ordered construction publish the same value, and each omitted default materialises its own graph. Numeric folding retains exact types and configuration provenance and diagnoses known failures at the authored operation. Eligible constant Custom Types can be used as whole runtime values, including across imports. Each materialisation preserves sharing inside that value without sharing mutable storage with another use. See @../constants (Constants).]
-        ]
-
-        [data:
+        [matrix_data:
             [: Type aliases]
-            [: Partial]
-            [$md: Broad builtin, imported, collection, option, generic instance, alias-to-alias, remap, fixed-capacity constant, trait-requirement and diagnostic coverage. The @https://github.com/nyejames/moth/tree/main/tests/cases/string_alias_transparency (text alias case) covers generic calls and imported aliases. Separate cases check attempts to shadow or call `String`.]
+            [:[status_partial]]
             [: Frontend]
-            [$md: The predefined alias `String` names the growable `["[Char]"]` type without an import. Declarations, generic parameters and dependency aliases cannot shadow `String`. The alias has no constructor. `string` and `_string` remain available for values. Transparent aliases to builtins, source and imported source types, collections, maps, options and concrete generic instances are supported, including targets whose fixed collection capacity folds a module constant. Alias targets keep local nominal identity through generic materialisation. The compiler still rejects aliases to external opaque types despite the accepted transparent-alias contract.]
+            [$md: Predefined `String` (`["[Char]"]`) and transparent source/imported aliases work for builtins, collections, maps, options and concrete generics. External opaque type aliases remain rejected despite the accepted transparent-alias contract. See @../aliases/ (Aliases).]
         ]
 
-        [data:
-            [: Arithmetic, explicit casts and copy]
-            [: Partial]
-            [$md: Broad arithmetic, cast, folding, copy and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_equal_type_arithmetic_matrix (numeric_equal_type_arithmetic_matrix) and @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_mixed_type_arithmetic_matrix (numeric_mixed_type_arithmetic_matrix) cover result domains. Narrow I8/U8 failure and F16 completion fixtures include release parity. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_semantic_physical_variants_debug (numeric_semantic_physical_variants_debug) covers HTML/HTML-Wasm scalar parity.]
-            [: Frontend / HIR / JS / HTML / HTML-Wasm]
-            [$md: The exact scalar, Dec, Byte and plain cast contracts are delivered through the frontend and HTML-JS. @../numbers (Numbers) and @../casts (Casts) own defaults, result domains, precision and evidence. Cast failure follows ordinary local recovery, private inference or compatible Error! delivery. Copy retains runtime independence. HTML-JS emits total float negation and Dec add, subtract, negate and multiply as plain values, and drops the dead error branches of proven operations. HTML-Wasm executes supported exact scalars, comparisons, formatting and infallible numeric casts, with conservative integer proofs removing only discharged checks. It rejects recoverable numeric failure and every user aggregate holding a fixed scalar before lowering. Dec values, statement casts, unsupported conversions and foreign calls remain target-gated. F16 computation carriers do not widen its semantic precision. Const Error materialisation and branching const catch handlers remain deferred.]
+        [matrix_data:
+            [: Exact numeric types, arithmetic, casts and copy]
+            [:[status_partial]]
+            [: HTML-JS, HTML-Wasm (selected scalars/infallible casts)]
+            [$md: Exact scalar, `Dec`, `Byte` and single `cast` contracts live on Frontend and HTML-JS (including total float negation, proven ops and `Dec` add/subtract/negate/multiply). Const `Error` materialisation and branching const `catch` stay deferred. See @../numbers/ (Numbers), @../numbers/#checked-arithmetic (checked arithmetic) and @../casts/ (Casts).]
         ]
 
-        [data:
+        [matrix_data:
             [: Binary-float formatting and boundary validation]
-            [: Partial]
-            [$md: Broad folding, formatting and foreign-boundary coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/external_fixed_scalars_int32_float64 (external_fixed_scalars_int32_float64) covers exact F32 annotations, rounding and foreign failure delivery. Backend tests cover all finite F16 formatter encodings, F32/F64 boundary bits, wrong carriers, signed zero, subnormals and non-finite guards.]
-            [: JS / HTML / HTML-Wasm]
-            [$md: HTML-JS formats exact binary floats and validates foreign results at their declared F16/F32/F64 precision without coercing non-Number carriers. HIR retains the exact type through raw and validated success slots. Integrity guards do not become catch producers without a source-declared Error! contract. HTML-Wasm formats supported F16/F32/F64 scalars and lowers trapping F32/F64 guards, while F16 validation, recoverable guards, foreign calls and String-to-numeric parsing remain target-rejected. Annotated JavaScript signature support belongs to @./packages-and-builders (Packages and Builders).]
+            [:[status_partial]]
+            [: HTML-JS, HTML-Wasm (F16/F32/F64 format, F32/F64 trap guards)]
+            [: HTML-JS formats exact binary floats and validates foreign results at declared F16/F32/F64 precision without coercing non-Number carriers. HTML-Wasm formats supported F16/F32/F64 scalars and lowers trapping F32/F64 guards, while F16 validation, recoverable guards, foreign calls and String-to-numeric parsing stay target-rejected.]
         ]
 
-        [data:
-            [: Type checking and coercion]
-            [: Supported]
-            [$md: Broad compatibility, receiver, call, return and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/scalar_late_u64_full_literal_receiver (scalar_late_u64_full_literal_receiver), @https://github.com/nyejames/moth/tree/main/tests/cases/scalar_receiver_conflict_deterministic (scalar_receiver_conflict_deterministic) and generic signature fixtures cover bounded inference and authored-order conflict witnesses.]
+        [matrix_data:
+            [: Traits (Alpha explicit conformance)]
+            [:[status_partial]]
             [: Frontend]
-            [$md: Body-local numeric inference resolves literal origins through known scalar, field, collection, map and generic signature receivers before I32/F64 defaulting. Concrete boundaries remain exact. Cast targets do not constrain their source and completed named arithmetic does not infer backwards. No pending type crosses a body or module boundary. See @../numbers/#numeric-literals (Numeric literals).]
+            [$md: Uses `NAME = { ... }` with `must` conformance and incompatibility. Trait-wide and per-method `must` guarantees are proved per concrete conforming method and materialised generic instance, so generic callers are not yet rejected for omitting a guarantee that every selected concrete method happens to provide. Structural traits remain deferred. See @../traits/ (Traits).]
         ]
 
-        [data:
-            [: Traits]
-            [: Partial]
-            [: Broad declaration, conformance, visibility, generic-bound receiver-call, trait-name rejection, core cast trait metadata covering all eleven fixed numeric targets, incompatibility metadata, public API leak and diagnostics coverage.]
-            [: Frontend static semantics]
-            [: Traits use [$html:<code>NAME = { ... }</code>] with comma-separated requirements or an empty marker body. Conformance and incompatibility retain [$html:<code>must</code>]. Trait-wide and per-method [$html:<code>must</code>] guarantees are proved for each concrete conforming method, even when nothing calls it, and for each materialised instance of a generic one. A generic caller is checked for each concrete instance, so a limit that omits a guarantee its body needs isn't rejected yet when every selected method provides it. Static trait declarations, explicit same-file nominal conformances, reusable evidence, trait incompatibility metadata and generic bounds are implemented. Requirement and conformance matching include the whole return contract, so [$html:<code>-> !</code>] matches only [$html:<code>-> !</code>]. These Alpha rules precede structural matching.]
+        [matrix_data:
+            [: Generic functions]
+            [:[status_partial]]
+            [: Frontend / HIR / HTML-JS]
+            [$md: Free functions and aligned receiver templates infer types from immediate evidence and materialise concrete requests only. Explicit call-site type application, general later-result inference and outer-parameter forwarding remain outside this Alpha rule. See @../generics/ (Generics).]
         ]
 
-        [data:
-            [: Structural traits]
-            [: Accepted, not implemented]
-            [: Alpha tests cover explicit conformance in the Traits row.]
-            [: No target support yet]
-            [$md: The @../traits/ (V1 design) checks exact common fields and public methods per applied type. Maps will use `length()` instead of Alpha's `length` property. No payload-only fields, marker traits, explicit claims, user-defined incompatibilities or runtime trait values. Public builtin operations qualify. Custom methods inherit no builtin effects. For each source and target the compiler will reject competing core conversions and identify both methods, even without a cast. Signature conflicts are checked at declaration or type application. Generic effects are checked at materialisation.]
-        ]
-
-        [data:
-            [: Reusable generics and direct trait inputs]
-            [: Accepted, not implemented]
-            [$md: Alpha uses declaration-local `type` parameters.]
-            [: No target support yet]
-            [$md: @../generics/ (Reusable declarations) follow structural matching. `Item = {}` accepts every eligible argument. Each direct trait input introduces an independent parameter. V1 permits only required shared or mutable inputs of ordinary free functions. Use named generics for linked types. Direct numeric or empty limits, results, error slots, fields, nested types, callbacks, trait requirements, defaulted, const, foreign and additional method parameters are outside V1.]
-        ]
-
-        [data:
-            [: Strings, coercion and IO/template boundaries]
-            [: Partial]
-            [: Broad quoted-escape, string-content coercion and IO/template rejection coverage, plus targeted external [$html:<code>StringContent</code>] signature coverage.]
-            [: Frontend / JS / Wasm text subset]
-            [: Quoted strings decode only [$html:<code>\\</code>], [$html:<code>\"</code>], [$html:<code>\n</code>], [$html:<code>\r</code>] and [$html:<code>\t</code>]. Invalid escapes are rejected by the tokenizer. Reusable external string-content signatures accept both spellings of growable text. Console helpers such as [$html:<code>io.line(...)</code>] use the same boundary, so complex values must be extracted or interpolated into templates before output. The [$html:<code>+</code>] operator does not concatenate text. Use a template or a spread instead. Runtime equality compares text content on HTML-JS and HTML-Wasm. HTML-JS also compares text map keys by content and rejects edits while a later lookup can still read the retained key.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Borrow validation and local last-use analysis]
-            [: Partial]
-            [: Production and Boracle source tests cover alias conflicts, CFG joins, loops, call effects, update legality, optional transfer and reference/oracle differential cases. Production coverage also exercises slot and alias entry roles in ordinary, forwarded and generated bodies, and checks that calls preserve retained-reference permissions. Direct aggregate tests reject mutation through a retained read-only child and allow field replacement and mutation of an explicit copy.]
-            [: HIR analysis / all backends]
-            [: Production access checking is mandatory and currently uses the alpha checker. The live verified implementation inventory, performance evidence, accepted production decisions, Boracle gaps and next work are maintained in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
+            [:[status_partial]]
+            [: HIR / Borrow (alpha checker)]
+            [$md: Production access checking is mandatory and currently uses the alpha checker. Live inventory, performance evidence, Boracle gaps and active work live in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
         ]
 
-        [data:
+        [matrix_data:
             [: Result provenance and retention summaries]
-            [: Partial]
-            [: Targeted local return-alias, unknown-result and fresh-result summary tests.]
-            [: HIR analysis / link planning]
-            [: Complete per-result, detached-storage, retained-parameter, outlives, cardinality, whole-domain kill and outcome-sensitive retention summaries remain unfinished. The borrow-side implementation detail and active handoff are tracked in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
+            [:[status_partial]]
+            [: HIR / Borrow (local subset)]
+            [$md: Complete per-result, detached-storage, retained-parameter, outlives, cardinality, whole-domain kill and outcome-sensitive retention summaries remain unfinished. Tracked in @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md (the production borrow checker tracker).]
         ]
 
-        [data:
-            [: Lifetime-region and escape validation]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted architecture exists; no implementation owner has landed. This validation is mandatory in the accepted design, and no backend or profile may bypass it. Complete when mandatory local and link topology proof is implemented.]
-        ]
-
-        [data:
-            [: Retained-edge liveness and cleanup frontiers]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted design only. Covers retention domains, edge creation, whole-domain kill effects and path-sensitive final cleanup frontiers. Builtin collections do not expose [$html:<code>clear</code>] or compiler-known retention effects outside maps. Complete when whole-domain effects, frontiers and epochs are implemented.]
-        ]
-
-        [data:
-            [: Compiler-generated intervals and region epochs]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted design only. Inferred regions must be non-lexical CFG intervals rather than lexical scopes, with repeated population and teardown forming region epochs. Complete when non-lexical interval inference and epochs are implemented.]
-        ]
-
-        [data:
-            [: Declared regions]
-            [: Deferred]
-            [: Directive operands and stacking, runtime statement targets, const rejection, deferred diagnostics and reclaimed identifier coverage.]
-            [: Frontend / HIR / lifetime analysis / all backends]
-            [: The current Alpha checks label syntax and target eligibility before reporting a deferred-feature diagnostic. Use [$html:<code>$region name</code>] on a runtime scope, loop or statement [$html:<code>if</code>], including readiness selection with [$html:<code>when</code>] arms. Each entered body or loop iteration gets a fresh named region. Full declared-region parsing, [$html:<code>into name</code>] placement, HIR metadata, topology and backend support remain deferred. Declared regions are hard count-free bulk lifetimes whose owned storage is never released individually.]
-        ]
-
-        [data:
-            [: Direct source-created reference cycles]
-            [: Deferred]
-            [: None]
-            [: Frontend / lifetime analysis / all backends]
-            [: Accepted design only. A declared region is the only source mechanism for reference cycles, and inferred-region analysis never invents a cyclic region. Complete when direct source-created cycle construction and bulk cleanup are implemented.]
-        ]
-
-        [data:
-            [: Affine Ownership ABI]
-            [: Experimental]
-            [: Targeted Wasm ownership-projection and conditional-drop coverage.]
-            [: Wasm]
-            [: Present but not part of the Alpha stability promise. Borrow-checker advisory drop sites currently emit Wasm [$html:<code>DropIfOwned</code>] directly under current scaffolding, and the LIR carries a reserved retain instruction. This direct path is migration debt, not accepted final architecture. Complete when memory-plan-driven full-control lowering replaces it.]
-        ]
-
-        [data:
-            [: Memory-strategy planning]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted design only. A distinct compiler-owned planner must select stack, inline, affine, inferred-region, declared-region, REC or host garbage-collected representation per allocation family after topology is proven, and must also produce the concrete per-family obligation transitions the backend encodes. A missing strategy after successful validation is a [$html:<code>InfrastructureFailure</code>] in the accepted design. No [$html:<code>ValidatedMemoryPlan</code>] implementation owner exists. Complete when the planner owns every strategy decision and its plan is validated before lowering.]
-        ]
-
-        [data:
-            [: REC analysis and selection]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted design only. Retained Edge Counting is a compiler-selected physical representation for runtime-many persistent retained edges, never source semantics. The canonical contract lives under `docs/developer-docs/memory-management/retained-edge-counting/`. Complete when the companion analysis and its decision reporting are implemented.]
-        ]
-
-        [data:
-            [: REC backend lowering]
-            [: Deferred]
-            [: None]
-            [: Full-control backends]
-            [: Accepted design only. Covers the two-bit tagged handle ABI, selective inline counters, count transitions and iterative destruction. Complete when tags, counters, collections and iterative destruction are implemented.]
-        ]
-
-        [data:
-            [: Field-sensitive allocation splitting]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral design]
-            [: Accepted design only. Projections currently remain rooted in their containing allocation family. Complete when split analysis and strategy rerun are implemented.]
-        ]
-
-        [data:
-            [: Inferred-region and declared-region backend lowering]
-            [: Deferred]
-            [: None]
-            [: Full-control backends]
-            [: Accepted design only. Wasm runtime memory currently provides basic linear-memory page and heap-base planning with no allocator, inferred-region, declared-region or destruction-plan support. Complete when inferred-region allocation with complete exits and declared-region bulk cleanup are implemented.]
-        ]
-
-        [data:
-            [: Physical coalescing]
-            [: Deferred]
-            [: None]
-            [: Backend-neutral planning / full-control backends]
-            [: Accepted optional optimisation only. Physical coalescing may keep storage slightly longer than the maximally precise semantic interval, but it never widens semantic topology or changes diagnostics. Complete when the narrow straight-line heuristic is implemented and verified.]
-        ]
-
-        [data:
-            [: Builder lifecycle regions]
-            [: Deferred]
-            [: None]
-            [: Project/link planning / full-control backends]
-            [: Accepted design only. Page, mount, request, frame and arena roots must participate in ordinary lifetime-topology validation for retained builder-owned storage and future observation or event lifecycles. Complete when builder lifecycle roots instantiate validated topology and memory plans.]
-        ]
-
-        [data:
-            [: Collector-free release verification]
-            [: Deferred]
-            [: None]
-            [: Full-control backends / project builders]
-            [: Accepted design only. Backends must declare collector-free release capability, and a capable backend must not fall back to a tracing collector. This is a backend capability and an artefact property, never a source-visible or project-visible mode. Complete when a capable backend proves no tracing runtime remains.]
-        ]
-
-        [data:
-            [: Channels]
-            [: Deferred]
-            [: Parser coverage for dispatch, send, receive, guarded offers, fallback and winner-only binding scope.]
-            [: Frontend only]
-            [$md: A subjectless `if` beginning with `when` selects readiness syntax. Well-formed channel operations report a deferred feature. Pending support covers directional endpoints, dispatch, transferring sends, receives, bounded buffering, closure, fair selection, host integration and invocation-owned join and cancellation. The `must NOT_SUSPEND` proof includes reachable calls, implicit joins and cleanup. Runtime delivery depends on validated access and lifetime facts. Full Wasm must consume the same execution and memory contract. See @../async (Channels).]
-        ]
-
-        [data:
-            [: Constrained closures]
-            [: Deferred]
-            [: Braced callback signatures in callable parameters, trait requirements and Custom Type fields, plus contextual closure arguments, reach deferred diagnostics. No closure execution coverage.]
-            [: No target implements closures.]
-            [$md: The former Wire and Route parameter contracts have been removed from all targets. Both spellings are ordinary names. The braced syntax reaches the deferred boundary, but implementation of the accepted @../closures/ (Closures V1 design) follows the coordinated syntax migration.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Debug and GC-native representation parity]
-            [: Partial]
-            [: Broad JS pipeline coverage; no cross-backend memory parity suite.]
-            [: JS / host GC]
-            [: The JS backend uses host collection for already-legal topology, which is accepted behaviour for a GC-native target. Accepted incomplete work: parity currently rests on borrow validation alone because lifetime-topology validation is deferred, so the shared legality guarantee is not fully enforced. Complete when debug, GC-native and collector-free paths demonstrably share source legality and observable behaviour.]
+            [:[status_partial]]
+            [: HTML-JS (host GC)]
+            [: JS uses host GC for legal topology (accepted for a GC-native target). No cross-backend memory parity suite exists yet, and parity currently rests on borrow validation alone because lifetime-topology validation is deferred.]
         ]
 
-        [data:
-            [: WIT value-only component integration]
-            [: Deferred]
-            [: None]
-            [: Frontend / build / backends]
-            [: Accepted closed external-boundary profile; no current import validator or runtime integration.]
-        ]
-
-        [data:
-            [: Paths and dependency clauses]
-            [: Supported]
-            [: Broad source dependency, namespace, direct-selection, binding-backed package, routed public-surface, module-boundary, collision, continuation-diagnostic and legacy-import-migration coverage. Exact lookup, shallow bare routes, parent-member rejection, private-path bypass, chained origins, provider errors and cycles use the registered [$html:<code>namespaced_*</code>] fixture family.]
-            [: Frontend / HTML builder]
-            [: Source and module namespace records are shallow. External package namespace records support nested symbol paths such as [$html:<code>io.input.new</code>] and [$html:<code>io.input.Input</code>]. A leaf never appears as a dependency path component, so direct symbol-path clauses remain rejected. Cross-module and source-backed package access goes through the target root's [$html:<code>$export</code>] public surface, including a declared route such as [$html:<code>@child/forms</code>], [$html:<code>@shared/validation</code>] or [$html:<code>@core/example/forms</code>]. A bare route binds a shallow record of that route's direct members only. A parent facade exposes only its root members, so [$html:<code>child.button</code>] for a routed-only button and recursive access such as [$html:<code>html.tables.cells</code>] stay unavailable. Each route keeps its facade's visibility and resolves exact spellings only. A miss never falls through to a private file or a deeper undeclared route. Under a registered package prefix, only the root support facade's declared routes are selectable. Internal child-facade routes stay private. Authored clauses that name an implicit compiler package are rejected before member lookup. [$html:<code>@core/collections</code>] is currently the only such package: direct selections, namespace clauses, [$html:<code>$export</code>] re-exports and direct symbol paths report an invalid dependency path instead of binding a compiler-owned helper.]
-        ]
-
-        [data:
-            [: Qualified expression references]
-            [: Supported]
-            [: Targeted ordinary expression, nested template, [$html:<code>.mtf</code>], same-name local, selected-name non-binding, helper-next-to-all-roots, cross-module constant, generic body, callable and constructor suffix, direct cycle, self-cycle, mixed-format cycle and invalid provider coverage. Missing [$html:<code>.moth</code>] and [$html:<code>.mtf</code>] targets, runtime values in [$html:<code>.mtf</code>], entry-only children, root-local declarations and unassigned top-level calls report typed diagnostics.]
-            [: Frontend / HTML builder]
-            [$md: A [$html:<code>@path symbol</code>] pair on one physical line is one expression primary. It creates an early provider-dependency fact, introduces no local binding and resolves through the provider's normal visibility rules. The same spelling in statement position is an ordinary dependency clause, and [$html:<code>@file.ext</code>] remains a file value. Source and [$html:<code>.mtf</code>] cycles are diagnosed through the existing Stage 0 and Stage 3 graphs.]
-        ]
-
-        [data:
-            [: File paths in value position]
-            [: Supported]
-            [: Broad prepared-reference and Stage 0 physical-input resolution, fixed-point content discovery, AST String/file-kind semantics, structural Resource/SiteRoot flow, public/generated/service boundaries, provider JS identity, output-link planning, boundary, symlink, missing-watch, config-rejection and ordinary user-defined [$html:<code>Path</code>] coverage.]
-            [: Frontend / HTML builder]
-            [: Every physical-target-bearing non-dependency path token is classified during retained preparation and resolved once during Stage 0. Referenced [$html:<code>.mtf</code>] and [$html:<code>.md</code>] sources extend preparation to a fixed point; ordinary resources produce byte-free physical input and watch records; [$html:<code>SourceKindNoFileValue</code>] for [$html:<code>.moth</code>] plus extensionless and site-root rows remain no-physical-target outcomes for AST. AST interprets published outcomes as ordinary [$html:<code>String</code>] values, including structural Resource/SiteRoot pieces. Direct [$html:<code>.mtf</code>] compilation consumes the same Stage 0 facts, provider JS assets share resource identity and IO authority and CSS validation preserves opaque anchors. Config bootstrap rejects file-value paths. The superseded source-visible [$html:<code>Path</code>] type is gone, so [$html:<code>Path</code>] is an ordinary user identifier.]
-        ]
-
-        [data:
-            [: Resource and filesystem extensions]
-            [: Deferred]
-            [: None for these extensions]
-            [: Frontend / packages / builders]
-            [: File references do not yet provide runtime filesystem access, first-class file and directory paths, access to source text, paths from runtime text or an escape for extensionless resources. Managed Markdown links and images, resource transforms and content-addressed output names are separate from resolving a source path.]
-        ]
-
-        [data:
-            [: Logical expressions]
-            [: Supported]
-            [: Broad precedence, grouping, invalid operand, not, comparison, short-circuit and JS operator mapping coverage.]
-            [: JS / HTML]
-            [: Keep short-circuit behavior covered through artifact-shaped tests.]
-        ]
-
-        [data:
-            [: If statements and conditions]
-            [: Supported]
-            [: Broad condition validation, nested condition, Bool requirement, same-line else-if rejection and JS lowering coverage.]
-            [: JS / HTML]
-            [: Conditions require Bool unless the specific syntax is an option or match-style selector.]
-        ]
-
-        [data:
-            [: Char]
-            [: Supported]
-            [: Broad success coverage with targeted diagnostic coverage.]
-            [: JS / HTML]
-            [: Additional malformed-char diagnostics are cleanup, not a core Alpha blocker.]
-        ]
-
-        [data:
-            [: Named arguments and call-site mutability]
-            [: Partial]
-            [: Broad function-call, constructor-call, duplicate, unknown, missing, ordering and tilde diagnostics coverage.]
-            [: HTML-JS / HTML-Wasm]
-            [: Fresh rvalues can satisfy mutable parameters without [$html:<code>~</code>]. Existing places still require explicit [$html:<code>~</code>]. HTML-JS preserves normal write-through; HTML-Wasm rejects reachable mutable function parameters because its call-argument ABI has no writable argument slot.]
-        ]
-    ]
-]
-
-[section, $md:
-    ## Project and build-system model
-
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes]]
-
-        [data:
-            [: Project config model]
-            [: Supported]
-            [$md: Targeted direct-setting, builder-schema, input, static-specialisation, provenance and boundary coverage. Unknown and repeated settings are diagnosed at the authored name and legacy `project` or builder records are rejected at their declarations. Input-backed author, version and license settings publish the same optional type and fingerprints as equivalent literals. Omitted optional settings publish typed [$html:<code>none</code>] even when a directory project has no [$html:<code>@config.moth</code>]. A directly selected file receives a source diagnostic if it tries to import [$html:<code>@project</code>]. Compiler and builder settings share one flat set of names with typed defaults and authored spans. Surface validation rejects a name collision and a setting which would receive an exported package type before config compilation. @https://github.com/nyejames/moth/tree/main/tests/cases/config_contract_u32_success (config_contract_u32_success) covers a source U32 contract. @https://github.com/nyejames/moth/blob/main/src/compiler_frontend/tests/build_config_tests.rs (build config tests) covers receiving-width materialisation, deferred range failures and direct F16/F32 midpoint rounding.]
-            [: Frontend / build system]
-            [$md: `@config.moth` supplies each setting with a direct named insert such as `["[in project_name:my_site]"]`, described in @../project-structure/#project-config (Project config). `@config.moth` and selected modules accept `$config` text inputs as `String`, `["[Char]"]` or either spelling with one optional layer. User aliases, fixed character buffers and other collections are not input contracts. Inputs accept every fixed integer and binary-float contract. Command numbers retain literal spelling until the exact receiving contract materialises them. Typed inputs preserve their exact identity. Build, check and dev share input handling, immutable `@project` fields, provenance and semantic fingerprints. Ordinary static `if` consumes folded `Bool` values before HIR.]
-        ]
-
-        [data:
-            [: Selected-directory project root]
-            [: Supported]
-            [$md: Directory commands compile the selected directory as build and source root. Missing [$html:<code>@config.moth</code>] applies validated builder defaults and a directory-derived name. Hidden [$html:<code>_</code>] source components are excluded with lexical and canonical symlink checks. Directory outputs default to [$html:<code>_dev</code>] and [$html:<code>_release</code>] and are hidden from source discovery. Scaffolds emit a root-level [$html:<code>@entry.moth</code>] and a minimal explicit config.]
-            [: Build system / CLI]
-            [$md: Optional normal, support and entry roots compile in one transaction with isolated root scopes and atomic optional-interface publication. Source-package and project-package surfaces select the declared API surface. HTML [$html:<code>build</code>] and [$html:<code>dev</code>] need at least one [$html:<code>@entry.moth</code>] and no homepage, while [$html:<code>check</code>] accepts zero entries. See @../project-structure (Project structure).]
-        ]
-
-        [data:
-            [: Source directives and documentation comments]
-            [: Supported]
-            [$md: Supported source-attachment, same-line and separate-line runs, duplicate, dangling, wrong-target, facade-placement, declaration-shell placement, unclosed documentation, compile-time documentation text, optional [$html:<code>$export</code>] route operand and documentation comment metadata for declarations and files, with [$html:<code>$config</code>] and [$html:<code>$export</code>]. Route coverage includes single and multi-component retention through path remapping and source rebinding, a documentation comment stacked with a route, invalid and duplicate operands, case-only conflicts and parent/child routes.]
-            [: Frontend]
-            [$md: [$html:<code>$</code>] is the general marker. Directives are compiler-owned: builders provide schemas, packages, source capabilities and output policies but do not register, name or parse directives. Template-head directives use comma-separated head items. Source directives form one contiguous run on the immediately following declaration, complete statement or direct entry fragment; different names may share a line or use consecutive lines, while a blank physical line, scope boundary or end of file breaks attachment. A directive takes at most one permitted operand. A compile-time value is written as a bare value or one named [$html:<code>key = value</code>] where its contract allows. [$html:<code>$export</code>] instead takes one facade-relative route path such as [$html:<code>@forms/validation</code>]. An operand starts on the directive line and may continue while balanced, and the call spelling [$html:<code>$name(...)</code>] is rejected. [$html:<code>$config</code>] marks one explicitly typed top-level compile-time [$html:<code>#</code>] binding in [$html:<code>@config.moth</code>] or a selected source module. [$html:<code>$export</code>] marks one eligible public declaration or strict direct-selection dependency clause in [$html:<code>@mod.moth</code>] or [$html:<code>@package.moth</code>], optionally publishing it under one facade-relative route. Bare [$html:<code>$export</code>] keeps the facade root and the route never renames the leaf. An empty route, [$html:<code>.</code>] or [$html:<code>..</code>] segment, extension-bearing segment or extra operand is rejected on the operand. [$html:<code>--&#91;...&#93;</code>] on its own line attaches compile-time String documentation to the next declaration, or to the file when it comes first and a blank line follows. The text is kept as metadata and no tool reads it yet. Every repeated name in one run is rejected with both authored occurrences named. A line comment in a template head ends at the line break or before the head's closing bracket. Brackets that hold only a comment vanish in template text and are an error elsewhere. [$html:<code>$project</code>], [$html:<code>$builder</code>], [$html:<code>$html_builder</code>] and [$html:<code>$page</code>] are not directives. Bare direct entry templates require compile-time output. Put the parameterless [$html:<code>$runtime</code>] directive on a preceding line to run one direct entry fragment at runtime, even if it could fold. A named builder insert cannot be a runtime fragment.
-See @../directives (Directives).]
-        ]
-
-        [data:
-            [: [$html:<code>$config</code>] contracts]
-            [: Supported]
-            [$md: Targeted explicit input, fallback and absence, exact-type, numeric-materialisation, duplicate and boundary coverage.]
-            [: Frontend / build system]
-            [: [$html:<code>$config</code>] marks one explicitly typed top-level [$html:<code>#</code>] binding in [$html:<code>@config.moth</code>] or a selected source module. The binding name is the input key, the declared type is the contract and the initializer is the fallback. Only marked bindings may omit an initializer. Explicit-only providers; project fields never implicitly supply inputs.]
-        ]
-
-        [data:
-            [: Structural [$html:<code>$feature</code>] selection]
-            [: Deferred]
-            [: None]
-            [: Frontend / build system]
-            [: Accepted direction, not ordinary static [$html:<code>if</code>]. Pre-graph source selection and config-only feature declarations wait for a separate design. Multi-builder projects depend on this.]
-        ]
-
-        [data:
-            [: Custom Type layout directives]
-            [: Deferred]
-            [: None]
-            [: Frontend / target validation]
-            [: Accepted direction for compiler-owned [$html:<code>$layout</code>] representation constraints. Nominal identity stays unchanged. Not implemented and not a C ABI or SoA commitment.]
-        ]
-
-        [data:
-            [: [$html:<code>$export</code>] migration]
-            [: Supported]
-            [: Targeted declaration, dependency, adjacency, operand, placement, facade-role, receiver/receiver-method, conformance, private-surface and ordinary-identifier coverage across parser, renderer and integration suites.]
-            [: Frontend]
-            [: Compiler-owned [$html:<code>$export</code>] is the only public-surface form in [$html:<code>@mod.moth</code>] and [$html:<code>@package.moth</code>]. It marks one eligible declaration or direct-selection dependency clause, stays private by default, and is rejected in entry roots, ordinary helpers and config. The legacy [$html:<code>export:</code>] block and reserved keyword are removed; [$html:<code>export</code>] is an ordinary identifier.]
-        ]
-
-        [data:
-            [: Built-in testing]
-            [: Deferred]
-            [: None]
-            [: Frontend / build system / test runner]
-            [: Test-only modules under reserved tests/ directories and [$html:<code>$test</code>] functions are accepted for later implementation. The runner and remaining execution contracts are not delivered. Test modules do not create ordinary entry roots. User-authored proof constraints remain a separate later design.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Fast math mode and execution constraints]
-            [: Partial]
-            [: Broad]
-            [: Frontend / JS / HTML-Wasm]
-            [$md: Accepted source and numeric contracts are published at @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract). The [$html:<code>$fast_math</code>] modifier selects a typed fast mode. [$html:<code>must NOT_USE_FAST_MATH</code>] and [$html:<code>must NOT_FAIL</code>] are verified in function, method and trait heads and above statements. [$html:<code>must NOT_SUSPEND</code>] and constraints on callbacks report a deferred feature. Guarantee-verification failures use the [$html:<code>MOTH-RULE-0091</code>] source-constraint family with bounded three-hop witness chains, and trusted Core contracts cover math, io, text, random and time. Core [$html:<code>@core/collections</code>] callables remain unknown evidence, so a call through them rejects both guarantees, while built-in collection access whose bounds error is caught keeps [$html:<code>must NOT_FAIL</code>]. HTML-JS lowers full fast arithmetic for supported fixed integers and F16/F32/F64. HTML-Wasm lowers fast arithmetic only for its existing supported scalar surface: fast mode does not widen Wasm support and unsupported operations keep their capability diagnostics. Ordinary arithmetic stays checked and Dec never enters fast mode.]
+            [:[status_partial]]
+            [: Frontend / HTML-JS, HTML-Wasm (supported scalars)]
+            [$md: `$fast_math` selects typed fast mode (ordinary arithmetic stays checked and `Dec` never enters fast mode). `must NOT_USE_FAST_MATH` and `must NOT_FAIL` are verified (`MOTH-RULE-0091`, three-hop witnesses). Trusted Core contracts cover math, io, text, random and time (`@core/collections` stays unknown). `must NOT_SUSPEND` and callback constraints report a deferred feature. See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).]
         ]
 
-        [data:
-            [: Future builtin constraint properties]
-            [: Deferred]
-            [: None]
-            [: Frontend]
-            [: Purity, absence of IO and possible absence of wrapping remain pending design. No additional builtin constraint name or source permission is accepted.]
+        [matrix_data:
+            [: MON standalone Rust codec]
+            [:[status_partial]]
+            [: Rust crate (moth-mon)]
+            [$md: `moth-mon` and `moth::mon` expose one Rust-only codec with explicit schemas, exact-width values, prepared defaults, strict routing and bounded failures (`String`/`string`/`_string` remain ordinary schema names). MON never expands spreads or evaluates templates. No Moth source/runtime API or `.mon` builder exists yet. See @../mon (MON).]
         ]
 
-        [data:
-            [: User-authored verified constraints]
-            [: Deferred]
-            [: Research only]
-            [: No target support]
-            [: Pending design for late beta after built-in testing. Explore named, importable mathematical specifications applied through must, with parameterised constraints considered later. The roadmap links the proof research draft. No accepted grammar, proof engine or implementation yet.]
-        ]
-    ]
-]
-
-[section, $md:
-    ## Compiler-owned builtin surfaces
-
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes]]
-
-        [data:
-            [: Collection methods]
-            [: Supported]
-            [: Broad JS helper, split growable and fixed push helpers, fallible get/set/remove and fixed push, infallible growable push and length, growable handling rejection, fixed overflow, removed indexed-write, bounds and mutable-receiver coverage.]
-            [: JS / HTML / Wasm text subset]
-            [: Collection get, set, push, remove and length are compiler-owned members. Mutating calls, including both push forms, require explicit mutable receiver access. One source spelling [$html:<code>push(value)</code>] resolves from the receiver's collection shape: growable push is infallible and rejects [$html:<code>!</code>] or [$html:<code>catch</code>] handling, while fixed push is fallible only when the collection is full and requires [$html:<code>!</code>] or [$html:<code>catch</code>]. The JS runtime exposes separate growable and fixed helpers. HTML-Wasm supports text length and infallible push on a direct text local, not fallible methods or general collections.]
-        ]
-
-        [data:
-            [: Receiver methods]
-            [: Supported]
-            [: Broad same-file struct/choice receiver, aligned generic receiver, imported generic receiver, namespace receiver type, module-boundary exposure, nonlocal/builtin/external receiver rejection, duplicate, collision and mutability coverage. Mutable self calls and nested collection-field mutation execute through reserved receiver roots. Invalid mutable operands retain the offending token's exact span.]
-            [: JS / HTML]
-            [: A mutable method can replace its receiver through [$html:<code>~this = value</code>]. Source-authored receiver methods travel with values of their receiver type, including retained generic receiver templates across module and package boundaries. They are never selected independently, aliased or exposed as namespace-record fields.]
-        ]
-
-        [data:
-            [: Fallible suffix handling]
-            [: Supported]
-            [: Broad propagation, shared then catch recovery, catch handler, template-boundary, explicit HIR Invoke, direct-return, call-argument, receiver-base, match-guard and obsolete HIR propagation-expression removal coverage.]
-            [: Frontend / HIR / JS / HTML]
-            [: Fallible calls and operations lower through an Invoke terminator with mutually exclusive success/error edges: ordered success destinations are defined only on success and one disjoint error destination only on failure. Value-producing catch recovery joins individual slots through ordinary CFG targets. Propagation transfers the error channel without tuple or payload extraction. Collection and map fallible members and resolved fallible cast conversions use the same selected failure context.]
-        ]
-
-        [data:
-            [: Builtin Error type]
-            [: Supported]
-            [$md: Broad constructor, default, public-field, source/Core/foreign recovery and range-rejection coverage in @https://github.com/nyejames/moth/tree/main/tests/cases/error_code_u32_runtime (error_code_u32_runtime) and companion error_code_u32 fixtures. @https://github.com/nyejames/moth/blob/main/crates/moth-mon/tests/public_api/numeric.rs (MON public numeric tests) covers U32-schema round trips.]
-            [: Frontend / JS]
-            [: Public fields use [$html:<code>message String</code>] and [$html:<code>code U32 = 0</code>]. HTML-JS preserves the full unsigned code through construction, propagation, recovery and foreign projection. HTML-Wasm rejects reachable Error values.]
+        [matrix_data:
+            [: Frontend Arena + Semantic Invariant Optimisation]
+            [:[status_partial]]
+            [: Frontend / HIR]
+            [$md: Token/header stats, conservative capacity estimates, scope-frame arenas, reduced external-registry cloning, dense HIR, phase-owned typed expression stores, shared call-site descriptors and direct `TypeId` resolution are in place. Broader template/render-plan, bump-allocation and persistent-cache work stays deferred.]
         ]
     ]
 ]
@@ -786,184 +284,274 @@ See @../directives (Directives).]
 [section, $md:
     ## Experimental backend surfaces
 
-    [styled_table:
-        [header:[: Surface][: Status][: Current role][: Alpha rule]]
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Current role and Alpha rule]]
 
-        [data:
+        [matrix_data:
             [: HTML-Wasm]
-            [: Experimental]
-            [$md: The experimental backend executes selected scalar and page-fragment paths through the shared HTML builder slot/hydration contract. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_semantic_physical_variants_debug (numeric_semantic_physical_variants_debug) records current scalar parity, not future aggregate support.]
-            [: Keep behind [$html:<code>--html-wasm</code>]. Tests may pin current behavior, but Alpha support is JS / HTML.]
+            [:[status_experimental]]
+            [: HTML-Wasm (experimental)]
+            [$md: Executes selected scalar and page-fragment paths through the shared HTML slot/hydration contract. @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_semantic_physical_variants_debug (numeric_semantic_physical_variants_debug) pins current scalar parity only. Keep behind `--html-wasm`, as Alpha support is HTML-JS.]
         ]
 
-        [data:
+        [matrix_data:
             [: Wasm backend]
-            [: Experimental]
-            [: Long-term backend direction with current HIR-to-Wasm-LIR lowering, runtime contracts, request validation, debug output and binary emission work.]
-            [: Do not count Wasm support as an Alpha blocker except for clean diagnostics and no-panic guarantees on covered paths.]
+            [:[status_experimental]]
+            [: Wasm (experimental)]
+            [: Long-term backend direction with current HIR-to-Wasm-LIR lowering, runtime contracts, request validation, debug output and binary emission work. Not an Alpha blocker except for clean diagnostics and no-panic guarantees on covered paths.]
         ]
 
-        [data:
+        [matrix_data:
             [: Wasm payload/runtime parity]
-            [: Experimental]
-            [$md: @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_semantic_physical_variants_debug (numeric_semantic_physical_variants_debug) and its release companion cover exact scalar parity. @https://github.com/nyejames/moth/tree/main/tests/cases/fixed_width_aggregate_byte_runtime (fixed_width_aggregate_byte_runtime) covers HTML-JS execution and HTML-Wasm aggregate rejection. @https://github.com/nyejames/moth/tree/main/tests/cases/native_four_mixed_results_runtime (native_four_mixed_results_runtime) passes four native ordered I32/F32/I64/F64 results on HTML and HTML-Wasm. Internal real lowering and emitted Node observer tests own ABI types, permuted destinations and one producer invocation. The F32 value 1.25 does not prove rounding, while 9007199254740993 exposes I64 precision. Fallible Invoke and error-typed signatures remain target-gated. Recoverable numeric, compound write-back and range failures receive capability diagnostics before lowering rather than trap fallbacks. Supported scalar paths include exact comparisons, unsigned boundary formatting, selected infallible casts and F16 rounding. Emitter-only compact-storage tests do not establish source aggregate layout. Runtime Bool interpolation remains a separate gap. Reachable mutable parameters and local binding aliases, optional alias/variant paths, Error values, Dec, foreign calls and unsupported casts remain target-gated. See mutable_local_alias_wasm_rejected and mutable_local_self_update_wasm_supported for the alias distinction.]
-            [: Backend parity progress belongs here, not repeated in every feature row.]
+            [:[status_experimental]]
+            [: HTML-JS, HTML-Wasm (experimental)]
+            [$md: Detailed Wasm parity and gating live here. Evidence: @https://github.com/nyejames/moth/tree/main/tests/cases/numeric_semantic_physical_variants_debug (numeric_semantic_physical_variants_debug), @https://github.com/nyejames/moth/tree/main/tests/cases/fixed_width_aggregate_byte_runtime (fixed_width_aggregate_byte_runtime) and @https://github.com/nyejames/moth/tree/main/tests/cases/native_four_mixed_results_runtime (native_four_mixed_results_runtime). Lowered today: unstepped integer and F32/F64 range counters, compact text construction/equality/`length`/unstepped iteration/direct-local `push` and empty `["[String]"]` via `VecNew`. Target-gated: fallible `Invoke`, recoverable numeric and range failures, F16 range counters, statement casts, reachable runtime `assert` messages, mutable parameters and local aliases, general collections and hash maps, `Error`, `Dec`, foreign calls, fixed-scalar aggregates and runtime `Bool` interpolation.]
+        ]
+
+        [matrix_data:
+            [: Affine Ownership ABI]
+            [:[status_experimental]]
+            [: Wasm (experimental scaffolding)]
+            [$md: Migration debt, not final architecture. Borrow-checker advisory drops emit `DropIfOwned` directly and LIR keeps a reserved retain instruction. Replace once memory-plan-driven full-control lowering lands.]
         ]
     ]
 ]
 
 [section, $md:
-    ## Compiler implementation and tooling
+    ## Accepted deferred surfaces
 
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Current status]]
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
 
-        [data:
-            [: MON standalone Rust codec]
-            [: Partial]
-            [$md: Broad public API, codec and bounded hardening coverage. @https://github.com/nyejames/moth/blob/main/crates/moth-mon/tests/public_api/numeric.rs (MON public numeric tests) covers all eleven exact scalar identities, Byte, F16 edge bits, signed zero, U32 Error fields and retained Integer/Decimal values. @https://github.com/nyejames/moth/tree/main/src/compiler_tests/mon_syntax_parity (MON/source syntax parity tests) distinguishes shared syntax from data-only capabilities.]
-            [$md: The standalone `moth-mon` crate and `moth::mon` re-export expose one Rust-only codec with explicit schemas, exact-width values, immutable prepared defaults, strict field, choice and map routing and bounded failure handling. Integer and Decimal remain lossless data families. Fixed float ingress rounds directly at its declared precision. @../mon (MON) owns the schema and data contracts. Shared lexical rules retain reserved-name and entry-spacing validation. `String`, `string` and `_string` are ordinary MON labels, qualifiers and schema names. They don't select a text schema. Sequences and maps use brackets. Custom Type receivers share ordered common fields across variants. Both common and selected payload fields can supply defaults. Anonymous variant receivers accept contextual constructors only. This codec supplies no Moth source/runtime operations or static asset builder.]
+        [matrix_data:
+            [: Structural traits]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Accepted @../traits/ (V1 design) checks exact common fields and public methods per applied type (maps use `length()`). No payload-only fields, marker traits, explicit claims, user-defined incompatibilities or runtime trait values. Competing core conversions between a source and target are rejected even without a cast. Alpha uses explicit conformance.]
         ]
 
-        [data:
-            [: Moth-native MON integration]
-            [: Deferred]
-            [: None]
-            [: Separate accepted follow-up for compiler-owned [$html:<code>$mon</code>] convenience, schemas derived from ordinary Moth types, checked anonymous-custom-type generation, source/runtime encode/decode operations and the static [$html:<code>.mon</code>] asset builder. Exact directive and command syntax remains undecided. Moth source supports [$html:<code>::Variant</code>] with a receiving type. Unicode escapes remain available only in MON data.]
+        [matrix_data:
+            [: Reusable generics and direct trait inputs]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Accepted @../generics/ (Reusable declarations) follow structural matching with `Item = {}` for unrestricted generics and independent direct trait inputs on required shared/mutable parameters of ordinary free functions. Releases `type` as an ordinary identifier. Alpha uses declaration-local `type` parameters.]
         ]
 
-        [data:
-            [: Frontend Arena + Semantic Invariant Optimisation]
-            [: Partial]
-            [: Broad benchmark, profiling, adversarial-fixture, scope-frame, capacity-estimate and historical validation coverage. Focused typed-store tests cover checked extents, owner isolation, compaction, detached generic preparation and owned service/diagnostic lifetimes.]
-            [: Implemented pieces include token/header statistics, conservative capacity estimates, scope-frame arenas and seeding, external registry clone reduction, dense HIR and phase-owned typed expression stores. The typed-store, native result and lifetime work is complete. Call-site descriptors and the generated registry are shared, authored types resolve directly to TypeIds and selected range domains are reused, which cuts generic-scaling check time by 17–28%. Broader template/render-plan, bump-allocation and persistent-cache work remains deferred.]
+        [matrix_data:
+            [: Channels]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
+            [$md: Accepted design, see @../async (Channels), uses prefix `>>` (child dispatch), infix `>>` (send), prefix `<<` (receive) and subjectless `if` `when` arms. Well-formed operations report a deferred feature. Directional endpoints, transferring sends, bounded buffering, closure, fair selection, host integration, invocation-owned join/cancellation and the shared `must NOT_SUSPEND` proof remain deferred.]
         ]
 
-        [data:
-            [: Static Bool [$html:<code>if</code>] specialisation]
-            [: Implemented]
-            [: Frontend pipeline, HIR boundary, terminality, branch scope, inactive diagnostics and generated-request coverage.]
-            [: Both branches remain frontend-valid. A known Bool selects one compiler-generated lexical scope before terminality, durable generated work and HIR. Deferred catches and assertion messages in discarded arms retain the authored facts needed for exact call-summary validation. These arms publish no executable HIR, generated work, links or target requirements. Runtime conditions retain ordinary branch lowering, and source structure never depends on the condition.]
-        ]
-    ]
-]
-
-[section, $md:
-    ## Accepted deferred and incomplete surfaces
-
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage / diagnostic direction][: Notes]]
-
-        [data:
-            [: Expression-wide catch and private implicit propagation]
-            [: Partial]
-            [$md: Broad JS/HTML private propagation, arithmetic, cast, compound write-back, source-order and handler-failure coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_nested_argument_call_catch_rejected (implicit_failure_nested_argument_call_catch_rejected) pins the call-count boundary. @https://github.com/nyejames/moth/tree/main/tests/cases/catch_unreachable_handler_invalid_cast_rejected (catch_unreachable_handler_invalid_cast_rejected) pins source validation. @https://github.com/nyejames/moth/tree/main/tests/cases/value_catch_unreachable_map_fallback_runtime (value_catch_unreachable_map_fallback_runtime) pins HTML-Wasm pruning. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_dead_call_after_return_accepted (implicit_failure_dead_call_after_return_accepted) pins the unreachable-call boundary. @https://github.com/nyejames/moth/tree/main/tests/cases/source_constraints_function_not_fail_dead_nested_call_after_return_accepted_release (source_constraints_function_not_fail_dead_nested_call_after_return_accepted_release) pins debug/release parity for an erased call nested in a dead comparison. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_folded_false_loop_body_accepted (implicit_failure_folded_false_loop_body_accepted) pins the folded-false loop body boundary. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_dead_template_payload_accepted (implicit_failure_dead_template_payload_accepted) pins the dormant template payload boundary. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_dead_arithmetic_and_range_after_return_closed_boundary_accepted (implicit_failure_dead_arithmetic_and_range_after_return_closed_boundary_accepted) pins the unreachable non-call boundary. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_folded_assertion_checked_rejected (implicit_failure_folded_assertion_checked_rejected) and its release companion pin profile-independent failure liveness across a folded assertion condition. Regression pairs cover a dead generated catch candidate, a generated call after that terminal, live release-erased call failure parity, calls in statically pruned handlers, which release folding leaves unfolded, and release witness order. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_dead_catch_generated_candidate_rejected (implicit_failure_dead_catch_generated_candidate_rejected) and its release companion reject a catch on an infallible generated call in an authored-dead tail, and the folded-false loop companions pin the same validation for an omitted loop body. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_custom_mixed_dead_tail_rejected (implicit_failure_custom_mixed_dead_tail_rejected) and its release companion pin custom-error/implicit-failure mixing rejection in the same dead region.]
-            [$md: HTML-JS delivers private no-slot failure propagation, builtin Error! materialisation and expression-wide recovery. @../errors/#catch-and-recovery (Catch and recovery) owns authored safety eligibility, call-count levels, compatible error types and placement. Handlers contribute constraints and undergo full source validation, then disappear only after relevant failure summaries converge. Pruned handlers publish no executable HIR, generated request or backend requirement. Handler failure goes outward. Statements after an unconditional terminator stay selected fast-use evidence, but their calls, arithmetic, casts and range guards publish no executable failure contributor, so unreachable work neither widens a private function's inferred lane nor demands a call summary for its executable contributors. A deferred catch or assertion message in that region keeps only its validation obligation, so an infallible catch there is still rejected. A statically false statement loop decided before release folding omits its body from HIR and a dormant generic template's dead payload stays a contributor-free validation tree, with selected call and fast-use evidence preserved in both cases. Release `must NOT_FAIL` coverage pins both sides: an authored-false loop body is accepted in debug and release, while a loop condition that only release folding makes false lowers its body, so the reachable assertion is rejected in both profiles. Authored failure reachability projects before release folding. During generated-call convergence, each handler contributes only when its protected expression can reach it. Debug and release publish the same settled contributor order even when folding proves an assertion condition terminal. @https://github.com/nyejames/moth/tree/main/tests/cases/implicit_failure_dormant_generated_catch_rejected (implicit_failure_dormant_generated_catch_rejected) pins the invalid outer catch when the handler is dormant. Fatal assertions and integrity guards remain unrecoverable. HTML-Wasm rejects recoverable numeric failure rather than using trap fallback.]
+        [matrix_data:
+            [: Constrained closures]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
+            [$md: The former `Wire` and `Route` parameter contracts have been removed from all targets and are ordinary names. Braced callback syntax reaches deferred diagnostics with no closure execution coverage. Implementation of the accepted @../closures/ (Closures V1 design) follows the coordinated syntax migration.]
         ]
 
-        [data:
-            [: Export and custom-error discharge diagnostics]
-            [: Partial]
-            [: Structured boundary coverage includes direct and multi-hop failure, bounded chains, custom error slots, receiver methods, re-exports and package facades. Self- and mutually recursive helpers whose recursive call precedes the overflow keep the actual operation and cause code at concrete and dormant generic boundaries, and origin-free recursion stays infallible. A later generated request reuses the converged summary; escaping templates are rejected at the declaring dormant boundary before any request materialises.]
-            [: Exported no-slot and custom [$html:<code>E!</code>] boundaries reject escaping implicit failure before publication. The diagnostic labels the boundary, at most three private call hops and the originating operation, with typed builtin cause codes and an elided-hop count. Deterministic witnesses skip recursive back-edges while searching for an available origin, preserve donor source ownership and never treat a missing summary as infallible. A cross-module/external leaf stops the witness without inventing an origin. Repair by adding builtin [$html:<code>Error!</code>] or recovering/mapping locally. Deliberate assertion remains an explicit choice. A compound write-back witness names the target type rather than the handled right-hand side.]
+        [matrix_data:
+            [: Value-producing scopes]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Pending design, see @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/value-producing-scopes-draft.md (proposal draft), for `result = { ... then value }` at closed receiving sites. No implementation is scheduled. Only value-producing `if`, `match` and `catch` blocks are implemented in Alpha, and nested `then` receivers remain deferred.]
         ]
 
-        [data:
-            [: Start Error! and success-only HTML fragment publication]
-            [: Partial]
-            [: JS/HTML cases cover implicit and propagated entry failure, code-zero failure, local recovery, ordered once-only success and suppression of all invocation-owned runtime fragments after failure. The execution harness records failure at the generated entry call.]
-            [: The compiler-owned entry has builtin [$html:<code>Error!</code>]. Compatible postfix [$html:<code>!</code>] works at the entry body root and in nested branches. Incompatible custom errors require explicit recovery. HTML publishes runtime fragments only after success, preserves static HTML and earlier explicit IO, and shows fixed safe release text instead of application Error HTML after failure. The terminal reports a fixed notice and unsuccessful execution independently of the error code. See Dev entry-error reporting for the [$html:<code>moth dev</code>] view.]
+        [matrix_data:
+            [: Declared regions]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
+            [$md: Alpha checks `$region name` label syntax and target eligibility before reporting a deferred-feature diagnostic. Full parsing, `into name` placement, HIR metadata, topology and backend support for count-free bulk lifetimes remain deferred.]
         ]
 
-        [data:
-            [: Dev entry-error reporting]
-            [: Supported]
-            [: Dev-server and generated-bootstrap tests cover returned Errors including code 0, assertion and unexpected startup-fault categories for JS and HTML-Wasm, hostile text, stale, duplicate, malformed, oversized and cross-origin reports, origin prefixes, unavailable transport and isolated pages. Long published entry paths keep their full identity through client delivery and exact report admission. A release case proves output has no dev reporting dependency. Barrier tests cover output publication against concurrent requests, companion requests spanning a rebuild and write failure. A real rebuild/write/serve sequence over one output directory proves current output freshness through private-body entry-outcome changes, an invalidated success-only export and unchanged writer skips. Cache-reuse invalidation remains untested because no cross-build semantic or physical artefact cache exists.]
-            [: In [$html:<code>moth dev</code>], a returned entry Error covers its page with a runtime view that keeps hot reload, logs to the console and reports once to the server terminal. A successful build stays successful for every page. Assertion failures are identified structurally and other faults escaping the generated startup wrapper are reported as unexpected startup faults. Later callbacks and unrelated scripts are not intercepted. Each served response comes from one completed output generation; a page whose companions load after a rebuild has its reports rejected as stale and reloads normally.]
+        [matrix_data:
+            [: Lifetime-region and escape validation]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted mandatory local and link topology proof. No implementation owner has landed and no backend or profile may bypass it.]
         ]
 
-        [data:
-            [: Post-TIR template performance follow-ups]
-            [: Deferred]
-            [: Not part of the current Alpha surface.]
-            [: Deferred items are source-span-backed template body text, a per-template parse cache, a formatter-output cache, dev-mode source-hash keyed template reuse, dependency-aware invalidation for imported consts, formatter algorithm rewrites if profiling justifies them, incremental module/template compilation after module-boundary incremental builds exist and parallel nested-template folding after a separate profiling-backed plan.]
+        [matrix_data:
+            [: Retained-edge liveness and cleanup frontiers]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted design covering retention domains, edge creation, whole-domain kill effects and path-sensitive final cleanup frontiers.]
         ]
 
-        [data:
-            [: [$html:<code>Range</code>] values outside loop headers]
-            [: Deferred]
-            [: Loop-header ranges are covered with the loop surface. One targeted case pins that a folded [$html:<code>Range</code>] constant survives to HIR; the operations a range would need are not covered because they are not implemented.]
-            [: [$html:<code>start to end</code>] is a loop-header form. A [$html:<code>Range</code>] can be bound, including as a [$html:<code>#</code>] constant, which folds and lowers, but the bound value is inert: it is not a collection-loop source, exposes no [$html:<code>start</code>] / [$html:<code>end</code>] members and is not renderable in a template head. First-class range values are intended but not designed or implemented, so do not add coverage for range operations until the surface is shaped.]
+        [matrix_data:
+            [: Compiler-generated intervals and region epochs]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted design for non-lexical CFG intervals and repeated population/teardown region epochs.]
         ]
 
-        [data:
+        [matrix_data:
+            [: Direct source-created reference cycles]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Only declared regions will permit source-created reference cycles. Inferred-region analysis never invents a cyclic region.]
+        ]
+
+        [matrix_data:
+            [: Memory-strategy planning]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: No `ValidatedMemoryPlan` owner exists yet. Accepted planner selects stack, inline, affine, inferred-region, declared-region, REC or host-GC strategy after topology proof. Missing strategy after valid topology is an `InfrastructureFailure`.]
+        ]
+
+        [matrix_data:
+            [: REC analysis and selection]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Retained Edge Counting is a compiler-selected physical strategy for runtime-many persistent retained edges, never source semantics. See `docs/developer-docs/memory-management/retained-edge-counting/`.]
+        ]
+
+        [matrix_data:
+            [: REC backend lowering]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted design covering two-bit tagged handle ABI, selective inline counters, count transitions and iterative destruction.]
+        ]
+
+        [matrix_data:
+            [: Field-sensitive allocation splitting]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Projections currently stay rooted in their containing allocation family.]
+        ]
+
+        [matrix_data:
+            [: Inferred-region and declared-region backend lowering]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Wasm currently provides basic linear-memory page and heap-base planning only, with no allocator, region or destruction-plan support.]
+        ]
+
+        [matrix_data:
+            [: Physical coalescing]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted optional optimisation that may extend storage slightly beyond the minimal interval without changing semantic topology or diagnostics.]
+        ]
+
+        [matrix_data:
+            [: Builder lifecycle regions]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted design for page, mount, request, frame and arena roots participating in lifetime-topology validation and memory planning.]
+        ]
+
+        [matrix_data:
+            [: Collector-free release verification]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Backend capability proving no tracing collector remains in full-control release output. Never a source- or project-visible mode.]
+        ]
+
+        [matrix_data:
+            [$md: `Range` values outside loop headers]
+            [:[status_deferred]]
+            [: Frontend / HIR (inert value only)]
+            [$md: `start to end` is a loop-header form. A bound `Range` is inert (not a loop source, no `start`/`end` members, not renderable). First-class range operations remain unshaped.]
+        ]
+
+        [matrix_data:
             [: Custom Type nested payload patterns]
-            [: Deferred]
-            [: Targeted nested-pattern deferred diagnostics.]
-            [: Select fields by name in one pattern. A nested pattern inside a field selection receives a deferred-feature diagnostic.]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
+            [: Fields are selected by name in one pattern. Nested patterns inside field selections report a deferred-feature diagnostic.]
         ]
 
-        [data:
+        [matrix_data:
             [: Recursive Custom Types]
-            [: Deferred]
-            [: Targeted recursive declaration deferred diagnostics.]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
             [: Requires layout and indirection design.]
         ]
 
-        [data:
-            [: `as` keyword domains]
-            [: Supported]
-            [: Targeted success and invalid-position diagnostics.]
-            [: [$html:<code>as</code>] is valid for type aliases, dependency namespace/direct-selection aliases and renames of common or selected payload fields in patterns. Other positions are rejected.]
-        ]
-
-        [data:
-            [: API facade export/re-export syntax]
-            [: Supported]
-            [: Targeted authored declaration and dependency export, root and routed direct-selection re-export, alias, source/external symbol, privacy, duplicate leaf per route, placement, directive adjacency/operand and receiver/conformance rejection coverage. Root-local and entry-root export rejection, pure one/two-hop Moth facades, external Call/Invoke runtime demand without callable Moth wrappers and dormant-root non-activation are covered. Routed declaration and re-export coverage includes one target published under two routes, multi-hop origins, shallow bare routes and support package routes. The 39 registered [$html:<code>namespaced_*</code>] integration cases cover the module and support package route syntax, selection, collision and origin matrix, while [$html:<code>public_export_route_tests.rs</code>] covers registered source package routes.]
-            [: Only [$html:<code>@mod.moth</code>] and [$html:<code>@package.moth</code>] accept per-item [$html:<code>$export</code>] for public authored declarations and direct-selection dependency re-exports, optionally with one facade-relative route such as [$html:<code>@forms</code>] or [$html:<code>@forms/validation</code>]. Bare [$html:<code>$export</code>] keeps the facade root, and the route never renames the leaf. Entry roots, helper files and config reject the directive. Bare namespace exports, wildcard exports, multiple destinations on one target, function alias values and automatic method re-export through type aliases are rejected. Routes keep exactly the visibility of their facade.]
-        ]
-
-        [data:
-            [: Generic type infrastructure]
-            [: Supported]
-            [: Broad TypeId, nominal instance, alias, constructor, dependency, HIR validation, trait-bound and diagnostic coverage. Generic applications preserve following parameter and field separators, including shared and mutable receivers and multi-argument applications.]
-            [: Generic structs, choices, concrete aliases, generic free functions, aligned generic receiver methods and trait-bound validation use canonical [$html:<code>TypeId</code>] identity before HIR.]
-        ]
-
-        [data:
-            [: Generic functions]
-            [: Partial]
-            [: Broad declaration, body validation, inference, instantiation, module-boundary dependency, frozen provider semantic-closure defaults and namespaces, nested private receiver materialisation with forwarded receiver bounds and evidence, diagnostics, fallible return and non-value-use coverage. A concrete multi-result case checks built-in Error construction and recovery with its message and code. Targeted numeric-origin cases cover later receivers, exact and partly solved result envelopes, mutable scalar targets, typed errors, inactive handlers and inference exclusions.]
-            [: Generic free functions and aligned receiver templates infer ordinary types from immediate evidence. Declared parameter/result relationships can carry existing numeric origins to eligible later body-local receivers. Known result leaves retain their exact type while unresolved leaves await completion. Bounds and cast evidence validate after type selection, and only concrete requests reach materialisation. This adds no general later-result inference, callee-body search or outer-parameter forwarding into nested calls. Explicit call-site type application remains outside the inference-only rule. Never generic calls infer from arguments only because they have no result shape.]
-        ]
-
-        [data:
-            [: Trait bounds on generics]
-            [: Partial]
-            [: Broad declaration-site bound, value-carried evidence, module public-surface privacy, receiver-call, nominal generic instance and negative diagnostic coverage.]
-            [: Bounds use [$html:<code>is</code>]. Concrete generic calls and nominal generic instances require reusable evidence. Core cast bounds derive pair-scoped evidence on demand with exact fallibility. Retained requests freeze canonical identities without mutating the frozen requester.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Recursive generic types]
-            [: Deferred]
-            [: Targeted recursive generic type diagnostics.]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
             [: Requires layout and indirection design.]
         ]
 
-        [data:
+        [matrix_data:
             [: Nested generic type application]
-            [: Deferred]
-            [: Targeted nested [$html:<code>of</code>] diagnostics and alias workaround coverage.]
-            [: Name intermediate concrete aliases instead of writing nested inline generic applications.]
+            [:[status_deferred]]
+            [: Frontend (deferred diagnostics)]
+            [$md: Name intermediate concrete aliases instead of writing nested inline `of` applications.]
         ]
 
-        [data:
-            [: Exact numeric types and bounded inference]
-            [: Supported]
-            [$md: Broad scalar, aggregate and generic source coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/scalar_receiver_conflict_deterministic (scalar_receiver_conflict_deterministic) and its reversed witness fixture cover diagnostics. @https://github.com/nyejames/moth/tree/main/tests/cases/generic_numeric_signature_late_receivers_runtime (generic_numeric_signature_late_receivers_runtime) and @https://github.com/nyejames/moth/tree/main/tests/cases/generic_constructed_numeric_retention_runtime (generic_constructed_numeric_retention_runtime) cover signature and direct-constructor constraints. Arithmetic matrices and release companions cover exact result domains and operation completion.]
-            [$md: The frontend and HTML-JS deliver the accepted @../numbers (exact numeric contracts), including bounded body-local inference, declaration-owned constants, known collection/map leaves and generic signature/direct-constructor receivers. Empty containers and non-numeric unknowns gain no general later-use inference. Config, MON and Core packages use exact contracts, with their separate rows recording coverage. HTML-Wasm support remains limited to its recorded scalar paths and explicit gates.]
+        [matrix_data:
+            [: WIT value-only component integration]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Accepted closed external-boundary profile. No import validator or runtime integration yet.]
+        ]
+
+        [matrix_data:
+            [: Resource and filesystem extensions]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: No runtime filesystem access, first-class file/directory paths, source-text reads, paths from runtime text or extensionless-resource escapes yet.]
+        ]
+
+        [matrix_data:
+            [$md: Structural `$feature` selection]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Pre-graph source selection and config-only feature declarations await design. Multi-builder projects depend on this.]
+        ]
+
+        [matrix_data:
+            [: Custom Type layout directives]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Accepted direction for compiler-owned `$layout` constraints preserving nominal identity. Not a C ABI or SoA commitment.]
+        ]
+
+        [matrix_data:
+            [: Built-in testing]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Reserved `tests/` modules, `$test` functions and `moth test` runner are accepted for later implementation.]
+        ]
+
+        [matrix_data:
+            [: Future builtin constraint properties]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Purity, absence of IO and absence of wrapping remain pending design with no accepted names or source permissions.]
+        ]
+
+        [matrix_data:
+            [: User-authored verified constraints]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Research only for late beta after built-in testing. No accepted grammar, proof engine or implementation yet.]
+        ]
+
+        [matrix_data:
+            [: Moth-native MON integration]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Accepted follow-up for `$mon`, derived schemas, checked anonymous values, source encode/decode and static `.mon` asset builder. Syntax remains undecided.]
+        ]
+
+        [matrix_data:
+            [: Optional post-semantic ordinary-function folding]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Low-priority post-HIR optimisation. Revisit only with benchmark evidence beyond backend/Wasm optimisation. See @../constants/#constant-folding (Constant folding).]
+        ]
+
+        [matrix_data:
+            [: Post-TIR template performance follow-ups]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Source-span-backed body text, parse/formatter caches, dev reuse, dependency-aware invalidation and parallel nested folding remain deferred.]
         ]
     ]
 ]
@@ -971,15 +559,13 @@ See @../directives (Directives).]
 [section, $md:
     ## Maintenance rule
 
-    This matrix should stay concise and current.
-
-    - Move package and project-builder status to @./packages-and-builders (Packages and Builders Progress).
-    - Move workflow and benchmark details to `CONTRIBUTING.md`.
-    - Move implementation sequencing, active project plans and proposals that have
-      not been accepted as design to `docs/roadmap/roadmap.md`.
-    - Move accepted end-state architecture to the canonical compiler, memory or
-      language design reference, even when implementation is incomplete.
-    - Move syntax examples and beginner explanations to docs pages under `docs/docs/**`.
-    - Move compiler architecture details to `docs/compiler-design-overview.md`.
-    - Keep this page focused on core language/compiler support, partial implementation, target gating, experimental backends and accepted deferred implementation. Put open design questions and outside-scope features in @../design-scope (Design scope).
+    - Move a surface out of the gap register into **Completed Alpha
+      capabilities** once its material limitations are closed.
+    - Keep package and project-builder status in @./packages-and-builders
+      (Packages and Builders Progress), sequencing and proposals in
+      `docs/roadmap/roadmap.md`, end-state design in canonical references,
+      syntax examples in `docs/docs/**` and stage architecture in
+      `docs/compiler-design-overview.md`.
+    - Put open design questions and outside-scope features in @../design-scope
+      (Design scope).
 ]

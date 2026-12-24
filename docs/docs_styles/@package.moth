@@ -632,3 +632,147 @@ codeblock #= [$html:
 
 $export
 title #= [$html: <h1 style="font-size: 2em;[from style]">[from]</h1>]
+
+$export
+progress_matrix_css #= [$css:
+    .progress-matrix-scroll {
+        width: 100%;
+        overflow-x: auto;
+        margin-block: 0.75rem 1.75rem;
+    }
+
+    .progress-matrix-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+        line-height: 1.45;
+    }
+
+    .progress-matrix-table thead th {
+        background-color: light-dark(hsla(192, 70%, 38%, 0.14), hsla(192, 70%, 42%, 0.24));
+        font-weight: 700;
+        padding: 0.55rem 0.65rem;
+        text-align: left;
+        white-space: nowrap;
+    }
+
+    .progress-matrix-table tbody td {
+        padding: 0.55rem 0.65rem;
+        vertical-align: top;
+        text-align: left;
+    }
+
+    .progress-matrix-table tbody tr:nth-child(even) {
+        background-color: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 2.5%));
+    }
+
+    .progress-matrix-table--data {
+        min-width: 46rem;
+    }
+
+    .progress-matrix-table--data th:nth-child(1),
+    .progress-matrix-table--data td:nth-child(1) {
+        width: 21%;
+        font-weight: 600;
+    }
+
+    .progress-matrix-table--data th:nth-child(2),
+    .progress-matrix-table--data td:nth-child(2) {
+        width: 11%;
+        white-space: nowrap;
+    }
+
+    .progress-matrix-table--data th:nth-child(3),
+    .progress-matrix-table--data td:nth-child(3) {
+        width: 20%;
+    }
+
+    .progress-matrix-table--data th:nth-child(4),
+    .progress-matrix-table--data td:nth-child(4) {
+        width: 48%;
+    }
+
+    .progress-matrix-table--legend th:nth-child(1),
+    .progress-matrix-table--legend td:nth-child(1) {
+        width: 18%;
+        white-space: nowrap;
+    }
+
+    .pm-status {
+        display: inline-block;
+        padding: 0.14rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        font-size: 0.76rem;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+    }
+
+    .pm-status--partial {
+        background-color: light-dark(hsl(38, 86%, 88%), hsla(38, 70%, 40%, 0.28));
+        border-color: light-dark(hsl(38, 62%, 64%), hsla(38, 70%, 55%, 0.45));
+        color: light-dark(hsl(32, 75%, 22%), hsl(40, 88%, 82%));
+    }
+
+    .pm-status--experimental {
+        background-color: light-dark(hsl(285, 58%, 91%), hsla(285, 50%, 42%, 0.28));
+        border-color: light-dark(hsl(285, 42%, 72%), hsla(285, 50%, 58%, 0.45));
+        color: light-dark(hsl(285, 60%, 26%), hsl(285, 78%, 86%));
+    }
+
+    .pm-status--deferred {
+        background-color: light-dark(hsl(215, 22%, 90%), hsla(215, 20%, 40%, 0.3));
+        border-color: light-dark(hsl(215, 18%, 74%), hsla(215, 20%, 55%, 0.42));
+        color: light-dark(hsl(215, 25%, 28%), hsl(215, 25%, 84%));
+    }
+]
+
+$export
+progress_matrix_head #= [$html:
+    [theme_head]
+    <style>[progress_matrix_css]</style>
+]
+
+$export
+matrix_table #= [$html:
+    <div class="progress-matrix-scroll">
+        <table class="progress-matrix-table progress-matrix-table--data">
+            <thead>
+                <tr>[from 1]</tr>
+            </thead>
+            <tbody>
+                [loop from [String] |row|:<tr>[row]</tr>]
+            </tbody>
+        </table>
+    </div>
+]
+
+$export
+matrix_legend_table #= [$html:
+    <div class="progress-matrix-scroll">
+        <table class="progress-matrix-table progress-matrix-table--legend">
+            <thead>
+                <tr>[from 1]</tr>
+            </thead>
+            <tbody>
+                [loop from [String] |row|:<tr>[row]</tr>]
+            </tbody>
+        </table>
+    </div>
+]
+
+$export
+matrix_header #String = [$html:[loop from [String] |cell|:<th>[cell]</th>]]
+
+$export
+matrix_data #String = [$html:[loop from [String] |cell|:<td>[cell]</td>]]
+
+$export
+status_partial #= [$html:<span class="pm-status pm-status--partial">Partial</span>]
+
+$export
+status_experimental #= [$html:<span class="pm-status pm-status--experimental">Experimental</span>]
+
+$export
+status_deferred #= [$html:<span class="pm-status pm-status--deferred">Deferred</span>]

@@ -1,15 +1,9 @@
-@core/html span
 @core/css center
-@docs_styles navbar, title, section, styled_table, header, data, codeblock, theme_head, sidebar, sync_navigation, sidebar_id
+@docs_styles navbar, title, section, matrix_table, matrix_legend_table, matrix_header, matrix_data, progress_matrix_head, sidebar, sync_navigation, sidebar_id, status_partial, status_experimental, status_deferred
 
-[in title:["Packages and Builders Progress Matrix"]]
-[in description:["Current implementation status, coverage and accepted follow-ups for Moth packages and project builders."]]
-[in head:[theme_head]]
-
-red #= [$css "inline": background-color: rgb(239, 112, 112); color: black;]
-pink #= [$css "inline": background-color: rgb(231, 133, 218); color: black;]
-orange #= [$css "inline": background-color: rgb(223, 162, 100); color: black;]
-green #= [$css "inline": background-color: rgb(109, 232, 138); color: black;]
+[in title:["Packages and Builders Progress"]]
+[in description:["Summary of completed Alpha package and builder capabilities and register of remaining gaps and deferred work."]]
+[in head:[progress_matrix_head]]
 
 [:[navbar]]
 [:[sidebar]]
@@ -17,309 +11,206 @@ listed = sync_navigation(sidebar_id)!
 [title, center: PACKAGES AND BUILDERS PROGRESS]
 
 [section, $md:
-    This page tracks current implementation status for Moth packages and project builders.
-    It also records the important accepted gaps and next extensions for partial package surfaces so
-    later work does not need to rediscover them from implementation details.
+    This page summarises what Moth's Alpha packages and project builders
+    deliver and lists partial capabilities, material limitations and deferred
+    work. Completed surfaces link to the canonical package and project docs
+    instead of repeating API lists or exhaustive fixtures.
 
-    The exact-numeric migration is delivered. Package signatures and constants use exact numeric types, Core Math uses F64 and ordinary numeric defaults use I32/F64. These changes add no HTML-Wasm package capabilities. Text signatures and generated constants use [$html:<code>String</code>], the transparent alias for [$html:<code>&#91;Char&#93;</code>].
+    **Programme status:** first-party Core and Builder package API design and
+    expansion are currently **paused**. See
+    @https://github.com/nyejames/moth/blob/main/docs/roadmap/roadmap.md (the roadmap).
+    Notes below reflect the delivered exact-numeric baseline (`F64` Core Math,
+    `I32`/`F64` defaults, `String` aliasing `["[Char]"]`). These changes add no
+    HTML-Wasm package capabilities.
 
-    The @../ (compiler progress matrix) tracks the core language, compiler, memory work and backend
-    implementation. Backend implementation progress belongs there even when a project builder consumes
-    that backend. This page tracks builder-owned project behaviour and the packages supplied by Core or
-    a project builder.
-
-    Accepted deferred surfaces may appear here. Open design questions and outside-scope mechanisms do
-    not. Package acquisition, resolver and package-manager sequencing remains roadmap work rather than
-    something this matrix designs.
-
-    ## How to read and edit this page
-
-    - Keep package rows focused on the implemented v1 surface and the most useful accepted next gaps.
-    - Update a package row while working on that package so deferred extensions do not need to be
-      rediscovered later.
-    - Keep project-builder rows separate from backend implementation rows.
-    - Put user-facing package and builder explanations in `docs/docs/packages/**` and the relevant
-      project documentation.
-    - Put implementation sequencing and unaccepted proposals in `docs/roadmap/roadmap.md`.
-    - Use the status labels from this page's legend. Put backend-specific or deliberately deferred nuance
-      in the notes column instead of inventing new status labels.
+    The @../ (Compiler Progress) page owns core language, compiler, memory and
+    backend implementation, including Wasm parity. Package acquisition,
+    resolver and package-manager sequencing belong to the roadmap.
 ]
 
 [section, $md:
-    ## Status legend
+    ## Completed Alpha capabilities
 
-    [styled_table:
-        [header:[: Status][: Meaning]]
+    Everything below is validated on the stated Alpha path (Frontend, Build or
+    HTML-JS) unless a narrower target or feature gap appears in the tables that
+    follow.
 
-        [data:
-            [: Supported]
-            [: Implemented for the current supported surface and expected to compile, type check and run through its advertised builder/runtime path.]
-        ]
-
-        [data:
-            [: Partial]
-            [: A useful subset is implemented, but important common operations, package surfaces or builder behaviour remain incomplete.]
-        ]
-
-        [data:
-            [: Experimental]
-            [: Present in the repository, but not part of the Alpha stability promise.]
-        ]
-
-        [data:
-            [: Deferred]
-            [: Accepted or design-compatible follow-up work that is not currently implemented.]
-        ]
-    ]
-
-    ## Coverage legend
-
-    [styled_table:
-        [header:[: Coverage][: Meaning]]
-
-        [data:
-            [: Broad]
-            [: Multiple focused cases exist, including success and failure coverage.]
-        ]
-
-        [data:
-            [: Targeted]
-            [: Dedicated coverage exists, but not across all important edges.]
-        ]
-
-        [data:
-            [: Thin]
-            [: Coverage exists indirectly or through only a small number of cases.]
-        ]
-
-        [data:
-            [: None]
-            [: No clear canonical coverage found.]
-        ]
-    ]
+    - **Package model and workspace rules:** visibility-only prelude policy
+      (`io` namespace alias to `@core/io`, bare compiler-owned `Error`, no
+      `@core/prelude` package), source-backed package roots requiring direct
+      `@package.moth` facades (default `packages/` lookup unless disabled,
+      damaged shipped sets reported as infrastructure failures), project-local
+      `@package.moth` support roots and optional root facade (project-local
+      `core`/`builder` claims rejected, legacy `package_folders` and default
+      `lib/` removed), builder-owned runtime packages sharing the HTML JS
+      asset/glue pipeline and the `first-party-deps` validation guard in
+      `xtask`. See @../../packages/ (Packages and dependencies) and
+      @../../packages/core/prelude (Prelude policy).
+    - **Common builder surfaces:** fixed `.moth` and `.mtf` source file kinds
+      under every builder (with optional builder-registered kinds such as `.md`
+      on HTML), compile-time `@core/html` markup helpers (including `canvas`,
+      runtime drawing belongs in `@builder/web/canvas`) and `@core/css`
+      (`center`, `right`, `left`, `smaller`, `medium`, `larger` fragments). See
+      @../../packages/core/ (Core packages), @../../packages/core/html/
+      (@core/html), @../../packages/core/css/ (@core/css) and
+      @../../moth-templates/#template-scope (Template scope).
+    - **HTML project builder:** release-critical HTML builds (API-only root
+      filtering, shared glue modules for identical wrapper sets), presence-based
+      `@entry.moth` roots and command policy (`build`/`dev` require at least
+      one entry and no homepage, `check` accepts zero), `moth dev` entry-error
+      reporting (page-local view, hot reload, once-only terminal notice,
+      structural assertion detection, completed-generation barriers, no dev
+      dependency in release), plain Markdown `.md` assets compiled to private
+      `content #String` constants (no Moth syntax, templates or frontmatter)
+      and compile-time `@builder/web/site` URL helpers (`root` and `url`
+      compose strings only, route validation, encoding and matching are outside
+      V1). See @../../project-structure/ (Project structure),
+      @../../markdown/ (Plain Markdown), @../../packages/builder/ (Builder
+      packages) and @../../packages/builder/site/ (@builder/web/site).
 ]
 
 [section, $md:
-    ## Package model and infrastructure
+    ## Gap register legend
 
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes]]
+    Fully implemented Alpha surfaces appear in the summary above rather than as
+    table rows. The tables below track only open gaps, experimental targets and
+    deferred work.
 
-        [data:
-            [: Prelude policy]
-            [: Supported]
-            [: Targeted prelude symbol registration, namespace-alias plumbing and collision rejection coverage.]
-            [: Frontend / JS]
-            [: The builtin prelude policy registers [$html:<code>io</code>] as a namespace alias to [$html:<code>@core/io</code>] and leaves compiler-owned [$html:<code>Error</code>] as a bare language symbol. Prelude is visibility policy, not a package origin or backing. There is no [$html:<code>@core/prelude</code>] package.]
+    [matrix_legend_table:
+        [matrix_header:[: Status][: Meaning]]
+
+        [matrix_data:
+            [:[status_partial]]
+            [: A usable subset is implemented and validated on the listed stage or target, while specific sub-surfaces, operations or targets remain gated, incomplete or deferred.]
         ]
 
-        [data:
+        [matrix_data:
+            [:[status_experimental]]
+            [: Present behind an experimental flag or migration scaffolding. Outside the Alpha stability promise.]
+        ]
+
+        [matrix_data:
+            [:[status_deferred]]
+            [: Accepted design or planned direction not yet implemented for execution. Any frontend-only parsing or deferred-feature diagnostics are stated explicitly in Validated on.]
+        ]
+    ]
+
+    **Validated on** lists only the compiler stages, backends or targets where
+    a surface is implemented and validated today. A row marked `Frontend` or
+    `Frontend (deferred diagnostics)` has no JavaScript, HTML or Wasm execution
+    promise.
+]
+
+[section, $md:
+    ## Package infrastructure and builder gaps
+
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
+
+        [matrix_data:
             [: Binding-backed platform packages]
-            [: Partial]
-            [$md: Broad provider, registry, asset/glue, exact numeric boundary and target-validation coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/html_js_reexport_linking (html_js_reexport_linking) executes a pure Moth facade. @https://github.com/nyejames/moth/tree/main/tests/cases/html_js_binding_runtime_topology (html_js_binding_runtime_topology) combines one/two-hop facades, aliases/namespaces, repeated imports, Call/Invoke, caught failure, full-width U32, executed generics and distinct same-basename providers. Inactive/private and constant-only controls emit no provider assets. Typed JS parser failures retain the authored Moth import span, and privacy/missing-symbol negatives retain their rejection contracts.]
-            [: Frontend / JS]
-            [$md: Binding-backed packages expose free functions, opaque types and compile-time scalar constants. Annotated JavaScript providers accept I32/I64/U32/U64/F32/F64 numeric slots alongside Bool, String (also spelled `["[Char]"]`), Char and same-file opaque handles, as pinned by @https://github.com/nyejames/moth/blob/main/src/projects/html_project/external_js/tests/package_registration_tests.rs (package registration tests). Flat literal U32 constants form the [$html:<code>@moth.const</code>] subset. Signatures allow zero or one success result with an optional final Error! channel. Shared-type imports, nested annotations, collections, borrowed views, callbacks and async remain unavailable. Constant-only dependencies add semantic inputs without assets. HTML-Wasm rejects unsupported reachable foreign calls before lowering.]
+            [:[status_partial]]
+            [: Frontend / HTML-JS (Wasm rejects foreign calls)]
+            [$md: Exposes free functions, opaque types and flat literal `U32` `@moth.const` values across `I32`/`I64`/`U32`/`U64`/`F32`/`F64`, `Bool`, `String`/`["[Char]"]`, `Char` and same-file opaque handles (zero or one success result, optional final `Error!`). Receiver methods, shared-type imports, nested annotations, collections, borrowed views, callbacks, async and HTML-Wasm foreign calls remain unavailable.]
         ]
 
-        [data:
-            [: Source-backed package roots]
-            [: Partial]
-            [: Config validation, exact stable and labelled build selection, disabled lookup, independent package graphs and config, facade and overlap diagnostics, resource and JavaScript outputs, and package-library watch exclusion.]
-            [: Frontend / HTML]
-            [: Source-backed packages and regular modules share module-root and visibility rules. An SDK-registered source package inside a directory project compiles once under its registered prefix, including when its physical path matches the prefix. Distinct folders at that prefix still collide. Every registered source root requires a directly contained [$html:<code>@package.moth</code>] facade, so [$html:<code>@mod.moth</code>] alone is insufficient. A damaged compiler-shipped set is an infrastructure failure, while a malformed third-party package reports a structure diagnostic naming [$html:<code>@package.moth</code>]. Directory-project config accepts exact external package declarations without importing their symbols. Lookup defaults to the project's [$html:<code>packages</code>] directory; an explicit empty library collection disables lookup. Each selected build has its own config and private dependencies.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Builder-provided source-backed packages]
-            [: Partial]
-            [: Targeted builder source-backed registration and HTML/Canvas package coverage. Direct-file and directory consumers share HTML/Canvas package boundaries and reject registered-package source collisions, including case-only names and child scopes. Missing direct-file dependencies retain authored spans, and ordinary/Boracle package failures retain source context. No-dependency direct-file consumers skip package bodies but validate namespaces. Template file values resolve the fixed Core helper prelude. Nested and flat registered-package graphs exercise the real writer and Node with distinct logical JS paths, exact provider bytes, runtime values and stable import/wrapper order across repeated and reversed creation/registration. Multi-component package paths such as [$html:<code>@builder/game/core</code>] resolve by whole components through a real build. Registration rejects overlapping source paths, and an entry-root folder at the exact package path collides while ancestor folders stay allowed. Registered root support facade routes resolve beneath the exact registered prefix, while package-internal child-facade routes stay private. Route selection, unexported-leaf, unpublished-path, provider-error precedence, route collision and case-only conflict coverage lives in [$html:<code>public_export_route_tests.rs</code>].]
-            [: Frontend / HTML]
-            [$md: Builders expose source-backed packages through [$html:<code>BuilderSurface.source_packages</code>]; the mandatory [$html:<code>@core/html</code>] and [$html:<code>@core/css</code>] Core roots are registered by the common builder surface instead. Registered-provider fixtures publish through directly contained [$html:<code>@package.moth</code>] facades, without changing structural [$html:<code>@package.moth</code>] support packages. A registered root support facade can publish [$html:<code>$export @route</code>] entries. External consumers select those routes only beneath the exact registered prefix, while a child facade's routes remain internal. Builder/project-local prefix collisions remain hard config errors. Separately, a registered project-local source package whose prefix equals the configured project name is rejected before package indexing with [$html:<code>invalid_config.project_package_prefix_collision</code>], because both would share one stable package identity. Distinct project/package providers at the same boundary-relative path still collide independently. The @https://github.com/nyejames/moth/blob/main/docs/roadmap/evidence/js-import-linking-and-failure-reporting-review.md#independent-provider-identity-collision (retained collision report) records the stable-package-identity handoff needed next. General cross-package provider-prefix support remains incomplete.]
+            [:[status_partial]]
+            [: Frontend / Build]
+            [$md: Exposed via `BuilderSurface.source_packages` with exact-prefix root `$export @route` publishing (child-facade routes stay private) and hard collision errors for builder/project overlaps. Cross-package provider-path collisions remain tracked in the @https://github.com/nyejames/moth/blob/main/docs/roadmap/evidence/js-import-linking-and-failure-reporting-review.md#independent-provider-identity-collision (retained collision report).]
         ]
 
-        [data:
-            [: Project-local packages]
-            [: Partial]
-            [: Targeted structural [$html:<code>@package.moth</code>] support roots, entry-only and paired normal-position owners, rejected legacy package-folder configuration, independently registered builder packages, dependency resolution, fixed normal module roots, routed support-facade selection and public-surface coverage. The [$html:<code>namespaced_package_routes</code>] and [$html:<code>namespaced_public_exports_paired_support_success</code>] cases cover bare and direct-selection access to support routes.]
-            [: Frontend / HTML]
-            [: Structural [$html:<code>@package.moth</code>] support packages and the optional project-root facade define the accepted project-local package model. A module with [$html:<code>@mod.moth</code>] or [$html:<code>@entry.moth</code>] occupies the normal-position owner role, and an entry-only owner still gives its support descendants a legal scope. A support facade may publish nested [$html:<code>$export @route</code>] entries, visible only under that support package's existing scope. Importable project-local claims of the reserved [$html:<code>core</code>] or [$html:<code>builder</code>] namespaces are rejected, while unrelated [$html:<code>html/</code>], [$html:<code>css/</code>], [$html:<code>styles/</code>] and [$html:<code>web/</code>] folders stay legal. Legacy config-driven [$html:<code>package_folders</code>] paths and the historical default [$html:<code>lib/</code>] are removed. Independently registered Builder/Core source packages retain their own package boundaries.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Public Rust builder SDK]
-            [: Partial]
-            [: Targeted definition registration, rejection, project build driver, build profile, typed builder configuration settings, validated artefact publication, entryless package build, external-crate compile coverage, typed unsupported-capability reporting and whole-workflow acceptance coverage.]
-            [: Frontend / Rust]
-            [$md: `BuilderDefinition` registers source packages, manual `moth::host` descriptors, optional Markdown support and one section of typed settings. The compiler's internal builder surface also registers typed root destinations, which the public SDK can't register or read yet. Every builder gets `.mtf`, `@core/html` and `@core/css`. `build_project` accepts project directories, including facade-only packages, and passes a validated project, settings and profile to the builder. The external `moth-builder-fixture` covers registration, compilation, portable artefact publication and the unsupported native path. `BuildContext::compile_wasm` returns `UnsupportedCapability` until native host ABI lowering exists. Other artefacts can still be written. Native adapters and host-binding macros remain deferred.]
+            [:[status_partial]]
+            [: Rust SDK]
+            [$md: `BuilderDefinition` registers source packages, manual `moth::host` descriptors, optional Markdown and one typed settings section. Typed root destinations remain internal-only. `BuildContext::compile_wasm` returns `UnsupportedCapability` until native host ABI lowering exists. Native adapters and host macros remain deferred.]
         ]
 
-        [data:
+        [matrix_data:
             [: Lappet native runtime]
-            [: Partial]
-            [: Authored Wasm fixtures exercise standalone execution and explicit host registrations.]
-            [: Native / Rust]
-            [$md: The opt-in `runtime` feature runs core Wasm through Wasmtime. Moth host ABI support, Core host adapters and package installation are separate work. See @../../lappet/ (Lappet).]
+            [:[status_partial]]
+            [: Native (Wasmtime, opt-in feature)]
+            [$md: Opt-in `runtime` feature runs core Wasm via Wasmtime. Moth host ABI, Core host adapters and package installation remain separate work. See @../../lappet/ (Lappet).]
         ]
 
-        [data:
-            [: Builder runtime packages]
-            [: Partial]
-            [: Targeted built-in JS-backed package, runtime asset, runtime module, pure-facade import-map, glue and backend validation coverage. Import-map assertions inspect emitted artefacts separately from the normal Node harness, which rejects import maps.]
-            [: HTML / JS]
-            [: Builder-owned runtime packages such as [$html:<code>@builder/web/canvas</code>] are binding-backed packages. They share the specialised external package registry and HTML external JS asset/glue pipeline with provider-created imports.]
+        [matrix_data:
+            [: HTML builder root slots]
+            [:[status_partial]]
+            [: HTML builder (compile-time)]
+            [$md: Direct const inserts in `@entry.moth` supply metadata, tracked stylesheets (one origin each, first wins) and deduplicated head HTML with title fallback and escaping. Runtime named slots, `routes`, `$required`, `$unique` and `$page` are not implemented.]
         ]
 
-        [data:
-            [: First-party no-third-party-dependencies guard]
-            [: Partial]
-            [: Targeted package-manager, vendored-root, allowed-runtime-import and rejected-module-import coverage.]
-            [: Validation / packages]
-            [: The [$html:<code>first-party-deps</code>] validation owner inspects first-party implementation roots plus the compiler-owned JavaScript inventory. Physical [$html:<code>.js</code>] assets, Core helper bodies, inline lowering templates and registered runtime modules are checked. User-owned and future dependency packages, generated glue, documentation, tests and benchmarks remain outside its scan.]
-        ]
-    ]
-]
-
-
-[section, $md:
-    ## Core packages
-
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes and accepted next gaps]]
-
-        [data:
-            [: Core IO package]
-            [: Partial]
-            [: Broad console helpers, prelude/explicit namespace dependencies, old callable rejection, removed public IO, input metadata/type-checking, HTML-JS input helper reachability and backend unsupported-call diagnostics. Executable Node tests with a fake browser host cover snapshot publication, press/release transitions, repeat suppression, coalescing, [$html:<code>last_*</code>] reads, modifier-safe key release, focus and visibility release, teardown and bounded storage in [$html:<code>src/backends/js/tests/io_input_runtime.rs</code>]. An integration case observes the [$html:<code>Unsupported</code>] code 1 from [$html:<code>io.input.new</code>] on a host without input.]
-            [: Frontend / JS / HTML-Wasm validation]
-            [: [$html:<code>@core/io</code>] exposes [$html:<code>io.print</code>], [$html:<code>io.line</code>], [$html:<code>io.debug</code>], [$html:<code>io.warn</code>], [$html:<code>io.error</code>] and [$html:<code>io.input.*</code>]. The prelude injects [$html:<code>io</code>] as a compile-time namespace alias, not a runtime value. It is the broad host-capability facade and the only preluded Core package. Input polling follows the published snapshot contract: [$html:<code>update</code>] is the only publication point, transitions coalesce per key and button, focus loss releases held input and [$html:<code>close</code>] leaves the handle inert. HTML-JS emits [$html:<code>print</code>] and [$html:<code>line</code>] as one browser console entry each. Portable snapshot additions are the next candidates. An ordered event queue waits for a final Moth event value that crosses the binding boundary. Timers, sleep, event waits, network events and callbacks wait for structured async and a host-ingress contract. Targeted browser event control belongs to future [$html:<code>@builder/web/*</code>] surfaces. Queued [$html:<code>io.set_title</code>] is a later host-title call, not current IO support; see the deferred row below.]
-        ]
-
-        [data:
-            [: Core collections package]
-            [: Partial]
-            [: Broad literal, fixed/growable mutation, indexing, fallibility, AST/HIR call target, JS helper and diagnostic coverage.]
-            [: Frontend / JS / HTML-Wasm validation]
-            [: [$html:<code>@core/collections</code>] provides the compiler-owned collection operation identities behind fixed and growable collection members. Common non-sorting gaps still need a focused package audit. The accepted stable-by-default sorting contract is owned by its specialised package plan and remains blocked on final mixed-backend collection support.]
-        ]
-
-        [data:
-            [: Core math package]
-            [: Partial]
-            [$md: Broad runtime and diagnostic coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_basic_functions (core_math_basic_functions) and transcendental fixtures cover all thirty-one registered functions. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_constants (core_math_constants) checks all six nearest F64 constants. @https://github.com/nyejames/moth/tree/main/tests/cases/core_math_float_boundary_validation (core_math_float_boundary_validation) covers domain and finite-result failures.]
-            [: JS / HTML-Wasm validation]
-            [$md: @../../packages/core/math (Core Math) owns the delivered F64 function and constant contracts, including domains, units and finite-result delivery. Calls require an explicit dependency. Generic `min`, `max`, `clamp` and uniformly fallible `abs` await trusted scalar bindings and file-backed JS/WAT delivery. HTML-Wasm function lowering and compile-time evaluation of function calls remain unsupported. The six constants remain compile-time values. Richer and generic Math APIs remain accepted later work, not part of this scalar migration.]
-        ]
-
-        [data:
-            [: Core text package]
-            [: Partial]
-            [$md: Targeted runtime, Unicode, helper reachability, arity, type-error and compile-time evaluation coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/core_text_functions (core_text_functions) covers HTML output and HTML-Wasm rejection, with additional negative-predicate edge cases. @https://github.com/nyejames/moth/tree/main/tests/cases/core_text_runtime_parity (core_text_runtime_parity) pairs folded and runtime results, and @https://github.com/nyejames/moth/tree/main/tests/cases/core_text_helper_retention_mixed (core_text_helper_retention_mixed) keeps only the helpers that runtime calls still need.]
-            [: JS / HTML]
-            [: [$html:<code>@core/text</code>] exposes length, emptiness, containment, prefix and suffix checks. text.length returns I32 and counts Unicode scalar values. Calls whose arguments are compile-time strings fold through compiler-owned Core evaluation, so fully folded calls need no helper and also build on HTML-Wasm. Accepted extensions include scalar-indexed access and slicing, search positions, match counting, Unicode-whitespace trimming and literal replacement. Collection-valued APIs await supported binding signatures. Unicode casing, case folding, normalisation and grapheme operations await a pinned Moth-owned Unicode data policy. Regex and locale-sensitive text remain separate design areas. Runtime HTML-Wasm calls remain target-rejected.]
-        ]
-
-        [data:
-            [: Core random package]
-            [: Partial]
-            [$md: Targeted dependency, helper, runtime, arity and type-error coverage. @https://github.com/nyejames/moth/tree/main/tests/cases/core_random_functions (core_random_functions) and @https://github.com/nyejames/moth/tree/main/tests/cases/core_random_int_edge_cases (core_random_int_edge_cases) cover HTML execution and HTML-Wasm rejection.]
-            [: JS / HTML]
-            [: [$html:<code>@core/random</code>] exposes F64 random_float and inclusive I32 random_int helpers. Seeded random and additional distributions remain deferred. The portable observable contracts do not fix a cross-backend generator algorithm. HTML-Wasm calls remain target-rejected.]
-        ]
-
-        [data:
-            [: Core time package]
-            [: Partial]
-            [: Broad dependency, direct alias, namespace, helper, runtime, arithmetic, parse-grammar, calendar, offset, renderable-window and overflow coverage, with each rejection case observing the returned error code, plus arity/type diagnostic, old-name rejection, opaque-field rejection and backend validation coverage.]
-            [: JS / HTML-Wasm validation]
-            [$md: [$html:<code>@core/time</code>] exposes opaque Duration, TimeMark and Timestamp values, clocks, conversions, fallible ISO parsing and rendering and Duration/Timestamp arithmetic. @../../packages/core/time (Core Time) owns epoch, units, grammar and rendering limits. Reading a Duration as F64 exposes numeric overflow through the documented failure contract. Calendar, civil-time and time-zone APIs remain deferred, and HTML-Wasm lowering remains unsupported.]
-        ]
-    ]
-]
-
-[section, $md:
-    ## HTML project builder
-
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage][: Runtime target][: Notes and accepted next gaps]]
-
-        [data:
-            [: HTML project builds]
-            [: Supported]
-            [: Broad routing, API-only artefact filtering, document shell, metadata, config, output cleanup, external JS glue, page-fragment and resource-output coverage. Facade scenarios check exact provider materialisation and demanded wrappers without inactive assets. Multi-entry checks preserve one shared provider and page-specific wrapper selection. Pages with identical wrapper selections share one source-named glue module.]
-            [: HTML / JS]
-            [: This is the release-critical project builder. Only roots with HTML artefact activity participate in page, runtime asset, resource-output and homepage planning. Backend implementation and HTML-Wasm progress remain on the compiler progress matrix.]
-        ]
-
-        [data:
+        [matrix_data:
             [: Fallible HTML entry and runtime fragment publication]
-            [: Partial]
-            [: Targeted compiler-owned entry failure, propagated/implicit failure, code-zero failure, local recovery, once-only execution, fragment suppression and safe release-notice coverage. The execution harness records failure at the generated entry call.]
-            [: HTML / JS]
-            [$md: The compiler-owned entry has builtin [$html:<code>Error!</code>]. The generated caller publishes invocation-owned runtime fragments only after success. Failure preserves static HTML and earlier explicit IO, reports a fixed terminal notice independently of [$html:<code>Error.code</code>] and appends fixed safe release text, not application Error HTML. Wasm capability diagnostics appear in @../ (Compiler Progress). [$html:<code>moth dev</code>] shows entry errors, assertions and unexpected startup faults in a page-local view and reports each invocation once to the terminal.]
+            [:[status_partial]]
+            [: HTML builder / HTML-JS]
+            [$md: Entry carries builtin `Error!`. Runtime fragments publish only after success. Failure keeps static HTML and earlier IO, logs a fixed terminal notice and emits safe release text. HTML-Wasm rejects reachable `Error` values and fallible `Invoke` (see @../ (Compiler Progress)).]
         ]
 
-        [data:
-            [: Moth template [$html:<code>.mtf</code>] content assets]
-            [: Partial]
-            [: Targeted compiler-integrated dependency binding, synthetic content constant, markdown folding, module-root re-export, direct API, diagnostics and integration coverage. Directory tests cover builder parity, and single-file and check-only tests cover both prelude providers. Integration cases cover project-facade isolation, and a header-binding fixture covers duplicate-prelude rejection.]
-            [: Every builder / frontend]
-            [$md: Every builder, including custom SDK builders, supports `.mtf` files. Each file binds extensionlessly into `.moth` and folds to one private compile-time `content #String` constant. The outer body, ordinary nested bodies, `if from` guards and slot loops default to Markdown. Use `in name, $md` to request Markdown in a named insert. See @../../moth-templates/#template-scope (Template scope). The fixed flat constant prelude reads only facade-root exports from the official `@core/html` and `@core/css` Core/MothSource packages. Nested route exports, project-local packages, runtime values, types and private constants never enter it. Duplicate public constants across the two providers fail during header binding before any consumer body evaluates.]
+        [matrix_data:
+            [$md: Canvas package `@builder/web/canvas`]
+            [:[status_partial]]
+            [: HTML-JS (Wasm rejected)]
+            [$md: Covers element management, 2D context state, rectangles, paths, text, gradients, patterns, image drawing, image data and pixel access. Intentionally open for visual and animation stress tests and unavailable on HTML-Wasm. See @../../packages/builder/canvas/ (@builder/web/canvas).]
         ]
 
-        [data:
-            [: Plain Markdown [$html:<code>.md</code>] content assets]
-            [: Supported]
-            [: Broad extensionless dependency, direct alias, module-root re-export, parser options, raw HTML, literal links/images, collision, direct-extension and module-root rejection coverage.]
-            [: HTML builder / frontend]
-            [: [$html:<code>.md</code>] files render to HTML at compile time and synthesize one private [$html:<code>content #String</code>] constant. They do not parse Moth declarations, interpolation, templates, frontmatter or metadata.]
+        [matrix_data:
+            [$md: Browser page state package `@builder/web/page`]
+            [:[status_partial]]
+            [: HTML-JS (Wasm rejected)]
+            [$md: Provides binding-backed per-call snapshots plus opt-in `sync_navigation` (used by the docs sidebar). Event subscriptions, reactive state, general DOM access and HTML-Wasm remain unavailable. See @../../packages/builder/page/ (@builder/web/page).]
+        ]
+    ]
+]
+
+[section, $md:
+    ## Core package gaps
+
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
+
+        [matrix_data:
+            [: Core IO package]
+            [:[status_partial]]
+            [: Frontend / HTML-JS (Wasm rejected)]
+            [$md: `@core/io` exposes console helpers and snapshot-based `io.input.*` (`Unsupported` code 1 on hosts without input). Event queues, timers, waits, network events and callbacks wait for structured async and host ingress. Queued `io.set_title` is deferred below. See @../../packages/core/io (@core/io).]
         ]
 
-        [data:
-            [: Compiler and builder source file kinds]
-            [: Partial]
-            [: Targeted fixed [$html:<code>.moth</code>]/[$html:<code>.mtf</code>] classification, optional Markdown registration, extensionless resolution, unsupported-kind diagnostics, source discovery and tokenizer/preparation coverage.]
-            [: Stage 0 / frontend]
-            [: [$html:<code>.moth</code>] and [$html:<code>.mtf</code>] are fixed compiler-supported kinds under every builder. A builder cannot disable, reassign or substitute them. Builders may register optional kinds that participate in source dependency discovery and frontend preparation; the HTML builder registers plain Markdown [$html:<code>.md</code>] content assets.]
+        [matrix_data:
+            [: Core collections package]
+            [:[status_partial]]
+            [: Frontend / HTML-JS (Wasm validation)]
+            [$md: `@core/collections` owns fixed and growable collection operation identities. Common non-sorting gaps still need a focused audit. Stable-by-default sorting waits on mixed-backend collection support. See @../../packages/core/collections (@core/collections).]
         ]
 
-        [data:
-            [: Core HTML package [$html:<code>@core/html</code>]]
-            [: Partial]
-            [: Targeted Core/MothSource registration and [$html:<code>@package.moth</code>] facade coverage, docs-site use across templates, tables and code blocks, the canvas markup helper, and [$html:<code>.mtf</code>] prelude composition and collision coverage.]
-            [: Every builder / frontend]
-            [: [$html:<code>@core/html</code>] provides compile-time HTML markup helpers, including the [$html:<code>canvas</code>] element helper. It is a mandatory Core/MothSource package registered under every builder, with its public surface in [$html:<code>packages/core/html/@package.moth</code>]. Runtime canvas types and drawing calls belong to [$html:<code>@builder/web/canvas</code>], which a browser-capable HTML builder provides. It should grow only where helpers are broadly useful rather than becoming a general web framework.]
+        [matrix_data:
+            [: Core math package]
+            [:[status_partial]]
+            [: HTML-JS, constants compile-time (Wasm rejected)]
+            [$md: All 31 registered `F64` functions and 6 compile-time constants require an explicit dependency. Generic `min`, `max`, `clamp` and uniformly fallible `abs` wait on trusted scalar bindings and JS/WAT delivery. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
         ]
 
-        [data:
-            [: Core CSS package [$html:<code>@core/css</code>]]
-            [: Supported]
-            [: Targeted Core/MothSource registration, the six exported style fragments, docs-site heading composition, [$html:<code>.mtf</code>] prelude composition and project-facade isolation coverage.]
-            [: Every builder / frontend]
-            [: [$html:<code>@core/css</code>] owns exactly [$html:<code>center</code>], [$html:<code>right</code>], [$html:<code>left</code>], [$html:<code>smaller</code>], [$html:<code>medium</code>] and [$html:<code>larger</code>]. Each is a compile-time [$html:<code>&#91;in style:...&#93;</code>] fragment that fills the [$html:<code>style</code>] slot exposed by [$html:<code>@core/html</code>]. The package is registered under every builder from [$html:<code>packages/core/css/@package.moth</code>] and contributes to the fixed [$html:<code>.mtf</code>] constant prelude. Runtime canvas, DOM and component surfaces stay out of it.]
+        [matrix_data:
+            [: Core text package]
+            [:[status_partial]]
+            [: HTML-JS, folded calls compile-time (Wasm rejected)]
+            [$md: `@core/text` exposes `length` (`I32`, Unicode scalar count), emptiness, containment, prefix and suffix checks (constant arguments fold on HTML-Wasm too). Indexing, slicing, search, trimming, replacement, collections, casing, normalisation, graphemes and runtime HTML-Wasm calls remain deferred. See @../../packages/core/text (@core/text).]
         ]
 
-        [data:
-            [: Canvas package [$html:<code>@builder/web/canvas</code>]]
-            [: Partial]
-            [: Broad binding-backed package registration, opaque handle types, runtime assets/glue and current drawing API coverage, including namespace, alias, missing-symbol and Wasm-unsupported rejection.]
-            [: HTML / JS]
-            [: The current surface covers canvas element management, 2D context state, rectangles, paths, text, gradients, patterns, image drawing, image data and pixel access. Canvas is deliberately allowed a broader expansion target than most packages because visuals and animation make it a useful Moth language and runtime stress-test surface.]
+        [matrix_data:
+            [: Core random package]
+            [:[status_partial]]
+            [: HTML-JS (Wasm rejected)]
+            [$md: `@core/random` exposes `F64` `random_float` and inclusive `I32` `random_int`. Seeded RNG, extra distributions and HTML-Wasm calls stay deferred. See @../../packages/core/random (@core/random).]
         ]
 
-        [data:
-            [: Static site URL package [$html:<code>@builder/web/site</code>]]
-            [: Supported]
-            [: Integration cases cover origin-aware root and suffix rendering on both HTML targets, the structural site root surviving package export and cross-module composition, no browser asset emission and absence from [$html:<code>.mtf</code>] implicit scope. A unit test covers its Builder source registration and [$html:<code>@package.moth</code>] facade.]
-            [: HTML builder]
-            [: Builder source-backed package at the nested [$html:<code>web/site</code>] path under [$html:<code>@builder/</code>], published from [$html:<code>packages/builder/web/site/@package.moth</code>]. [$html:<code>root</code>] and the [$html:<code>url</code>] slot wrapper compose compile-time strings only. Route validation, encoding and route matching are outside V1.]
-        ]
-
-        [data:
-            [: Browser page state package [$html:<code>@builder/web/page</code>]]
-            [: Supported]
-            [: Node execution tests cover every getter, navigation matching, aliases, breadcrumbs, marker cleanup and typed failures. Integration cases cover namespace and direct callers, runtime asset emission, unused imports, the missing-import boundary and HTML-Wasm rejection. The docs sidebar uses it.]
-            [: HTML / JS]
-            [: Builder binding-backed snapshots read on each call plus the opt-in [$html:<code>sync_navigation</code>] helper. Event subscriptions, reactive state and general DOM access are deferred.]
+        [matrix_data:
+            [: Core time package]
+            [:[status_partial]]
+            [: HTML-JS (Wasm rejected)]
+            [$md: `@core/time` exposes opaque `Duration`, `TimeMark` and `Timestamp`, clocks, conversions, fallible ISO parsing/rendering and arithmetic. Calendar, civil-time, time-zone and HTML-Wasm lowering stay deferred. See @../../packages/core/time (@core/time).]
         ]
     ]
 ]
@@ -327,106 +218,84 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Accepted deferred package and builder work
 
-    [styled_table:
-        [header:[: Surface][: Status][: Coverage / diagnostic direction][: Notes]]
+    [matrix_table:
+        [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
 
-        [data:
+        [matrix_data:
             [: Core Text collection-valued operations]
-            [: Deferred]
-            [: Keep final collection signatures unavailable rather than exposing opaque JS handles.]
-            [: [$html:<code>split</code>], [$html:<code>join</code>], [$html:<code>lines</code>] and an eventual character iteration surface wait for stable collection-valued binding signatures or another final source-backed route.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: `split`, `join`, `lines` and character iteration wait for stable collection-valued binding signatures or another source-backed route. Keep final collection signatures unavailable rather than exposing opaque JS handles.]
         ]
 
-        [data:
+        [matrix_data:
             [: Core Text Unicode transforms]
-            [: Deferred]
-            [: Exact search and current transforms remain host-version-independent.]
-            [: Unicode lowercase/uppercase, case folding and NFC/NFD/NFKC/NFKD normalization wait for one pinned Moth-owned Unicode data policy and generated first-party tables shared across implementations. Host JavaScript or Rust Unicode versions do not define Core semantics.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Case transforms, case folding and NFC/NFD/NFKC/NFKD wait for a pinned Moth-owned Unicode data policy and first-party tables. Current search and transforms remain host-version-independent.]
         ]
 
-        [data:
+        [matrix_data:
             [: Core Text grapheme operations]
-            [: Deferred]
-            [: Existing length and positions remain Unicode-scalar based.]
-            [: Grapheme-aware length, iteration and slicing wait for an accepted explicit API plus pinned Unicode segmentation data. They do not replace the scalar semantics of [$html:<code>length</code>], [$html:<code>char_at</code>], search positions or [$html:<code>slice</code>].]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Grapheme length, iteration and slicing wait for an accepted API and pinned Unicode segmentation data. Existing length and positions stay Unicode-scalar based.]
         ]
 
-        [data:
+        [matrix_data:
             [: Core Text fallible constant evaluation]
-            [: Deferred]
-            [: Runtime APIs keep normal Error semantics; no temporary optional forms are introduced.]
-            [: Rust parity functions for fallible text helpers can exist with the package, but compile-time evaluation of [$html:<code>char_at</code>] and [$html:<code>slice</code>] waits for an accepted compiler-owned fallible Core evaluator.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Compile-time `char_at` and `slice` wait for a compiler-owned fallible Core evaluator. Runtime APIs keep normal Error semantics with no temporary optional forms.]
         ]
 
-        [data:
+        [matrix_data:
             [: Source-backed package HIR caching]
-            [: Deferred]
-            [: No precompiled source-backed package cache.]
-            [: Source-backed packages are compiled from source each build. Caching stays deferred until package identities and the package system are stable.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Packages recompile from source each build until package identities and the package system stabilise. No precompiled source-backed package cache exists.]
         ]
 
-        [data:
+        [matrix_data:
             [: Package manager]
-            [: Deferred]
-            [: The compiler resolves declared exact local source builds and supplies the catalogue to Stage 0.]
-            [: Managed acquisition, registries, version solving and lockfiles remain deferred. The local compiler resolver does not download packages.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [: Managed acquisition, registries, version solving and lockfiles remain deferred. The compiler resolves declared exact local source builds only.]
         ]
 
-        [data:
+        [matrix_data:
             [: Binding-backed JS package expansion]
-            [: Deferred]
-            [: JS provider diagnostics reject unsupported public binding forms.]
-            [: The HTML builder supports annotated single-file [$html:<code>.js</code>] imports and builder-owned JS-backed packages. Additional binding forms should be added only when their package contract is clear and they fit existing package ownership.]
+            [:[status_deferred]]
+            [: Frontend (rejection diagnostics)]
+            [: JS provider diagnostics reject unsupported public binding forms. Add further binding forms only when their package contract is clear and fits existing ownership.]
         ]
 
-        [data:
+        [matrix_data:
             [: Generic binding-backed package functions]
-            [: Deferred]
-            [: External signature validation rejects unsupported generic binding-backed surfaces.]
-            [: Binding-backed packages currently expose concrete functions, opaque types and constants only. Generic binding-backed functions remain deferred and must not be introduced just to flesh out a package.]
+            [:[status_deferred]]
+            [: Frontend (rejection diagnostics)]
+            [: External signature validation rejects generic binding-backed surfaces. Binding-backed packages expose concrete functions, opaque types and constants only.]
         ]
 
-        [data:
-            [: Presence-based entry roots and command policy]
-            [: Supported]
-            [: Root-role combinations, empty, static-only and metadata-only entries, imported-entry suppression, zero-entry checks, descendant-only directory builds, single-file synthetic entries and package-only build outcomes.]
-            [: Build system / HTML builder]
-            [: A directory with [$html:<code>@entry.moth</code>] is entry-eligible regardless of authored activity. [$html:<code>@mod.moth</code>] and [$html:<code>@package.moth</code>] never become entries. HTML [$html:<code>build</code>] and [$html:<code>dev</code>] need at least one entry anywhere below the selected project root and no homepage. [$html:<code>check</code>] accepts a project with no entries. Development launch opens the real homepage when present, otherwise the first route in alphabetical order.]
+        [matrix_data:
+            [$md: Browser-capability `io.set_title`]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Queued Core IO call taking one `String`, returning no value, rejected before lowering on unsupported targets.]
         ]
 
-        [data:
-            [: HTML builder root slots]
-            [: Supported]
-            [: Direct root routing, metadata-only entries, body interleaving, imported/helper/API-only isolation, unknown and nonconstant target rejection, resource liveness, scalar metadata, favicon sources, title fallback/concat, stylesheet validation and origin dedup, head dedup, and equivalent JavaScript and HTML-Wasm documents.]
-            [: Direct const root inserts in [$html:<code>@entry.moth</code>] supply document metadata, tracked stylesheet resources and additional head HTML. The compiler validates registered destinations without knowing HTML names. Scalar metadata concatenates, an explicit empty value stays supplied, title falls back through route then project name with prefix/postfix, and title/attribute values are escaped. Each [$html:<code>stylesheets</code>] insert must contain one tracked CSS origin; the first origin wins. Complete head contributions deduplicate after URL rendering and are emitted last. Runtime named builder slots are not supported. The [$html:<code>routes</code>] destination described in the project structure reference is not registered yet. [$html:<code>$required</code>] and [$html:<code>$unique</code>] remain unimplemented candidates, and there is no [$html:<code>$page</code>] directive. Reserved [$html:<code>page_*</code>] constants have no implicit effect.]
+        [matrix_data:
+            [$md: WebGL2 package `@builder/web/graphics`]
+            [:[status_deferred]]
+            [: Frontend (empty namespace registered)]
+            [$md: Accepted WebGL2 package (`graphics.gl` first, `graphics.frame` waits for host-to-Moth execution). Empty namespace is registered with no assets or symbols. Needs nested annotated symbol paths, cross-package canvas handles and bulk numeric/byte transfer.]
         ]
 
-        [data:
-            [: Dev entry-error reporting]
-            [: Supported]
-            [: Dev-server and generated-bootstrap tests cover returned Errors including code 0, assertion and unexpected startup-fault categories, hostile text, stale, duplicate, malformed, oversized and cross-origin reports, origin prefixes, unavailable transport and isolated pages. Socket and browser-client tests cover a page catching up after a missed publication broadcast, reconnection to the same generation without reloading and registration interleaved with publication. A socket test checks that the prefixed event stream sends no cross-origin read grant. Static HTML tests verify that served assets retain reload and only published entries receive report hooks. A release case proves output has no dev reporting dependency.]
-            [: In [$html:<code>moth dev</code>], a returned entry Error covers its page with a runtime view that keeps hot reload, logs to the console and reports once to the server terminal. A successful build stays successful for every page. Assertion failures are identified structurally and other faults escaping the generated startup wrapper are reported as unexpected startup faults. Later callbacks and unrelated scripts are not intercepted. A page that missed a publication reloads when its event stream connects or reconnects. The event stream grants browser read access only to same-origin pages.]
-        ]
-
-        [data:
-            [: Browser-capability [$html:<code>io.set_title</code>]]
-            [: Deferred]
-            [: None]
-            [: Queued Core IO call with one [$html:<code>String</code>] input, no value result, HTML-JS host capability, pre-lowering rejection on unsupported reachable targets. Not a silent no-op. Current IO helpers are unchanged.]
-        ]
-
-        [data:
-            [: WebGL2 package [$html:<code>@builder/web/graphics</code>]]
-            [: Deferred]
-            [: The HTML builder registers the package with no public symbols. Targeted source cases cover namespace resolution without runtime asset/glue emission and missing-symbol diagnostics at the authored selection. No placeholder or temporary API is published.]
-            [: Accepted Builder binding-backed WebGL2 package. WebGL1 is outside current scope. [$html:<code>graphics.gl</code>] is the initial implementation area. [$html:<code>graphics.frame</code>] is accepted scope that waits for an accepted host-to-Moth execution mechanism, never a polling stand-in. The shared binding boundary now supports fixed U32 constants for closed-domain values such as primitive modes, but nested annotated symbol paths, cross-package opaque type references for the [$html:<code>@builder/web/canvas</code>] canvas handle and bulk numeric and byte data transfer remain pending for a useful v1. The package still publishes no symbols and renders nothing.]
-        ]
-
-        [data:
+        [matrix_data:
             [: MON static project builder]
-            [: Deferred]
-            [: None]
-            [: Accepted late follow-up for compile-time-known [$html:<code>.mon</code>] assets through normal build output ownership. No command, source kind, builder registration, package surface or output writes are implemented. The documented Rust-only codec contract implies none of these.]
+            [:[status_deferred]]
+            [: None (design only)]
+            [$md: Accepted late follow-up for compile-time `.mon` assets. No command, source kind, builder registration or output writes exist yet.]
         ]
     ]
 ]
@@ -434,12 +303,11 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     ## Maintenance rule
 
-    Keep this page concise but useful as a handoff between package iterations.
-
-    - Record the important common missing operations while a package is being worked on.
-    - Move implementation sequencing and unaccepted package ideas to `docs/roadmap/roadmap.md`.
-    - Keep backend implementation status on @../ (the compiler progress matrix).
-    - Keep package API explanations and examples in `docs/docs/packages/**`.
-    - Add a new package row only after that package's scope and semantic contract have been deliberately considered.
-    - Do not invent package origins or tiers to classify importance. Use only the package model accepted by the canonical package documentation.
+    - Move a surface out of the gap register into **Completed Alpha
+      capabilities** once its material limitations are closed.
+    - Keep sequencing and unaccepted ideas in `docs/roadmap/roadmap.md`,
+      backend progress on @../ (Compiler Progress) and user-facing API docs in
+      `docs/docs/packages/**`.
+    - Add a new package row only after its scope and contract are deliberately
+      considered.
 ]
