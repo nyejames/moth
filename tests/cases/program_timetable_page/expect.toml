@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "Today: (09:00) lesson 1, (09:50) lesson 2 room 20, (10:40) lesson 3, !(12:15) lesson 4 room 40\nTomorrow: nothing planned\nBells: 09:00 23:55 00:05\n540 640 735"

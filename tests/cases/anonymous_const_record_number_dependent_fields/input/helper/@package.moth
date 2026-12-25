@@ -1,0 +1,4 @@
+$export
+Kept type T = (value T)
+$export
+shared #= (box = Kept(9))

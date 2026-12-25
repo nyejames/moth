@@ -858,16 +858,7 @@ impl BoundaryExport<'_, '_> {
                 if previous.contains(&(Cow::Borrowed(member.as_ref()), once)) {
                     continue;
                 }
-                let projected = match &self.entry_ports[holder.0 as usize] {
-                    EntryPort::Value { parameter, path } => Some(extend_export_port(
-                        typed::ExportPort::Cell(CallParameterPath {
-                            index: *parameter,
-                            path: path.to_vec(),
-                        }),
-                        selector,
-                    )),
-                    _ => None,
-                };
+                let projected = entry_child_export(&self.entry_ports[holder.0 as usize], selector);
                 let cell = CellId::Projected(value.id, field);
                 self.encode_family_member(
                     (ty, &target),
@@ -1088,6 +1079,21 @@ fn export_selectors(export: &typed::ExportPort) -> &[CallField] {
         typed::ExportPort::Cell(path) | typed::ExportPort::RetainedSlot(path) => &path.path,
         typed::ExportPort::Binding(_) | typed::ExportPort::PrivateTerminal(_) => &[],
     }
+}
+
+/// The route a new allocation takes when it is stored below an entry value.
+///
+/// Entry ports name positions below a collapsed element, which export routes must not.
+fn entry_child_export(holder: &EntryPort, selector: CallField) -> Option<typed::ExportPort> {
+    let EntryPort::Value { parameter, path } = holder else {
+        return None;
+    };
+    let root = typed::ExportPort::Cell(CallParameterPath {
+        index: *parameter,
+        path: Vec::new(),
+    });
+    let selectors = path.iter().copied().chain([selector]);
+    Some(selectors.fold(root, extend_export_port))
 }
 
 fn extend_export_port(mut export: typed::ExportPort, selector: CallField) -> typed::ExportPort {
@@ -1672,15 +1678,7 @@ impl SparseFunction {
                         .iter()
                         .map(|value| CellId::Projected(value.id, field))
                         .collect();
-                    let path = match &self.ports[holder.0 as usize] {
-                        EntryPort::Value { parameter, path } => {
-                            Some(ExportPort::Cell(CallParameterPath {
-                                index: *parameter,
-                                path: path.iter().copied().chain([selector]).collect(),
-                            }))
-                        }
-                        _ => None,
-                    };
+                    let path = entry_child_export(&self.ports[holder.0 as usize], selector);
                     (
                         ty,
                         CellPort::Edge(ObjectRef::Entry(holder), selector),

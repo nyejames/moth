@@ -496,7 +496,7 @@ pub(in crate::compiler_frontend::ast::templates) fn apply_head_receiver(
     )?;
     let aggregate = typed_aggregate.or(late_aggregate);
     let reference =
-        compose_wrapper_application(store, inputs, reference.root, &schema, fill, aggregate)?;
+        compose_wrapper_application(store, inputs, reference, &schema, fill, aggregate)?;
     let mut application =
         TemplateIrNode::new(TemplateIrNodeKind::ChildTemplate { reference }, span);
     application.is_head_receiver_application = true;

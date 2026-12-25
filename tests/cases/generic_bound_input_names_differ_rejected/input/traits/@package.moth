@@ -1,0 +1,10 @@
+-- One method satisfies both traits, but each names its inputs in its own order.
+$export
+WIDE = {
+    size {This, width I32, height I32 -> String},
+}
+
+$export
+TALL = {
+    size {This, height I32, width I32 -> String},
+}

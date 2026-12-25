@@ -1,0 +1,7 @@
+-- Only a call settles `T`, so no default can have its type, even when every call supplies the argument.
+pick type T {value T, other T = 2 -> T:
+    return other
+}
+
+$runtime
+[:[pick(3, 4)]]

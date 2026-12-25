@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["selected=2", "length=3"]
+rendered_output_exact = "kept=2\nchanged=8\nset refused\nmissing=-1\npoint=1,2 length=3"

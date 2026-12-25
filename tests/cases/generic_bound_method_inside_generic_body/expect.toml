@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "<crate of goods> <crate of goods> <crate of goods> <crate of goods> tagged\npallet with crate of goods envelope with letter"

@@ -1,0 +1,41 @@
+@layout clock
+@layout row
+@layout section
+
+opening #= 540
+settings #= (length = 50, gap = 15, lessons = 4)
+
+-- The fourth lesson's start leaves room for every break so far. Earlier lessons run back to back.
+starts_at {lesson I32 -> I32:
+    start ~= opening
+    loop 1 to lesson {
+        ~start += settings.length
+        if lesson > 3 {
+            ~start += settings.gap
+        }
+    }
+    return start
+}
+
+late {lesson I32 -> Bool:
+    return starts_at(lesson) >= 700
+}
+
+day {lessons I32 -> String:
+    return [loop 1 through lessons |lesson|:[if late(lesson):!][row, clock_text(starts_at(lesson)):lesson [lesson][if lesson % 2 is 0: room [lesson * 10]]][if lesson < lessons:, ]]
+}
+
+clock_text {minutes I32 -> String:
+    hour = minutes // 60
+    minute = minutes % 60
+    return [:[if hour < 10:0][hour]:[if minute < 10:0][minute]]
+}
+
+$runtime
+[section:[in title:Today][day(settings.lessons)]]
+$runtime
+[section:[in title:Tomorrow]]
+$runtime
+[section:[in title:Bells][clock(opening)] [clock(-5)] [clock(1445)]]
+$runtime
+[:[starts_at(1)] [starts_at(3)] [starts_at(4)]]

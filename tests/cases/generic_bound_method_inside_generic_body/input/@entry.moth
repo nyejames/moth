@@ -1,0 +1,58 @@
+-- A generic body never writes the method its callee's bound selects, and `Crate` is not visible here.
+@crates pack
+@crates labelled
+@crates LABELLED
+@lib tag
+@lib MARKED
+@lib Envelope
+@lib post
+
+direct type T {value T -> String:
+    return labelled(pack(value))
+}
+
+twice type T {value T -> String:
+    return direct(pack(value))
+}
+
+qualified type T {value T -> String:
+    return @crates labelled(pack(value))
+}
+
+-- The method that satisfies `STACKED` declares a bound of its own, which nothing here names.
+STACKED = {
+    stacked {This -> String},
+}
+
+Pallet type T = (load T)
+
+stacked type T is LABELLED {this Pallet of T -> String:
+    return [:pallet with [this.load.label()]]
+}
+
+Pallet must STACKED
+
+stack type T is STACKED {item T -> String:
+    return item.stacked()
+}
+
+nested type T {value T -> String:
+    return stack(Pallet(pack(value)))
+}
+
+-- Here the imported method's bound is the only route to `marked`.
+Letter type T = (text T)
+
+marked type T {this Letter of T -> String:
+    return "letter"
+}
+
+Letter must MARKED
+
+send type T {value T -> String:
+    return post(Envelope(Letter(value)))
+}
+
+$runtime
+[:[direct(1)] [direct("a")] [twice(1)] [qualified(1)] [tag(1)]
+[nested(1)] [send(1)]]

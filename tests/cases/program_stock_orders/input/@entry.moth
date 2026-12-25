@@ -1,0 +1,26 @@
+@stock Line
+@stock Stock
+@stock place
+
+show {stock Stock:
+    io.line([:bolt=[stock.level_of("bolt")] nut=[stock.level_of("nut")] gear=[stock.level_of("gear")] moves=[stock.moves]])
+}
+
+order {stock ~Stock, name String, lines [Line]:
+    placed = place(~stock, lines) catch |err| {
+        io.line([:[name] refused [err.code]: [err.message]])
+        show(stock)
+        return
+    }
+    io.line([:[name] placed [placed]])
+    show(stock)
+}
+
+stock ~= Stock(["bolt" = 10, "nut" = 4, "gear" = 1])
+show(stock)
+order(~stock, "Priya", [Line("bolt", 3), Line("nut", 4)])
+order(~stock, "Rob", [Line("bolt", 5), Line("gear", 2)])
+order(~stock, "Emmy", [Line("bolt", 7), Line("bolt", 1)])
+order(~stock, "Huw", [Line("cog", 1)])
+order(~stock, "Priya", [Line("gear", 1), Line("bolt", 7)])
+order(~stock, "Rob", [])

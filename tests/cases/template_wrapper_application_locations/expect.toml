@@ -1,0 +1,21 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+body <b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>
+value <b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>|<b class="red">Hi</b>
+unfilled <b class="">Hi</b>|<b class="">Hi</b>|<b class="">Hi</b>|<b class="">Hi</b>
+typed_body <i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>
+typed_value <i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>|<i id="7">Hi</i>
+defaults (q/3/x)|(q/3/x)|(q/3/x)|(q/3/x)
+supplied (z/4/x)|(z/4/x)|(z/4/x)|(z/4/x)
+markdown <h1>Head</h1> x|<h1>Head</h1> x|<h1>Head</h1> x|<h1>Head</h1> x
+nested <p>X </p><p>X </p> x<p> Y</p><p> Y</p>|<p>X </p><p>X </p> x<p> Y</p><p> Y</p>|<p>X </p><p>X </p> x<p> Y</p><p> Y</p>|<p>X </p><p>X </p> x<p> Y</p><p> Y</p>
+aliased <b class="red">Hi</b>|<b class="red">Hi</b>
+below 234
+runtime_body <b class="Priya">Hi Priya</b>|<b class="Priya">Hi Priya</b>|<b class="Priya">Hi Priya</b>|<b class="Priya">Hi Priya</b>
+runtime_typed <i id="5">Priya</i>|<i id="5">Priya</i>|<i id="5">Priya</i>|<i id="5">Priya</i>
+runtime_filled (Priya/3/x)|(Priya/3/x)|(Priya/3/x)|(Priya/3/x)
+runtime_nested <p>X </p><p>X </p> Priya<p> Y</p><p> Y</p>|<p>X </p><p>X </p> Priya<p> Y</p><p> Y</p>|<p>X </p><p>X </p> Priya<p> Y</p><p> Y</p>|<p>X </p><p>X </p> Priya<p> Y</p><p> Y</p>"""

@@ -1,0 +1,42 @@
+-- Each field settles its own numbers, because no later receiver can type them.
+@helper shared
+Box type T = (value T)
+Maybe type T = (value T?, name String)
+
+wide #U64 = 5
+fields #= (
+    whole = Box(1),
+    real = Box(1.5),
+    wide = Box(wide),
+    maybe = Maybe(7, "seven"),
+    listed = [Box(2), Box(3)],
+    nested = (inner = Box(4)),
+    lines = [:[loop 0 to 3 |index|:[index]]],
+)
+-- The record waits for const calls between fields and inside a fragment.
+called #= (first = Box(next(1) + 1), plain = next(5), rest = [Box(next(8))])
+next #{value I32 -> I32:
+    return value + 1
+}
+
+local {-> String:
+    body #= (only = Box(6), count = 2)
+    return [:[body.only.value][: [body.count]]]
+}
+
+sum {boxes [Box of I32] -> I32:
+    total ~= 0
+    loop boxes |item| {
+        ~total += item.value
+    }
+    return total
+}
+
+$runtime
+[:[fields.whole.value] [fields.real.value] [fields.wide.value] [fields.maybe.name]]
+$runtime
+[:[sum(fields.listed)] [fields.nested.inner.value] [fields.lines.length()]]
+$runtime
+[:[called.first.value] [called.plain] [sum(called.rest)]]
+$runtime
+[:[local()] [shared.box.value]]

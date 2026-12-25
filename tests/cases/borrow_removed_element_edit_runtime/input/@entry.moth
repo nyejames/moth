@@ -1,0 +1,49 @@
+-- A function may replace the text, records and collections of an element it removes.
+Label = (text String)
+Entry = (name String, note String, label Label, tags [String])
+
+entry {name String -> Entry:
+    return Entry(name, "note", Label("label"), ["tag"])
+}
+
+show {entries [Entry] -> String:
+    return [:[loop entries |item|:<[item.name] [item.note] [item.label.text][loop item.tags |tag|: [tag]]>]]
+}
+
+rename {entries ~[Entry], name String -> Error!:
+    taken ~= ~entries.remove(0)!
+    ~taken.name = name
+    ~taken.note = "edited"
+    io.line([:dropped [taken.name] [taken.note]])
+}
+
+take {entries ~[Entry], tag String -> Entry, Error!:
+    taken ~= ~entries.remove(0)!
+    ~taken.label.text = "inner"
+    ~taken.label = Label([:[taken.label.text] again])
+    ~taken.tags.push("old")
+    ~taken.tags = [tag]
+    ~taken.tags.push("last")
+    return taken
+}
+
+run {-> String:
+    entries ~= [entry("Priya"), entry("Rob"), entry("Emmy")]
+    rename(~entries, "Huw") catch {
+        io.line("unreachable")
+    }
+    taken = take(~entries, "new") catch then entry("missing")
+    left = show(entries)
+    ~entries.push(taken)
+    return [:[left]|[show(entries)]]
+}
+
+empty {-> String:
+    entries ~[Entry] = []
+    taken = take(~entries, "new") catch then entry("missing")
+    return show([taken])
+}
+
+$runtime
+[:[run()]
+[empty()]]

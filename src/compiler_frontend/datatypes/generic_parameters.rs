@@ -7,10 +7,14 @@
 use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::{
+    GenericParameterId, GenericParameterListId, TypeId,
+};
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
+use crate::compiler_frontend::traits::ids::TraitId;
 use moth_lexical::identifier::is_reserved_dec_family_name;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -137,9 +141,30 @@ pub(crate) struct GenericParameterScope {
 /// inferred concrete `TypeId`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActiveGenericTypeContext {
+    /// The body's own declaration. Its parameters may share a generic type's identities.
+    pub(crate) parameter_list_id: GenericParameterListId,
     pub(crate) parameter_scope: GenericParameterScope,
     pub(crate) substitutions: Option<FxHashMap<GenericParameterId, TypeId>>,
     pub(crate) source_parameter_by_rebased_path: FxHashMap<PathId, GenericParameterId>,
+}
+
+impl ActiveGenericTypeContext {
+    /// Returns the trait bounds the body's own declaration places on one of its parameters.
+    ///
+    /// A public receiver method shares its type's parameter identities but declares its own
+    /// bounds, so the bounds recorded for the identity belong to the type and may differ.
+    pub(crate) fn declared_bounds<'environment>(
+        &self,
+        parameter_id: GenericParameterId,
+        type_environment: &'environment TypeEnvironment,
+    ) -> Option<&'environment [TraitId]> {
+        type_environment
+            .generic_parameters(self.parameter_list_id)?
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == parameter_id)
+            .map(|parameter| parameter.trait_bounds.as_slice())
+    }
 }
 
 /// A generic parameter visible while resolving one declaration.

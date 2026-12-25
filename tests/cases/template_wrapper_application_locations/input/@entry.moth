@@ -1,0 +1,86 @@
+@parts panel_part, typed_part, filled_part, note_part, marked_part
+@lib panel, typed, filled, note, marked, renamed
+@lib as lib
+
+-- Each line applies one wrapper declared in this file, in another file of this module, behind a
+-- re-export and through the namespace. The four results on a line must be identical.
+panel_local #= [$html:<b class="[from style]">[from]</b>]
+typed_local #= [$html:<i id="[from id I32]">[from, String]</i>]
+filled_local #= [:([from tone = "q"]/[from size I32 = 3]/[from])]
+note_local #= [$md:
+# Head
+[from]
+]
+marked_local #= [$md:X [from] Y]
+
+red #= "red"
+name { -> String:
+    return "Priya"
+}
+
+body #= [:[panel_local:[in style:red]Hi]|[panel_part:[in style:red]Hi]|[panel:[in style:red]Hi]|[lib.panel:[in style:red]Hi]]
+value #= [:[panel_local, [in style, red]:Hi]|[panel_part, [in style, red]:Hi]|[panel, [in style, red]:Hi]|[lib.panel, [in style, red]:Hi]]
+unfilled #= [:[panel_local:Hi]|[panel_part:Hi]|[panel:Hi]|[lib.panel:Hi]]
+typed_body #= [:[typed_local:[in id:[7]]Hi]|[typed_part:[in id:[7]]Hi]|[typed:[in id:[7]]Hi]|[lib.typed:[in id:[7]]Hi]]
+typed_value #= [:[typed_local, [in id, 7]:Hi]|[typed_part, [in id, 7]:Hi]|[typed, [in id, 7]:Hi]|[lib.typed, [in id, 7]:Hi]]
+defaults #= [:[filled_local:x]|[filled_part:x]|[filled:x]|[lib.filled:x]]
+supplied #= [:[filled_local, [in size, 4]:[in tone:z]x]|[filled_part, [in size, 4]:[in tone:z]x]|[filled, [in size, 4]:[in tone:z]x]|[lib.filled, [in size, 4]:[in tone:z]x]]
+markdown #= [:[note_local: x]|[note_part: x]|[note: x]|[lib.note: x]]
+nested #= [:[marked_local:[marked_local: x]]|[marked_part:[marked_part: x]]|[marked:[marked: x]]|[lib.marked:[lib.marked: x]]]
+stored #= [in style, red]
+aliased #= [:[renamed, stored:Hi]|[lib.renamed:[stored]Hi]]
+
+$runtime
+[:body [body]
+]
+$runtime
+[:value [value]
+]
+$runtime
+[:unfilled [unfilled]
+]
+$runtime
+[:typed_body [typed_body]
+]
+$runtime
+[:typed_value [typed_value]
+]
+$runtime
+[:defaults [defaults]
+]
+$runtime
+[:supplied [supplied]
+]
+$runtime
+[:markdown [markdown]
+]
+$runtime
+[:nested [nested]
+]
+$runtime
+[:aliased [aliased]
+]
+
+-- Defaults can apply a wrapper which is declared below them, by body and by head.
+Box = (body [I32] = [below:[7]], head [I32] = [below, 7, 8:])
+count {values [I32] = [below:[7][8][9]] -> I32:
+    return values.length()
+}
+below #[I32] = [:[0][from]]
+$runtime
+[:below [Box().body.length()][Box().head.length()][count()]
+]
+
+-- The same applications planned at runtime.
+$runtime
+[:runtime_body [panel_local:[in style:[name()]]Hi [name()]]|[panel_part:[in style:[name()]]Hi [name()]]|[panel:[in style:[name()]]Hi [name()]]|[lib.panel:[in style:[name()]]Hi [name()]]
+]
+$runtime
+[:runtime_typed [typed_local, [in id, name().length()]:[name()]]|[typed_part, [in id, name().length()]:[name()]]|[typed, [in id, name().length()]:[name()]]|[lib.typed, [in id, name().length()]:[name()]]
+]
+$runtime
+[:runtime_filled [filled_local:[in tone:[name()]]x]|[filled_part:[in tone:[name()]]x]|[filled:[in tone:[name()]]x]|[lib.filled:[in tone:[name()]]x]
+]
+$runtime
+[:runtime_nested [marked_local:[marked_local: [name()]]]|[marked_part:[marked_part: [name()]]]|[marked:[marked: [name()]]]|[lib.marked:[lib.marked: [name()]]]
+]

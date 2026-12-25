@@ -1,0 +1,19 @@
+$export
+SIZED = {
+    size {This, width I32, height I32 -> String},
+}
+
+$export
+Frame = (name String)
+
+-- The method names its inputs in the opposite order to the trait.
+size {this Frame, height I32, width I32 -> String:
+    return [:[this.name] first [height] second [width]]
+}
+
+Frame must SIZED
+
+$export
+fixed_size type T is SIZED {item T -> String:
+    return item.size(width = 1, height = 2)
+}

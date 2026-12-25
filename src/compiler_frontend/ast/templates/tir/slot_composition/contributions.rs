@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::templates::template::{
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
-use crate::compiler_frontend::ast::templates::tir::prepare_rebuilt_slot_loop_aggregate_wrapper;
+use crate::compiler_frontend::ast::templates::tir::render_unit::build_aggregate_wrapper_candidate_root_from_tir_nodes;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
     TemplateTirReference,
@@ -34,9 +34,8 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
 use super::helpers::{
-    children_of_node, extra_loose_content_without_default_slot_error,
-    internal_infrastructure_failure, loose_content_without_default_slot_error,
-    unknown_slot_target_error,
+    children_of_node, internal_infrastructure_failure, unknown_slot_target_error,
+    unroutable_loose_content_error,
 };
 use crate::compiler_frontend::ast::templates::tir::slot_layout::TirSlotSchema;
 
@@ -633,11 +632,6 @@ impl RoutedPayloadTyping<'_> {
                         let present =
                             self.store
                                 .derive_present_payload(id, payload, self.expressions)?;
-                        prepare_rebuilt_slot_loop_aggregate_wrapper(
-                            self.store,
-                            &mut [present],
-                            argument.output(),
-                        )?;
                         return self.type_node(present, argument, false);
                     }
                     contributed
@@ -691,7 +685,7 @@ impl RoutedPayloadTyping<'_> {
                     )
                 });
                 let typed = self.type_node(body, argument, false)?;
-                let routed = self.routed_loop_aggregate(aggregate, argument)?;
+                let routed = self.routed_loop_aggregate(id, aggregate, argument)?;
                 if body == typed && aggregate == routed {
                     return Ok(id);
                 }
@@ -834,16 +828,29 @@ impl RoutedPayloadTyping<'_> {
         )))
     }
 
-    /// Ordered loops replay their iteration body directly. Text preparation
-    /// represents a plain loop's identity wrapper as one aggregate marker.
+    /// Selects the aggregate wrapper a control needs in its receiving slot.
+    ///
+    /// An ordered loop streams its members and has no wrapper. A text loop replays its joined
+    /// output through one, whose identity form is a single aggregate marker. A stored collection
+    /// loop gains that marker here: runtime lowering would otherwise drop everything it renders.
     fn routed_loop_aggregate(
-        &self,
+        &mut self,
+        control: TemplateIrNodeId,
         aggregate: Option<TemplateIrNodeId>,
         argument: RoutedSlotArgument,
     ) -> ContributionResult<Option<TemplateIrNodeId>> {
-        let Some(wrapper) = aggregate.filter(|_| argument.output().is_ordered()) else {
-            return Ok(aggregate);
+        let is_ordered = argument.output().is_ordered();
+        let Some(wrapper) = aggregate else {
+            let is_loop = matches!(self.node(control)?.kind, TemplateIrNodeKind::Loop { .. });
+            return if is_loop && !is_ordered {
+                build_aggregate_wrapper_candidate_root_from_tir_nodes(&[], self.store).map(Some)
+            } else {
+                Ok(None)
+            };
         };
+        if !is_ordered {
+            return Ok(aggregate);
+        }
         let wrapper = self.node(wrapper)?;
         if let TemplateIrNodeKind::Sequence { children } = &wrapper.kind
             && let [marker] = children.as_slice()
@@ -1083,11 +1090,20 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             continue;
         }
 
-        if schema.positional_slots.is_empty() {
-            return Err(loose_content_without_default_slot_error(fill_span).into());
-        }
-
-        return Err(extra_loose_content_without_default_slot_error(fill_span).into());
+        chunk.trim_layout(&contributions.authored_nodes, store, string_table)?;
+        let refused = chunk
+            .nodes
+            .first()
+            .map(|&first| loose_node_or_error(store, contributions.authored_nodes[first].node))
+            .transpose()?
+            .and_then(|node| node.span);
+        return Err(unroutable_loose_content_error(
+            schema,
+            refused.or(fill_span),
+            store,
+            string_table,
+        )
+        .into());
     }
     contributions
         .authored_nodes

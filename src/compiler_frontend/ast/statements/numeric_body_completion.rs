@@ -46,6 +46,7 @@ use crate::compiler_frontend::ast::expressions::mutation::{
     CompoundAssignmentReadyInput, evaluate_compound_assignment_with_ready_rhs,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
+use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
 use crate::compiler_frontend::ast::expressions::parse_expression_places::{
     place_expression_from_expression, place_expression_is_mutable,
 };
@@ -484,6 +485,62 @@ pub(crate) fn complete_numeric_initializer(
             completion.apply_suffix(value, suffix)
         },
     )
+}
+
+/// Complete an operand's numeric positions before the construct around it.
+///
+/// WHAT: parses in a scope with its own numeric tables, then settles any fragment that waits
+/// for them, such as a generic constructor inferred from a literal.
+/// WHY: the enclosing template or record may still hold unfinished positions, which this can't
+/// complete.
+pub(in crate::compiler_frontend::ast) fn parse_independent_operand(
+    resources: ExpressionParseResources<'_, '_, '_>,
+    parse: impl FnOnce(ExpressionParseResources<'_, '_, '_>) -> Result<OwnedExpr, ExpressionParseError>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let suspended = resources
+        .scope_context
+        .directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericInitializer(..)));
+    let (scope, deferral) =
+        if let Some(DirectiveFrame::NumericInitializer(saved, position)) = suspended {
+            resources.token_stream.set_position(position)?;
+            (saved.resume(resources.scope_context), None)
+        } else {
+            let scope = resources.scope_context.new_independent_operand_context();
+            let parsed = parse(ExpressionParseResources {
+                scope_context: &scope,
+                token_stream: resources.token_stream,
+                type_interner: resources.type_interner,
+                expression_builder: resources.expression_builder,
+                const_values: resources.const_values,
+                string_table: resources.string_table,
+                path_fork: resources.path_fork,
+                ..resources
+            });
+            match parsed {
+                Err(error @ ExpressionParseError::NumericDeferral(_)) => (
+                    scope,
+                    Some(error.take_numeric_deferral("an independent operand")?),
+                ),
+                parsed => return parsed,
+            }
+        };
+    let completed = complete_numeric_initializer(
+        deferral,
+        DeferredExpressionServices {
+            context: &scope,
+            type_interner: resources.type_interner,
+            expression_builder: resources.expression_builder,
+            const_values: resources.const_values,
+            string_table: resources.string_table,
+            path_fork: resources.path_fork,
+        },
+    );
+    DirectiveFrame::retain(completed, || {
+        DirectiveFrame::NumericInitializer(
+            Box::new(scope.suspend()),
+            resources.token_stream.position(),
+        )
+    })
 }
 
 impl NumericProgress {

@@ -1,0 +1,2 @@
+$export
+column #= [$html:<div style="[from style]">[from String]</div>]

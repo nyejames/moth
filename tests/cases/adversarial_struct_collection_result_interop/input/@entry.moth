@@ -10,9 +10,15 @@ load_index {items ~[I32], idx I32  -> I32, Error!:
 point = Point(1, 2)
 values ~= [point.x, point.y, 3]
 ~values.set(2, 8) catch {
+    io.line("set failed")
 }
-selected = load_index(~values, 1) catch {
-    then 0
+kept = load_index(~values, 1) catch then -1
+io.line([:kept=[kept]])
+changed = load_index(~values, 2) catch then -1
+io.line([:changed=[changed]])
+~values.set(3, 9) catch {
+    io.line("set refused")
 }
-io.line([: selected=[selected]])
-io.line([: length=[values.length()]])
+missing = load_index(~values, 3) catch then -1
+io.line([:missing=[missing]])
+io.line([:point=[point.x],[point.y] length=[values.length()]])

@@ -477,10 +477,10 @@ impl TypeEnvironment {
 
     /// Returns the trait bounds recorded on a canonical generic parameter.
     ///
-    /// WHAT: looks up the parameter by semantic ID using the direct index.
-    /// WHY: executable body parsing can see only a receiver `TypeId` or concrete substitution;
-    ///      bound-method dispatch still needs the declaration-site bounds without rebuilding
-    ///      generic metadata in AST lookup code.
+    /// WHAT: the bounds of the declaration that owns the parameter, looked up by semantic ID.
+    /// WHY: method and cast lookup in a generic body must not use this for the body's own
+    ///      parameters. A method can share its type's parameter but declare other bounds, so that
+    ///      lookup asks `ActiveGenericTypeContext::declared_bounds` instead.
     pub(crate) fn trait_bounds_for_generic_parameter(
         &self,
         parameter_id: GenericParameterId,

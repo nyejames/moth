@@ -1,0 +1,18 @@
+@traits HEFTS
+@traits WEIGHS
+
+$export
+Light = (
+    grams I32,
+)
+
+weigh {this Light -> I32:
+    return this.grams
+}
+
+label {this Light, unit String -> String:
+    return [:[this.grams][unit]]
+}
+
+Light must WEIGHS
+Light must HEFTS

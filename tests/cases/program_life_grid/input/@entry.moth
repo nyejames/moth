@@ -1,0 +1,72 @@
+parse {source [String] -> [[Bool]]:
+    return [loop source |line|:[:[loop line |symbol|:[symbol is '#']]]]
+}
+
+draw {grid [[Bool]] -> String:
+    return [loop grid |row, index|:[if index > 0:/][loop row |alive|:[if alive:#][if not alive:.]]]
+}
+
+alive_at {grid [[Bool]], row I32, column I32 -> I32:
+    cells = grid.get(row) catch then []
+    alive = cells.get(column) catch then false
+    return if alive then 1 else 0
+}
+
+neighbours {grid [[Bool]], row I32, column I32 -> I32:
+    count ~= 0
+    loop -1 through 1 |down| {
+        loop -1 through 1 |across| {
+            if down is 0 and across is 0 {
+                continue
+            }
+            ~count += alive_at(grid, row + down, column + across)
+        }
+    }
+    return count
+}
+
+step {grid [[Bool]] -> [[Bool]]:
+    next ~[[Bool]] = []
+    loop grid |cells, row| {
+        line ~[Bool] = []
+        loop cells |alive, column| {
+            near = neighbours(grid, row, column)
+            ~line.push(near is 3 or (alive and near is 2))
+        }
+        ~next.push(line)
+    }
+    return next
+}
+
+same {left [[Bool]], right [[Bool]] -> Bool:
+    return draw(left) is draw(right)
+}
+
+-- Returns how many steps pass before the grid repeats, or `none` within the limit.
+period {start [[Bool]], limit I32 -> I32?:
+    seen ~[[[Bool]]] = [start]
+    loop 1 through limit |turn| {
+        last = seen.get(turn - 1) catch then []
+        next = step(last)
+        if same(next, start) {
+            return turn
+        }
+        ~seen.push(next)
+    }
+    return none
+}
+
+show {name String, source [String]:
+    grid = parse(source)
+    after = step(grid)
+    text = if period(grid, 4) is |turns| then [:repeats after [turns]] else "does not repeat"
+    io.line([:[name] [draw(grid)] -> [draw(after)] [text]])
+}
+
+show("blinker", [".....", "..#..", "..#..", "..#..", "....."])
+show("block", ["....", ".##.", ".##.", "...."])
+show("lonely", ["...", ".#.", "..."])
+show("corner", ["##", "#."])
+glider ~= parse([".#...", "..#..", "###..", ".....", "....."])
+loop 0 to 4 { ~glider = step(glider) }
+io.line([:glider [draw(glider)]])

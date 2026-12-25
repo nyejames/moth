@@ -70,6 +70,9 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::TraitRequirementDefaultValue => {
             "Trait requirements cannot declare default parameter values.".to_string()
         }
+        InvalidSignatureMemberReason::GenericDefaultValue => {
+            "A default can't depend on a generic parameter. Give this parameter a concrete type or remove its default.".to_string()
+        }
         InvalidSignatureMemberReason::MissingDefaultValue => {
             "Expected a default value after '='.".to_string()
         }

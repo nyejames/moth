@@ -43,7 +43,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     generics_traits_api, names_declarations,
 };
 use crate::compiler_frontend::compiler_messages::{
-    InvalidDeclarationReason, InvalidReceiverDeclarationReason, PublicGenericOwnerKind,
+    InvalidDeclarationReason, InvalidReceiverDeclarationReason, InvalidSignatureMemberReason,
+    PublicGenericOwnerKind,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
@@ -440,6 +441,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 signature,
                 &resolved_signature,
                 self.path_fork,
+            )?;
+        }
+        if !generic_parameters.is_empty() && signature.has_defaults {
+            let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "function header has no prepared source token owner",
+                )
+            })?;
+            reject_generic_parameter_defaults(
+                &signature.parameters,
+                &resolved_signature.signature.parameters,
+                &self.type_environment,
+                &signature_cursor(&owner_tokens)?,
             )?;
         }
         // Receiver methods are never exported, so the export gate above never reaches them.
@@ -1432,6 +1447,38 @@ fn validate_const_function_declaration(
         .into());
     }
 
+    Ok(())
+}
+
+/// Refuse a default whose declared type a call still has to infer, including a callback's inputs.
+fn reject_generic_parameter_defaults(
+    members: &[SignatureMemberSyntax],
+    parameters: &[FunctionParameter],
+    type_environment: &TypeEnvironment,
+    source_owner: &AstCursor,
+) -> Result<(), ExpressionParseError> {
+    for (member, parameter) in members.iter().zip(parameters) {
+        if let Some(default) = member.default
+            && type_environment.contains_generic_parameter(parameter.type_id)
+        {
+            let default = source_owner.signature_default_cursor(default)?;
+            let diagnostic = names_declarations::invalid_signature_member(
+                InvalidSignatureMemberReason::GenericDefaultValue,
+                Some(default.current_span()),
+            );
+            return Err(signature_member_error_with_span(diagnostic.into(), member));
+        }
+        if let (SignatureMemberKind::Callback(slot), Some(contract)) =
+            (&member.kind, &parameter.callback)
+        {
+            reject_generic_parameter_defaults(
+                &slot.parameters,
+                &contract.signature.parameters,
+                type_environment,
+                source_owner,
+            )?;
+        }
+    }
     Ok(())
 }
 

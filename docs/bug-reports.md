@@ -84,19 +84,6 @@ The base renders the receiverless probes as text. Those rows compare the same so
 - Repeated catches inside collection loops grow faster still. Found during the 8B slot loop work and reproduced on `9dcc0cff7`. Debug `moth check --terse` on a function `probe {matrix [[I32]] -> String:` holding two, four or six distinct copies of `first [I32] = [loop matrix |row|:[row.get(0) catch then 0]]` took 0.05 s, 0.83 s and 35.6 s. The same count of plain mapping loops stayed near 0.1 s at four copies. Profile which validation stage owns the growth before changing it.
 - Runtime slot loop applications compound the same growth. `slot_loop_local` was split into several functions after one function which built three `[String]` values with ordinary loops and returned `[:[cells:[a]]|[cells:[b]]|[cells:[c]]]` took about 20 s to check. A reconstruction of that shape now takes 63 ms in a release check, down from 1.8 s before the lowering change, or 324 ms with `by 2`, down from 14.7 s.
 
-### Editing a removed Custom Type and pushing it back is a compiler error
-
-- Confirmed during the slot loop review, with the same result before and after its lowering change. Re-checked against `486f1efba`.
-- Owner: typed call-summary postcondition validation (`src/compiler_frontend/public_call_summary/typed/validation.rs:2133`).
-- Observed: `MOTH-INFRA-0001` (`public call summary allocation facts: invalid typed postcondition shape or reference`).
-- Minimal witnesses (no slot loop, `run` caller, `catch then` or push-back required), each with `P = (n String)`:
-  - `mutate {m ~[P]: x ~= ~m.remove(0) catch then P("none"); ~x.n = "EDIT"}` (ICE)
-  - `mutate {m ~[P]: x ~= m.get(0) catch then P("none"); ~x.n = "EDIT"}` (ICE)
-  - `mutate {m ~[P] -> Error!: x ~= ~m.remove(0)!; ~x.n = "EDIT"}` (ICE)
-- Passing controls:
-  - `mutate {m ~[P]: x ~= P("none"); ~x.n = "EDIT"}`
-  - `mutate {m ~[P]: x ~= ~m.remove(0) catch then P("none"); ~m.push(x)}`
-
 ### JavaScript text may allocate cells on a final named handoff
 
 - Found in the V4.1 r5 storage audit. Each named form below makes four text cells over three iterations. Inline the template or put it directly in the `if` branches and the builder needs no cells. The existing optional-transfer facts do not prove either named handoff, so lowering keeps the conservative storage class to preserve sharing.
@@ -312,27 +299,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - `crates/lappet/src/runtime/resource.rs:169-174` calls a `ResourceTable::get` borrow conflict unreachable; a crate-private host function calling `get` inside `with_access` reaches it and is misreported as `NotLive` (low value).
 - Investigate: fix in a Comments task for the owning area, or in the change that next touches each file.
 
-### Colon applications in field and parameter defaults
-
-- Found: 2026-12 value slots slice 1. Observed with colon applications, which that slice didn't change.
-- Where: AST constant scheduling, template head parsing after a declaration wait.
-- Observed: with `numbers #[I32] = [:[from]]` declared later, `Box = (values [I32] = [numbers, 7:])` plus `boxed #= Box()` reports that the head applies two receiving wrappers. `Box = (values [I32] = [numbers:[7]])` ends in the compiler bug `Directive operand resumed outside its suspended parser frame`. The colonless `[numbers, 7]` succeeds.
-- Investigate: how a suspended template head restores its receiver when it resumes.
-
-### Const functions stop field reads in const template loops
-
-- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
-- Where: AST const template folding, loop bodies.
-- Observed: with `P = (v I32)` and `a #[P] = [P(2)]`, the entry fragment `[:[loop a |i|:<[i.v]>]]` compiles. Adding any const function to the same module, even one nothing calls, rejects `i.v` with "Top-level const templates must be fully foldable at compile time".
-- Investigate: why declaring a const function changes how the fragment's loop folds.
-
-### Unannotated constant records with a generic constructor field end in a compiler bug
-
-- Found: 2026-12 value slots slice 1. The behaviour predates that slice.
-- Where: AST expression parsing, retained numeric operands at a declaration initializer.
-- Observed: with `B type T = (v T)`, `h #= (a = B(1))` and `h #= (a = [B(1)])` report `numeric-dependent expression at a compile-time declaration initializer cannot be retained`. `h #= B(1)` and `h #= [B(1)]` succeed.
-- Investigate: numeric completion for anonymous record fields.
-
 ### Generic constructor arguments ignore a wrapper slot's receiving type
 
 - Found: 2026-12 value slots slice 1. The behaviour predates that slice.
@@ -354,19 +320,50 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: `i #= [in r:[if false:["bad"]]]` or a zero-trip `[loop 0 to 0 |i|:["bad"]]` body is rejected for an `[I32]` slot in its own module. Imported, it's accepted and contributes nothing. A published insert carries only the operands that folding selected, so the importer has no type for the others.
 - Investigate: publish the types of unselected body children with the insert's control boundary.
 
-### A stored insert holding a loop renders nothing beside runtime content
+### A generated body forgets which generic parameter a receiver came from
 
-- Found: 2026-12 value slots slice 3. It predates value slots.
-- Where: runtime fragments which apply a stored insert whose body is a constant loop.
-- Observed: `i #= [in k:[loop [1, 2] |x|:[n]]]` with `n #= 7`, applied in a fragment that also makes a runtime call, renders `<>`. It should render `<77>`.
-- Investigate: why the constant loop's output is lost when the insert is routed into a runtime handoff.
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: `receiver_calls/mod.rs` and `receiver_calls/generic_bound_methods.rs` in `src/compiler_frontend/ast/field_access`. A generated body has concrete types, so only a direct read of a parameter still names its generic parameter.
+- Observed: requirements name a call's inputs, and those names can differ between traits and from the method.
+  - Two parameters with one concrete type and different bounds report `MOTH-RULE-0047` for `held = y` then `held.size(...)`, if the traits name the inputs differently or take a callback. `y.size(...)` works.
+  - Wherever the generic body can see the method, the method's own names win for the same `held` form, for a loop item, a `case` capture, a closure input or a field such as `b.v.weigh(...)`. With `A = {weigh {This, a I32, b I32 -> String}}` and `weigh {this L, b I32, a I32 ...}`, `held.weigh(a = 1, b = 2)` swaps the two values. **This is silent wrong output.** `x.weigh(...)` on the parameter itself is correct.
+  - The same receivers skip a guarantee that only the requirement's callback asks for: `h.w({n: return n + 1})` against `must NOT_FAIL` compiles where the method is visible and reports `MOTH-RULE-0091` when it's imported.
+- Investigate: keep the requirement that checking the generic body selected for each call, then look up only its method in each instance.
 
-### A stored insert refuses a body which is a loop
+### A trait requirement accepts a mistyped default on a callback's input
 
-- Found: 2026-12 value slots slice 3. It predates value slots.
-- Where: stored inserts whose body child is a constant loop.
-- Observed: with `n #[I32] = [:[from]]`, `i #= [in r:[loop [1, 2] |x|:[x]]]` reports "Const templates can only capture compile-time values in the template head", and `i #= [in r:[n, [loop [1, 2] |x|:[x]]]]` reports that the loop source must fold to a collection. The inline forms build.
-- Investigate: how the stored insert's loop binds its source and item when the definition is checked.
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: trait requirement resolution in `src/compiler_frontend/ast/module_ast/environment/traits.rs`.
+- Observed: `w {This, f {n This = "a" -> I32} -> I32}` is accepted, conforms and runs. The default has no effect, because only the selected method calls the callback.
+- Investigate: refuse defaults there, as a requirement's own parameters already do, or validate them.
+
+### Some generic-dependent defaults report the wrong cause
+
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: `signature_member_to_unresolved_type_declaration` in `src/compiler_frontend/ast/statements/functions.rs`, which parses a default before its generic type resolves.
+- Observed: `x T? = none` reports `MOTH-RULE-0053` and suggests the optional annotation it already has. `x [T] = []` and `x [String = T] = [=]` report `MOTH-TYPE-0002`. `x T = 2` reports the real cause, that a default can't depend on a generic parameter.
+- Investigate: refuse the default before parsing it.
+
+### A constant can't project from a generic constructor over a number
+
+- Found: 2026-12 post-closures hardening.
+- Where: numeric completion of a constant initializer or parameter default, `complete_numeric_initializer` in `src/compiler_frontend/ast/statements/numeric_body_completion.rs`.
+- Observed: with `B type T = (v T)` and `P = (v I32)`, `y #= B(2).v` reports `MOTH-RULE-0053`, "Constant 'y' is not compile-time resolvable". `y #= P(2).v`, `y #= B("a").v` and `b #= B(2)` with `y #= b.v` all fold. A parameter default such as `x I32 = B(2).v` is refused in the same way. A field default is stricter: `Z = (x I32 = P(k(1)).v)` with a const function `k` is refused, although a constant and a parameter default both fold it.
+- Investigate: fold the field read once the constructor's numbers are settled.
+
+### A constant collection rejects a number mix that a function accepts
+
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: ordered construction in a constant initializer.
+- Observed: with `half #{x I32 -> F64: ...}`, `h #= [1, half(3)]` reports a type mismatch. `[half(3), 1]` folds, and a function body accepts either order.
+- Investigate: let a later member type an earlier untyped number, as body completion does.
+
+### An untyped const template refuses a loop over untyped numbers
+
+- Found: 2026-12 value slots slice 3, as a stored insert problem. Narrowed in post-closures hardening: no slot or insert is needed.
+- Where: `forward` handling after body parsing in `src/compiler_frontend/ast/templates/create_template_node.rs`, for a constant with no declared output.
+- Observed: `t #= [:[loop [1, 2] |x|:[x]]]` reports "Const templates can only capture compile-time values in the template head", and so does `[x + 1]`. The same template builds in a function, with `t #[I32]`, with a declared `#[I32]` source or with a range source.
+- Investigate: complete the retained numeric members of an untyped constant's collection, as a function body does. Until then the message should ask for an output type.
 
 ### Const functions accept an optional map in a value slot
 
@@ -374,13 +371,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Where: `RoutedSlotArgument::member_role` in `src/compiler_frontend/ast/templates/tir/slot_layout.rs`.
 - Observed: with `w #[[String = I32]?] = [:[from r [String = I32]?]]`, a const function can declare `v = [w, [in r, m]]` for a map parameter `m`. The same function with a non-optional map slot is rejected at its definition.
 - Investigate: check the type inside the option without rejecting an explicit `none`.
-
-### Applying a `$md` wrapper with slots formats its body twice
-
-- Found: 2026-12 value slots slice 3. It predates predicates.
-- Where: const application of a `$md` wrapper which declares a slot.
-- Observed: with `r #= [$md:` / `# Head` / `[from]` / `]`, `[r: x]` renders `<p>&lt;h1&gt;Head&lt;/h1&gt; x</p>`. A `$md` template without slots renders `<h1>Head</h1>`.
-- Investigate: whether composition reruns the formatter over text the wrapper already formatted.
 
 ### A constant refuses an `Error` which a template folds
 
@@ -403,12 +393,19 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: with a `[3 I32]` value slot, `[numbers, loop [..pair, 3] |i|:[i]]` for a `[2 I32]` value `pair` reports "no proven bound for fixed capacity 3". It holds three items.
 - Investigate: whether the loop bound can add the lengths of a literal's splices when each one is known.
 
-### An unexported trait hides the methods a generic body needs
+### An imported loop-head wrapper renders when no iteration produced output
 
-- Found: 2026-12 constraint contracts final review. It fails without any constraint.
-- Where: receiver selection for an imported generic instance, reported as `MOTH-RULE-0048`.
-- Observed: `boxes` exports `Box type T is WEIGHS` and conforms it to its own unexported trait `MEASURES`, whose method calls `this.value.weigh()`. An entry which builds `Box(Light(3))` and calls `measure` reports "Property or method 'weigh' not found for 'Light'". Exporting `MEASURES` makes it compile. The case `trait_guarantee_generic_instance_imported_success` has the working layout.
-- Investigate: whether the instance loses the evidence for `Light` when the interface drops the unexported trait.
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: publication of an open const template, `fold_loop` output handling in `src/compiler_frontend/ast/templates/tir/fold/control_flow.rs`. An unfilled slot counts as emitted output while folding, so the wrapper is published without the condition that some iteration produced output.
+- Observed: with `w #= [:<[from]>]` and `o #= [:{[w, loop 0 to 2:[from]]}]`, `[o:]` renders `{}` in the declaring module and `{<>}` when `o` is imported. `[from x]` left out and `[from x I32?]` given `none` do the same. A filled slot, an empty string and the same wrapper over an `if` agree in both forms.
+- Investigate: publish the wrapper with its condition as one template piece, which the importer rebuilds as the loop's aggregate wrapper. The guard case already refuses publication for the same reason. Refusing here would break exports that work whenever their slot is filled.
+
+### A function refuses an open application which its importer accepts
+
+- Found: 2026-12 post-closures hardening review. It predates that work.
+- Where: runtime template construction, a stored insert whose body still holds a typed slot.
+- Observed: with `w #= [:<[from k]>]` and `i #[I32] = [in k:[from x I32?]]`, `[[w:[i]]:[in x, v]]` for an `I32?` parameter `v` reports `MOTH-SYNTAX-0022`, "A value of type String cannot contribute text at this position". The same application renders `<5>` as a constant or when `w` and `i` are imported.
+- Investigate: which path gives the forwarded slot its text type.
 
 ### Many distinct generic types compile far worse than linearly
 

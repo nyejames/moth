@@ -1,0 +1,16 @@
+-- A record stored in a removed element still shares the parameter that record holds.
+Label = (words [String])
+Entry = (first Label, second Label)
+
+fill {entries ~[Entry], first ~[String], second ~[String] -> Entry, Error!:
+    taken ~= ~entries.remove(0)!
+    ~taken.first = Label(first)
+    ~taken.second = Label(second)
+    return taken
+}
+
+edit_stored {entries ~[Entry], first ~[String], second ~[String] -> I32, Error!:
+    filled = fill(~entries, ~first, ~second)!
+    ~first.push("more")
+    return filled.first.words.length()
+}

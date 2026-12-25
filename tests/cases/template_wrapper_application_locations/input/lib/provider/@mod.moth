@@ -1,0 +1,13 @@
+$export
+panel #= [$html:<b class="[from style]">[from]</b>]
+$export
+typed #= [$html:<i id="[from id I32]">[from, String]</i>]
+$export
+filled #= [:([from tone = "q"]/[from size I32 = 3]/[from])]
+$export
+note #= [$md:
+# Head
+[from]
+]
+$export
+marked #= [$md:X [from] Y]

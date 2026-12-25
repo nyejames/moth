@@ -412,6 +412,7 @@ unit_code! {
         ForwardedCallbackAccess = 17,
         ForwardedCallbackFastMath = 18,
         CallbackAsValue = 19,
+        GenericDefaultValue = 20,
     }
 }
 

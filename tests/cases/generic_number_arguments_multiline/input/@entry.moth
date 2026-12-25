@@ -1,0 +1,46 @@
+-- A number whose type a generic call still has to infer may end its line, like any other argument.
+Box type T = (value T)
+Pair type T = (left T, right T)
+
+same type T {value T -> T:
+    return value
+}
+
+boxed #= Box(
+    1
+)
+pair #= Pair(
+    2,
+    right = 3
+)
+record #= (
+    first = Box(4),
+    last = [Box(5)]
+)
+
+local {-> I32:
+    kept = Box(
+        value = 6
+    )
+    return same(
+        kept.value
+    )
+}
+
+-- A default settles its numbers where it is declared.
+bump #{value I32 -> I32:
+    return value + 1
+}
+defaulted {
+    whole Box of U64 = Box(7),
+    called I32 = Box(bump(7) + 1).value,
+-> String:
+    return [:[whole.value] [called]]
+}
+
+$runtime
+[:[boxed.value] [pair.left] [pair.right] [record.first.value] [record.last.length()]]
+$runtime
+[:[local()] [defaulted()] [same(
+    10
+)]]

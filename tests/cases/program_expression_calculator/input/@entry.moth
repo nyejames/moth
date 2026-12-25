@@ -1,0 +1,139 @@
+Token = (:
+    Number = (value I32),
+    Operator = (symbol Char),
+    Open,
+    Close,
+)
+
+digits #[Char = I32] = ['0' = 0, '1' = 1, '2' = 2, '3' = 3, '4' = 4, '5' = 5, '6' = 6, '7' = 7, '8' = 8, '9' = 9]
+
+read_tokens {source String -> [Token], Error!:
+    tokens ~[Token] = []
+    pending ~I32? = none
+    loop source |symbol, index| {
+        digit = digits.get(symbol) catch then -1
+        if digit >= 0 {
+            before = if pending is |value| then value else 0
+            ~pending = before * 10 + digit
+            continue
+        }
+        if pending is |value| {
+            ~tokens.push(Token::Number(copy value))
+            ~pending = none
+        }
+        if symbol is ' ' {
+            continue
+        }
+        if symbol {
+            case '(': ~tokens.push(Token::Open)
+            case ')': ~tokens.push(Token::Close)
+            case '+': ~tokens.push(Token::Operator(symbol))
+            case '-': ~tokens.push(Token::Operator(symbol))
+            case '*': ~tokens.push(Token::Operator(symbol))
+            case '/': ~tokens.push(Token::Operator(symbol))
+            else: return! Error([:Unexpected [symbol] at [index]], 1)
+        }
+    }
+    if pending is |value| {
+        ~tokens.push(Token::Number(value))
+    }
+    return tokens
+}
+
+binds_tighter {symbol Char -> Bool:
+    return symbol is '*' or symbol is '/'
+}
+
+take {values ~[I32] -> I32, Error!:
+    if values.length() is 0 {
+        return! Error("Missing operand", 2)
+    }
+    return ~values.remove(values.length() - 1)!
+}
+
+apply {values ~[I32], symbol Char -> Error!:
+    right = take(~values)!
+    left = take(~values)!
+    result = if symbol {
+        case '+': then left + right
+        case '-': then left - right
+        case '*': then left * right
+        else: then left // right
+    }
+    ~values.push(result)
+}
+
+evaluate {source String -> I32, Error!:
+    values ~[I32] = []
+    waiting ~[Token] = []
+    loop read_tokens(source)! |token| {
+        if token {
+            case Number |value|: ~values.push(value)
+            case Open: ~waiting.push(token)
+            case Operator |symbol|:
+                loop waiting.length() > 0 {
+                    top = waiting.get(waiting.length() - 1)!
+                    earlier = if top {
+                        case Operator |symbol as held|: then copy held
+                        else: then ' '
+                    }
+                    if earlier is ' ' or (binds_tighter(symbol) and not binds_tighter(earlier)) {
+                        break
+                    }
+                    popped = ~waiting.remove(waiting.length() - 1)!
+                    apply(~values, earlier)!
+                }
+                ~waiting.push(token)
+            case Close:
+                closed ~= false
+                loop waiting.length() > 0 and not closed {
+                    top = ~waiting.remove(waiting.length() - 1)!
+                    if top {
+                        case Operator |symbol|: apply(~values, symbol)!
+                        else: ~closed = true
+                    }
+                }
+                if not closed {
+                    return! Error("Unopened bracket", 3)
+                }
+        }
+    }
+    loop waiting.length() > 0 {
+        top = ~waiting.remove(waiting.length() - 1)!
+        if top {
+            case Operator |symbol|: apply(~values, symbol)!
+            else: return! Error("Unclosed bracket", 4)
+        }
+    }
+    result = take(~values)!
+    if values.length() > 0 {
+        return! Error("Missing operator", 5)
+    }
+    return result
+}
+
+total ~= 0
+loop [
+    "2+3*4",
+    "(2+3)*4",
+    "2*(3+4)*5",
+    "100-10-5",
+    "20/3/2",
+    "7 - 10",
+    "((8))",
+    "(1+2",
+    "1+2)",
+    "1+",
+    "4 $ 4",
+    "3 4",
+    "",
+] |source| {
+    value = evaluate(source) catch |err| {
+        io.line([:[source] -> [err.message] ([err.code])])
+        continue
+    }
+    ~total += value
+    io.line([:[source] = [value]])
+}
+recovered = evaluate("6/(3-3)") catch then -1
+io.line([:total [total], divided by zero [recovered]])

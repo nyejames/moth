@@ -1,0 +1,45 @@
+$export
+WRAPPED = {
+    wrapped {This -> String},
+}
+
+$export
+MARKED = {
+    marked {This -> String},
+}
+
+$export
+Envelope type T = (letter T)
+
+wrapped type T is MARKED {this Envelope of T -> String:
+    return [:envelope with [this.letter.marked()]]
+}
+
+Envelope must WRAPPED
+
+$export
+post type T is WRAPPED {item T -> String:
+    return item.wrapped()
+}
+
+-- `tag` hides everything that it uses below.
+NAMED = {
+    named {This -> String},
+}
+
+Tag type T = (value T)
+
+named type T {this Tag of T -> String:
+    return "tagged"
+}
+
+Tag must NAMED
+
+name_of type T is NAMED {item T -> String:
+    return item.named()
+}
+
+$export
+tag type T {value T -> String:
+    return name_of(Tag(value))
+}

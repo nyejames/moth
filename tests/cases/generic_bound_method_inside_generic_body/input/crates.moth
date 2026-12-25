@@ -1,0 +1,23 @@
+LABELLED = {
+    label {This -> String},
+}
+
+Crate type T = (value T)
+
+label type T {this Crate of T -> String:
+    return [:crate of [describe(this.value)]]
+}
+
+describe type T {value T -> String:
+    return "goods"
+}
+
+Crate must LABELLED
+
+pack type T {value T -> Crate of T:
+    return Crate(value)
+}
+
+labelled type T is LABELLED {item T -> String:
+    return [:<[item.label()]>]
+}

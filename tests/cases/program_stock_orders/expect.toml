@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "bolt=10 nut=4 gear=1 moves=0\nPriya placed 2\nbolt=7 nut=0 gear=1 moves=2\nRob refused 409: Short gear by 1\nbolt=7 nut=0 gear=1 moves=4\nEmmy refused 409: Short bolt by 1\nbolt=7 nut=0 gear=1 moves=6\nHuw refused 404: Unknown cog\nbolt=7 nut=0 gear=1 moves=6\nPriya placed 2\nbolt=0 nut=0 gear=0 moves=8\nRob placed 0\nbolt=0 nut=0 gear=0 moves=8"

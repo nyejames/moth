@@ -48,6 +48,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::ast::numeric_known_shape::{
     fragment_shape, register_shape_witness, union_shape_classes,
 };
+use crate::compiler_frontend::ast::statements::numeric_body_completion::parse_independent_operand;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -827,50 +828,54 @@ fn parse_call_arguments_inner(
         // nested parse that swallowed enclosing structure can never be consumed as a whole
         // argument by an outer retention site.
         let producer_start = context.numeric_state().forward_producer_checkpoint();
-        let mut input = ExpressionParseInput::call_argument(
-            ExpressionParseResources {
-                token_stream,
-                scope_context: context,
-                type_interner,
-                expression_builder,
-                const_values,
-                expected_type: &mut inferred,
-                cast_target_context: &mut cast_target_context,
-                value_mode: &ValueMode::ImmutableOwned,
-                string_table,
-                path_fork,
-            },
-            numeric_retention == CallArgumentNumericRetention::Retain,
-        );
-        input.construction_receiver =
-            parameter_expectation.and_then(|expectation| match expectation.expected_type {
-                ExpectedParameterType::Known(type_id) => Some(type_id),
-                // A hidden child already has its declaration identity even while the
-                // enclosing constructor is still inferring its type arguments.
-                ExpectedParameterType::GenericParameter(type_id)
-                    if input
-                        .type_interner
-                        .environment()
-                        .is_anonymous_custom_type(type_id) =>
-                {
-                    Some(type_id)
-                }
-                _ => None,
-            });
-        if construction_shape.is_some() || retains_known_aggregate || generic_slot {
-            input = input.with_retained_pending_numeric_fragment();
-        }
-
-        if untyped_record {
-            input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
-        }
-        if named_record {
-            input.stop_at_named_entry = true;
-        }
-
-        let argument_result = match callback_argument {
-            Some(value) => Ok(value),
-            None => create_expression_with_trailing_newline_policy(input),
+        let resources = ExpressionParseResources {
+            token_stream,
+            scope_context: context,
+            type_interner,
+            expression_builder,
+            const_values,
+            expected_type: &mut inferred,
+            cast_target_context: &mut cast_target_context,
+            value_mode: &ValueMode::ImmutableOwned,
+            string_table,
+            path_fork,
+        };
+        let argument_result = if let Some(value) = callback_argument {
+            Ok(value)
+        } else if untyped_record {
+            // The record's type is built from its finished field types and no later receiver can
+            // supply them, so each value completes here.
+            parse_independent_operand(resources, |resources| {
+                let mut input = ExpressionParseInput::call_argument(resources, true);
+                input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
+                input.stop_at_named_entry = true;
+                create_expression_with_trailing_newline_policy(input)
+            })
+        } else {
+            let mut input = ExpressionParseInput::call_argument(
+                resources,
+                numeric_retention == CallArgumentNumericRetention::Retain,
+            );
+            input.construction_receiver =
+                parameter_expectation.and_then(|expectation| match expectation.expected_type {
+                    ExpectedParameterType::Known(type_id) => Some(type_id),
+                    // A hidden child already has its declaration identity even while the
+                    // enclosing constructor is still inferring its type arguments.
+                    ExpectedParameterType::GenericParameter(type_id)
+                        if input
+                            .type_interner
+                            .environment()
+                            .is_anonymous_custom_type(type_id) =>
+                    {
+                        Some(type_id)
+                    }
+                    _ => None,
+                });
+            if construction_shape.is_some() || retains_known_aggregate || generic_slot {
+                input = input.with_retained_pending_numeric_fragment();
+            }
+            input.stop_at_named_entry = named_record;
+            create_expression_with_trailing_newline_policy(input)
         };
         let argument = match argument_result {
             Ok(value) => {
@@ -1066,6 +1071,8 @@ fn parse_call_arguments_inner(
             }
         };
 
+        // A number-dependent argument stops before its trailing newlines, unlike a finished one.
+        token_stream.skip_newlines();
         let (argument, list_ended) = match token_stream.current_tag() {
             TokenTag::COMMA => {
                 let separator_span = Some(token_stream.current_span());

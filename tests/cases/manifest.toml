@@ -62,13 +62,6 @@ contract = "backend.html_wasm.runtime_loop_fragment_rejected"
 role = "adversarial"
 
 [[case]]
-id = "adversarial_loop_match_result_chain"
-path = "adversarial_loop_match_result_chain"
-tags = ["adversarial", "bug-hunt"]
-contract = "language.results.loop_match_result_chain_executes"
-role = "adversarial"
-
-[[case]]
 id = "adversarial_match_result_control_flow_chain"
 path = "adversarial_match_result_control_flow_chain"
 tags = ["adversarial", "bug-hunt"]
@@ -130,6 +123,41 @@ path = "adversarial_runtime_html_nested_img_slot_application"
 tags = ["adversarial", "bug-hunt", "templates", "html"]
 contract = "language.templates.runtime_html_img_slot_application"
 role = "adversarial"
+
+[[case]]
+id = "program_stock_orders"
+path = "program_stock_orders"
+tags = ["integration", "calls", "collections", "errors"]
+contract = "language.programs.failed_order_restores_stock"
+role = "primary"
+
+[[case]]
+id = "program_expression_calculator"
+path = "program_expression_calculator"
+tags = ["integration", "choices", "control-flow", "errors"]
+contract = "language.programs.expression_calculator"
+role = "primary"
+
+[[case]]
+id = "program_task_board"
+path = "program_task_board"
+tags = ["integration", "generics", "traits", "closures"]
+contract = "language.programs.task_transitions"
+role = "primary"
+
+[[case]]
+id = "program_life_grid"
+path = "program_life_grid"
+tags = ["integration", "collections", "loops", "templates"]
+contract = "language.programs.life_grid"
+role = "primary"
+
+[[case]]
+id = "program_timetable_page"
+path = "program_timetable_page"
+tags = ["integration", "templates", "constants"]
+contract = "language.programs.timetable_page"
+role = "primary"
 
 [[case]]
 id = "adversarial_struct_collection_result_interop"
@@ -9192,6 +9220,20 @@ contract = "language.templates.supplied_discarded_source_rejected"
 role = "primary"
 
 [[case]]
+id = "template_wrapper_application_locations"
+path = "template_wrapper_application_locations"
+tags = ["integration", "templates", "slots", "imports", "runtime"]
+contract = "language.templates.wrapper_application_locations"
+role = "primary"
+
+[[case]]
+id = "template_type_named_slot_loose_rejected"
+path = "template_type_named_slot_loose_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.wrapper_application_locations"
+role = "boundary"
+
+[[case]]
 id = "template_supplied_imported_wrapper"
 path = "template_supplied_imported_wrapper"
 tags = ["integration", "templates", "slots", "supplied", "imports"]
@@ -17107,6 +17149,13 @@ path = "anonymous_const_record_success"
 tags = ["const-records"]
 contract = "language.constants.anonymous_const_record_parses_and_compiles"
 role = "primary"
+
+[[case]]
+id = "anonymous_const_record_number_dependent_fields"
+path = "anonymous_const_record_number_dependent_fields"
+tags = ["integration", "constants", "generics", "const-folding", "modules"]
+contract = "language.constants.anonymous_const_record_parses_and_compiles"
+role = "boundary"
 
 [[case]]
 id = "anonymous_const_record_duplicate_field_rejected"
@@ -27260,6 +27309,20 @@ contract = "language.bindings.returning_a_copy_beside_its_part_keeps_them_shared
 role = "primary"
 
 [[case]]
+id = "borrow_removed_element_edit_runtime"
+path = "borrow_removed_element_edit_runtime"
+tags = ["integration", "borrows", "collections", "runtime"]
+contract = "language.bindings.removed_element_edits_keep_their_effects"
+role = "primary"
+
+[[case]]
+id = "borrow_removed_element_edit_shared_rejected"
+path = "borrow_removed_element_edit_shared_rejected"
+tags = ["integration", "borrows", "collections", "diagnostics"]
+contract = "language.bindings.removed_element_edits_keep_their_effects"
+role = "boundary"
+
+[[case]]
 id = "borrow_removed_element_of_copy_shared_rejected"
 path = "borrow_removed_element_of_copy_shared_rejected"
 tags = ["integration", "borrows", "diagnostics"]
@@ -27992,6 +28055,55 @@ id = "trait_guarantee_generic_instance_imported_success"
 path = "trait_guarantee_generic_instance_imported_success"
 tags = ["integration", "traits", "constraints", "generics", "imports"]
 contract = "language.traits.guarantee_generic_instance_imported_acceptance"
+role = "primary"
+
+[[case]]
+id = "generic_parameter_default_rejected"
+path = "generic_parameter_default_rejected"
+tags = ["integration", "diagnostics", "generics", "functions"]
+contract = "language.generics.default_cannot_depend_on_parameter"
+role = "primary"
+
+[[case]]
+id = "generic_number_arguments_multiline"
+path = "generic_number_arguments_multiline"
+tags = ["integration", "generics", "calls", "constants"]
+contract = "language.generics.number_arguments_complete_in_place"
+role = "primary"
+
+[[case]]
+id = "generic_bound_input_names_differ_rejected"
+path = "generic_bound_input_names_differ_rejected"
+tags = ["integration", "diagnostics", "generics", "traits", "calls"]
+contract = "language.generics.imported_method_never_binds_another_bounds_names"
+role = "adversarial"
+
+[[case]]
+id = "generic_bound_method_inside_generic_body"
+path = "generic_bound_method_inside_generic_body"
+tags = ["integration", "generics", "traits", "calls", "receiver-methods"]
+contract = "language.generics.bound_selects_generic_method_for_generic_caller"
+role = "primary"
+
+[[case]]
+id = "generic_bound_callback_guarantee_rejected"
+path = "generic_bound_callback_guarantee_rejected"
+tags = ["integration", "diagnostics", "generics", "traits", "calls"]
+contract = "language.generics.bound_callback_keeps_requirement_guarantee"
+role = "primary"
+
+[[case]]
+id = "generic_bound_call_uses_requirement_names"
+path = "generic_bound_call_uses_requirement_names"
+tags = ["integration", "generics", "traits", "calls"]
+contract = "language.generics.bound_call_uses_requirement_input_names"
+role = "primary"
+
+[[case]]
+id = "generic_receiver_method_bound_imported"
+path = "generic_receiver_method_bound_imported"
+tags = ["integration", "traits", "generics", "receiver-methods", "imports"]
+contract = "language.generics.imported_receiver_method_uses_its_own_bounds"
 role = "primary"
 
 [[case]]

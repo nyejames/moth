@@ -1,0 +1,97 @@
+@notes DESCRIBED
+@notes Note
+
+Status = (:
+    Waiting,
+    Active = (owner String),
+    Done = (owner String, hours I32),
+)
+
+Task = (title String, status Status = Status::Waiting)
+
+Task must DESCRIBED
+
+describe {this Task -> String:
+    return if this.status {
+        case Waiting: then [:[this.title]: waiting]
+        case Active |owner|: then [:[this.title]: [owner]]
+        case Done |owner, hours|: then [:[this.title]: [owner], [hours]h]
+    }
+}
+
+joined type T is DESCRIBED {items [T] -> String:
+    lines [String] = [loop items |item|:[item.describe()]]
+    return [loop lines |line, index|:[if index > 0: | ][line]]
+}
+
+count_where type T {items [T], keep {item T -> Bool} -> I32:
+    count ~= 0
+    loop items |item| {
+        if keep(item) {
+            ~count += 1
+        }
+    }
+    return count
+}
+
+-- Only waiting tasks can start and only active tasks can finish.
+start {this ~Task, owner String -> Bool:
+    if this.status {
+        case Waiting:
+            ~this.status = Status::Active(owner)
+            return true
+        else: return false
+    }
+}
+
+finish {this ~Task, spent I32 -> Bool:
+    owner = if this.status {
+        case Active |owner|: then copy owner
+        else: return false
+    }
+    ~this.status = Status::Done(owner, spent)
+    return true
+}
+
+is_open {task Task -> Bool:
+    return if task.status {
+        case Done: then false
+        else: then true
+    }
+}
+
+report {label String, tasks [Task]:
+    open = count_where(tasks, {task: return is_open(task)})
+    io.line([:[label] ([open] open): [joined(tasks)]])
+}
+
+tasks ~= [Task("Draft"), Task("Review"), Task("Ship")]
+report("new", tasks)
+before = copy tasks
+
+-- An element that stayed may share the removed one, so edit a copy.
+first = ~tasks.remove(0) catch then Task("missing")
+draft ~= copy first
+started = ~draft.start("Priya")
+again = ~draft.start("Rob")
+io.line([:start [started], again [again], held [draft.describe()]])
+~tasks.push(draft)
+
+second = ~tasks.remove(0) catch then Task("missing")
+moved ~= copy second
+early = ~moved.finish(1)
+begun = ~moved.start("Emmy")
+late = ~moved.finish(3)
+io.line([:early [early], begun [begun], late [late]])
+~tasks.push(moved)
+report("later", tasks)
+report("before", before)
+
+owner = "Emmy"
+owned = count_where(tasks, {task:
+    return if task.status {
+        case Done |owner as name|: then name is owner
+        else: then false
+    }
+})
+io.line([:[owner] finished [owned]; [joined([Note("a"), Note("b")])]; length [joined([Note("x")]).length()]])

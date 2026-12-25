@@ -22,8 +22,12 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateSlotReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, naming_violation,
+};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 use super::contributions::TirSlotContributions;
@@ -90,28 +94,46 @@ pub(in crate::compiler_frontend::ast::templates) fn unknown_slot_target_error(
     }
 }
 
-/// Builds the diagnostic for loose content when the wrapper has no default or
-/// positional slots.
-pub(super) fn loose_content_without_default_slot_error(
+/// Reports loose content which no slot of the immediate parent can receive.
+///
+/// WHAT: `span` is the refused content, or the application when a loop aggregate is refused. A slot
+///       without a value contract whose name is spelled like a type is labelled at its declaration,
+///       in this module or in the donor which declared it.
+/// WHY: `[from String]` declares a slot named `String`, while a typed default slot is
+///      `[from, String]`. The refusal is correct either way, but only the declaration shows why.
+pub(super) fn unroutable_loose_content_error(
+    schema: &TirSlotSchema,
     span: Option<SourceSpan>,
+    store: &TemplateIrStore,
+    string_table: &StringTable,
 ) -> DiagnosticDraft {
-    templates::invalid_template_slot(
-        InvalidTemplateSlotReason::LooseContentWithoutDefaultSlot,
-        None,
-        None,
-        span,
-    )
-}
+    let reason = if schema.positional_slots.is_empty() {
+        InvalidTemplateSlotReason::LooseContentWithoutDefaultSlot
+    } else {
+        InvalidTemplateSlotReason::ExtraLooseContentWithoutDefaultSlot
+    };
+    let type_named = schema
+        .ordered_receivers(string_table)
+        .into_iter()
+        .filter(|(_, receiving)| receiving.consumes_value() && receiving.value().is_none())
+        .find_map(|(key, receiving)| {
+            let name = key.name()?;
+            let spelling = string_table.resolve(name);
+            // A script without letter case satisfies both conventions, so it hints at nothing.
+            let is_type_spelling = naming_violation(spelling, IdentifierNamingKind::TypeLike)
+                .is_none()
+                && naming_violation(spelling, IdentifierNamingKind::ValueLike).is_some();
+            is_type_spelling.then_some((name, receiving))
+        });
+    let Some((name, receiving)) = type_named else {
+        return templates::invalid_template_slot(reason, None, None, span);
+    };
 
-pub(super) fn extra_loose_content_without_default_slot_error(
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    templates::invalid_template_slot(
-        InvalidTemplateSlotReason::ExtraLooseContentWithoutDefaultSlot,
-        None,
-        None,
-        span,
-    )
+    let draft = templates::invalid_template_slot(reason, Some(name), None, span);
+    store
+        .site_owners()
+        .resolve(receiving.site())
+        .apply(draft, LabelDraftMessage::PreviousDeclaration)
 }
 
 /// Returns the direct children of a node, or a single-element slice for
@@ -208,11 +230,12 @@ pub(super) fn rebuild_root_sequence(
 pub(super) fn compose_wrapper_application(
     store: &mut TemplateIrStore,
     inputs: &WrapperApplicationInputs<'_>,
-    wrapper: TemplateIrId,
+    receiver: TemplateTirChildReference,
     schema: &TirSlotSchema,
     mut routed: TirSlotContributions,
     loop_head: Option<(TemplateIrNodeId, super::super::ConstructionOutput)>,
 ) -> SlotCompositionResult<TemplateTirChildReference> {
+    let wrapper = receiver.root;
     // A guard-only payload has no occurrence that can render it; drop it before deciding
     // whether this application needs a runtime plan. The dropped nodes are kept beside the
     // composed application so const preparation still validates them.
@@ -245,7 +268,7 @@ pub(super) fn compose_wrapper_application(
         let retain_sources = if inputs.allow_runtime_plans && routed.leaves_open_occurrences {
             true
         } else if routed.check_required_calls {
-            let child = TemplateTirChildReference::composed(wrapper);
+            let child = receiver.composed(wrapper);
             let view = TirView::new(store, child.root, child.phase, child.context)?;
             sources_have_required_call(
                 &view,
@@ -309,5 +332,5 @@ pub(super) fn compose_wrapper_application(
         store.record_presence_only_payloads(composed_template_id, &presence_only_payloads);
     }
 
-    Ok(TemplateTirChildReference::composed(composed_template_id))
+    Ok(receiver.composed(composed_template_id))
 }

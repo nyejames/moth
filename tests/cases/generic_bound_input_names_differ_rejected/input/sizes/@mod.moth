@@ -1,0 +1,9 @@
+@traits TALL
+@traits WIDE
+
+-- Both parameters can be `Frame`, and then nothing tells which trait names these inputs.
+$export
+size_second type A is WIDE, B is TALL {first A, second B -> String:
+    held = second
+    return held.size(width = 1, height = 2)
+}

@@ -1,0 +1,12 @@
+$export
+WEIGHS = {
+    weigh {This -> I32},
+    label {This, unit String -> String},
+}
+
+-- Asks for the same methods as `WEIGHS`, so one type can answer both.
+$export
+HEFTS = {
+    weigh {This -> I32},
+    label {This, unit String -> String},
+}

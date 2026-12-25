@@ -1770,8 +1770,8 @@ impl ScopeContext {
 
     /// An expression scope whose numeric positions complete on their own.
     ///
-    /// WHY: a stored insert's operand completes at its definition, before the template around
-    ///      it has finished collecting its own numeric positions.
+    /// WHY: a stored insert's operand, a constant record's field or a parameter default completes
+    ///      before the construct around it has finished collecting its own numeric positions.
     pub(crate) fn new_independent_operand_context(&self) -> ScopeContext {
         let mut context = self.new_expression_policy_context();
         context.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));

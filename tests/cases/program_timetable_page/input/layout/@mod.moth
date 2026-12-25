@@ -1,0 +1,14 @@
+$export
+row #= [:([from 1 String]) [from]]
+
+$export
+section #= [:[from title]: [from = "nothing planned"]]
+
+-- Formats minutes after midnight, wrapping past the end of the day.
+$export
+clock #{minutes I32 -> String:
+    total = ((minutes % 1440) + 1440) % 1440
+    hour = total // 60
+    minute = total % 60
+    return [:[if hour < 10:0][hour]:[if minute < 10:0][minute]]
+}

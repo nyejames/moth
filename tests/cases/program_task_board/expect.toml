@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "new (3 open): Draft: waiting | Review: waiting | Ship: waiting\nstart true, again false, held Draft: Priya\nearly false, begun true, late true\nlater (2 open): Ship: waiting | Draft: Priya | Review: Emmy, 3h\nbefore (3 open): Draft: waiting | Review: waiting | Ship: waiting\nEmmy finished 1; note a | note b; length 6"

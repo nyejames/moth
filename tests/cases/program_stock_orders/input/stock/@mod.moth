@@ -1,0 +1,42 @@
+$export
+Line = (sku String, quantity I32)
+
+$export
+Stock = (levels [String = I32], moves I32 = 0)
+
+level_of {this Stock, sku String -> I32:
+    return this.levels.get(sku) catch then -1
+}
+
+reserve {this ~Stock, sku String, quantity I32 -> Error!:
+    level = this.levels.get(sku) catch {
+        return! Error([:Unknown [sku]], 404)
+    }
+    if level < quantity {
+        return! Error([:Short [sku] by [quantity - level]], 409)
+    }
+    ~this.levels.set(sku, level - quantity)!
+    ~this.moves += 1
+}
+
+release {this ~Stock, line Line -> Error!:
+    level = this.levels.get(line.sku)!
+    ~this.levels.set(line.sku, level + line.quantity)!
+    ~this.moves += 1
+}
+
+-- Reserves every line, or puts back the lines already reserved and reports the first failure.
+$export
+place {stock ~Stock, lines [Line] -> I32, Error!:
+    reserved ~[Line] = []
+    loop lines |line| {
+        ~stock.reserve(line.sku, line.quantity) catch |err| {
+            loop reserved |earlier| {
+                ~stock.release(earlier)!
+            }
+            return! err
+        }
+        ~reserved.push(line)
+    }
+    return reserved.length()
+}

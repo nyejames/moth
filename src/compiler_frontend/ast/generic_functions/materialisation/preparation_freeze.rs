@@ -55,8 +55,8 @@ use crate::compiler_frontend::folded_value::{
     convert_const_value_to_folded_value,
 };
 use crate::compiler_frontend::headers::binding_environment::{
-    HeaderBindingEnvironment, ResolvedQualifiedReference, ResolvedQualifiedTarget,
-    SourceDeclarationTarget, SourceFunctionTarget,
+    HeaderBindingEnvironment, ResolvedQualifiedReference, SourceDeclarationTarget,
+    SourceFunctionTarget,
 };
 
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -191,6 +191,8 @@ struct TemplateDeclarationSelection<'template> {
     selected_paths: FxHashSet<PathId>,
     declarations: Box<[StableDeclarationBinding]>,
     member_calls: FxHashSet<String>,
+    /// Methods that only a bound selects, so no retained name reaches them.
+    bound_methods: Vec<PathId>,
     called_paths: FxHashSet<PathId>,
     local_declarations: Box<[PathId]>,
     qualified_references: Vec<(PathSyntaxId, ResolvedQualifiedReference)>,
@@ -603,10 +605,17 @@ impl ModuleMaterialisationCapture {
             })
             .collect::<Vec<_>>();
         templates.sort_by(|left, right| left.declaration_identity.cmp(&right.declaration_identity));
+        let generic_methods_by_trait = self.generic_methods_by_trait();
         let template_selections = templates
             .into_iter()
             .map(|template| {
-                self.template_declaration_selection(const_values, template, declarations, path_fork)
+                self.template_declaration_selection(
+                    const_values,
+                    template,
+                    &generic_methods_by_trait,
+                    declarations,
+                    path_fork,
+                )
             })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
         let retained_local_paths = template_selections
@@ -918,6 +927,7 @@ impl ModuleMaterialisationCapture {
             &source_file,
             &referenced_names,
             &member_calls,
+            &[],
             resources,
             path_fork,
         )?;
@@ -1079,6 +1089,7 @@ impl ModuleMaterialisationCapture {
             referenced_names,
             selected_paths,
             member_calls,
+            bound_methods,
             called_paths,
             declarations,
             local_declarations,
@@ -1118,6 +1129,7 @@ impl ModuleMaterialisationCapture {
             &template.source_file,
             &referenced_names,
             &member_calls,
+            &bound_methods,
             resources,
             path_fork,
         )?;
@@ -1269,12 +1281,7 @@ impl ModuleMaterialisationCapture {
                     .binding_environment
                     .qualified_reference_target(donor_file_id, path_syntax)
             {
-                let local_path = match &resolved.target {
-                    ResolvedQualifiedTarget::Source { declaration_path } => Some(*declaration_path),
-                    ResolvedQualifiedTarget::Imported { local_path, .. } => Some(*local_path),
-                    ResolvedQualifiedTarget::External { .. } => None,
-                };
-                if let Some(path) = local_path {
+                if let Some(path) = resolved.target.declaration_path() {
                     selected_paths.insert(path);
                     if let Some((qualified_calls, called_paths)) = calls.as_mut()
                         && qualified_calls.contains(&path_syntax)
@@ -1295,6 +1302,7 @@ impl ModuleMaterialisationCapture {
         &self,
         const_values: &ConstValueStore,
         template: &'template GenericFunctionTemplate,
+        generic_methods_by_trait: &FxHashMap<TraitId, Vec<PathId>>,
         declarations: &[PublicDeclarationRecord],
         path_fork: &PathInternerFork,
     ) -> Result<TemplateDeclarationSelection<'template>, InfrastructureFailure> {
@@ -1349,11 +1357,14 @@ impl ModuleMaterialisationCapture {
             &mut selected_paths,
             Some((&names.qualified_calls, &mut called_paths)),
         )?;
+        let bound_methods =
+            self.select_bound_methods(generic_methods_by_trait, &mut selected_paths)?;
         let local_declarations =
             self.stable_local_declaration_bindings(const_values, &selected_paths);
         Ok(TemplateDeclarationSelection {
             declarations: self.stable_declaration_bindings(&selected_paths, declarations),
             member_calls: names.member_calls,
+            bound_methods,
             called_paths,
             template,
             generic_parameters,
@@ -1581,38 +1592,107 @@ impl ModuleMaterialisationCapture {
         referenced_names: &mut FxHashSet<String>,
     ) -> Result<(), InfrastructureFailure> {
         for path in selected_paths {
-            let parameter_list_id = self
-                .generic_function_templates_by_path
-                .get(path)
-                .map(|callee| callee.generic_parameter_list_id)
-                .or_else(|| {
-                    let type_id = self.nominal_type_ids_by_path.get(path)?;
-                    self.type_environment
-                        .generic_parameter_list_id_for_type(*type_id)
-                });
-            let Some(parameter_list_id) = parameter_list_id else {
-                continue;
-            };
-            let parameters = self
-                .type_environment
-                .generic_parameters(parameter_list_id)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::GenericMaterialisation,
-                        "Retained generic declaration references a missing parameter list",
-                    )
-                })?;
-            for trait_id in parameters
-                .parameters
-                .iter()
-                .flat_map(|parameter| parameter.trait_bounds.iter())
-            {
+            for trait_id in self.declared_trait_bounds(path)? {
                 // An unnamed bound is skipped on purpose; see the doc comment above.
-                self.retain_visible_trait_spellings(source_file, *trait_id, referenced_names)?;
+                self.retain_visible_trait_spellings(source_file, trait_id, referenced_names)?;
             }
         }
 
         Ok(())
+    }
+
+    /// Bounds declared by the generic function or nominal at `path`. Other paths have none.
+    fn declared_trait_bounds(
+        &self,
+        path: &PathId,
+    ) -> Result<impl Iterator<Item = TraitId> + '_, InfrastructureFailure> {
+        let parameter_list_id = self
+            .generic_function_templates_by_path
+            .get(path)
+            .map(|callee| callee.generic_parameter_list_id)
+            .or_else(|| {
+                let type_id = self.nominal_type_ids_by_path.get(path)?;
+                self.type_environment
+                    .generic_parameter_list_id_for_type(*type_id)
+            });
+        let parameters = parameter_list_id
+            .map(|parameter_list_id| {
+                self.type_environment
+                    .generic_parameters(parameter_list_id)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            "Retained generic declaration references a missing parameter list",
+                        )
+                    })
+            })
+            .transpose()?;
+        Ok(parameters
+            .into_iter()
+            .flat_map(|list| &list.parameters)
+            .flat_map(|parameter| parameter.trait_bounds.iter().copied()))
+    }
+
+    /// Generic methods that satisfy each trait. Concrete methods carry their contract in the
+    /// evidence row, so nothing needs to follow or retain them.
+    fn generic_methods_by_trait(&self) -> FxHashMap<TraitId, Vec<PathId>> {
+        let mut methods: FxHashMap<TraitId, Vec<PathId>> = FxHashMap::default();
+        for definition in self.trait_evidence_environment.canonical_evidence() {
+            for requirement in &definition.requirements {
+                if self
+                    .generic_function_templates_by_path
+                    .contains_key(&requirement.method_path)
+                {
+                    methods
+                        .entry(definition.trait_id)
+                        .or_default()
+                        .push(requirement.method_path);
+                }
+            }
+        }
+        methods
+    }
+
+    /// Selects the generic methods that bounds can reach from the declarations a body selected.
+    ///
+    /// WHAT: follows each bound to the methods that satisfy its trait, then follows the bounds
+    ///       those methods declare. Returns the methods the body's own names did not select.
+    /// WHY: the body never writes these names, but an instance it requests calls its argument's
+    ///      methods through them, so the requesting environment needs their templates. An imported
+    ///      method returns with its nominal's public declaration, so only its bounds matter here.
+    fn select_bound_methods(
+        &self,
+        generic_methods_by_trait: &FxHashMap<TraitId, Vec<PathId>>,
+        selected_paths: &mut FxHashSet<PathId>,
+    ) -> Result<Vec<PathId>, InfrastructureFailure> {
+        let mut bound_methods = Vec::new();
+        if generic_methods_by_trait.is_empty() {
+            return Ok(bound_methods);
+        }
+        let mut followed_traits = FxHashSet::default();
+        let mut pending = selected_paths.iter().copied().collect::<Vec<_>>();
+        while let Some(path) = pending.pop() {
+            for trait_id in self.declared_trait_bounds(&path)? {
+                if !followed_traits.insert(trait_id) {
+                    continue;
+                }
+                for method in generic_methods_by_trait
+                    .get(&trait_id)
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push(*method);
+                    let authored_here = self.generic_function_templates_by_path[method]
+                        .body_tokens
+                        .is_some();
+                    if authored_here && selected_paths.insert(*method) {
+                        bound_methods.push(*method);
+                    }
+                }
+            }
+        }
+        bound_methods.sort_unstable();
+        Ok(bound_methods)
     }
 
     /// Inserts each spelling the declaring file gives `trait_id`. Reports whether there was one.
@@ -1734,12 +1814,17 @@ impl ModuleMaterialisationCapture {
         })
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a file's frozen visibility is chosen by three separate selections: referenced names, member calls and bound-selected methods"
+    )]
     fn stable_file_visibility(
         &self,
         const_values: &ConstValueStore,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
         member_calls: &FxHashSet<String>,
+        bound_methods: &[PathId],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<StableFileVisibility, InfrastructureFailure> {
@@ -1811,7 +1896,12 @@ impl ModuleMaterialisationCapture {
         // WHY: a value-carried method reaches a body through its receiver value, so a body that
         // names it captures it without the name entering the body's file visibility. Paths already
         // captured through a visible name keep that entry, which also carries the span.
-        for local_path in self.value_carried_paths_for_names(referenced_names, member_calls) {
+        // `bound_methods` reach the body through a callee's bound and also have no visible name.
+        for local_path in self
+            .value_carried_paths_for_names(referenced_names, member_calls)
+            .into_iter()
+            .chain(bound_methods.iter().copied())
+        {
             if receiver_methods
                 .iter()
                 .any(|method| method.local_path == local_path)

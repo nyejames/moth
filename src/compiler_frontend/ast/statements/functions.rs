@@ -23,6 +23,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, ExpressionTrailingPolicy,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::statements::numeric_body_completion::parse_independent_operand;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedTypeAnnotation, TypeResolutionContext, TypeResolutionContextInputs,
@@ -961,28 +962,34 @@ pub(crate) fn parse_signature_default_expression(
     })?;
     let mut expression_stream = source_owner.signature_default_cursor(default)?;
 
-    let input = ExpressionParseInput::new(
-        ExpressionParseResources {
-            token_stream: &mut expression_stream,
-            scope_context: &parameter_context,
-            type_interner,
-            expression_builder,
-            const_values,
-            expected_type: &mut expected_type,
-            cast_target_context: &mut cast_target_context,
-            value_mode: &member.value_mode,
-            string_table,
-            path_fork,
-        },
-        ExpressionTrailingPolicy {
-            consume_closing_parenthesis: false,
-            skip_trailing_newlines: true,
-            allow_boundary_catch: true,
-            allow_expected_result_evidence: true,
-        },
-    );
-    let parsed = create_expression_with_trailing_newline_policy(input)
-        .map_err(|error| signature_member_error_with_span(error, member))?;
+    let resources = ExpressionParseResources {
+        token_stream: &mut expression_stream,
+        scope_context: &parameter_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        expected_type: &mut expected_type,
+        cast_target_context: &mut cast_target_context,
+        value_mode: &member.value_mode,
+        string_table,
+        path_fork,
+    };
+    // A default is complete at its declaration, so no caller can type its numbers later.
+    let parsed = parse_independent_operand(resources, |resources| {
+        create_expression_with_trailing_newline_policy(
+            ExpressionParseInput::new(
+                resources,
+                ExpressionTrailingPolicy {
+                    consume_closing_parenthesis: false,
+                    skip_trailing_newlines: true,
+                    allow_boundary_catch: true,
+                    allow_expected_result_evidence: true,
+                },
+            )
+            .with_numeric_deferral_owner(),
+        )
+    })
+    .map_err(|error| signature_member_error_with_span(error, member))?;
     let parsed = if complete_here
         && crate::compiler_frontend::ast::const_values::required_calls::has_deferred_required_call(
             parsed.id(),

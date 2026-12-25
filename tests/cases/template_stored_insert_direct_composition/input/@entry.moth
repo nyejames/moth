@@ -86,3 +86,11 @@ letter_at_run {letter String -> String:
 }
 $runtime
 [:[[letter_frame:[in cell:[:<[from lead = "D"]>X]]]:[in lead:Y]]|[[letter_frame:[letter_part]]:]|[[letter_frame:[letters.part]]:[in lead:Y]]|[letter_at_run("R")]|[defaulted()]]
+
+-- A collection insert keeps the members its loops build when it fills a text slot at runtime.
+count #= 7
+frame #= [:<[from cell]>]
+counts #= [in cell:[loop 0 to 2:[count]]]
+members #[I32] = [in cell:[9][loop 0 to 2 |item|:[item][if true:[loop 3 to 5 |inner|:[inner]]]]]
+$runtime
+[:[frame:[counts]]|[frame:[members]]|[inactive()]]

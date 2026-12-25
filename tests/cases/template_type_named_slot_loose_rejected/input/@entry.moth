@@ -1,0 +1,24 @@
+@lib column
+
+column_local #= [$html:<div style="[from style]">[from String]</div>]
+numbered #String = [:[from 1][from String]]
+numbers #String = [:[from Count I32]]
+pair #= [:<b>[from 1][from 2]</b>]
+
+imported {-> String:
+    return [column, [in style:red]: Hello]
+}
+local {-> String:
+    return [column_local, [in style:red]:
+        Hello
+    ]
+}
+extra {-> String:
+    return [numbered, "one", "two"]
+}
+typed {-> String:
+    return [numbers: Hello]
+}
+after_child {-> String:
+    return [pair: lead [:kid] tail]
+}

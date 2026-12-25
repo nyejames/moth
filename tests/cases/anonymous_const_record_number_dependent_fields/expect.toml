@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "1 1.5 5 seven\n5 4 3\n3 6 9\n6 2 9"

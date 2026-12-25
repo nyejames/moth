@@ -1,19 +1,24 @@
-parse_user {name String  -> String, F64, Error!:
+parse_user {name String, code U32  -> String, F64, Error!:
     if name is "" {
-        return! Error("name is empty")
+        return! Error("name is empty", code)
     }
 
     return name, 1.5
 }
 
-render_user {name String  -> String:
-    user, score = parse_user(name) catch |err| {
-        io.line([: nested-catch-code=[err.code]])
-        then "guest", 0.0
+render_user {name String, backup String  -> String:
+    user, score = parse_user(name, 7) catch |err| {
+        io.line([:first=[err.code]])
+        spare, points = parse_user(backup, 8) catch |second| {
+            io.line([:second=[err.code]:[second.code]:[second.message]])
+            then "guest", 0.0
+        }
+        then [:spare [spare]], points + 1
     }
 
     return [:[user]-[score]]
 }
 
-output = render_user("")
-io.line([: nested-catch-user=[output]])
+io.line([:found=[render_user("Priya", "Rob")]])
+io.line([:backup=[render_user("", "Rob")]])
+io.line([:neither=[render_user("", "")]])

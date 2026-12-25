@@ -421,7 +421,7 @@ fn generic_bound_evidence_for(
         return None;
     }
 
-    let bounds = type_environment.trait_bounds_for_generic_parameter(parameter_id)?;
+    let bounds = context.declared_bounds(parameter_id, type_environment)?;
     let mut has_infallible_bound = false;
     let mut has_fallible_bound = false;
 

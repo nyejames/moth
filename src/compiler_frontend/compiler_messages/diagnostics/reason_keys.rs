@@ -594,6 +594,7 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::TraitMutableThisOnlyFirstParameter => "invalid_signature_member.trait_mutable_this_only_first_parameter",
     &InvalidSignatureMemberReason::TraitBareThisOnlyReceiver => "invalid_signature_member.trait_bare_this_only_receiver",
     &InvalidSignatureMemberReason::TraitRequirementDefaultValue => "invalid_signature_member.trait_requirement_default_value",
+    &InvalidSignatureMemberReason::GenericDefaultValue => "invalid_signature_member.generic_default_value",
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
     &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
     &InvalidSignatureMemberReason::CallbackNestingLimit => "invalid_signature_member.callback_nesting_limit",

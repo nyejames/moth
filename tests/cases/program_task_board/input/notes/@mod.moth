@@ -1,0 +1,13 @@
+$export
+DESCRIBED = {
+    describe {This -> String},
+}
+
+$export
+Note = (text String)
+
+Note must DESCRIBED
+
+describe {this Note -> String:
+    return [:note [this.text]]
+}

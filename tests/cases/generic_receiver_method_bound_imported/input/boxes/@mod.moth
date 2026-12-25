@@ -1,0 +1,69 @@
+@traits HEFTS
+@traits WEIGHS
+
+-- Not exported, so importers never see it.
+MEASURES = {
+    measure {This -> I32},
+}
+
+$export
+Pair type A, B is WEIGHS = (
+    left A,
+    right B,
+)
+
+right_weight type A, B is WEIGHS {this Pair of A, B -> I32:
+    return this.right.weigh()
+}
+
+$export
+Crate type T is WEIGHS = (
+    value T,
+)
+
+measure type T is WEIGHS {this Crate of T -> I32:
+    return this.value.weigh()
+}
+
+Crate must MEASURES
+
+$export
+Pile type T is WEIGHS = (
+    items [T],
+)
+
+weights type T is WEIGHS {this Pile of T -> String:
+    return [:[loop this.items |item|:<[item.weigh()]>]]
+}
+
+-- The type declares no bound. Each method declares its own.
+$export
+Box type T = (
+    value T,
+)
+
+weight type T is WEIGHS {this Box of T -> I32:
+    return this.value.weigh()
+}
+
+text type T is CASTABLE_TO_STRING {this Box of T -> String:
+    text String = cast this.value
+    return text
+}
+
+$export
+Load type A, B = (
+    first A,
+    second B,
+)
+
+second_weight type A is WEIGHS, B is HEFTS {this Load of A, B -> I32:
+    held = this.second
+    return held.weigh()
+}
+
+$export
+second_of type A is WEIGHS, B is HEFTS {first A, second B -> String:
+    held = second
+    return [:[held.label(unit = "g")] after [first.weigh()]]
+}

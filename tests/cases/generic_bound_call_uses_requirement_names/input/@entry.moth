@@ -1,0 +1,49 @@
+-- A call on a generic parameter follows its trait, in whichever module the method or body lives.
+@frames Frame
+@frames SIZED
+@frames fixed_size
+
+Card = (name String)
+
+size {this Card, height I32, width I32 -> String:
+    return [:[this.name] first [height] second [width]]
+}
+
+Card must SIZED
+
+local_size type T is SIZED {item T -> String:
+    return item.size(height = 2, width = 1)
+}
+
+-- Alike requirements of a file-private trait must each keep their own method.
+STEPS = {
+    opening {This -> String},
+    middle {This -> String},
+    closing {This -> String},
+}
+
+opening {this Card -> String:
+    return "opening"
+}
+
+middle {this Card -> String:
+    return "middle"
+}
+
+closing {this Card -> String:
+    return "closing"
+}
+
+Card must STEPS
+
+steps type T is STEPS {item T -> String:
+    return [:[item.closing()] [item.opening()] [item.middle()]]
+}
+
+$runtime
+[:[fixed_size(Frame("Priya"))]
+[fixed_size(Card("Rob"))]
+[local_size(Frame("Emmy"))]
+[local_size(Card("Huw"))]
+[Card("own").size(height = 2, width = 1)]
+[steps(Card("x"))]]

@@ -994,6 +994,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         };
 
         Ok(ActiveGenericTypeContext {
+            parameter_list_id,
             parameter_scope: GenericParameterScope::from_canonical_parameter_list(parameter_list),
             substitutions,
             source_parameter_by_rebased_path,

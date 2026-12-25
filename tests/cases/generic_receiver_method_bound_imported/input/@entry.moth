@@ -1,0 +1,16 @@
+-- An imported method reads the bounds it declares, whatever its type or its module's traits declare.
+@boxes Box
+@boxes Crate
+@boxes Load
+@boxes Pair
+@boxes Pile
+@boxes second_of
+@light Light
+
+box = Box(Light(3))
+pair = Pair("left", Light(4))
+pile = Pile([Light(5), Light(6)])
+$runtime
+[:[box.weight()] [Crate(Light(8)).measure()] [pair.right_weight()] [pile.weights()] [Box(7).text()]]
+$runtime
+[:[Load(Light(1), Light(2)).second_weight()] [second_of(Light(4), Light(9))]]

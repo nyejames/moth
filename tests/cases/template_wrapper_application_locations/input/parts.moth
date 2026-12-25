@@ -1,0 +1,8 @@
+panel_part #= [$html:<b class="[from style]">[from]</b>]
+typed_part #= [$html:<i id="[from id I32]">[from, String]</i>]
+filled_part #= [:([from tone = "q"]/[from size I32 = 3]/[from])]
+note_part #= [$md:
+# Head
+[from]
+]
+marked_part #= [$md:X [from] Y]

@@ -1,0 +1,4 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "2+3*4 = 14\n(2+3)*4 = 20\n2*(3+4)*5 = 70\n100-10-5 = 85\n20/3/2 = 3\n7 - 10 = -3\n((8)) = 8\n(1+2 -> Unclosed bracket (4)\n1+2) -> Unopened bracket (3)\n1+ -> Missing operand (2)\n4 $ 4 -> Unexpected $ at 2 (1)\n3 4 -> Missing operator (5)\n -> Missing operand (2)\ntotal 197, divided by zero -1"

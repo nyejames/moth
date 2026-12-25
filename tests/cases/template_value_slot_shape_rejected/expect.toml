@@ -41,7 +41,7 @@ occurrence = 3
 reason = "invalid_template_slot.loose_content_without_default_slot"
 path = "input/@entry.moth"
 line = 12
-column = 14
+column = 22
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0052"

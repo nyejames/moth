@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["nested-catch-code=0", "nested-catch-user=guest-0"]
+rendered_output_exact = "found=Priya-1.5\nfirst=7\nbackup=spare Rob-2.5\nfirst=7\nsecond=7:8:name is empty\nneither=spare guest-1"

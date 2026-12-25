@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "dropped Huw edited\n<Emmy note label tag>|<Emmy note label tag><Rob note inner again new last>\n<missing note label tag>"

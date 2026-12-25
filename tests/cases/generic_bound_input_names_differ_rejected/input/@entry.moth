@@ -1,0 +1,5 @@
+@frame Frame
+@sizes size_second
+
+$runtime
+[:[size_second(Frame("Priya"), Frame("Rob"))]]

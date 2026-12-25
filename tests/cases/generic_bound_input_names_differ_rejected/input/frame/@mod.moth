@@ -1,0 +1,12 @@
+@traits TALL
+@traits WIDE
+
+$export
+Frame = (name String)
+
+size {this Frame, first I32, second I32 -> String:
+    return [:[this.name] [first] by [second]]
+}
+
+Frame must WIDE
+Frame must TALL

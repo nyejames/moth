@@ -167,6 +167,15 @@ pub(crate) fn render_invalid_template_slot(
                 context.string_table,
             )]
         }
+        InvalidTemplateSlotReason::LooseContentWithoutDefaultSlot
+        | InvalidTemplateSlotReason::ExtraLooseContentWithoutDefaultSlot => facts
+            .slot_name
+            .map(|slot| {
+                let slot = context.string_table.resolve(slot);
+                format!("This template declares a slot named `{slot}`. If you meant the type `{slot}`, declare a typed default slot as `[from, {slot}]`.")
+            })
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     RenderedPayload { message, guidance }

@@ -1156,7 +1156,14 @@ impl GenericTemplateArtefact {
             );
         }
 
-        let selected_paths = self.visibility.materialised_selected_paths();
+        let mut selected_paths = self.visibility.materialised_selected_paths();
+        // A qualified call installs no name in the file's visibility.
+        selected_paths.extend(
+            self.body
+                .qualified_references
+                .iter()
+                .filter_map(|(_, reference)| reference.target.declaration_path()),
+        );
         for nested in &context.artefacts {
             let nested_path = nested.function_path;
             if nested.declaration_identity != self.declaration_identity

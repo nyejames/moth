@@ -466,9 +466,9 @@ pub(super) fn install_private_semantic_closure(
             .type_environment
             .register_synthetic_generic_parameter(trait_this_name(string_table));
         let trait_id = environment.lookups.trait_environment.next_trait_id();
+        let mut next_requirement_id = environment.lookups.trait_environment.next_requirement_id();
         let mut requirements = Vec::with_capacity(stable_trait.requirements.len());
         for stable_requirement in &stable_trait.requirements {
-            let requirement_id = environment.lookups.trait_environment.next_requirement_id();
             let receiver = if stable_requirement.receiver_mutable {
                 TraitReceiverRequirement::Mutable { this_type }
             } else {
@@ -487,7 +487,7 @@ pub(super) fn install_private_semantic_closure(
                 path_fork,
             )?;
             requirements.push(ResolvedTraitRequirement {
-                id: requirement_id,
+                id: next_requirement_id,
                 name: string_table.intern(&stable_requirement.name),
                 receiver,
                 parameters,
@@ -496,6 +496,7 @@ pub(super) fn install_private_semantic_closure(
                 constraint_sites: RequiredConstraints::default(),
                 span: stable_requirement.span,
             });
+            next_requirement_id.0 += 1;
         }
         let canonical_path = stable_trait.canonical_path;
         let source_file = stable_trait.source_file;

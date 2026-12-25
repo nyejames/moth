@@ -980,6 +980,9 @@ fn process_formatter_run(
 
     let mut input_pieces: Vec<FormatterInputPiece> = Vec::with_capacity(run.len());
     let mut anchor_side_table: Vec<TemplateIrNodeId> = Vec::with_capacity(run.len());
+    // Text before the first anchor, then the text after each anchor in side-table order.
+    let mut segment_spans = vec![representative_span];
+    let mut segment_has_text = false;
     for &node_id in run {
         let node_ref = node_id;
         let node = formatter_store
@@ -988,6 +991,13 @@ fn process_formatter_run(
 
         match &node.kind {
             TemplateIrNodeKind::Text { text, .. } => {
+                if !segment_has_text
+                    && let Some(span) = visible_text_span(node.span, string_table.resolve(*text))
+                    && let Some(segment) = segment_spans.last_mut()
+                {
+                    *segment = Some(span);
+                    segment_has_text = true;
+                }
                 input_pieces.push(FormatterInputPiece::Text(FormatterTextPiece {
                     text: *text,
                     span: node.span,
@@ -997,6 +1007,8 @@ fn process_formatter_run(
             _ => {
                 let anchor_id = FormatterAnchorId(anchor_side_table.len());
                 anchor_side_table.push(node_id);
+                segment_spans.push(node.span.or(representative_span));
+                segment_has_text = false;
 
                 input_pieces.push(FormatterInputPiece::Opaque(FormatterOpaquePiece {
                     id: anchor_id,
@@ -1067,7 +1079,7 @@ fn process_formatter_run(
         formatter_store,
         output,
         &anchor_side_table,
-        representative_span,
+        &segment_spans,
         string_table,
     )?;
 
@@ -1084,21 +1096,22 @@ fn process_formatter_run(
 
 /// Maps formatter output pieces back to TIR nodes.
 ///
-/// WHAT: text output becomes a new body `Text` node with the formatter run's
-/// representative authored span; ordinary opaque anchors look up the local
+/// WHAT: text output becomes a new body `Text` node with the authored span of the text
+/// between the same anchors, from `segment_spans`; ordinary opaque anchors look up the local
 /// side-table and reuse the original TIR node; a formatter-generated site-root
 /// anchor becomes a structural expression node.
-/// WHY: preserving the representative span on transformed text keeps formatter
-/// output diagnosable without fabricating a new source range. Child-template
+/// WHY: slot routing can accept text before a child and refuse the text after it, so one span
+/// for the whole run would report the accepted text. Child-template
 /// opacity and dynamic-expression payloads remain attached to their original nodes.
 fn output_to_tir_nodes(
     formatter_store: &mut FormatterStore<'_>,
     output: crate::compiler_frontend::ast::templates::formatter_contract::FormatterOutput,
     anchor_side_table: &[TemplateIrNodeId],
-    representative_span: Option<SourceSpan>,
+    segment_spans: &[Option<SourceSpan>],
     string_table: &mut StringTable,
 ) -> Result<(Vec<TemplateIrNodeId>, bool), TemplateError> {
     let mut nodes = Vec::with_capacity(output.pieces.len());
+    let mut segment_span = segment_spans[0];
     let mut content_changed = false;
 
     for piece in output.pieces {
@@ -1113,7 +1126,7 @@ fn output_to_tir_nodes(
                         byte_len,
                         origin: TemplateSegmentOrigin::Body,
                     },
-                    representative_span,
+                    segment_span,
                 )));
 
                 content_changed = true;
@@ -1129,7 +1142,7 @@ fn output_to_tir_nodes(
                             ConstValuePayload::String(ConstStringValue::Pieces(vec![
                                 ConstStringPiece::SiteRoot,
                             ])),
-                            representative_span,
+                            segment_span,
                         )
                         .map_err(TemplateError::from)?;
                     let expression = formatter_store
@@ -1163,6 +1176,7 @@ fn output_to_tir_nodes(
                 };
 
                 nodes.push(node_id);
+                segment_span = segment_spans[anchor.id.0 + 1];
             }
         }
     }
@@ -1183,6 +1197,24 @@ fn run_position_for_run(is_first_run: bool, is_last_run: bool) -> TemplateBodyRu
         (false, true) => TemplateBodyRunPosition::Last,
         (false, false) => TemplateBodyRunPosition::Middle,
     }
+}
+
+/// Narrows a text node's span to its visible text, or returns `None` for layout alone.
+///
+/// A body's text starts at the line break after the previous item, which is not where a reader
+/// finds the content.
+fn visible_text_span(span: Option<SourceSpan>, text: &str) -> Option<SourceSpan> {
+    let span = span?;
+    let visible = text.trim();
+    if visible.is_empty() {
+        return None;
+    }
+    let layout = text.len() - text.trim_start().len();
+    let narrowed = u32::try_from(text.len()).ok().and_then(|length| {
+        // Both parts are within `length`, so they fit as well.
+        span.narrow_inline(layout as u32, visible.len() as u32, length)
+    });
+    Some(narrowed.unwrap_or(span))
 }
 
 /// Selects the first authored span in a formatter run for adapter diagnostics.

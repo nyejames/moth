@@ -14,7 +14,7 @@ use super::core_directives::{
     GuardDeclaration, RetainedTemplateOperand, mark_template_body_whitespace_style_controlled,
     parse_in_target, parse_presence_guard_declaration, parse_raw_directive, parse_slot_declaration,
 };
-use super::directive_args::{declaration_operand, parse_independent_operand};
+use super::directive_args::declaration_operand;
 use super::handler_directives::apply_handler_style_directive;
 use super::head_expressions::{
     TemplateHeadExpressionContext, push_parsed_template_head_expression,
@@ -53,6 +53,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredExpressionServices, DeferredExpressionSuffix, DeferredNumericExpression,
 };
 use crate::compiler_frontend::ast::statements::numeric_body_completion::install_template_contribution_role;
+use crate::compiler_frontend::ast::statements::numeric_body_completion::parse_independent_operand;
 use crate::compiler_frontend::ast::templates::create_template_node::{
     TemplatePosition, deferred_operand,
 };

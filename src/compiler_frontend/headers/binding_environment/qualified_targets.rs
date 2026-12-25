@@ -36,6 +36,15 @@ pub(crate) enum ResolvedQualifiedTarget {
 }
 
 impl ResolvedQualifiedTarget {
+    /// The declaration path this module's tables use for the target. An external symbol has none.
+    pub(crate) fn declaration_path(&self) -> Option<PathId> {
+        match self {
+            Self::Source { declaration_path } => Some(*declaration_path),
+            Self::Imported { local_path, .. } => Some(*local_path),
+            Self::External { .. } => None,
+        }
+    }
+
     /// Remap every consumer-local path identity after a path-fork merge.
     ///
     /// A source target names its declaration and an imported target names the consumer-local

@@ -25,7 +25,7 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
     ResolvedTraitDefinition, ResolvedTraitRequirement,
@@ -68,7 +68,7 @@ fn generic_parameter_ids_for_concrete_receiver(
         .collect()
 }
 
-fn generic_parameter_id_for_receiver_reference(
+pub(super) fn generic_parameter_id_for_receiver_reference(
     receiver_node: &AstNode,
     expression_builder: &AstExpressionBuilder,
     scope_context: &ScopeContext,
@@ -101,10 +101,12 @@ fn generic_bound_requirement_candidates<'a>(
 ) -> Vec<GenericBoundRequirementCandidate<'a>> {
     let mut candidates = Vec::new();
     let mut seen_traits = FxHashSet::default();
+    let Some(active_context) = scope_context.active_generic_type_context() else {
+        return candidates;
+    };
 
     for parameter_id in parameter_ids {
-        let Some(bounds) = type_environment.trait_bounds_for_generic_parameter(*parameter_id)
-        else {
+        let Some(bounds) = active_context.declared_bounds(*parameter_id, type_environment) else {
             continue;
         };
 
@@ -129,6 +131,27 @@ fn generic_bound_requirement_candidates<'a>(
     }
 
     candidates
+}
+
+/// Whether two requirements that one method satisfies also bind a call's arguments identically.
+///
+/// Conformance already fixes the access and types. Input names are free, and so is what a callback
+/// input asks of its closure.
+fn reads_calls_alike(
+    left: &ResolvedTraitRequirement,
+    right: &ResolvedTraitRequirement,
+    path_fork: &PathInternerFork,
+) -> bool {
+    left.parameters.len() == right.parameters.len()
+        && left
+            .parameters
+            .iter()
+            .zip(&right.parameters)
+            .all(|(left, right)| {
+                left.callback.is_none()
+                    && right.callback.is_none()
+                    && path_fork.component(left.id) == path_fork.component(right.id)
+            })
 }
 
 fn evidence_for_bound_method<'a>(
@@ -198,9 +221,8 @@ pub(super) fn lookup_generic_bound_receiver_method(
         scope_context,
         type_environment,
     );
-    match candidates.as_slice() {
-        [] => Ok(None),
-        [_first, _second, ..] => Err(calls_data::invalid_receiver_call(
+    let ambiguous = || {
+        calls_data::invalid_receiver_call(
             InvalidReceiverCallReason::AmbiguousGenericBoundMethod,
             None,
             Some(member_name),
@@ -208,60 +230,77 @@ pub(super) fn lookup_generic_bound_receiver_method(
             None,
             member_span,
         )
-        .into()),
-        [candidate] => {
-            let method_path = if receiver_is_unresolved_generic {
-                // Validation-only generic bodies have no concrete evidence method yet. The
-                // synthetic path is discarded with the validation AST nodes; concrete instances
-                // reparse the same call and select the evidence method below.
-                path_fork
-                    .try_intern_child(
-                        candidate.trait_definition.canonical_path,
-                        candidate.requirement.name,
-                    )
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "path table exhausted while interning synthetic trait method",
-                        )
-                    })?
-            } else {
-                let Some(evidence) = evidence_for_bound_method(
-                    candidate.trait_definition.id,
-                    receiver_type_id,
-                    scope_context,
-                    type_environment,
-                ) else {
-                    return Ok(None);
-                };
-
-                let Some(method_path) = method_path_from_evidence(evidence, candidate.requirement)
-                else {
-                    return Ok(None);
-                };
-                method_path
-            };
-
-            let signature = signature_from_trait_requirement(
-                &method_path,
-                candidate.trait_definition,
-                candidate.requirement,
+    };
+    let (candidate, method_path) = if receiver_is_unresolved_generic {
+        let candidate = match candidates.as_slice() {
+            [] => return Ok(None),
+            [candidate] => candidate,
+            _ => return Err(ambiguous().into()),
+        };
+        // Validation-only generic bodies have no concrete evidence method yet. The synthetic path
+        // is discarded with the validation AST nodes; concrete instances reparse the same call and
+        // select the evidence method below.
+        let method_path = path_fork
+            .try_intern_child(
+                candidate.trait_definition.canonical_path,
+                candidate.requirement.name,
+            )
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "path table exhausted while interning synthetic trait method",
+                )
+            })?;
+        (candidate, method_path)
+    } else {
+        // Two parameters can share one concrete type, whose single method of this name satisfies
+        // both bounds. The call follows the requirement's own contract, though, so either bound
+        // serves only when both read the call the same way.
+        let mut selected: Option<(&GenericBoundRequirementCandidate, PathId)> = None;
+        for candidate in &candidates {
+            let Some(method_path) = evidence_for_bound_method(
+                candidate.trait_definition.id,
                 receiver_type_id,
+                scope_context,
                 type_environment,
-                string_table,
-                path_fork,
-            )?;
-
-            Ok(Some(TraitSurfaceReceiverMethod {
-                method_path,
-                signature,
-                receiver_mutable: requirement_receiver_is_mutable(candidate.requirement),
-                origin: if receiver_is_unresolved_generic {
-                    super::shared::TraitSurfaceMethodOrigin::DeclaredRequirement
-                } else {
-                    super::shared::TraitSurfaceMethodOrigin::ConcreteEvidence
-                },
-            }))
+            )
+            .and_then(|evidence| method_path_from_evidence(evidence, candidate.requirement)) else {
+                continue;
+            };
+            match &selected {
+                None => selected = Some((candidate, method_path)),
+                Some((first, _))
+                    if !reads_calls_alike(first.requirement, candidate.requirement, path_fork) =>
+                {
+                    return Err(ambiguous().into());
+                }
+                Some(_) => {}
+            }
         }
-    }
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        selected
+    };
+
+    let signature = signature_from_trait_requirement(
+        &method_path,
+        candidate.trait_definition,
+        candidate.requirement,
+        receiver_type_id,
+        type_environment,
+        string_table,
+        path_fork,
+    )?;
+
+    Ok(Some(TraitSurfaceReceiverMethod {
+        method_path,
+        signature,
+        receiver_mutable: requirement_receiver_is_mutable(candidate.requirement),
+        origin: if receiver_is_unresolved_generic {
+            super::shared::TraitSurfaceMethodOrigin::DeclaredRequirement
+        } else {
+            super::shared::TraitSurfaceMethodOrigin::ConcreteEvidence
+        },
+    }))
 }

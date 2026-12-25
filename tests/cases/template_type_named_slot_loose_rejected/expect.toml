@@ -1,0 +1,68 @@
+entry = "."
+
+# `[from String]` names a slot. Imported and local twins point at the refused content and label the
+# declaration in the module which wrote it. A typed key gets no type hint. Text
+# refused after a child is reported there, not at the accepted text before the child.
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-RULE-0052"]
+message_contains = ["If you meant the type `String`, declare a typed default slot as `[from, String]`."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 9
+column = 37
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/lib/@mod.moth"
+line = 2
+column = 44
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 13
+column = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 50
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.extra_loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 17
+column = 30
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 30
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 4
+reason = "invalid_template_slot.loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 20
+column = 22
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 5
+reason = "invalid_template_slot.extra_loose_content_without_default_slot"
+path = "input/@entry.moth"
+line = 23
+column = 31

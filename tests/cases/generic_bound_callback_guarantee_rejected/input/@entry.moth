@@ -1,0 +1,18 @@
+-- The bound's callback promises not to fail. The method that satisfies it asks for nothing.
+APPLIES = {
+    apply {This, change {must NOT_FAIL, n I32 -> I32} -> I32},
+}
+
+Holder = (value I32)
+
+apply {this Holder, change {n I32 -> I32} -> I32:
+    return change(this.value)
+}
+
+Holder must APPLIES
+
+raise type T is APPLIES {item T -> I32:
+    return item.apply({n: return n + 1})
+}
+
+raised = raise(Holder(1))

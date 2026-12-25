@@ -46,16 +46,20 @@ impl TemplateTirChildReference {
         Self { context, ..self }
     }
 
-    /// Converts a completed slot application into its exact composed child reference.
+    /// Derives the child reference of a completed application of this receiver.
+    ///
+    /// The derived root keeps the receiver's formatted text, so it keeps the phase which records
+    /// that. Falling back to `Composed` would make the enclosing template format the wrapper's
+    /// finished output again.
     ///
     /// Slot resolution belongs to the application that consumed it, not to the derived wrapper
     /// root. A parsed wrapper cannot authorise structural overlays merely because composition
-    /// advances the derived root to `Composed`. Expression overlays also remain owned by the
+    /// advances the derived root to at least `Composed`. Expression overlays also remain owned by the
     /// surrounding structural view rather than becoming wrapper authority.
-    pub(crate) fn composed(derived_root: TemplateIrId) -> Self {
+    pub(crate) fn composed(self, derived_root: TemplateIrId) -> Self {
         Self::new(
             derived_root,
-            TemplateTirPhase::Composed,
+            self.phase.max(TemplateTirPhase::Composed),
             TemplateViewContext::default(),
         )
     }

@@ -1,7 +1,7 @@
 //! Receiver-call dispatch orchestration.
 //!
 //! WHAT: dispatches a receiver method call through the ordered lookup sequence:
-//!       source method → generic-bound method.
+//!       bound of a directly read generic parameter → source method → generic-bound method.
 //! WHY: keeping the dispatch order explicit in one file makes the precedence
 //!      between overlapping method sources obvious and easy to audit.
 
@@ -89,8 +89,40 @@ pub(super) fn parse_receiver_method_call_typed(
         ..
     } = member_step_context;
 
-    // 1. Visible declared source receiver method.
-    if let Some(selected_method) = source_methods::lookup_receiver_method(
+    // A generated body has concrete types, but its call was checked against the parameter's bound,
+    // whose requirement names the inputs. A direct read of a parameter still says which bound that
+    // was, so it must not reach the method's own names first.
+    let reads_generic_parameter =
+        generic_bound_methods::generic_parameter_id_for_receiver_reference(
+            receiver_node,
+            expression_builder,
+            scope_context,
+        )?
+        .is_some();
+    let lookup_bound_method = |type_interner: &mut AstTypeInterner<'_>,
+                               string_table: &mut StringTable,
+                               path_fork: &mut PathInternerFork| {
+        generic_bound_methods::lookup_generic_bound_receiver_method(
+            scope_context,
+            receiver_node,
+            expression_builder,
+            receiver_type_id,
+            member_name,
+            member_span,
+            type_interner.environment_mut_for_derived_types(),
+            string_table,
+            path_fork,
+        )
+    };
+    let checked_against_bound = if reads_generic_parameter {
+        lookup_bound_method(type_interner, string_table, path_fork)?
+    } else {
+        None
+    };
+
+    let source_method = if let Some(bound_method) = checked_against_bound {
+        source_methods::SourceReceiverMethodTarget::TraitSurface(bound_method)
+    } else if let Some(selected_method) = source_methods::lookup_receiver_method(
         scope_context,
         receiver_type_id,
         member_name,
@@ -98,67 +130,38 @@ pub(super) fn parse_receiver_method_call_typed(
         type_interner.environment(),
         path_fork,
     )? {
-        let method_entry = match selected_method {
-            source_methods::SelectedReceiverMethod::Ready(method_entry) => method_entry,
+        match selected_method {
+            source_methods::SelectedReceiverMethod::Ready(method_entry) => {
+                source_methods::SourceReceiverMethodTarget::Declared(method_entry)
+            }
             source_methods::SelectedReceiverMethod::Pending { contract, site } => {
                 return Err(source_methods::pending_selected_receiver(contract, site));
             }
-        };
-        let node = source_methods::parse_source_receiver_method_target_call_typed(
-            source_methods::SourceReceiverMethodCallInput {
-                token_stream,
-                receiver_node,
-                member_name,
-                member_span,
-                receiver_access_mode,
-                authored_marker_span,
-                allow_boundary_catch,
-                scope_context,
-                source_method: source_methods::SourceReceiverMethodTarget::Declared(method_entry),
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            },
-        )?;
-        return Ok(Some(node));
-    }
+        }
+    } else if let Some(bound_method) = lookup_bound_method(type_interner, string_table, path_fork)?
+    {
+        source_methods::SourceReceiverMethodTarget::TraitSurface(bound_method)
+    } else {
+        return Ok(None);
+    };
 
-    // 2. Static generic-bound receiver method.
-    if let Some(generic_bound_method) = generic_bound_methods::lookup_generic_bound_receiver_method(
-        scope_context,
-        receiver_node,
-        expression_builder,
-        receiver_type_id,
-        member_name,
-        member_span,
-        type_interner.environment_mut_for_derived_types(),
-        string_table,
-        path_fork,
-    )? {
-        let node = source_methods::parse_source_receiver_method_target_call_typed(
-            source_methods::SourceReceiverMethodCallInput {
-                token_stream,
-                receiver_node,
-                member_name,
-                member_span,
-                receiver_access_mode,
-                authored_marker_span,
-                allow_boundary_catch,
-                scope_context,
-                source_method: source_methods::SourceReceiverMethodTarget::TraitSurface(
-                    generic_bound_method,
-                ),
-                type_interner,
-                expression_builder,
-                const_values,
-                string_table,
-                path_fork,
-            },
-        )?;
-        return Ok(Some(node));
-    }
-
-    Ok(None)
+    source_methods::parse_source_receiver_method_target_call_typed(
+        source_methods::SourceReceiverMethodCallInput {
+            token_stream,
+            receiver_node,
+            member_name,
+            member_span,
+            receiver_access_mode,
+            authored_marker_span,
+            allow_boundary_catch,
+            scope_context,
+            source_method,
+            type_interner,
+            expression_builder,
+            const_values,
+            string_table,
+            path_fork,
+        },
+    )
+    .map(Some)
 }

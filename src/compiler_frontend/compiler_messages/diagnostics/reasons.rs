@@ -1308,6 +1308,8 @@ pub enum InvalidSignatureMemberReason {
     TraitMutableThisOnlyFirstParameter,
     TraitBareThisOnlyReceiver,
     TraitRequirementDefaultValue,
+    /// A default's declared type mentions a generic parameter, which only a call can settle.
+    GenericDefaultValue,
     /// An authored `=` was not followed by a default expression before the enclosing boundary.
     MissingDefaultValue,
     ExpectedParameter,
