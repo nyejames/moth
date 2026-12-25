@@ -264,7 +264,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A case body cannot be empty
 ==================
@@ -834,7 +833,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A parameter default is not a producing receiver
 ==================
@@ -858,7 +856,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A then operand is not a producing receiver
 ==================
@@ -928,7 +925,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 An unfinished block producer keeps the code after it
 ==================
@@ -952,7 +948,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 An inline producer cannot continue its alternative on the next line
 ==================
@@ -974,7 +969,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A block producer alternative must start on its own line
 ==================
@@ -999,7 +993,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A producing match cannot have a bodyless fallback
 ==================
@@ -1024,7 +1017,6 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
-
 ==================
 A construction colon cannot complete an arm guard header
 ==================
@@ -1291,3 +1283,107 @@ next = true
   (binding
     name: (identifier)
     value: (boolean)))
+
+==================
+Exclusive captures and subjectless case predicates
+==================
+check {:
+    if item {
+        case |~amount|: ~amount = 1
+        else:
+    }
+    if response {
+        case Failed |~code as err|: ~err = 500
+        else:
+    }
+    if {
+        case next_event(~log) is Message |serial| if serial is 1: accept()
+        case enabled and count is 0: accept()
+        case mark(~log, 3, enabled): accept()
+        case subject(~log) is Ready if mark(~log, 2, false): accept()
+        else: ignore()
+    }
+}
+---
+
+(source_file
+  (function_definition
+    name: (identifier)
+    body: (match_expression
+      subject: (identifier)
+      arm: (match_arm
+        pattern: (option_pattern name: (identifier))
+        body: (match_arm_body
+          (assignment
+            target: (exclusive_access operand: (identifier))
+            value: (number))))
+      alternative: (match_else_arm))
+    body: (match_expression
+      subject: (identifier)
+      arm: (match_arm
+        pattern: (variant_pattern
+          variant: (identifier)
+          payload: (pattern_payload
+            (payload_capture field: (identifier) name: (identifier))))
+        body: (match_arm_body
+          (assignment
+            target: (exclusive_access operand: (identifier))
+            value: (number))))
+      alternative: (match_else_arm))
+    body: (match_expression
+      arm: (match_arm
+        predicate: (choice_condition
+          value: (call
+            callee: (identifier)
+            arguments: (arguments (exclusive_access operand: (identifier))))
+          pattern: (variant_pattern
+            variant: (identifier)
+            payload: (pattern_payload
+              (payload_capture field: (identifier)))))
+        guard: (binary_expression left: (identifier) right: (number))
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments))))
+      arm: (match_arm
+        predicate: (binary_expression
+          left: (identifier)
+          right: (binary_expression left: (identifier) right: (number)))
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments))))
+      arm: (match_arm
+        predicate: (call
+          callee: (identifier)
+          arguments: (arguments
+            (exclusive_access operand: (identifier))
+            (number)
+            (identifier)))
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments))))
+      arm: (match_arm
+        predicate: (binary_expression
+          left: (call
+            callee: (identifier)
+            arguments: (arguments (exclusive_access operand: (identifier))))
+          right: (identifier))
+        guard: (call
+          callee: (identifier)
+          arguments: (arguments
+            (exclusive_access operand: (identifier))
+            (number)
+            (boolean)))
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments))))
+      alternative: (match_else_arm
+        body: (match_arm_body
+          (call callee: (identifier) arguments: (arguments)))))))
+
+==================
+Subjectless case still rejects underscore wildcard
+:error
+==================
+check {:
+    if {
+        case _: ignore()
+        else:
+    }
+}
+---

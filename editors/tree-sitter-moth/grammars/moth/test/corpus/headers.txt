@@ -129,3 +129,52 @@ map_value = [x +
           key: (binary_expression left: (identifier) operator: (symbolic_operator) right: (identifier))
           operator: (map_separator)
           value: (identifier))))))
+
+==================
+Choice conditions, exclusive option captures and bare loop statements
+==================
+if event is Message |text, serial| { show(text) }
+if item is |~amount| { ~amount = 1 }
+loop next_event(~calls) is Message |serial, text| { show(text) }
+loop { break }
+loop {}
+---
+
+(source_file
+  (if_statement
+    header: (if_header
+      condition: (choice_condition
+        value: (identifier)
+        pattern: (variant_pattern
+          variant: (identifier)
+          payload: (pattern_payload
+            (payload_capture field: (identifier))
+            (payload_capture field: (identifier))))))
+    body: (statement_block
+      (call callee: (identifier) arguments: (arguments (identifier)))))
+  (if_statement
+    header: (if_header
+      condition: (option_condition
+        value: (identifier)
+        name: (identifier)))
+    body: (statement_block
+      (assignment
+        target: (exclusive_access operand: (identifier))
+        value: (number))))
+  (loop_statement
+    header: (loop_header
+      condition: (choice_condition
+        value: (call
+          callee: (identifier)
+          arguments: (arguments (exclusive_access operand: (identifier))))
+        pattern: (variant_pattern
+          variant: (identifier)
+          payload: (pattern_payload
+            (payload_capture field: (identifier))
+            (payload_capture field: (identifier))))))
+    body: (statement_block
+      (call callee: (identifier) arguments: (arguments (identifier)))))
+  (loop_statement
+    body: (statement_block (break_statement)))
+  (loop_statement
+    body: (statement_block)))

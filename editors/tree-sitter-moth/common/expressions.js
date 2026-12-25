@@ -1,5 +1,5 @@
 const { identifierWithNonAsciiContinuation } = require("./lexical");
-const { argumentList, namedEntry } = require("./records");
+const { argumentList, commaList, namedEntry } = require("./records");
 const { typeComma } = require("./types");
 
 function binary(left, operator, right, continuation) {
@@ -126,7 +126,15 @@ const expressionRules = {
     )),
     arguments: $ => seq(alias($._payload_open, "("), optional(argumentList($, $.named_argument)), ")"),
     named_argument: $ => namedEntry($, $.identifier),
-    choice_expression: $ => prec.right(seq(...qualifiedVariant($), optional(field("arguments", $.arguments)))),
+    choice_expression: $ => prec.right(seq(
+        choice(
+            seq(...qualifiedVariant($)),
+            // Emit standalone `::` from the scanner so one token works in both
+            // heads and ordinary expressions without shifting `else if` recovery.
+            seq(alias($._inferred_variant_separator, "::"), field("variant", $._source_variant)),
+        ),
+        optional(field("arguments", $.arguments)),
+    )),
     _source_variant: $ => choice(
         seq($._source_variant_start, $.identifier),
         seq($._source_variant_unicode_start, alias(identifierWithNonAsciiContinuation, $.identifier)),
@@ -154,8 +162,26 @@ const expressionRules = {
 
     // Capture syntax is a condition header, not a general comparison operator.
     option_condition: $ => prec.left(3, seq(
-        field("value", $._operator_expression), "is", "|", field("name", $.identifier), "|",
+        field("value", $._operator_expression), "is", "|",
+        optional(field("qualifier", alias($._exclusive, "~"))),
+        field("name", $.identifier), "|",
     )),
+    choice_condition: $ => prec.dynamic(1, prec.left(3, seq(
+        field("value", $._operator_expression), "is", field("pattern", $.variant_pattern),
+    ))),
+    // Only `case` disambiguates a bare name. In a producing or header condition,
+    // leave `value is name` to ordinary equality unless the pattern has
+    // a qualifier or payload.
+    variant_pattern: $ => choice(
+        seq(...qualifiedVariant($), optional(field("payload", $.pattern_payload))),
+        seq(field("variant", $.identifier), field("payload", $.pattern_payload)),
+    ),
+    pattern_payload: $ => seq(alias($._capture_open, "|"), commaList($.payload_capture), "|"),
+    payload_capture: $ => seq(
+        optional(field("qualifier", alias($._exclusive, "~"))),
+        field("field", $.identifier),
+        optional(seq("as", field("name", $.identifier))),
+    ),
 };
 
 function expressionList($, name, expression) {
@@ -191,7 +217,11 @@ const catchRules = {
 
 // A dot after `~place` may extend the place or begin the final method suffix.
 // The argument opener distinguishes the two readings.
-const expressionConflicts = $ => [[$.exclusive_access, $._place_member]];
+// A qualified or payload predicate can start as an ordinary expression.
+const expressionConflicts = $ => [
+    [$.exclusive_access, $._place_member],
+    [$.choice_expression, $.variant_pattern],
+];
 
 module.exports = {
     binaryExpression, binaryOperators, catchRules, exportRoute,

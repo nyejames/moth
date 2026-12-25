@@ -2,6 +2,8 @@
 ; named children to keep intervening punctuation without either delimiter.
 (function_definition
   separator: ":" . (_)? @function.inside (_)? @function.inside . close: "}") @function.around
+(closure_expression
+  separator: ":" . (_)? @function.inside (_)? @function.inside . close: "}") @function.around
 (trait_requirement) @function.around
 
 (custom_type_declaration

@@ -28,9 +28,11 @@ const annotationRules = {
     _root_annotation_run: $ => choice(
         seq($._source_annotation, annotationTail($, $._root_annotation_run, field("target", $._root_item))),
         documented($, $._root_annotation_run, field("target", $._root_item)),
+        seq($.constraint_clause, lineTail($, $._root_annotation_run, field("target", $._root_item))),
         seq($.configuration_directive, annotationTail($, ...configurationTail($))),
         invalid($, $._dangling_annotation),
         invalid($, $._dangling_configuration),
+        invalid($, $._dangling_constraint),
     ),
     _configuration_annotation_run: $ => choice(
         seq(choice($._source_annotation, $.configuration_directive), annotationTail($, ...configurationTail($))),
@@ -45,10 +47,11 @@ const annotationRules = {
         seq($.constraint_clause, lineTail($, $._body_annotation_run, field("target", $._body_source_item))),
         invalid($, $._dangling_annotation),
         invalid($, $._misplaced_configuration),
-        invalid($, $.constraint_clause),
+        invalid($, $._dangling_constraint),
     ),
     _dangling_annotation: $ => seq($._source_annotation, $._annotation_stop),
     _dangling_configuration: $ => seq($.configuration_directive, $._annotation_stop),
+    _dangling_constraint: $ => seq($.constraint_clause),
     _misplaced_configuration: $ => seq($.configuration_directive),
     _source_annotation: $ => choice(
         $.export_directive,

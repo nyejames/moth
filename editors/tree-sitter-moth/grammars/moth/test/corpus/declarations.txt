@@ -858,4 +858,123 @@ Rows as [I32
 ?]
 ---
 
+==================
+Constraint-only heads omit trailing commas and retain callback into this
+==================
+foo {must NOT_FAIL: return 1}
+bar {must NOT_USE_FAST_MATH, must NOT_FAIL,: return 2}
+take {cb {must NOT_FAIL}, fn {x I32 -> I32} into this:
+    apply({must NOT_FAIL: return 1})
+}
+REQ = {
+    empty {},
+    checked {must NOT_FAIL},
+}
+direction Direction = ::North
+status Status = ::Failed(message = "offline")
+---
+
+(source_file
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      constraint: (constraint_clause name: (identifier)))
+    body: (return_statement value: (number)))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      constraint: (constraint_clause name: (identifier))
+      constraint: (constraint_clause name: (identifier)))
+    body: (return_statement value: (number)))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (parameter
+        name: (identifier)
+        callback: (callback_signature
+          (callable_head
+            constraint: (constraint_clause name: (identifier)))))
+      (parameter
+        name: (identifier)
+        callback: (callback_signature
+          (callable_head
+            (parameter name: (identifier) type: (type_name (builtin_type)))
+            returns: (return_contract success: (type_name (builtin_type))))
+          retention: (identifier))))
+    body: (call
+      callee: (identifier)
+      arguments: (arguments
+        (closure_expression
+          head: (closure_head
+            constraint: (constraint_clause name: (identifier)))
+          body: (return_statement value: (number))))))
+  (trait_declaration
+    name: (identifier)
+    requirement: (trait_requirement name: (identifier))
+    requirement: (trait_requirement
+      name: (identifier)
+      (callable_head
+        constraint: (constraint_clause name: (identifier)))))
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (identifier)))
+    value: (choice_expression variant: (identifier)))
+  (binding
+    name: (identifier)
+    type: (type_annotation (type_name (identifier)))
+    value: (choice_expression
+      variant: (identifier)
+      arguments: (arguments
+        (named_argument name: (identifier) operator: (field_separator) value: (string))))))
+
+==================
+Constraint heads still require a comma before parameters or return arrow
+:error
+==================
+bad {must NOT_FAIL x I32: return x}
+---
+
+==================
+Constraint heads still require a comma before a return arrow
+:error
+==================
+bad {must NOT_FAIL -> I32: return 1}
+---
+
+==================
+Inferred contextual variant requires strict adjacency and non-reserved word
+:error
+==================
+bad = :: Ready
+---
+
+==================
+Inferred contextual variant rejects reserved word
+:error
+==================
+bad = ::case
+---
+
+==================
+Inferred contextual variant rejects newline after separator
+:error
+==================
+bad = ::
+Ready
+---
+
+==================
+Trait declaration rejects constraint-only body
+:error
+==================
+BAD = {must NOT_FAIL}
+---
+
+==================
+Trait declaration rejects missing comma after constraint
+:error
+==================
+BAD = {must NOT_FAIL empty {}}
+---
+
 

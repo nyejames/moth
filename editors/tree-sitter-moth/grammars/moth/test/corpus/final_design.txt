@@ -154,7 +154,7 @@ save = label("Save", {must NOT_FAIL, name: return name})
           head: (closure_head
             constraint: (constraint_clause name: (identifier))
             parameter: (identifier))
-          (return_statement value: (identifier)))))))
+          body: (return_statement value: (identifier)))))))
 
 ==================
 Final design: channels, readiness when arms, through ranges and statement constraints

@@ -31,7 +31,7 @@ const mothExternals = $ => [
     $._directive_operand_start, $._slot_key_start, $._slot_key_unicode_start,
     $._source_variant_start, $._source_variant_unicode_start,
     // `comment` is also an ordinary token. Only a bracket that can close needs the scanner's form.
-    $._head_end, $.comment,
+    $._head_end, $.comment, $._inferred_variant_separator,
 ];
 const stringEscape = /\\["\\nrt]/;
 const charEscape = /\\['\\nrt]/;

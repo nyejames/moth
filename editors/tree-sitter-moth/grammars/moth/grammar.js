@@ -4,7 +4,7 @@ const { blockLines, mothRules, statementLines } = require("../../common/moth");
 const { typeComma, typeRules } = require("../../common/types");
 const { annotationRules } = require("./annotations");
 const { branchingRules } = require("./branching");
-const { declarationRules, sourceIdentifier } = require("./declarations");
+const { constraintList, declarationRules, sourceIdentifier } = require("./declarations");
 const { dependencyRules } = require("./dependencies");
 
 const blockOpen = $ => alias($._block_open, "{");
@@ -47,8 +47,6 @@ module.exports = grammar({
         // and subjectless `if { case/when ... }` share the opening header tokens.
         [$.if_header, $.match_expression],
         [$._producer_header, $._producing_match],
-        // A qualified or payload predicate can start as an ordinary expression.
-        [$.choice_expression, $.variant_pattern],
         // A break before another statement stays in the body; a break
         // before a branch marker or closer belongs to the arm list.
         [$.match_arm_body],
@@ -84,7 +82,7 @@ module.exports = grammar({
             $.return_statement, $.break_statement, $.continue_statement, $.then_statement,
         ),
         statement_block: $ => seq(blockOpen($), blockLines($), "}"),
-        loop_statement: $ => seq(field("header", $.loop_header), field("body", $.statement_block)),
+        loop_statement: $ => seq(choice(field("header", $.loop_header), "loop"), field("body", $.statement_block)),
         break_statement: _ => "break",
         continue_statement: _ => "continue",
         spawn_statement: $ => seq(">>", field("call", $.call)),
@@ -114,29 +112,25 @@ module.exports = grammar({
             field("open", blockOpen($)),
             optional(field("head", $.closure_head)),
             field("separator", ":"),
-            blockLines($),
+            field("body", blockLines($)),
             field("close", "}"),
         ),
-        closure_head: $ => prec.right(seq(
-            repeat($._statement_break),
-            choice(
-                seq(
-                    repeat1(seq(field("constraint", $.constraint_clause), repeat($._statement_break), typeComma($), repeat($._statement_break))),
-                    optional(seq(
-                        field("parameter", $.identifier),
-                        repeat(seq(repeat($._statement_break), typeComma($), repeat($._statement_break), field("parameter", $.identifier))),
-                        optional(seq(repeat($._statement_break), typeComma($))),
-                        repeat($._statement_break),
-                    )),
+        closure_head: $ => {
+            const lineBreaks = repeat($._statement_break);
+            const params = seq(
+                field("parameter", $.identifier),
+                repeat(seq(lineBreaks, typeComma($), lineBreaks, field("parameter", $.identifier))),
+                optional(seq(lineBreaks, typeComma($))),
+                lineBreaks,
+            );
+            return prec.right(seq(
+                lineBreaks,
+                choice(
+                    seq(constraintList($), optional(seq(typeComma($), lineBreaks, optional(params)))),
+                    params,
                 ),
-                seq(
-                    field("parameter", $.identifier),
-                    repeat(seq(repeat($._statement_break), typeComma($), repeat($._statement_break), field("parameter", $.identifier))),
-                    optional(seq(repeat($._statement_break), typeComma($))),
-                    repeat($._statement_break),
-                ),
-            ),
-        )),
+            ));
+        },
         binding: $ => seq(
             field("name", $.identifier),
             choice(

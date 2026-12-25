@@ -43,7 +43,7 @@ test("external scanner ordinals agree with the grammar declarations", () => {
         }
 
         // MTF and MON use only a prefix of the common scanner's token enum.
-        const lastSharedToken = language === "mtf" ? "COMMENT"
+        const lastSharedToken = language === "mtf" ? "INFERRED_VARIANT_SEPARATOR"
             : language === "mon" ? "PAYLOAD_OPEN" : null;
         const count = lastSharedToken === null ? scannerTokens.length : scannerTokens.indexOf(lastSharedToken) + 1;
         assert.ok(count > 0, lastSharedToken === null

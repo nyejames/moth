@@ -1,5 +1,8 @@
 (construction open: "[" @open close: "]" @close)
 (listing_brackets "[" @open "]" @close)
+(slot_type "[" @open "]" @close)
+(slot_guard "|" @open "|" @close)
+(pattern_payload "|" @open "|" @close)
 (arguments "(" @open ")" @close)
 (grouped_expression "(" @open ")" @close)
 (record "(" @open ")" @close)

@@ -1,11 +1,11 @@
 // Source blocks and template controls use the same header and capture syntax.
-const condition = $ => choice($._ordinary_expression, $.option_condition);
+const condition = $ => choice($._ordinary_expression, $.option_condition, $.choice_condition);
 const step = $ => optional(seq("by", field("step", $._ordinary_expression)));
 
 const headerRules = {
     if_header: $ => seq("if", field("condition", condition($))),
     loop_header: $ => seq("loop", choice(
-        field("condition", $.option_condition),
+        field("condition", choice($.option_condition, $.choice_condition)),
         seq(
             optional(field("start", $._ordinary_expression)),
             choice("to", field("inclusive", "through")),
@@ -22,4 +22,4 @@ const headerRules = {
     ),
 };
 
-module.exports = { headerRules };
+module.exports = { condition, headerRules, step };

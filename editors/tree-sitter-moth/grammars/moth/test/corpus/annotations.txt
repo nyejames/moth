@@ -517,3 +517,22 @@ valid #= true
   (annotated_declaration
     (export_directive)
     target: (binding name: (identifier) value: (boolean))))
+
+==================
+Annotations: root entry-work constraints attach and dangling must wraps in invalid
+==================
+must NOT_USE_FAST_MATH
+must NOT_FAIL
+work()
+
+must NOT_FAIL
+---
+
+(source_file
+  (annotated_declaration
+    (constraint_clause name: (identifier))
+    (constraint_clause name: (identifier))
+    target: (call callee: (identifier) arguments: (arguments)))
+  (annotated_declaration
+    (invalid_source_annotations
+      (constraint_clause name: (identifier)))))

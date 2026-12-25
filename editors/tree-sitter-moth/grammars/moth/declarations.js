@@ -58,25 +58,24 @@ const parameterOrStructField = $ => seq(
     ),
 );
 
-function constraintPrefix($) {
+function constraintList($) {
     const lineBreaks = repeat($._statement_break);
-    return seq(field("constraint", $.constraint_clause), lineBreaks, typeComma($), lineBreaks);
+    return seq(
+        field("constraint", $.constraint_clause),
+        repeat(seq(lineBreaks, typeComma($), lineBreaks, field("constraint", $.constraint_clause))),
+        lineBreaks,
+    );
 }
 
-function callableTail($, first, param) {
+function callableTail($, first, param, returns = $.return_contract) {
     const lineBreaks = repeat($._statement_break);
+    const body = choice(
+        seq(first, memberTail($, param), optional(field("returns", returns))),
+        field("returns", returns),
+    );
     return choice(
-        seq(
-            repeat1(constraintPrefix($)),
-            optional(seq(first, memberTail($, param))),
-            optional(field("returns", $.return_contract)),
-        ),
-        seq(
-            first,
-            memberTail($, param),
-            optional(field("returns", $.return_contract)),
-        ),
-        field("returns", $.return_contract),
+        seq(constraintList($), optional(seq(typeComma($), lineBreaks, optional(body)))),
+        body,
     );
 }
 
@@ -158,16 +157,19 @@ const declarationRules = {
     ),
 
     // Structural trait: `DISPLAY_TEXT = { [must C, ...] requirement, ... }`.
-    trait_declaration: $ => seq(
-        field("name", $.identifier),
-        assign($),
-        alias($._block_open, "{"),
-        repeat($._statement_break),
-        repeat(constraintPrefix($)),
-        field("requirement", $.trait_requirement),
-        memberTail($, field("requirement", $.trait_requirement)),
-        "}",
-    ),
+    trait_declaration: $ => {
+        const lineBreaks = repeat($._statement_break);
+        return seq(
+            field("name", $.identifier),
+            assign($),
+            alias($._block_open, "{"),
+            lineBreaks,
+            optional(seq(constraintList($), typeComma($), lineBreaks)),
+            field("requirement", $.trait_requirement),
+            memberTail($, field("requirement", $.trait_requirement)),
+            "}",
+        );
+    },
     trait_reference: $ => $.identifier,
     trait_requirement: $ => seq(
         field("name", $.identifier),
@@ -182,18 +184,11 @@ const declarationRules = {
     ),
     _trait_method_head: $ => prec.right(seq(
         repeat($._statement_break),
-        choice(
-            seq(
-                repeat1(constraintPrefix($)),
-                optional(seq(choice($.trait_receiver, alias($._trait_parameter, $.parameter)), memberTail($, alias($._trait_parameter, $.parameter)))),
-                optional(field("returns", alias($._trait_return_contract, $.return_contract))),
-            ),
-            seq(
-                choice($.trait_receiver, alias($._trait_parameter, $.parameter)),
-                memberTail($, alias($._trait_parameter, $.parameter)),
-                optional(field("returns", alias($._trait_return_contract, $.return_contract))),
-            ),
-            field("returns", alias($._trait_return_contract, $.return_contract)),
+        callableTail(
+            $,
+            choice($.trait_receiver, alias($._trait_parameter, $.parameter)),
+            alias($._trait_parameter, $.parameter),
+            alias($._trait_return_contract, $.return_contract),
         ),
     )),
     trait_receiver: $ => seq(optional(field("qualifier", alias($._exclusive, "~"))), field("type", $.trait_self_type)),
@@ -207,4 +202,4 @@ const declarationRules = {
     _trait_error_return_slot: $ => returnSlot(choice($._type, $.trait_self_type)),
 };
 
-module.exports = { declarationRules, sourceIdentifier };
+module.exports = { constraintList, declarationRules, sourceIdentifier };

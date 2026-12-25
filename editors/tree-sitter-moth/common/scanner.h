@@ -6,14 +6,14 @@
 #define SCANNER(suffix) JOIN(SCANNER_PREFIX, _external_scanner_##suffix)
 
 // Keep each root's external order in sync with lexical.js and the Moth
-// grammar. MON stops at PAYLOAD_OPEN, MTF at COMMENT.
+// grammar. MON stops at PAYLOAD_OPEN, MTF at INFERRED_VARIANT_SEPARATOR.
 enum {
     FIELD_SEPARATOR, MAP_SEPARATOR, CHAR_ESCAPE_QUOTE, PAYLOAD_OPEN,
     BLOCK_OPEN, STATEMENT_BREAK,
     SUM_OPERATOR, PRODUCT_OPERATOR, ORDER_OPERATOR, POWER_OPERATOR,
     NEGATE, EXCLUSIVE, SITE_ROOT_URL, SELECTION_GAP, CAPTURE_OPEN, INLINE_GAP, PATH_MEMBER_DOT,
     DIRECTIVE_OPERAND_START, SLOT_KEY_START, SLOT_KEY_UNICODE_START,
-    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_END, COMMENT,
+    SOURCE_VARIANT_START, SOURCE_VARIANT_UNICODE_START, HEAD_END, COMMENT, INFERRED_VARIANT_SEPARATOR,
     CONST_TYPE_MARKER, MUTABLE_TYPE_MARKER, CONST_BINDING, MUTABLE_BINDING, BINDING_TYPE_GAP, BINDING_OPTIONAL,
     TYPE_COMMA, RETURN_ARROW, OPENER_LINE, DOC_COMMENT_OPEN, INVALID_DOCUMENTATION_COMMENT,
     ASSIGNMENT_OPERATOR, COMPARISON_BREAK, SUM_BREAK, CONTINUED_SUM_OPERATOR,
@@ -534,15 +534,19 @@ static bool starts_arm_body(TSLexer *lexer) {
     return !lexer->eof(lexer) && lexer->lookahead != '}' && !starts_branch_header(lexer);
 }
 
-static bool scan_arm_colon(TSLexer *lexer, bool required) {
-    lexer->advance(lexer, false);
+static bool finish_arm_colon(TSLexer *lexer, bool required) {
     lexer->mark_end(lexer);
-    if (lexer->lookahead == ':') return false;
     const bool complete = !required || starts_arm_body(lexer);
     if (!lexer->eof(lexer)) lexer->advance(lexer, false);
     if (!complete) return false;
     lexer->result_symbol = required ? REQUIRED_ARM_COLON : ARM_COLON;
     return true;
+}
+
+static bool scan_arm_colon(TSLexer *lexer, bool required) {
+    lexer->advance(lexer, false);
+    if (lexer->lookahead == ':') return false;
+    return finish_arm_colon(lexer, required);
 }
 #endif
 
@@ -744,6 +748,26 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
     }
 #endif
     if (ch == '.' && gap && valid[PATH_MEMBER_DOT]) return finish_token(lexer, PATH_MEMBER_DOT);
+    if (ch == ':' && valid[INFERRED_VARIANT_SEPARATOR]) {
+#ifdef SCAN_MOTH_BINDINGS
+        const bool arm_colon = horizontal && (valid[ARM_COLON] || valid[REQUIRED_ARM_COLON]);
+#endif
+        lexer->advance(lexer, false);
+        if (lexer->lookahead == ':') {
+            lexer->advance(lexer, false);
+            lexer->mark_end(lexer);
+            if (!possible_label_char(lexer->lookahead)) return false;
+            // Include the inspected scalar so incremental relexing tracks edits to it.
+            lexer->advance(lexer, false);
+            lexer->result_symbol = INFERRED_VARIANT_SEPARATOR;
+            return true;
+        }
+#ifdef SCAN_MOTH_BINDINGS
+        return arm_colon && finish_arm_colon(lexer, valid[REQUIRED_ARM_COLON]);
+#else
+        return false;
+#endif
+    }
     if (horizontal) {
         if (ch == '{' && valid[BLOCK_OPEN]) return finish_token(lexer, BLOCK_OPEN);
         if (ch == '|' && valid[CAPTURE_OPEN]) return finish_token(lexer, CAPTURE_OPEN);

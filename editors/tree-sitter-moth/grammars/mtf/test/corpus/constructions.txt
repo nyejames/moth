@@ -391,3 +391,96 @@ loop from rows [String] |v|:x][$md -- e
         (string)
         (map_separator)
         (number)))))
+
+==================
+MTF slot loops accept by step and headers accept choice conditions
+==================
+[loop from [String] by 2 |item, index|:[index]=[item];]
+[if event is Message |text, serial|:[text]]
+[::Ready]
+---
+
+(template_file
+  (construction
+    head: (construction_head
+      (loop_header
+        source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+        step: (number)
+        bindings: (loop_bindings item: (identifier) index: (identifier))))
+    body: (template_body
+      (construction head: (construction_head (identifier)))
+      (template_text)
+      (construction head: (construction_head (identifier)))
+      (template_text)))
+  (template_text)
+  (construction
+    head: (construction_head
+      (if_header
+        condition: (choice_condition
+          value: (identifier)
+          pattern: (variant_pattern
+            variant: (identifier)
+            payload: (pattern_payload
+              (payload_capture field: (identifier))
+              (payload_capture field: (identifier)))))))
+    body: (template_body
+      (construction head: (construction_head (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (choice_expression variant: (identifier)))))
+
+==================
+MTF rejects bare loop in template head
+:error
+==================
+[loop: body]
+---
+
+==================
+MTF heads allow compound and map-key inferred choices
+==================
+[::Ready = 1]
+[::Ready is ::Other]
+[::Ready.label]
+[::Ready?]
+[::Failed(x)?]
+[
+  ::Ready
+]
+---
+
+(template_file
+  (construction
+    head: (map_entries
+      (map_entry
+        key: (choice_expression variant: (identifier))
+        operator: (map_separator)
+        value: (number))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (binary_expression
+        left: (choice_expression variant: (identifier))
+        right: (choice_expression variant: (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (member
+        receiver: (choice_expression variant: (identifier))
+        name: (identifier))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (option_propagation operand: (choice_expression variant: (identifier)))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (option_propagation
+        operand: (choice_expression
+          variant: (identifier)
+          arguments: (arguments (identifier))))))
+  (template_text)
+  (construction
+    head: (construction_head
+      (choice_expression variant: (identifier)))))

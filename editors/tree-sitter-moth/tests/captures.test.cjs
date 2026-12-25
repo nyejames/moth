@@ -817,3 +817,122 @@ test("documentation marks only its dashes and leaves other dashes to line commen
         namedRange(bytes, "comment", "-- [spaced"),
     ]);
 });
+
+test("constraint-only heads, root constraints and dangling must use exact roles", (t) => {
+    const valid = [
+        "must NOT_FAIL",
+        "work()",
+        "foo {must NOT_FAIL: return 1}",
+        "take {cb {must NOT_FAIL}, fn {x I32 -> I32} into this:",
+        "    apply({must NOT_FAIL: assert(true)})",
+        "}",
+        "REQ = {",
+        "    empty {},",
+        "}",
+    ].join("\r\n");
+    const validBytes = Buffer.from(valid);
+    const validCaps = captureRanges(parserFixture(t, "moth"), valid);
+    const mustCount = validCaps.filter(([role, start, end]) =>
+        role === "keyword" && validBytes.subarray(start, end).toString() === "must");
+    assert.equal(mustCount.length, 4);
+    assert.deepEqual(validCaps.filter(([role]) => role === "function.method"), [
+        namedRange(validBytes, "function.method", "empty"),
+    ]);
+    assert.deepEqual(validCaps.filter(([role]) => role === "function.builtin"), [
+        namedRange(validBytes, "function.builtin", "assert"),
+    ]);
+    assert.deepEqual(validCaps.filter(([role]) => role === "label"), [
+        namedRange(validBytes, "label", "this", validBytes.indexOf("into this")),
+    ]);
+
+    const dangling = "must NOT_FAIL\r\n\r\nnext = true";
+    const danglingBytes = Buffer.from(dangling);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), dangling)
+        .filter(([role]) => role === "error"), [
+        namedRange(danglingBytes, "error", "must"),
+    ]);
+
+    const errored = "must NOT_FAIL, work()";
+    const erroredBytes = Buffer.from(errored);
+    assert.deepEqual(captureRanges(parserFixture(t, "moth"), errored, 1)
+        .filter(([role]) => role === "error"), [
+        namedRange(erroredBytes, "error", "must"),
+    ]);
+});
+
+test("exclusive captures, bare loop, inferred variants and slot loop by step have exact ranges", (t) => {
+    const moth = [
+        "direction Direction = ::North",
+        'status Status = ::Failed(message = "offline")',
+        "if item is |~amount| { ~amount = 1 }",
+        "if item {",
+        "    case |~count|: ~count = 1",
+        "}",
+        "if event {",
+        "    case Failed |~code as err|: ~err = 500",
+        "}",
+        "if {",
+        "    case enabled: accept()",
+        "    case this: accept()",
+        "    else: ignore()",
+        "}",
+        "loop { break }",
+        "rows = [loop from [String] by 2 |item, index|:[index]=[item];]",
+        "[if event is Message |~text, serial|:[text]]",
+    ].join("\r\n");
+    const mothBytes = Buffer.from(moth);
+    const mothCaps = captureRanges(parserFixture(t, "moth"), moth);
+    assert.deepEqual(mothCaps.filter(([role]) => role === "constant.enum"), [
+        namedRange(mothBytes, "constant.enum", "North"),
+        namedRange(mothBytes, "constant.enum", "Failed", mothBytes.indexOf("case Failed")),
+        namedRange(mothBytes, "constant.enum", "Message"),
+    ]);
+    assert.deepEqual(mothCaps.filter(([role]) => role === "constructor"), [
+        namedRange(mothBytes, "constructor", "Failed", mothBytes.indexOf("::Failed")),
+    ]);
+    assert.deepEqual(mothCaps.filter(([role, start, end]) =>
+        role === "variable" && mothBytes.subarray(start, end).toString() === "enabled"), [
+        namedRange(mothBytes, "variable", "enabled"),
+    ]);
+    assert.deepEqual(mothCaps.filter(([role]) => role === "variable.builtin"), [
+        namedRange(mothBytes, "variable.builtin", "this"),
+    ]);
+    assert.deepEqual(mothCaps.filter(([role, start, end]) =>
+        role === "operator" && mothBytes.subarray(start, end).toString() === "~"), [
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("|~amount|")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("~amount = 1")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("|~count|")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("~count = 1")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("|~code")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("~err = 500")),
+        namedRange(mothBytes, "operator", "~", mothBytes.indexOf("|~text")),
+    ]);
+    assert.deepEqual(mothCaps.filter(([role]) => role === "keyword.repeat"), [
+        namedRange(mothBytes, "keyword.repeat", "loop", mothBytes.indexOf("loop {")),
+        namedRange(mothBytes, "keyword.repeat", "break"),
+        namedRange(mothBytes, "keyword.repeat", "loop", mothBytes.indexOf("[loop from")),
+        namedRange(mothBytes, "keyword.repeat", "from", mothBytes.indexOf("[loop from")),
+        namedRange(mothBytes, "keyword.repeat", "by", mothBytes.indexOf("by 2")),
+    ]);
+
+    const mtf = '[loop from [String] by 2 |item, index|:[index]=[item];]\r\n[if event is Message |~text, serial|:[text]]\r\n[::Ready]';
+    const mtfBytes = Buffer.from(mtf);
+    const mtfCaps = captureRanges(parserFixture(t, "mtf"), mtf);
+    assert.deepEqual(mtfCaps.filter(([role]) => role === "keyword.repeat"), [
+        namedRange(mtfBytes, "keyword.repeat", "loop"),
+        namedRange(mtfBytes, "keyword.repeat", "from"),
+        namedRange(mtfBytes, "keyword.repeat", "by"),
+    ]);
+    assert.deepEqual(mtfCaps.filter(([role]) => role === "constant.enum"), [
+        namedRange(mtfBytes, "constant.enum", "Message"),
+        namedRange(mtfBytes, "constant.enum", "Ready"),
+    ]);
+    assert.deepEqual(mtfCaps.filter(([role, start, end]) =>
+        role === "punctuation.delimiter" && mtfBytes.subarray(start, end).toString() === "::"), [
+        namedRange(mtfBytes, "punctuation.delimiter", "::"),
+    ]);
+    assert.deepEqual(mtfCaps.filter(([role, start, end]) =>
+        role === "operator" && mtfBytes.subarray(start, end).toString() === "~"), [
+        namedRange(mtfBytes, "operator", "~", mtfBytes.indexOf("|~text")),
+    ]);
+});

@@ -1,6 +1,6 @@
+const { condition } = require("../../common/headers");
 const { blockLines, openerLine } = require("../../common/moth");
-const { expressionList, qualifiedVariant } = require("../../common/expressions");
-const { commaList } = require("../../common/records");
+const { expressionList } = require("../../common/expressions");
 const { typeComma } = require("../../common/types");
 
 const blockOpen = $ => alias($._block_open, "{");
@@ -20,13 +20,17 @@ function ifBlock($) {
 function match($, producing) {
     const next = repeat1($._statement_break);
     const alternative = producing ? alias($._producing_match_else, $.match_else_arm) : $.match_else_arm;
+    const arm = (rule) => seq(
+        repeat1(seq(next, field("arm", rule))),
+        optional(seq(next, field("alternative", alternative))),
+    );
     return seq(
         "if",
         ...(producing ? [$._inline_gap] : []),
-        optional(field("subject", $._ordinary_expression)),
-        blockOpen($),
-        repeat1(seq(next, field("arm", $.match_arm))),
-        optional(seq(next, field("alternative", alternative))),
+        choice(
+            seq(field("subject", $._ordinary_expression), blockOpen($), arm($.match_arm)),
+            seq(blockOpen($), arm(alias($._predicate_arm, $.match_arm))),
+        ),
         repeat($._statement_break), "}",
     );
 }
@@ -47,12 +51,7 @@ function inlineValues($) {
 }
 
 const branchingRules = {
-    _producer_header: $ => seq("if", $._inline_gap, field("condition", choice(
-        $._ordinary_expression, $.option_condition, $.choice_condition,
-    ))),
-    choice_condition: $ => prec.dynamic(1, prec.left(3, seq(
-        field("value", $._operator_expression), "is", field("pattern", $.variant_pattern),
-    ))),
+    _producer_header: $ => seq("if", $._inline_gap, field("condition", condition($))),
     if_statement: $ => seq(field("header", $.if_header), field("body", alias($._if_block, $.statement_block))),
     _if_block: $ => ifBlock($),
     else_clause: $ => seq("else", ":", blockLines($)),
@@ -85,6 +84,9 @@ const branchingRules = {
     match_arm: $ => seq("case", $._case_pattern_start, field("pattern", $._match_pattern),
         optional(seq($._inline_branch_gap, "if", field("guard", $._ordinary_expression))),
         alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
+    _predicate_arm: $ => seq("case", $._case_pattern_start, field("predicate", condition($)),
+        optional(seq($._inline_branch_gap, "if", field("guard", $._ordinary_expression))),
+        alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
     match_else_arm: $ => seq("else", alias($._arm_colon, ":"), optional(field("body", $.match_arm_body))),
     _producing_match_else: $ => seq("else", alias($._required_arm_colon, ":"), field("body", $.match_arm_body)),
     match_arm_body: $ => seq(openerLine($), repeat($._statement_break), $._body_statement,
@@ -93,21 +95,14 @@ const branchingRules = {
         $._literal, $.option_pattern, $.relational_pattern, $.variant_pattern,
         alias($._bare_variant_pattern, $.variant_pattern),
     ),
-    option_pattern: $ => seq("|", field("name", $.identifier), "|"),
+    option_pattern: $ => seq("|",
+        optional(field("qualifier", alias($._exclusive, "~"))),
+        field("name", $.identifier), "|"),
     relational_pattern: $ => seq(
         field("operator", alias(choice("<", "<=", ">", ">="), $.symbolic_operator)),
         field("value", choice($.number, $.float, $.character)),
     ),
-    // Only `case` disambiguates a bare name. In a producing condition,
-    // leave `value is name` to ordinary equality unless the pattern has
-    // a qualifier or payload.
     _bare_variant_pattern: $ => field("variant", $.identifier),
-    variant_pattern: $ => choice(
-        seq(...qualifiedVariant($), optional(field("payload", $.pattern_payload))),
-        seq(field("variant", $.identifier), field("payload", $.pattern_payload)),
-    ),
-    pattern_payload: $ => seq(alias($._capture_open, "|"), commaList($.payload_capture), "|"),
-    payload_capture: $ => seq(field("field", $.identifier), optional(seq("as", field("name", $.identifier)))),
 };
 
 module.exports = { branchingRules };

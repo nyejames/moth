@@ -1006,3 +1006,139 @@ next = [:[from title String]]
       body: (template_body
         (construction
           head: (construction_head (slot_read target: (identifier) type: (type_name (builtin_type)))))))))
+
+==================
+Construction slot loops accept by step and template headers accept choice conditions
+==================
+rows = [loop from [String] by 2 |item, index|:[index]=[item];]
+rev = [loop from items [String] by -1 |item|:[item]]
+msg = [if event is Message |text, serial|:[text]]
+variant = [::Ready, ::Failed(message = "offline")]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (loop_header
+          source: (slot_source type: (slot_type element: (type_name (builtin_type))))
+          step: (number)
+          bindings: (loop_bindings item: (identifier) index: (identifier))))
+      body: (template_body
+        (construction head: (construction_head (identifier)))
+        (template_text)
+        (construction head: (construction_head (identifier)))
+        (template_text))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (loop_header
+          source: (slot_source target: (identifier) type: (slot_type element: (type_name (builtin_type))))
+          step: (number)
+          bindings: (loop_bindings item: (identifier))))
+      body: (template_body
+        (construction head: (construction_head (identifier))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (if_header
+          condition: (choice_condition
+            value: (identifier)
+            pattern: (variant_pattern
+              variant: (identifier)
+              payload: (pattern_payload
+                (payload_capture field: (identifier))
+                (payload_capture field: (identifier)))))))
+      body: (template_body
+        (construction head: (construction_head (identifier))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (choice_expression variant: (identifier))
+        (choice_expression
+          variant: (identifier)
+          arguments: (arguments
+            (named_argument name: (identifier) operator: (field_separator) value: (string))))))))
+
+==================
+Template head rejects bare loop
+:error
+==================
+bad = [loop: body]
+---
+
+==================
+Construction heads allow compound and map-key inferred choices
+==================
+m = [::Ready = 1]
+eq = [::Ready is ::Other]
+label = [::Ready.label]
+opt = [::Ready?]
+call_opt = [::Failed(x)?]
+pair = [a = 1, ::Ready = 2]
+multiline = [
+    ::Ready,
+    ::Failed(x),
+]
+---
+
+(source_file
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (map_entries
+        (map_entry
+          key: (choice_expression variant: (identifier))
+          operator: (map_separator)
+          value: (number)))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (binary_expression
+          left: (choice_expression variant: (identifier))
+          right: (choice_expression variant: (identifier))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (member
+          receiver: (choice_expression variant: (identifier))
+          name: (identifier)))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (option_propagation operand: (choice_expression variant: (identifier))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (option_propagation
+          operand: (choice_expression
+            variant: (identifier)
+            arguments: (arguments (identifier)))))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (map_entries
+        (map_entry
+          key: (identifier)
+          operator: (map_separator)
+          value: (number))
+        (map_entry
+          key: (choice_expression variant: (identifier))
+          operator: (map_separator)
+          value: (number)))))
+  (binding
+    name: (identifier)
+    value: (construction
+      head: (construction_head
+        (choice_expression variant: (identifier))
+        (choice_expression
+          variant: (identifier)
+          arguments: (arguments (identifier)))))))

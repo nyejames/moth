@@ -9,8 +9,8 @@
   (catch_expression fallback: (identifier) @variable)
   (then_statement value: (identifier) @variable)
   (inline_else_clause value: (identifier) @variable)
-  (choice_condition value: (identifier) @variable)
   (match_expression subject: (identifier) @variable)
+  (match_arm predicate: (identifier) @variable)
   (match_arm guard: (identifier) @variable)
   (when_arm guard: (identifier) @variable)
   (send_statement value: (identifier) @variable)
@@ -40,7 +40,7 @@
 (generic_parameters "of" @keyword.type)
 (generic_parameter name: (identifier) @type.parameter)
 (trait_declaration name: (identifier) @type.trait)
-(trait_requirement name: (identifier) @function.method (callable_head))
+(trait_requirement name: (identifier) @function.method !type)
 (trait_requirement name: (identifier) @property type: (_))
 (trait_self_type) @type.builtin
 (trait_receiver qualifier: "~" @operator)
@@ -56,10 +56,10 @@
 (parameter name: (identifier) @variable.parameter)
 (parameter qualifier: "~" @operator)
 (closure_head parameter: (identifier) @variable.parameter)
-(callback_signature "into" @keyword retention: (identifier) @label)
 (receiver_parameter name: "this" @variable.builtin)
 ((identifier) @variable.builtin
  (#eq? @variable.builtin "this"))
+(callback_signature "into" @keyword retention: (identifier) @label)
 (receiver_parameter qualifier: "~" @operator)
 (return_contract "->" @operator)
 (error_return_slot operator: "!" @operator)
@@ -74,6 +74,7 @@
 ([
   (source_file (call callee: (identifier) @function.builtin))
   (function_definition body: (call callee: (identifier) @function.builtin))
+  (closure_expression body: (call callee: (identifier) @function.builtin))
   (statement_block (call callee: (identifier) @function.builtin))
   (catch_body (call callee: (identifier) @function.builtin))
   (else_clause (call callee: (identifier) @function.builtin))
@@ -97,14 +98,10 @@
   (inline_else_clause "else" @keyword.conditional)
   (then_statement "then" @keyword.conditional)
 ]
-(choice_condition "is" @operator)
 (relational_pattern operator: (symbolic_operator) @operator)
+(option_pattern qualifier: "~" @operator)
 (option_pattern name: (identifier) @variable.parameter)
-(variant_pattern type: (identifier) @type)
-(variant_pattern variant: (identifier) @constant.enum)
-; A shorthand payload field also names the local capture.
-(payload_capture field: (identifier) @variable.parameter !name)
-(payload_capture field: (identifier) @property "as" @keyword name: (identifier) @variable.parameter)
+(loop_statement "loop" @keyword.repeat)
 [(break_statement) (continue_statement)] @keyword.repeat
 (return_statement ["return" "return!"] @keyword.return)
 (binding "into" @keyword region: (identifier) @label)
@@ -144,6 +141,7 @@
   (region_directive "$region" @error)
   (test_directive) @error
   (unknown_source_directive) @error
+  (constraint_clause "must" @error)
 ])
 (ERROR [
   (export_directive "$export" @error)
@@ -153,4 +151,5 @@
   (region_directive "$region" @error)
   (test_directive) @error
   (unknown_source_directive) @error
+  (constraint_clause "must" @error)
 ])

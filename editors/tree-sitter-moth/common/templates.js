@@ -1,4 +1,5 @@
 // Both Moth roots enter the same authored construction grammar.
+const { step } = require("./headers");
 const { headEnd, identifierWithNonAsciiContinuation } = require("./lexical");
 
 function construction(headOrBody) {
@@ -120,7 +121,7 @@ const templateRules = {
         alias($._slot_loop, $.loop_header)),
     _slot_loop_code_head: $ => seq(formatter($.code_directive), ",",
         alias($._slot_loop, $.loop_header)),
-    _slot_loop: $ => seq("loop", field("source", $.slot_source), field("bindings", $.loop_bindings)),
+    _slot_loop: $ => seq("loop", field("source", $.slot_source), step($), field("bindings", $.loop_bindings)),
 
     formatter_directive: $ => choice(
         "$html", "$md", "$raw", "$escape_html",

@@ -171,6 +171,6 @@ target = true
 (source_file
   (function_definition
     name: (identifier)
-    body: (call callee: (identifier) arguments: (arguments (ERROR)))
+    body: (call callee: (identifier) arguments: (arguments (ERROR (UNEXPECTED 129419))))
     body: (call callee: (identifier) arguments: (arguments)))
   (binding name: (identifier) value: (boolean)))
