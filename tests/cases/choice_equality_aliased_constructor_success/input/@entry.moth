@@ -5,11 +5,13 @@ b R = R::Err("bad")
 c R = R::Err("good")
 
 if a is b {
-    io.line("equal")
+    io.line("equal payloads match")
+else:
+    io.line("equal payloads differ")
 }
 
 if a is c {
-    io.line("different")
+    io.line("different payloads match")
 else:
-    io.line("not equal")
+    io.line("different payloads differ")
 }

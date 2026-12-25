@@ -14,6 +14,7 @@ use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
 };
 use crate::compiler_frontend::ast::templates::tir::render_unit::build_aggregate_wrapper_candidate_root_from_tir_nodes;
+use crate::compiler_frontend::ast::templates::tir::summary::summarize_existing_root;
 use crate::compiler_frontend::ast::templates::tir::{
     ConstructionOutput, RoutedSlotArgument, TemplateIrId, TemplateIrNodeId, TemplateIrStore,
     TemplateTirReference,
@@ -254,6 +255,27 @@ impl TirSlotContributions {
         })
     }
 
+    /// Gives this application its own version of each source another application captured.
+    ///
+    /// A stored insert lends the same body nodes to every application of it, and each one
+    /// evaluates that body for its own receiver.
+    pub(super) fn detach_captured_sources(
+        &mut self,
+        store: &mut TemplateIrStore,
+    ) -> ContributionResult<()> {
+        for payload in &mut self.authored_nodes {
+            let source = store.node_mut(payload.node)?;
+            if source.ordered_slot_capture.is_some() {
+                let own = TemplateIrNode {
+                    ordered_slot_capture: None,
+                    ..source.clone()
+                };
+                payload.node = store.push_node(own);
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve composition only after each authored group has received its key.
     pub(super) fn type_arguments(
         &mut self,
@@ -448,7 +470,13 @@ impl RoutedPayloadTyping<'_> {
                     .ok_or_else(|| internal_infrastructure_failure("A routed child was absent."))?;
                 child.runtime_slot_plan.is_none() && child.summary.has_open_slots_or_guards()
             }
-            _ => false,
+            // The walk below types a control's body. Its slot source is a read of its own.
+            kind => match kind.slot_source_root() {
+                Some(source) => {
+                    summarize_existing_root(self.store, source)?.has_open_slots_or_guards()
+                }
+                None => false,
+            },
         };
         self.leaves_open_occurrences |= has_open_occurrences;
         let node = self.node(id)?;

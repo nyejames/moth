@@ -58,10 +58,10 @@ use super::estimate::{
     record_tir_fold_output_intern,
 };
 use super::reducer::{
-    FoldInsertion, FoldOutputState, FoldTraversalInput, SlotFoldReplay, build_emission_from_buffer,
-    capture_slot_sources, charge_template_iteration, complete_test_constant, expression_provenance,
-    fold_slot_loop_source, fold_tir_node, fold_tir_node_into_buffer, fold_tir_sequence,
-    prove_folded_capacity,
+    FoldInsertion, FoldOutputState, FoldTraversalInput, FoldedConstTemplatePiece, ProjectedOutput,
+    SlotFoldReplay, build_emission_from_buffer, capture_slot_sources, charge_template_iteration,
+    complete_test_constant, expression_provenance, fold_slot_loop_source, fold_tir_node,
+    fold_tir_node_into_buffer, fold_tir_sequence, prove_folded_capacity,
 };
 use super::wrappers::{
     append_template_result_to_buffer, fold_tir_aggregate_wrapper,
@@ -1495,10 +1495,7 @@ pub(super) fn fold_tir_loop(
         // wrapper would lose the nested guard. Slots mark emitted output, so only pieces that
         // deliberately avoid output reach this arm.
         //
-        // A loop wrapper with head content is applied only when the loop emits output, so
-        // promoting the guard past it would rebuild the loop without that content. The public
-        // piece vocabulary cannot express the condition, so refuse instead of publishing. A
-        // marker-only wrapper adds nothing, so skipping it already matches applying it.
+        // A marker-only wrapper adds nothing, so skipping it already matches applying it.
         if let Some(wrapper_node_id) = aggregate_wrapper
             && !aggregate_wrapper_is_marker_only(store, wrapper_node_id)
             && let Some(pieces) = aggregate_state.projection_pieces.as_deref()
@@ -1509,19 +1506,43 @@ pub(super) fn fold_tir_loop(
         return Ok(());
     }
 
+    // Until an application fills the iterations' slots, nothing decides whether the head
+    // renders. Keep the head apart, around a marker for the aggregate.
+    let open_aggregate = match (&mut aggregate_state.projection_pieces, aggregate_wrapper) {
+        (Some(pieces), Some(wrapper))
+            if ProjectedOutput::of(pieces) == ProjectedOutput::Open
+                && !aggregate_wrapper_is_marker_only(store, wrapper) =>
+        {
+            Some(std::mem::replace(
+                pieces,
+                vec![FoldedConstTemplatePiece::LoopAggregate],
+            ))
+        }
+        _ => None,
+    };
+    let mut open_wrapper = open_aggregate.is_some().then(|| {
+        FoldOutputState::for_output(
+            output_state.construction_output(),
+            0,
+            fold_context,
+            fold_input,
+        )
+    });
+    let wrapper_output = open_wrapper.as_mut().unwrap_or(&mut *output_state);
+
     if let Some(head) = head {
         // The head consumes its aggregate even if no visible occurrence
         // replays it. Guards inside the aggregate still own their own reads.
         if !aggregate_state.provenance.is_empty()
             && let Some(pieces) = &aggregate_state.projection_pieces
         {
-            output_state.record_capture_reads(pieces)?;
+            wrapper_output.record_capture_reads(pieces)?;
         }
         // A forwarded slot can contain an enclosing loop's marker. Bind the
         // completed value by identity, not by whichever insertion is nearest.
         let sources;
         let parent = if let Some((prefix, replay)) = captured {
-            append_template_result_to_buffer(prefix, output_state, fold_context)?;
+            append_template_result_to_buffer(prefix, wrapper_output, fold_context)?;
             sources = replay;
             Some(&sources)
         } else {
@@ -1532,39 +1553,50 @@ pub(super) fn fold_tir_loop(
         prove_folded_capacity(&aggregate.emission, head.aggregate, loop_span, fold_context)?;
         let mut replay = SlotFoldReplay::new(parent);
         replay.aggregate = Some((head.marker, &aggregate));
-        return fold_tir_node_into_buffer(
+        fold_tir_node_into_buffer(
             head.receiver,
-            output_state,
+            wrapper_output,
             fold_context,
             &FoldTraversalInput {
                 slot_replay: Some(&replay),
                 ..*fold_input
             },
             insertion,
-        );
+        )?;
+    } else {
+        let actual_aggregate_len = aggregate_state.output_buffer.len();
+        record_tir_fold_output_estimate_miss(actual_aggregate_len, estimated_aggregate);
+        let aggregate_projection = aggregate_state.projection_pieces.take();
+        let aggregate_text = aggregate_state.into_const_string_value(fold_context.string_table);
+        record_tir_fold_output_intern(actual_aggregate_len);
+
+        if let Some(wrapper_node_id) = aggregate_wrapper {
+            fold_tir_aggregate_wrapper(
+                wrapper_node_id,
+                &aggregate_text,
+                aggregate_projection.as_deref(),
+                wrapper_output,
+                fold_context,
+                fold_input,
+            )?;
+        } else {
+            wrapper_output.append_owned_pieces(aggregate_projection)?;
+            wrapper_output.append_emission_value(&aggregate_text, fold_context.string_table);
+            wrapper_output.emitted_output = true;
+        }
     }
 
-    let actual_aggregate_len = aggregate_state.output_buffer.len();
-    record_tir_fold_output_estimate_miss(actual_aggregate_len, estimated_aggregate);
-    let aggregate_projection = aggregate_state.projection_pieces.take();
-    let aggregate_output = aggregate_state.into_const_string_value(fold_context.string_table);
-    record_tir_fold_output_intern(actual_aggregate_len);
-
-    let Some(wrapper_node_id) = aggregate_wrapper else {
-        output_state.append_owned_pieces(aggregate_projection)?;
-        output_state.append_emission_value(&aggregate_output, fold_context.string_table);
-        output_state.emitted_output = true;
-        return Ok(());
-    };
-
-    fold_tir_aggregate_wrapper(
-        wrapper_node_id,
-        &aggregate_output,
-        aggregate_projection.as_deref(),
-        output_state,
-        fold_context,
-        fold_input,
-    )
+    if let (Some(aggregate), Some(wrapper)) = (open_aggregate, open_wrapper) {
+        let wrapper = build_emission_from_buffer(wrapper, 0, fold_context);
+        output_state.append_loop_head(
+            aggregate_output,
+            aggregate,
+            wrapper,
+            loop_span,
+            fold_context.string_table,
+        )?;
+    }
+    Ok(())
 }
 
 /// Returns whether a loop aggregate wrapper adds nothing around the aggregate output.

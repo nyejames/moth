@@ -1,0 +1,25 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """local={}|{<AA>}|{<AB>}/2|{}|{}|{}/0|(H|B0B1)/3|/1|/0|/3|/0.
+imported={}|{<AA>}|{<AB>}/2|{}|{}|{}/0|(H|B0B1)/3|/1|/0|/3|/0."""
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = [
+    'local={}|{}|{}|{<>}|{<AA>}.',
+    'imported={}|{}|{}|{<>}|{<AA>}.',
+    'local={}|{}|{<>}|{<AB>}.',
+    'imported={}|{}|{<>}|{<AB>}.',
+    'local={}|{(T|<>)}|{(T|<AA>)}|/{}/|/{<AA>}/|<p>a  b</p>|<p>a <AA> b</p>.',
+    'imported={}|{(T|<>)}|{(T|<AA>)}|/{}/|/{<AA>}/|<p>a  b</p>|<p>a <AA> b</p>.',
+    'local=|(L)()()(R)|(L)(A)(A)(R).',
+    'imported=|(L)()()(R)|(L)(A)(A)(R).',
+    'local=&lt;i&gt; {}{}{<>}{<&&>}|{<&lt;b&gt;&lt;b&gt;>}.',
+    'imported=&lt;i&gt; {}{}{<>}{<&&>}|{<&lt;b&gt;&lt;b&gt;>}.',
+    'local={}|{}|{(T|AA)}.',
+    'imported={}|{}|{(T|AA)}.',
+]

@@ -1,0 +1,24 @@
+$export
+wrap #= [:<[from]>]
+$export
+zero #= [:{[wrap, loop 0 to 0:[from]]}]
+$export
+twice #= [:{[wrap, loop 0 to 2:[from]]}]
+$export
+each #= [:{[wrap, loop 0 to 1:[loop from items [String] |item|:[item]]]}]
+$export
+titled #= [:([from 1]|[from])]
+$export
+nested #= [:{[titled, "T", loop 0 to 1:[wrap, loop 0 to 2:[from]]]}]
+$export
+page #= [$md:a [wrap, loop 0 to 2:[from]] b]
+$export
+framed #[String] = [:["L"][from]["R"]]
+$export
+members #[String] = [framed, loop 0 to 2:[from]]
+$export
+labelled #= [:([from label]|[from])]
+$export
+label #= [in label:[from tag]]
+$export
+marked #= [:{[labelled, label, loop 0 to 2:[from]]}]

@@ -306,6 +306,37 @@ fn an_imported_insert_child_keeps_its_resource_live() {
 }
 
 #[test]
+fn an_imported_loop_head_keeps_the_resources_of_both_parts() {
+    let aggregate = origin("assets/item.svg");
+    let wrapper = origin("assets/frame.svg");
+    let text = |resource: &StableResourceOriginId| {
+        PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(resource.clone()),
+        ]))
+    };
+    let mut union = ResourceOriginUnion::new();
+    append_public_folded_value(
+        &mut union,
+        &PublicFoldedValue::ConstTemplate {
+            template: Box::new(PublicConstTemplate {
+                kind: PublicConstTemplateKind::Wrapper,
+                output: TemplateOutput::Text,
+                receivers: Vec::new(),
+                pieces: vec![PublicConstTemplatePiece::LoopHead {
+                    output: TemplateOutput::Text,
+                    aggregate: vec![text(&aggregate)],
+                    wrapper: vec![text(&wrapper), PublicConstTemplatePiece::LoopAggregate],
+                }],
+                formatted_insert: false,
+                folded_provenance: Default::default(),
+            }),
+            folded: None,
+        },
+    );
+    assert_eq!(union.origins(), &[aggregate, wrapper]);
+}
+
+#[test]
 fn occurrence_default_resource_is_selected_from_a_public_const_template() {
     let default_resource = origin("assets/default.svg");
     let template = PublicConstTemplate {

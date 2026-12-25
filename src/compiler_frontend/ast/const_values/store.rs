@@ -1160,9 +1160,18 @@ fn const_payload_graph_height(
                 | TemplatePiece::Group { body, .. } => {
                     budget.push(&mut lists, (body.as_slice(), depth.saturating_add(1)))?;
                 }
-                TemplatePiece::SlotLoop { source, body, .. } => {
-                    budget.push(&mut lists, (source.as_slice(), depth.saturating_add(1)))?;
-                    budget.push(&mut lists, (body.as_slice(), depth.saturating_add(1)))?;
+                TemplatePiece::SlotLoop {
+                    source: first,
+                    body: second,
+                    ..
+                }
+                | TemplatePiece::LoopHead {
+                    aggregate: first,
+                    wrapper: second,
+                    ..
+                } => {
+                    budget.push(&mut lists, (first.as_slice(), depth.saturating_add(1)))?;
+                    budget.push(&mut lists, (second.as_slice(), depth.saturating_add(1)))?;
                 }
                 _ => {}
             }
@@ -1281,9 +1290,18 @@ fn try_visit_template_values<E>(
             | TemplatePiece::SuppliedGuard { body, .. }
             | TemplatePiece::Member { body, .. }
             | TemplatePiece::Group { body, .. } => try_visit_template_values(body, visitor)?,
-            TemplatePiece::SlotLoop { source, body, .. } => {
-                try_visit_template_values(source, visitor)?;
-                try_visit_template_values(body, visitor)?;
+            TemplatePiece::SlotLoop {
+                source: first,
+                body: second,
+                ..
+            }
+            | TemplatePiece::LoopHead {
+                aggregate: first,
+                wrapper: second,
+                ..
+            } => {
+                try_visit_template_values(first, visitor)?;
+                try_visit_template_values(second, visitor)?;
             }
             _ => {}
         }
@@ -1315,9 +1333,18 @@ fn remap_template_values(
             | TemplatePiece::SuppliedGuard { body, .. }
             | TemplatePiece::Member { body, .. }
             | TemplatePiece::Group { body, .. } => remap_template_values(body, remap),
-            TemplatePiece::SlotLoop { source, body, .. } => {
-                remap_template_values(source, remap);
-                remap_template_values(body, remap);
+            TemplatePiece::SlotLoop {
+                source: first,
+                body: second,
+                ..
+            }
+            | TemplatePiece::LoopHead {
+                aggregate: first,
+                wrapper: second,
+                ..
+            } => {
+                remap_template_values(first, remap);
+                remap_template_values(second, remap);
             }
             _ => {}
         }

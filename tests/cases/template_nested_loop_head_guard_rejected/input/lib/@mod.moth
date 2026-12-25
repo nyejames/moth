@@ -1,0 +1,5 @@
+wrap #= [:<[from]>]
+pass #String = [:[if from:[from mark]]]
+guarded #= [in mark:[if from tag:T]]
+$export
+nested #= [:{[wrap, loop 0 to 2:[pass, guarded, loop 0 to 2:[from]]]}]

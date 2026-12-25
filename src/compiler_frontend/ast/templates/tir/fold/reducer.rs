@@ -276,6 +276,15 @@ pub(crate) enum FoldedConstTemplatePiece {
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
     },
+    /// A loop head whose application still decides whether any iteration emits output.
+    LoopHead {
+        output: ConstructionOutput,
+        aggregate: Vec<FoldedConstTemplatePiece>,
+        wrapper: Vec<FoldedConstTemplatePiece>,
+        span: Option<SourceSpan>,
+    },
+    /// The completed aggregate inside the nearest enclosing [`Self::LoopHead`] wrapper.
+    LoopAggregate,
     LoopItem {
         role: Option<OrderedContributionRole>,
         read: BindingRead<TypeId>,
@@ -285,6 +294,54 @@ pub(crate) enum FoldedConstTemplatePiece {
         level: u32,
         coerced: Option<TypeId>,
     },
+}
+
+/// What a retained projection emits once an application completes it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ProjectedOutput {
+    /// Dependencies only.
+    Absent,
+    /// The application's arguments decide.
+    Open,
+    /// Output under every application, including an empty value.
+    Settled,
+}
+
+impl ProjectedOutput {
+    pub(super) fn of(pieces: &[FoldedConstTemplatePiece]) -> Self {
+        use FoldedConstTemplatePiece as Piece;
+        let mut output = Self::Absent;
+        for piece in pieces {
+            output = output.max(match piece {
+                Piece::Provenance(_) => Self::Absent,
+                Piece::Slot { .. }
+                | Piece::SuppliedGuard { .. }
+                | Piece::SlotLoop { .. }
+                | Piece::BindingTest { .. }
+                | Piece::LoopHead { .. }
+                | Piece::LoopItem { .. } => Self::Open,
+                Piece::InsertChild { body }
+                | Piece::InsertControl { body }
+                | Piece::Group { body, .. }
+                | Piece::Member {
+                    inline: true, body, ..
+                } => Self::of(body),
+                // A wrapper only renders for a loop which emitted its aggregate.
+                Piece::LoopAggregate
+                | Piece::Member { inline: false, .. }
+                | Piece::Members(_)
+                | Piece::Text(_)
+                | Piece::Resource(_)
+                | Piece::SiteRoot
+                | Piece::InsertValue { .. }
+                | Piece::LoopIndex { .. } => Self::Settled,
+            });
+            if output == Self::Settled {
+                break;
+            }
+        }
+        output
+    }
 }
 
 fn charge_projection_pieces(
@@ -954,9 +1011,18 @@ impl FoldOutputState {
                 | Piece::Group { body, .. }
                 | Piece::SuppliedGuard { body, .. }
                 | Piece::BindingTest { body, .. } => self.charge_replay(body)?,
-                Piece::SlotLoop { source, body, .. } => {
-                    self.charge_replay(source)?;
-                    self.charge_replay(body)?;
+                Piece::SlotLoop {
+                    source: first,
+                    body: second,
+                    ..
+                }
+                | Piece::LoopHead {
+                    aggregate: first,
+                    wrapper: second,
+                    ..
+                } => {
+                    self.charge_replay(first)?;
+                    self.charge_replay(second)?;
                 }
                 Piece::LoopItem { .. } | Piece::LoopIndex { .. } => {}
                 Piece::Text(text) => self.charge_text(text.len())?,
@@ -985,9 +1051,10 @@ impl FoldOutputState {
                 FoldedConstTemplatePiece::Member { body, .. }
                 | FoldedConstTemplatePiece::InsertChild { body, .. }
                 | FoldedConstTemplatePiece::InsertControl { body }
-                | FoldedConstTemplatePiece::Group { body, .. } => {
-                    self.record_capture_reads(body)?
-                }
+                | FoldedConstTemplatePiece::Group { body, .. }
+                | FoldedConstTemplatePiece::LoopHead {
+                    aggregate: body, ..
+                } => self.record_capture_reads(body)?,
                 FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
                     self.record_capture_reads(source)?;
                     self.record_capture_reads(body)?
@@ -1121,6 +1188,41 @@ impl FoldOutputState {
             });
         }
         self.emitted_output = true;
+        Ok(())
+    }
+
+    /// Append one loop head with its already-folded aggregate and wrapper projections.
+    ///
+    /// The wrapper's own fold level charged and rendered it with the aggregate's current
+    /// emission, so only this piece pays here.
+    pub(super) fn append_loop_head(
+        &mut self,
+        output: ConstructionOutput,
+        aggregate: Vec<FoldedConstTemplatePiece>,
+        wrapper: TemplateFoldResult,
+        span: Option<SourceSpan>,
+        string_table: &mut StringTable,
+    ) -> Result<(), TemplateError> {
+        self.merge_provenance(&wrapper.provenance)?;
+        if let Some(reason) = wrapper.refusal {
+            self.refusal = Some(reason);
+            return Ok(());
+        }
+        self.charge_piece()?;
+        if let Some(pieces) = &mut self.projection_pieces {
+            pieces.push(FoldedConstTemplatePiece::LoopHead {
+                output,
+                aggregate,
+                wrapper: wrapper
+                    .projection_pieces
+                    .ok_or_else(Self::missing_projection)?,
+                span,
+            });
+        }
+        if let TemplateEmission::Output(value) = &wrapper.emission {
+            self.append_emission_value(value, string_table);
+        }
+        self.emitted_output |= wrapper.emission.emitted_output();
         Ok(())
     }
 
@@ -1951,6 +2053,15 @@ pub(super) fn fold_tir_node_into_buffer(
                     );
                 }
                 if child.output.is_ordered() {
+                    // Its own slots belong to a later application, so it isn't a value yet.
+                    if child.summary.has_open_slots_or_guards() {
+                        let emission = fold_child_view(fold_context, &child_input)?;
+                        output_state.merge_provenance(&emission.provenance)?;
+                        return Ok(append_ordered_child(
+                            emission, OrderedContributionRole::StoreOne, output_state, fold_context,
+                            node.span, child.is_receiver_application,
+                        )?);
+                    }
                     child_input.projection = Projection::None;
                     let emission = fold_child_view(fold_context, &child_input)?;
                     return Ok(publish_insert_child(

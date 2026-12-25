@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0022"]
+
+# The inner head hides the guard from the outer loop, which would lose its own wrapper.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.supplied_guard_across_skipped_wrapper"
+path = "input/lib/@mod.moth"
+line = 3
+column = 21

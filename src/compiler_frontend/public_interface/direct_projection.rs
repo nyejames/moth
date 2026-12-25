@@ -1022,8 +1022,17 @@ fn public_insert_operand_types(
             for piece in pieces {
                 let operand = match piece {
                     TemplatePiece::InsertValue { value, .. } => value,
-                    TemplatePiece::SlotLoop { source, body, .. } => {
-                        bodies.extend([source.as_slice(), body.as_slice()]);
+                    TemplatePiece::SlotLoop {
+                        source: first,
+                        body: second,
+                        ..
+                    }
+                    | TemplatePiece::LoopHead {
+                        aggregate: first,
+                        wrapper: second,
+                        ..
+                    } => {
+                        bodies.extend([first.as_slice(), second.as_slice()]);
                         continue;
                     }
                     TemplatePiece::InsertChild { body }
@@ -1083,12 +1092,17 @@ fn private_piece_source_type(
     pieces.iter().find_map(|piece| match piece {
         TemplatePiece::SlotLoop {
             output,
-            source,
-            body,
+            source: first,
+            body: second,
             ..
+        }
+        | TemplatePiece::LoopHead {
+            output,
+            aggregate: first,
+            wrapper: second,
         } => private_output_type(output, context)
-            .or_else(|| private_piece_source_type(source, context))
-            .or_else(|| private_piece_source_type(body, context)),
+            .or_else(|| private_piece_source_type(first, context))
+            .or_else(|| private_piece_source_type(second, context)),
         TemplatePiece::InsertChild { body }
         | TemplatePiece::InsertControl { body }
         | TemplatePiece::SuppliedGuard { body, .. }
@@ -1101,7 +1115,8 @@ fn private_piece_source_type(
         | TemplatePiece::Provenance(_)
         | TemplatePiece::Splice(_)
         | TemplatePiece::LoopItem { .. }
-        | TemplatePiece::LoopIndex { .. } => None,
+        | TemplatePiece::LoopIndex { .. }
+        | TemplatePiece::LoopAggregate => None,
     })
 }
 

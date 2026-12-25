@@ -8,13 +8,13 @@ right Maybe of I32 = Maybe::Some(1)
 other Maybe of I32 = Maybe::Some(2)
 
 if left is right {
-    io.line("same")
+    io.line("equal payloads match")
 else:
-    io.line("different")
+    io.line("equal payloads differ")
 }
 
 if left is other {
-    io.line("unexpected")
+    io.line("different payloads match")
 else:
-    io.line("not same")
+    io.line("different payloads differ")
 }

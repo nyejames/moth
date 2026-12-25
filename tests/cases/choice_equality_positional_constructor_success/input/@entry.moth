@@ -1,11 +1,13 @@
 Response = (: Success, Err = ( message String ))
 
 if Response::Err("bad") is Response::Err("bad") {
-    io.line("equal")
+    io.line("equal payloads match")
+else:
+    io.line("equal payloads differ")
 }
 
 if Response::Err("bad") is Response::Err("good") {
-    io.line("different")
+    io.line("different payloads match")
 else:
-    io.line("not equal")
+    io.line("different payloads differ")
 }

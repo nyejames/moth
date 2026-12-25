@@ -27,8 +27,8 @@ use super::reducer::{
 /// WHY: a skipped wrapper is one that applies only when the folded content emits output. An
 ///      unresolved guard emits nothing at compile time but can emit after the rebuilt template
 ///      is applied, so promoting it would rebuild content without the wrapper that the original
-///      template would have applied. The public piece vocabulary cannot express that condition,
-///      so refusing the projection keeps the compiled interface truthful.
+///      template would have applied. The language refuses a stored loop head whose iterations
+///      hold nothing but guards.
 pub(super) fn reject_guard_across_skipped_wrapper(
     pieces: &[FoldedConstTemplatePiece],
 ) -> Result<(), TemplateError> {
@@ -55,7 +55,22 @@ pub(super) fn reject_guard_across_skipped_wrapper(
                 reject_guard_across_skipped_wrapper(source)?;
                 reject_guard_across_skipped_wrapper(body)?;
             }
-            _ => {}
+            // Output from the iterations reaches this boundary only through the head's wrapper.
+            FoldedConstTemplatePiece::LoopHead { wrapper, .. } => {
+                reject_guard_across_skipped_wrapper(wrapper)?;
+            }
+            FoldedConstTemplatePiece::Members(_)
+            | FoldedConstTemplatePiece::Member { inline: false, .. }
+            | FoldedConstTemplatePiece::Text(_)
+            | FoldedConstTemplatePiece::Provenance(_)
+            | FoldedConstTemplatePiece::Resource(_)
+            | FoldedConstTemplatePiece::SiteRoot
+            | FoldedConstTemplatePiece::Slot { .. }
+            | FoldedConstTemplatePiece::InsertControl { .. }
+            | FoldedConstTemplatePiece::InsertValue { .. }
+            | FoldedConstTemplatePiece::LoopAggregate
+            | FoldedConstTemplatePiece::LoopItem { .. }
+            | FoldedConstTemplatePiece::LoopIndex { .. } => {}
         }
     }
     Ok(())

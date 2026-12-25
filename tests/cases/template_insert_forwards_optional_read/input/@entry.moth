@@ -1,0 +1,60 @@
+@parts wrap
+@parts digits
+@parts whole
+@parts mixed
+@parts direct
+@parts word
+@parts joined
+@parts framed
+@parts applied
+@parts gated
+
+own_wrap #= [:<[from side][from value][from side]>]
+own_digits #[I32] = [:[0][from value][9]]
+own_whole #[I32] = [in value:[from number I32?]]
+own_mixed #[I32] = [in value:[1][from number I32?][2]]
+own_direct #= [in value:[from number I32?]]
+own_word #= [in value:[from text String?]]
+own_joined #= [in value:a[from number I32?]b]
+own_frame #[I32] = [:[1][from][2]]
+own_framed #[I32] = [in value:[own_frame, loop 0 to 2:[from number I32?]]]
+own_applied #[I32] = [in value:[own_frame:[from number I32?]]]
+own_gated #[I32] = [in value:[own_frame:[if from number:[7]]]]
+
+-- Each pair of lines renders the local declarations, then the same imported declarations.
+[:local=[[own_wrap:[own_whole]]:[in number, 5]]|[[own_wrap:[own_mixed]]:[in number, 5]]|[[own_wrap:[own_direct]]:[in number, 5]]|[[own_wrap:[own_word]]:[in text, "W"]]|[[own_wrap:[own_joined]]:[in number, 5]]|[[own_wrap:[own_whole]]:]|[[own_wrap:[own_direct]]:]|[loop [[own_digits:[own_mixed]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_framed]]:[in number, 5]] |n|:([n])].]
+[:imported=[[wrap:[whole]]:[in number, 5]]|[[wrap:[mixed]]:[in number, 5]]|[[wrap:[direct]]:[in number, 5]]|[[wrap:[word]]:[in text, "W"]]|[[wrap:[joined]]:[in number, 5]]|[[wrap:[whole]]:]|[[wrap:[direct]]:]|[loop [[digits:[mixed]]:[in number, 5]] |n|:([n])]|[loop [[digits:[framed]]:[in number, 5]] |n|:([n])].]
+[:local=[loop [[own_digits:[own_applied]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_applied]]:] |n|:([n])]|[loop [[own_digits:[own_gated]]:[in number, 5]] |n|:([n])]|[loop [[own_digits:[own_gated]]:] |n|:([n])].]
+[:imported=[loop [[digits:[applied]]:[in number, 5]] |n|:([n])]|[loop [[digits:[applied]]:] |n|:([n])]|[loop [[digits:[gated]]:[in number, 5]] |n|:([n])]|[loop [[digits:[gated]]:] |n|:([n])].]
+
+note {seen ~I32, text String -> String:
+    ~seen += 1
+    return [:[text][seen]]
+}
+pick {seen ~I32, value I32? -> I32?:
+    ~seen += 1
+    return value
+}
+
+local_reads {value I32?, text String? -> String:
+    return [:[[own_wrap:[own_whole]]:[in number, value]]|[[own_wrap:[own_mixed]]:[in number, value]]|[[own_wrap:[own_direct]]:[in number, value]]|[[own_wrap:[own_word]]:[in text, text]]|[[own_wrap:[own_joined]]:[in number, value]]|[loop [[own_digits:[own_whole]]:[in number, value]] |n|:([n])]|[loop [[own_digits:[own_framed]]:[in number, value]] |n|:([n])]]
+}
+local_effects {value I32? -> String:
+    seen ~= 0
+    text = [:[[own_wrap:[in side:[note(~seen, "s")]][own_mixed]]:[in number, pick(~seen, value)]]]
+    return [:[text]/[seen]]
+}
+
+imported_reads {value I32?, text String? -> String:
+    return [:[[wrap:[whole]]:[in number, value]]|[[wrap:[mixed]]:[in number, value]]|[[wrap:[direct]]:[in number, value]]|[[wrap:[word]]:[in text, text]]|[[wrap:[joined]]:[in number, value]]|[loop [[digits:[whole]]:[in number, value]] |n|:([n])]|[loop [[digits:[framed]]:[in number, value]] |n|:([n])]]
+}
+imported_effects {value I32? -> String:
+    seen ~= 0
+    text = [:[[wrap:[in side:[note(~seen, "s")]][mixed]]:[in number, pick(~seen, value)]]]
+    return [:[text]/[seen]]
+}
+
+$runtime
+[:local=[local_reads(5, "W")]|[local_reads(none, none)]|[local_effects(5)]|[local_effects(none)].]
+$runtime
+[:imported=[imported_reads(5, "W")]|[imported_reads(none, none)]|[imported_effects(5)]|[imported_effects(none)].]

@@ -286,6 +286,7 @@ pub(super) fn compose_wrapper_application(
         let loop_entry = loop_head.is_some() && !inputs.allow_runtime_plans;
         let capture_text = loop_entry || retain_sources;
         let mut ordered_sources = Vec::new();
+        routed.detach_captured_sources(store)?;
         for (key, node) in routed.authored_nodes() {
             let Some(receiving) = schema.receiving_type(key) else {
                 continue;
@@ -303,9 +304,7 @@ pub(super) fn compose_wrapper_application(
                 }
                 _ => {}
             }
-            source
-                .ordered_slot_capture
-                .get_or_insert((node, receiving.output));
+            source.ordered_slot_capture = Some((node, receiving.output));
             ordered_sources.push(node);
         }
         let replay = routed.replay_buckets(schema);

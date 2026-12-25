@@ -318,7 +318,38 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Found: 2026-12 value slots slice 3.
 - Where: stored insert publication, `FoldTraversalInput::insert_operands` in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`.
 - Observed: `i #= [in r:[if false:["bad"]]]` or a zero-trip `[loop 0 to 0 |i|:["bad"]]` body is rejected for an `[I32]` slot in its own module. Imported, it's accepted and contributes nothing. A published insert carries only the operands that folding selected, so the importer has no type for the others.
-- Investigate: publish the types of unselected body children with the insert's control boundary.
+- Extent: output never differs, only which programs compile.
+  - Accepted only when imported: a wrong item or slot type, raw text, a formatter with no text and the head of a nested slot loop.
+  - Refused only when imported: a guard in unselected content loses its key. With `w #[I32] = [:[from r]]` and `i #= [in r:[if false:[if from zz:[4]]][3]]`, `[[w:[i]]:[in zz, 1]]` holds `3` at home. Imported, `zz` has no slot, so it reports `MOTH-SYNTAX-0022`.
+- Investigate: a contract for content which is never evaluated. Publishing item types alone leaves most of these cases, so an insert must also record guard keys, raw text, formatter limits and nested slot-loop reads, and the importer must check them without folding them. Decide first whether a type used only in unselected content joins the public interface.
+
+### An inline empty list supplies one empty item to an ordered `String` slot
+
+- Found: 2026-12 template publication hardening. It predates that work.
+- Where: not located. The literal takes the ordinary bracket path in `parse_expression_dispatch.rs`, which already chooses the spliced `[String]` type.
+- Observed: with `c #= [:([loop from k [String] |s|:.])]`, `[c:[in k, []]]` renders `(.)`. An empty `#[String]` constant passed the same way renders `()`, and so does `[]` for an `[I32]` slot. A head argument such as `[d, []]` and an `#[String]` template do the same as `[in k, []]`, in one module, imported or at runtime. The slot loop guide says an empty list contributes none. **This is silent wrong output.**
+- Investigate: where a whole `String` argument turns an empty literal into empty text.
+
+### A constant slot loop nested in an open application crashes in a function
+
+- Found: 2026-12 template publication hardening review. It predates that work.
+- Where: `invalid_ordered_node` in `src/compiler_frontend/hir/hir_expression/templates/ordered.rs`. The cause isn't located.
+- Observed: with `list #= [:[loop from value [I32] |n|:{[n]}]]` and `w #= [:<[from value]>]`, a function returning `[:[[w:[in value:[w:[in value:[list:[in value:[4]]]]][from s]]]:[in s:hi]]]` reports a compiler bug, "A text render operation reached the ordered construction accumulator". The same application renders `<<{4}>hi>` as a constant, with a parameter in place of `4`, or once the outer `[from s]` is replaced by its text. One less `w` also works.
+- Investigate: why runtime lowering takes the constant's text as the loop's source when an outer application still has an open slot.
+
+### A constant refuses a nested slot loop which a function accepts
+
+- Found: 2026-12 template publication hardening review. It predates that work.
+- Where: `fold_slot_loop_source` in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`. The cause isn't located.
+- Observed: with `d #[I32] = [:[from value]]` and `i #[I32] = [in value:[if from x I32? is |k|:[k]]]`, `[d:[in value:[[d:[i]]:[in x, 4]]]]` holds `4` in a function. As a constant it reports `MOTH-SYNTAX-0022`, "its collection-loop source must fold to a collection". Local and imported forms agree.
+- Investigate: whether this shares a cause with the crash above.
+
+### An untyped slot in an annotated insert changes type once imported
+
+- Found: 2026-12 template publication hardening review. It predates that work.
+- Where: `TemplatePiece::Slot` in `src/compiler_frontend/ast/templates/tir/public_const_rebuild.rs`.
+- Observed: with `w #= [:<[from value]>]` and `i #[I32] = [in value:[from z]]`, `[[w:[i]]:[in z:abc]]` renders `<abc>` at home and is refused with `MOTH-RULE-0052` when `i` is imported. An `[I32]` constant for `z` is refused at home and renders its items when imported.
+- Investigate: decide whether the receiving slot or the insert's annotation types the inner slot, then use that in both forms.
 
 ### A generated body forgets which generic parameter a receiver came from
 
@@ -328,7 +359,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - Two parameters with one concrete type and different bounds report `MOTH-RULE-0047` for `held = y` then `held.size(...)`, if the traits name the inputs differently or take a callback. `y.size(...)` works.
   - Wherever the generic body can see the method, the method's own names win for the same `held` form, for a loop item, a `case` capture, a closure input or a field such as `b.v.weigh(...)`. With `A = {weigh {This, a I32, b I32 -> String}}` and `weigh {this L, b I32, a I32 ...}`, `held.weigh(a = 1, b = 2)` swaps the two values. **This is silent wrong output.** `x.weigh(...)` on the parameter itself is correct.
   - The same receivers skip a guarantee that only the requirement's callback asks for: `h.w({n: return n + 1})` against `must NOT_FAIL` compiles where the method is visible and reports `MOTH-RULE-0091` when it's imported.
-- Investigate: keep the requirement that checking the generic body selected for each call, then look up only its method in each instance.
+- Investigate: keep the requirement that checking the generic body selected for each call, then look up only its method in each instance. The roadmap schedules this after structural matching and reusable generics, so don't redesign the Alpha receiver paths for it.
 
 ### A trait requirement accepts a mistyped default on a callback's input
 
@@ -392,20 +423,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Where: loop sources in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
 - Observed: with a `[3 I32]` value slot, `[numbers, loop [..pair, 3] |i|:[i]]` for a `[2 I32]` value `pair` reports "no proven bound for fixed capacity 3". It holds three items.
 - Investigate: whether the loop bound can add the lengths of a literal's splices when each one is known.
-
-### An imported loop-head wrapper renders when no iteration produced output
-
-- Found: 2026-12 post-closures hardening review. It predates that work.
-- Where: publication of an open const template, `fold_loop` output handling in `src/compiler_frontend/ast/templates/tir/fold/control_flow.rs`. An unfilled slot counts as emitted output while folding, so the wrapper is published without the condition that some iteration produced output.
-- Observed: with `w #= [:<[from]>]` and `o #= [:{[w, loop 0 to 2:[from]]}]`, `[o:]` renders `{}` in the declaring module and `{<>}` when `o` is imported. `[from x]` left out and `[from x I32?]` given `none` do the same. A filled slot, an empty string and the same wrapper over an `if` agree in both forms.
-- Investigate: publish the wrapper with its condition as one template piece, which the importer rebuilds as the loop's aggregate wrapper. The guard case already refuses publication for the same reason. Refusing here would break exports that work whenever their slot is filled.
-
-### A function refuses an open application which its importer accepts
-
-- Found: 2026-12 post-closures hardening review. It predates that work.
-- Where: runtime template construction, a stored insert whose body still holds a typed slot.
-- Observed: with `w #= [:<[from k]>]` and `i #[I32] = [in k:[from x I32?]]`, `[[w:[i]]:[in x, v]]` for an `I32?` parameter `v` reports `MOTH-SYNTAX-0022`, "A value of type String cannot contribute text at this position". The same application renders `<5>` as a constant or when `w` and `i` are imported.
-- Investigate: which path gives the forwarded slot its text type.
 
 ### Many distinct generic types compile far worse than linearly
 

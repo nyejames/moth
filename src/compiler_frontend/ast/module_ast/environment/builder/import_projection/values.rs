@@ -1699,11 +1699,15 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 | TemplatePiece::SuppliedGuard { body, .. }
                 | TemplatePiece::Member { body, .. }
                 | TemplatePiece::Group { body, .. }
-                | TemplatePiece::SlotLoop { source: body, .. } => {
+                | TemplatePiece::SlotLoop { source: body, .. }
+                | TemplatePiece::LoopHead {
+                    aggregate: body, ..
+                } => {
                     let output = match piece {
                         TemplatePiece::Member { output, .. }
                         | TemplatePiece::Group { output, .. }
-                        | TemplatePiece::SlotLoop { output, .. } => output,
+                        | TemplatePiece::SlotLoop { output, .. }
+                        | TemplatePiece::LoopHead { output, .. } => output,
                         _ => list.output,
                     };
                     self.budget
@@ -1763,6 +1767,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     level: *level,
                     coerced: self.optional_type(coerced.as_ref())?,
                 },
+                TemplatePiece::LoopAggregate => TemplatePiece::LoopAggregate,
             };
             self.budget.push(&mut list.built, projected)?;
         }
@@ -1773,13 +1778,13 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         parent: ImportParent<'input>,
         pieces: LocalPieces,
     ) -> Result<ImportStep<'input>, ConstValueStoreError> {
-        let (mut list, piece, source) = match parent {
+        let (mut list, piece, first) = match parent {
             ImportParent::Template(mut metadata, template, sites, folded) => {
                 let (kind, payload) = self.template(template, sites, folded, pieces)?;
                 metadata.value_kind = kind;
                 return self.insert(metadata, payload);
             }
-            ImportParent::Nested(list, piece, source) => (list, piece, source),
+            ImportParent::Nested(list, piece, first) => (list, piece, first),
             ImportParent::BindingBody(mut list, read, test) => {
                 let built = TemplatePiece::BindingTest {
                     read,
@@ -1807,31 +1812,41 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 output: self.output(output)?,
                 body: pieces,
             },
-            TemplatePiece::SlotLoop {
-                key,
-                output,
-                bindings,
-                value_lane,
-                step,
-                body,
-                ..
+            TemplatePiece::SlotLoop { body: second, .. }
+            | TemplatePiece::LoopHead {
+                wrapper: second, ..
             } => {
-                let Some(source) = source else {
+                let Some(first) = first else {
                     let output = list.output;
                     self.budget.push(
                         &mut self.parents,
                         ImportParent::Nested(list, piece, Some(pieces)),
                     )?;
-                    return Ok(ImportStep::Pieces(PieceList::new(body, output)));
+                    return Ok(ImportStep::Pieces(PieceList::new(second, output)));
                 };
-                TemplatePiece::SlotLoop {
-                    key: self.key(key)?,
-                    output: self.output(output)?,
-                    source,
-                    bindings: *bindings,
-                    value_lane: *value_lane,
-                    step: *step,
-                    body: pieces,
+                match piece {
+                    TemplatePiece::SlotLoop {
+                        key,
+                        output,
+                        bindings,
+                        value_lane,
+                        step,
+                        ..
+                    } => TemplatePiece::SlotLoop {
+                        key: self.key(key)?,
+                        output: self.output(output)?,
+                        source: first,
+                        bindings: *bindings,
+                        value_lane: *value_lane,
+                        step: *step,
+                        body: pieces,
+                    },
+                    TemplatePiece::LoopHead { output, .. } => TemplatePiece::LoopHead {
+                        output: self.output(output)?,
+                        aggregate: first,
+                        wrapper: pieces,
+                    },
+                    _ => unreachable!("only a loop schedules a second child list"),
                 }
             }
             _ => unreachable!("only container pieces schedule child lists"),

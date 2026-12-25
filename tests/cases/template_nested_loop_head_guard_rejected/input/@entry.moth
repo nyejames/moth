@@ -1,0 +1,4 @@
+@lib nested
+
+$runtime
+[nested:A[in tag:x]]

@@ -340,15 +340,19 @@ impl ConstructionOutput {
     }
 }
 
+/// The hidden names a direct interpolation reads through. `$` keeps them out of source.
+pub(super) const PRESENT_BINDING: &str = "$present";
+pub(super) const ITEM_BINDING: &str = "$item";
+
 /// The reserved capture name of direct interpolations in `scope`. Its conditional body is
-/// one read of it, so one name per scope can't collide, and `$` keeps it out of source.
+/// one read of it, so one name per scope can't collide.
 pub(crate) fn interpolation_binding(
     scope: &ScopeContext,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<PathId, DiagnosticDraft> {
     path_fork
-        .try_intern_child(scope.scope, string_table.intern("$present"))
+        .try_intern_child(scope.scope, string_table.intern(PRESENT_BINDING))
         .ok_or_else(token_lexical::logical_path_capacity)
 }
 
@@ -359,7 +363,7 @@ pub(crate) fn slot_item_binding(
     path_fork: &mut PathInternerFork,
 ) -> Result<PathId, DiagnosticDraft> {
     path_fork
-        .try_intern_child(scope.scope, string_table.intern("$item"))
+        .try_intern_child(scope.scope, string_table.intern(ITEM_BINDING))
         .ok_or_else(token_lexical::logical_path_capacity)
 }
 

@@ -1024,6 +1024,21 @@ impl PatternProjection<'_, '_, '_, '_> {
                         body,
                     });
                 }
+                Piece::LoopHead {
+                    output: aggregate_output,
+                    aggregate,
+                    wrapper,
+                    ..
+                } => projected.push(TemplatePiece::LoopHead {
+                    output: aggregate_output.pattern_output(),
+                    aggregate: self.pieces(
+                        aggregate,
+                        *aggregate_output,
+                        folded_provenance.as_deref_mut(),
+                    )?,
+                    wrapper: self.pieces(wrapper, output, folded_provenance.as_deref_mut())?,
+                }),
+                Piece::LoopAggregate => projected.push(TemplatePiece::LoopAggregate),
                 Piece::BindingTest {
                     read, test, body, ..
                 } => projected.push(TemplatePiece::BindingTest {

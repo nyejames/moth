@@ -7,6 +7,7 @@
 //!      `ExpressionOperationView::Template` values. A bare `Constant` reference would drop the
 //!      slot and insert structure, so the reference has to be a template again.
 
+use super::construction_output::{ITEM_BINDING, PRESENT_BINDING};
 use super::slot_layout::TemplateSite;
 use super::{ConstructionOutput, FoldedConstTemplatePiece, collect_tir_slot_schema};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
@@ -28,7 +29,9 @@ use super::refs::{TemplateTirChildReference, TemplateTirReference};
 use super::store::TemplateIrStore;
 use super::summary::{summarize_existing_root, summarize_with_completed_children};
 use super::view::TemplateTirPhase;
-use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationValue, LoopBindings};
+use crate::compiler_frontend::ast::ast_nodes::{
+    Declaration, DeclarationValue, LoopBindings, RangeEndKind, RangeLoopSpec,
+};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, StoredConstTemplate,
 };
@@ -54,6 +57,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::folded_template::{
     BindingRead, ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver,
     SlotReceiverDefault, TemplatePatternKind, TemplatePiece, TemplateSlot,
@@ -62,7 +66,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::value_mode::ValueMode;
-use moth_lexical::numeric::fixed_scalar::FixedScalar;
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 use rustc_hash::FxHashSet;
 
 /// One value occurrence that selection folded away and rebuild must restore without rendering.
@@ -139,8 +143,17 @@ fn slot_occurrence_exists(
     let Some((first, rest)) = chain.split_first() else {
         return pieces.iter().any(|piece| match piece {
             TemplatePiece::Slot(slot) => slot.key == key,
-            TemplatePiece::SlotLoop { source, body, .. } => {
-                slot_occurrence_exists(source, &[], key) || slot_occurrence_exists(body, &[], key)
+            TemplatePiece::SlotLoop {
+                source: first,
+                body: second,
+                ..
+            }
+            | TemplatePiece::LoopHead {
+                aggregate: first,
+                wrapper: second,
+                ..
+            } => {
+                slot_occurrence_exists(first, &[], key) || slot_occurrence_exists(second, &[], key)
             }
             TemplatePiece::InsertChild { body, .. }
             | TemplatePiece::InsertControl { body }
@@ -154,8 +167,17 @@ fn slot_occurrence_exists(
         TemplatePiece::SuppliedGuard { key: guard, body } if *guard == *first => {
             slot_occurrence_exists(body, rest, key)
         }
-        TemplatePiece::SlotLoop { source, body, .. } => {
-            slot_occurrence_exists(source, chain, key) || slot_occurrence_exists(body, chain, key)
+        TemplatePiece::SlotLoop {
+            source: first,
+            body: second,
+            ..
+        }
+        | TemplatePiece::LoopHead {
+            aggregate: first,
+            wrapper: second,
+            ..
+        } => {
+            slot_occurrence_exists(first, chain, key) || slot_occurrence_exists(second, chain, key)
         }
         TemplatePiece::InsertChild { body, .. }
         | TemplatePiece::InsertControl { body }
@@ -217,9 +239,18 @@ fn local_slot_occurrence_exists(
                     )
                 })
             }
-            FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
-                local_slot_occurrence_exists(store, source, &[], key)
-                    || local_slot_occurrence_exists(store, body, &[], key)
+            FoldedConstTemplatePiece::SlotLoop {
+                source: first,
+                body: second,
+                ..
+            }
+            | FoldedConstTemplatePiece::LoopHead {
+                aggregate: first,
+                wrapper: second,
+                ..
+            } => {
+                local_slot_occurrence_exists(store, first, &[], key)
+                    || local_slot_occurrence_exists(store, second, &[], key)
             }
             FoldedConstTemplatePiece::Member { body, .. }
             | FoldedConstTemplatePiece::Group { body, .. }
@@ -234,9 +265,18 @@ fn local_slot_occurrence_exists(
         FoldedConstTemplatePiece::SuppliedGuard {
             key: guard, body, ..
         } if *guard == *first => local_slot_occurrence_exists(store, body, rest, key),
-        FoldedConstTemplatePiece::SlotLoop { source, body, .. } => {
-            local_slot_occurrence_exists(store, source, chain, key)
-                || local_slot_occurrence_exists(store, body, chain, key)
+        FoldedConstTemplatePiece::SlotLoop {
+            source: first,
+            body: second,
+            ..
+        }
+        | FoldedConstTemplatePiece::LoopHead {
+            aggregate: first,
+            wrapper: second,
+            ..
+        } => {
+            local_slot_occurrence_exists(store, first, chain, key)
+                || local_slot_occurrence_exists(store, second, chain, key)
         }
         FoldedConstTemplatePiece::Member { body, .. }
         | FoldedConstTemplatePiece::Group { body, .. }
@@ -359,6 +399,7 @@ pub(crate) fn rebuild_const_template_reference(
                 guard_path: Vec::new(),
                 pending_local_extras: Vec::new(),
                 loop_bindings: Vec::new(),
+                loop_markers: Vec::new(),
             }
             .template(&pattern, sites.as_deref())?;
             if let Some(source) = local_source {
@@ -438,6 +479,8 @@ struct Rebuild<'a> {
     guard_path: Vec<SlotKey>,
     pending_local_extras: Vec<TemplateIrNodeId>,
     loop_bindings: Vec<LoopBindingContext>,
+    /// The aggregate node of every loop head whose wrapper encloses the current piece.
+    loop_markers: Vec<TemplateIrNodeId>,
 }
 
 /// Local folded pieces and their published receiver contract for one local rebuild.
@@ -494,6 +537,7 @@ pub(crate) fn rebuild_local_pattern(
         guard_path: Vec::new(),
         pending_local_extras: Vec::new(),
         loop_bindings: Vec::new(),
+        loop_markers: Vec::new(),
     };
     let output = ir.output;
     let mut root = rebuild.local_root(pieces, output, &mut completed, &mut published_runs)?;
@@ -657,6 +701,28 @@ impl Rebuild<'_> {
                     let body = body_result?;
                     self.binding_test_node(&read, test, body, span)?
                 }
+                Piece::LoopHead {
+                    output: aggregate_output,
+                    aggregate,
+                    wrapper,
+                    span,
+                } => {
+                    let span = span.or(self.span);
+                    let aggregate =
+                        self.local_root(aggregate, aggregate_output, completed, published_runs)?;
+                    let marker = self.enter_loop_wrapper();
+                    let receiver = self.local_child(
+                        wrapper,
+                        output,
+                        span,
+                        LocalChild::Group,
+                        completed,
+                        published_runs,
+                    );
+                    self.loop_markers.pop();
+                    self.loop_head_node(aggregate, aggregate_output, receiver?, marker, span)?
+                }
+                Piece::LoopAggregate => self.loop_aggregate()?,
                 Piece::LoopItem { role, read } => {
                     self.loop_binding_read(false, &read, output, role)?
                 }
@@ -1067,21 +1133,29 @@ impl Rebuild<'_> {
                 self.span,
             ))),
             TemplatePiece::Slot(slot) => {
-                let placeholder = self.slot(slot);
-                Ok(self.store.push_node(TemplateIrNode::new(
-                    TemplateIrNodeKind::Slot { placeholder },
-                    self.span,
-                )))
+                let mut placeholder = self.slot(slot);
+                // An insert's optional read is still direct: its receiver decides whether to
+                // take the option or its present payload.
+                let mut present_payload_binding = None;
+                if self.published_insert.is_some()
+                    && placeholder
+                        .parameter
+                        .is_some_and(|parameter| self.type_environment.is_option(parameter.type_id))
+                {
+                    present_payload_binding = self.interpolation_path(PRESENT_BINDING)?;
+                    placeholder.read_item = self.interpolation_path(ITEM_BINDING)?;
+                }
+                let mut node =
+                    TemplateIrNode::new(TemplateIrNodeKind::Slot { placeholder }, self.span);
+                node.present_payload_binding = present_payload_binding;
+                Ok(self.store.push_node(node))
             }
             TemplatePiece::InsertValue { value, whole } => {
                 // A body's only child stays a direct interpolation for the importer's receiver.
-                let present_payload_binding = match &mut self.paths {
-                    RebuildPaths::Consumer(path_fork) if !*whole => Some(
-                        path_fork
-                            .try_intern_child(PathId::ROOT, self.string_table.intern("$present"))
-                            .ok_or_else(token_lexical::logical_path_capacity)?,
-                    ),
-                    _ => None,
+                let present_payload_binding = if *whole {
+                    None
+                } else {
+                    self.interpolation_path(PRESENT_BINDING)?
                 };
                 // Routing stamps the store or splice role for the receiver.
                 let expression = self.expression_builder.constant(
@@ -1242,6 +1316,23 @@ impl Rebuild<'_> {
                 let body = body_result?;
                 self.binding_test_node(read, test, body, self.span)
             }
+            TemplatePiece::LoopHead {
+                output: aggregate_output,
+                aggregate,
+                wrapper,
+            } => {
+                let aggregate_output = ConstructionOutput::from_pattern_output(aggregate_output);
+                let aggregate = self.pieces_root(aggregate, aggregate_output)?;
+                let marker = self.enter_loop_wrapper();
+                let root = self.pieces_root(wrapper, output);
+                self.loop_markers.pop();
+                let root = root?;
+                let summary = summarize_existing_root(self.store, root)?;
+                let receiver =
+                    self.child_edge(root, summary, output, self.span, LocalChild::Group, None);
+                self.loop_head_node(aggregate, aggregate_output, receiver, marker, self.span)
+            }
+            TemplatePiece::LoopAggregate => Ok(self.loop_aggregate()?),
             TemplatePiece::LoopItem { role, read } => {
                 self.loop_binding_read(false, read, output, *role)
             }
@@ -1331,6 +1422,18 @@ impl Rebuild<'_> {
         )))
     }
 
+    /// A hidden name of one direct interpolation. Only a consumer rebuild interns names, since
+    /// a local insert keeps its authored template.
+    fn interpolation_path(&mut self, name: &str) -> Result<Option<PathId>, ExpressionParseError> {
+        let RebuildPaths::Consumer(path_fork) = &mut self.paths else {
+            return Ok(None);
+        };
+        let path = path_fork
+            .try_intern_child(PathId::ROOT, self.string_table.intern(name))
+            .ok_or_else(token_lexical::logical_path_capacity)?;
+        Ok(Some(path))
+    }
+
     fn loop_binding_path(
         &mut self,
         role: &str,
@@ -1400,6 +1503,88 @@ impl Rebuild<'_> {
                     // The pattern positions the dependencies beside the loop, as its own piece.
                     step_provenance: SyntheticInterfaceProvenance::empty(),
                 })),
+            },
+            span,
+        )))
+    }
+
+    /// Opens a loop head's wrapper. Every read of its aggregate shares the returned marker.
+    fn enter_loop_wrapper(&mut self) -> TemplateIrNodeId {
+        let marker = self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::AggregateOutput,
+            None,
+        ));
+        self.loop_markers.push(marker);
+        marker
+    }
+
+    fn loop_aggregate(&self) -> Result<TemplateIrNodeId, InfrastructureFailure> {
+        self.loop_markers.last().copied().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A stored aggregate marker sits outside every loop head.",
+            )
+        })
+    }
+
+    /// Rebuilds a loop head around its stored iterations.
+    ///
+    /// WHAT: a loop of one trip, whose body is every contribution the iterations made.
+    /// WHY: publication already ran the iterations. What remains is that the head renders once
+    ///      and only for output, which is how folding and lowering treat any loop head.
+    fn loop_head_node(
+        &mut self,
+        aggregate: TemplateIrNodeId,
+        aggregate_output: ConstructionOutput,
+        receiver: TemplateIrNodeId,
+        marker: TemplateIrNodeId,
+        span: Option<SourceSpan>,
+    ) -> Result<TemplateIrNodeId, ExpressionParseError> {
+        let TemplateIrNodeKind::ChildTemplate { reference } = &self.store.node_mut(receiver)?.kind
+        else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "A rebuilt loop head was not a child template"
+            );
+        };
+        let head = reference.root;
+        self.store
+            .record_loop_head(head, marker, aggregate_output, 0);
+        let wrapper = self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Sequence {
+                children: vec![receiver],
+            },
+            span,
+        ));
+        let mut bound = |value| {
+            let value = FixedScalarValue::signed(FixedScalar::I32, value)
+                .expect("a one-trip loop bound fits I32");
+            self.expression_builder
+                .fixed_scalar(self.const_values, value, span, ValueMode::ImmutableOwned)
+                .map(|bound| bound.id())
+        };
+        let header = TemplateLoopHeader::Range {
+            bindings: Box::new(LoopBindings {
+                item: None,
+                index: None,
+            }),
+            range: Box::new(RangeLoopSpec {
+                start: bound(0)?,
+                end: bound(1)?,
+                end_kind: RangeEndKind::Exclusive,
+                step: None,
+                domain: NumericScalar::Fixed(FixedScalar::I32),
+                fast_math: false,
+            }),
+        };
+        let header_sites = self.store.allocate_loop_header_expression_sites(&header);
+        Ok(self.store.push_node(TemplateIrNode::new(
+            TemplateIrNodeKind::Loop {
+                header,
+                header_sites,
+                body: aggregate,
+                aggregate_wrapper: Some(wrapper),
+                slot_source: None,
             },
             span,
         )))

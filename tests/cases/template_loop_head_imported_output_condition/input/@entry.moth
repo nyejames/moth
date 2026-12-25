@@ -1,0 +1,80 @@
+@relay zero
+@relay twice
+@relay each
+@relay nested
+@relay page
+@relay members
+@relay titled
+@relay outer
+@relay marked
+
+no_items #[String] = []
+own_wrap #= [:<[from]>]
+own_zero #= [:{[own_wrap, loop 0 to 0:[from]]}]
+own_twice #= [:{[own_wrap, loop 0 to 2:[from]]}]
+own_each #= [:{[own_wrap, loop 0 to 1:[loop from items [String] |item|:[item]]]}]
+own_titled #= [:([from 1]|[from])]
+own_nested #= [:{[own_titled, "T", loop 0 to 1:[own_wrap, loop 0 to 2:[from]]]}]
+own_page #= [$md:a [own_wrap, loop 0 to 2:[from]] b]
+own_framed #[String] = [:["L"][from]["R"]]
+own_members #[String] = [own_framed, loop 0 to 2:[from]]
+own_outer #= [:/[own_twice:[from]]/]
+own_labelled #= [:([from label]|[from])]
+own_label #= [in label:[from tag]]
+own_marked #= [:{[own_labelled, own_label, loop 0 to 2:[from]]}]
+
+-- Constant fragments. Each line has the same rendering for a local and an imported wrapper.
+[:local=[own_zero:A]|[own_twice:]|[own_twice:[if false:A]]|[own_twice:[""]]|[own_twice:A].]
+[:imported=[zero:A]|[twice:]|[twice:[if false:A]]|[twice:[""]]|[twice:A].]
+[:local=[own_each:]|[own_each:[in items, no_items]]|[own_each:[in items, [""]]]|[own_each:[in items, ["A", "B"]]].]
+[:imported=[each:]|[each:[in items, no_items]]|[each:[in items, [""]]]|[each:[in items, ["A", "B"]]].]
+[:local=[own_nested:]|[own_nested:[""]]|[own_nested:A]|[own_outer:]|[own_outer:A]|[own_page:]|[own_page:A].]
+[:imported=[nested:]|[nested:[""]]|[nested:A]|[outer:]|[outer:A]|[page:]|[page:A].]
+[:local=[loop [own_members:] |s|:([s])]|[loop [own_members:[""]] |s|:([s])]|[loop [own_members:["A"]] |s|:([s])].]
+[:imported=[loop [members:] |s|:([s])]|[loop [members:[""]] |s|:([s])]|[loop [members:["A"]] |s|:([s])].]
+[:local=[$escape_html:<i> [own_zero:A][own_twice:][own_twice:[""]][own_twice:["&"]]]|[own_twice:[$escape_html:<b>]].]
+[:imported=[$escape_html:<i> [zero:A][twice:][twice:[""]][twice:["&"]]]|[twice:[$escape_html:<b>]].]
+[:local=[own_marked:]|[own_marked:[in tag:T]]|[own_marked:A[in tag:T]].]
+[:imported=[marked:]|[marked:[in tag:T]]|[marked:A[in tag:T]].]
+
+note {seen ~I32, text String -> String:
+    ~seen += 1
+    return text
+}
+
+local_fills {show Bool, items [String] -> String:
+    seen ~= 0
+    text = [:[own_zero:[if show:[note(~seen, "A")]]]|[own_twice:[if show:[note(~seen, "A")]]]|[own_each:[in items, items]]]
+    return [:[text]/[seen]]
+}
+local_loops {trips I32, show Bool -> String:
+    seen ~= 0
+    text = [:[own_titled, note(~seen, "H"), loop 0 to trips |i|:[if show:[note(~seen, "B")][i]]]]
+    return [:[text]/[seen]]
+}
+local_effects {trips I32 -> String:
+    seen ~= 0
+    text = [:[own_titled, note(~seen, "H"), loop 0 to trips:[if note(~seen, "x") is "y":B]]]
+    return [:[text]/[seen]]
+}
+
+imported_fills {show Bool, items [String] -> String:
+    seen ~= 0
+    text = [:[zero:[if show:[note(~seen, "A")]]]|[twice:[if show:[note(~seen, "A")]]]|[each:[in items, items]]]
+    return [:[text]/[seen]]
+}
+imported_loops {trips I32, show Bool -> String:
+    seen ~= 0
+    text = [:[titled, note(~seen, "H"), loop 0 to trips |i|:[if show:[note(~seen, "B")][i]]]]
+    return [:[text]/[seen]]
+}
+imported_effects {trips I32 -> String:
+    seen ~= 0
+    text = [:[titled, note(~seen, "H"), loop 0 to trips:[if note(~seen, "x") is "y":B]]]
+    return [:[text]/[seen]]
+}
+
+$runtime
+[:local=[local_fills(true, ["A", "B"])]|[local_fills(false, [])]|[local_loops(2, true)]|[local_loops(2, false)]|[local_loops(0, true)]|[local_effects(2)]|[local_effects(0)].]
+$runtime
+[:imported=[imported_fills(true, ["A", "B"])]|[imported_fills(false, [])]|[imported_loops(2, true)]|[imported_loops(2, false)]|[imported_loops(0, true)]|[imported_effects(2)]|[imported_effects(0)].]

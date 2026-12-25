@@ -3,4 +3,5 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["equal", "not equal"]
+rendered_output_exact = """equal payloads match
+different payloads differ"""

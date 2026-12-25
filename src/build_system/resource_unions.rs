@@ -429,12 +429,22 @@ fn for_each_template_resource(
             | PublicConstTemplatePiece::Group { body, .. } => {
                 for_each_template_resource(body, visit);
             }
-            PublicConstTemplatePiece::SlotLoop { source, body, .. } => {
-                for_each_template_resource(source, visit);
-                for_each_template_resource(body, visit);
+            PublicConstTemplatePiece::SlotLoop {
+                source: first,
+                body: second,
+                ..
+            }
+            | PublicConstTemplatePiece::LoopHead {
+                aggregate: first,
+                wrapper: second,
+                ..
+            } => {
+                for_each_template_resource(first, visit);
+                for_each_template_resource(second, visit);
             }
             PublicConstTemplatePiece::LoopItem { .. }
-            | PublicConstTemplatePiece::LoopIndex { .. } => {}
+            | PublicConstTemplatePiece::LoopIndex { .. }
+            | PublicConstTemplatePiece::LoopAggregate => {}
         }
     }
 }

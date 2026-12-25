@@ -293,6 +293,19 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         step: NonZeroI64,
         body: Vec<TemplatePiece<L>>,
     },
+    /// A loop head around iterations whose output only an application decides.
+    ///
+    /// WHAT: `aggregate` holds what the iterations contribute and `wrapper` the applied head,
+    ///       reading the completed aggregate through its [`Self::LoopAggregate`] markers.
+    /// WHY: the head renders once, and only if some iteration emits output.
+    LoopHead {
+        /// What the iterations build. The head builds the enclosing construction's output.
+        output: TemplateOutput<L::Type>,
+        aggregate: Vec<TemplatePiece<L>>,
+        wrapper: Vec<TemplatePiece<L>>,
+    },
+    /// The completed aggregate of the loop head whose `wrapper` most closely encloses it.
+    LoopAggregate,
     /// A selection on a read of a lexical binding. A present capture binds the payload one
     /// level deeper than every enclosing binding.
     BindingTest {
@@ -381,12 +394,19 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
             std::mem::size_of_val::<[u32]>(&read.fields)
                 .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
         }
-        TemplatePiece::SlotLoop { source, body, .. } => {
-            cloned_slice_bytes(source, local_piece_bytes)
-                .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
+        TemplatePiece::SlotLoop {
+            source: first,
+            body: second,
+            ..
         }
+        | TemplatePiece::LoopHead {
+            aggregate: first,
+            wrapper: second,
+            ..
+        } => cloned_slice_bytes(first, local_piece_bytes)
+            .saturating_add(cloned_slice_bytes(second, local_piece_bytes)),
         TemplatePiece::LoopItem { read, .. } => std::mem::size_of_val::<[u32]>(&read.fields),
-        TemplatePiece::LoopIndex { .. } => 0,
+        TemplatePiece::LoopIndex { .. } | TemplatePiece::LoopAggregate => 0,
         TemplatePiece::Slot(slot) => slot
             .default
             .as_ref()
@@ -418,7 +438,9 @@ fn visit_piece_types(
 ) {
     for piece in pieces {
         match piece {
-            TemplatePiece::Text(_) | TemplatePiece::Provenance(_) => {}
+            TemplatePiece::Text(_)
+            | TemplatePiece::Provenance(_)
+            | TemplatePiece::LoopAggregate => {}
             TemplatePiece::LoopItem {
                 read: BindingRead { coerced, .. },
                 ..
@@ -463,13 +485,18 @@ fn visit_piece_types(
             }
             TemplatePiece::SlotLoop {
                 output,
-                source,
-                body,
+                source: first,
+                body: second,
                 ..
+            }
+            | TemplatePiece::LoopHead {
+                output,
+                aggregate: first,
+                wrapper: second,
             } => {
                 output.visit(&mut |identity| identity.visit(visitor));
-                visit_piece_types(source, visitor);
-                visit_piece_types(body, visitor);
+                visit_piece_types(first, visitor);
+                visit_piece_types(second, visitor);
             }
         }
     }

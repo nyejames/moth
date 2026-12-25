@@ -8128,6 +8128,20 @@ contract = "language.templates.loop_head_wraps_aggregate_once"
 role = "primary"
 
 [[case]]
+id = "template_loop_head_imported_output_condition"
+path = "template_loop_head_imported_output_condition"
+tags = ["integration", "templates", "slots", "imports", "runtime", "control-flow"]
+contract = "language.templates.loop_head_wraps_aggregate_once"
+role = "boundary"
+
+[[case]]
+id = "template_nested_loop_head_guard_rejected"
+path = "template_nested_loop_head_guard_rejected"
+tags = ["integration", "templates", "slots", "imports", "diagnostics", "control-flow"]
+contract = "language.templates.loop_head_wraps_aggregate_once"
+role = "boundary"
+
+[[case]]
 id = "template_loop_missing_header"
 path = "template_loop_missing_header"
 tags = ["integration","templates","diagnostics"]
@@ -8642,6 +8656,13 @@ role = "boundary"
 id = "slot_loop_imported_text_insert_rejected"
 path = "slot_loop_imported_text_insert_rejected"
 tags = ["integration", "templates", "slots", "imports", "diagnostics"]
+contract = "language.templates.typed_slot_publication"
+role = "boundary"
+
+[[case]]
+id = "template_insert_forwards_optional_read"
+path = "template_insert_forwards_optional_read"
+tags = ["integration", "templates", "slots", "imports", "runtime"]
 contract = "language.templates.typed_slot_publication"
 role = "boundary"
 

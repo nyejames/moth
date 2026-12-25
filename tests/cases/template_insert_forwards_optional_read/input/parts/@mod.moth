@@ -1,0 +1,22 @@
+$export
+wrap #= [:<[from side][from value][from side]>]
+$export
+digits #[I32] = [:[0][from value][9]]
+$export
+whole #[I32] = [in value:[from number I32?]]
+$export
+mixed #[I32] = [in value:[1][from number I32?][2]]
+$export
+direct #= [in value:[from number I32?]]
+$export
+word #= [in value:[from text String?]]
+$export
+joined #= [in value:a[from number I32?]b]
+$export
+frame #[I32] = [:[1][from][2]]
+$export
+framed #[I32] = [in value:[frame, loop 0 to 2:[from number I32?]]]
+$export
+applied #[I32] = [in value:[frame:[from number I32?]]]
+$export
+gated #[I32] = [in value:[frame:[if from number:[7]]]]

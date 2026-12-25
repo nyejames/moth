@@ -38,7 +38,7 @@ use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::summary::TemplateIrSummary;
 use crate::compiler_frontend::ast::templates::tir::view::{TemplateTirPhase, TirView};
 use crate::compiler_frontend::ast::templates::tir::{
-    FoldedConstTemplatePiece, RuntimeTemplateReason, TemplatePreparationMode,
+    ConstructionOutput, FoldedConstTemplatePiece, RuntimeTemplateReason, TemplatePreparationMode,
     TemplatePreparationOutcome, prepare_tir_view,
 };
 use crate::compiler_frontend::ast::templates::{
@@ -993,18 +993,25 @@ fn const_template_projection_preserves_loop_aggregate_content() -> Result<(), Te
             &mut const_values
         )?,
         vec![FoldedConstTemplatePiece::InsertControl {
-            body: vec![
-                FoldedConstTemplatePiece::Text("<".to_owned()),
-                FoldedConstTemplatePiece::Slot {
-                    source: body_slot,
-                    selected_default: false
-                },
-                FoldedConstTemplatePiece::Slot {
-                    source: body_slot,
-                    selected_default: false
-                },
-                FoldedConstTemplatePiece::Text(">".to_owned()),
-            ]
+            body: vec![FoldedConstTemplatePiece::LoopHead {
+                output: ConstructionOutput::Text,
+                aggregate: vec![
+                    FoldedConstTemplatePiece::Slot {
+                        source: body_slot,
+                        selected_default: false
+                    },
+                    FoldedConstTemplatePiece::Slot {
+                        source: body_slot,
+                        selected_default: false
+                    },
+                ],
+                wrapper: vec![
+                    FoldedConstTemplatePiece::Text("<".to_owned()),
+                    FoldedConstTemplatePiece::LoopAggregate,
+                    FoldedConstTemplatePiece::Text(">".to_owned()),
+                ],
+                span: None,
+            },]
         }]
     );
 

@@ -934,6 +934,16 @@ impl TemplateExport<'_, '_> {
                 step: *step,
                 body: self.pieces(body)?,
             },
+            TemplatePiece::LoopHead {
+                output,
+                aggregate,
+                wrapper,
+            } => TemplatePiece::LoopHead {
+                output: output.try_map(|type_id| self.type_identity(*type_id))?,
+                aggregate: self.pieces(aggregate)?,
+                wrapper: self.pieces(wrapper)?,
+            },
+            TemplatePiece::LoopAggregate => TemplatePiece::LoopAggregate,
             TemplatePiece::BindingTest { read, test, body } => TemplatePiece::BindingTest {
                 read: read.try_map(|type_id| self.type_identity(*type_id))?,
                 test: test.try_map(
