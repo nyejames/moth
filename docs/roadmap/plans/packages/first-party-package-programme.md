@@ -19,7 +19,7 @@ plans under this directory.
 ```text
 STATUS: paused under the main roadmap
 CURRENT_SLICE: `@builder/web/graphics` is scaffolded with its README plan. Fixed `U32`/`F32` slots, flat `U32` constants and error-code exports are delivered while the remaining prerequisite binding designs await user review. Delivered Math and Time work remains complete
-BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; shared numeric/ABI/expression changes require coordination with their serial compiler owners
+BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; Core HTML and CSS v1 requires complete HTML escaping, template correctness, released type and resource/route and target qualification; shared numeric/ABI/expression changes require coordination with their serial compiler owners
 NEXT_ACTION: when the roadmap resumes the programme, refresh the intended package's living plan and run the package gate for an eligible slice
 ```
 
@@ -110,7 +110,7 @@ This programme owns:
 - useful v1 completion work for existing Core packages
 - deeper expansion of `@builder/web/canvas`
 - `@builder/web/graphics` WebGL2 package design, binding prerequisites and implementation
-- secondary `@core/html` helper work required by package additions
+- `@core/html` building blocks and `@core/css` inline styles for templates
 - one newly accepted Core package, `@core/json`, after its own design checkpoint
 - JavaScript runtime implementations plus compiler-owned Rust semantic functions for Core constant
   evaluation where the delivered evaluator contract permits them
@@ -515,7 +515,7 @@ materially safer to implement. Record the reason in the tracker rather than sile
 | 3 | `@core/math` | [core-math.md](./core-math.md) | Activated ahead of order 2 because its existing surface needs no new compiler capability; current-surface coverage, registration cleanup and the accepted scalar expansion with its published numerical contract are delivered; F64-only exact migration pending | Preserve all six constants, thirty-one helpers, their mathematical contracts and shared finite-result boundaries |
 | 4 | `@core/time` | [core-time.md](./core-time.md) | v1 delivered: the semantic contract is published, the four defects it exposed are corrected and the accepted Duration and Timestamp arithmetic is registered and covered | Complete the common Duration, TimeMark and Timestamp slice, then stop before an unreviewed civil-time or time-zone design |
 | 5 | `@builder/web/canvas` | [canvas README](../../../../packages/builder/web/canvas/README.md) | README seeded from accepted direction and the deferred notes formerly in `canvas.js`; expansion not started | Expand drawing, state, path, transform, text, image and pixel workflows deeply enough to support substantial visual stress-test programs |
-| 5a | `@core/html` | `html.md` | TODO: create only when needed | Add broadly useful source-backed markup helpers required by HTML package work, without turning `@core/html` into a framework. Rework the existing `@core/html` and `@core/css` wrappers onto value slots where an argument is a single value, starting from `template_value_predicate_facade`, `template_value_predicate_facade_runtime` and `template_value_slot_application`. Runtime canvas wrappers stay in `@builder/web/canvas` |
+| 5a | `@core/html` and `@core/css` | [html.md](./html.md) | Accepted design, blocked and paused | Compose HTML elements and inline styles through ordinary MothSource templates. Complete the roadmap's HTML template prerequisite gate before activation. Runtime canvas wrappers stay in `@builder/web/canvas` |
 | 5b | `@builder/web/graphics` | [graphics README](../../../../packages/builder/web/graphics/README.md) | Scaffolded: registered with no public symbols, canonical page and progress row added. Fixed `U32`/`F32` scalar slots, flat named `U32` constants and compiler-owned error-code exports are delivered. Cross-package opaque types, nested annotated paths and bulk collection/data mapping still await user design review | A WebGL2 renderer written directly against `graphics.gl`, through textured, indexed and instanced drawing, without placeholder APIs |
 | 6 | `@core/io` | [core-io.md](./core-io.md) | Scope review accepted and Phase 1 snapshot input hardening complete; Phase 2 candidates await user selection | Add portable snapshot input, then an ordered queue only where its final value shape crosses the binding boundary |
 | 7 | `@core/collections` | `core-collections.md` | TODO: create when activated | Audit common non-sorting gaps and integrate specialised collection work without duplicating its accepted contracts |
@@ -577,6 +577,14 @@ Follow the canvas README. A broad package slice is intentional. Exercise mutable
 error recovery, runtime asset reachability, image and pixel data, templates and long-running visual
 programs. WebGL belongs to `@builder/web/graphics`.
 
+#### HTML and CSS templates
+
+Follow [html.md](./html.md) for the accepted v1 inventory. The compiler
+prerequisite gate requires complete `$escape_html`, relevant template and
+publication correctness fixes, the release of `type` and resource, route
+and target qualification. Do not expand either package before that gate
+passes or resume the paused programme implicitly.
+
 #### `@builder/web/graphics`
 
 Follow the graphics README. The package stays close to WebGL2 and below any scene or engine
@@ -585,10 +593,11 @@ canonical owner. `graphics.frame` waits for a scheduler-backed host wake-up with
 
 #### `@core/io`
 
-Follow `core-io.md`. `io` is the broad high-level host-capability facade and the only preluded Core
-package. It may overlap a focused package at the convenient edge without duplicating that package's
-API or semantics. Input stays global, application-oriented and pull-driven through explicitly torn
-down handles. Targeted browser event control belongs to `@builder/web/*`. Sleep, timers, event waits
+Follow `core-io.md`. `io` is the broad high-level host-capability facade and the only Core
+package with a prelude alias in regular `.moth` files. It may overlap a focused package at the
+convenient edge without duplicating that package's API or semantics. Input stays global,
+application-oriented and pull-driven through explicitly torn down handles.
+Targeted browser event control belongs to `@builder/web/*`. Sleep, timers, event waits
 and network completions require the Channels V1 scheduler and trusted host adapters. A synchronous
 Moth callback can process an event once Moth receives it.
 
@@ -844,8 +853,7 @@ contract coverage. Keep wall-clock tests independent of the machine's current da
 ### Phase 6 - `@builder/web/canvas` expansion
 
 Refresh the canvas README and accept the slice scope with the user. Runtime canvas wrappers stay in
-`@builder/web/canvas`, never in `@core/html`. Create `html.md` only when separate broadly useful `@core/html` helper
-work is substantial enough to need its own implementation memory.
+`@builder/web/canvas`. Activate [HTML and CSS templates](#html-and-css-templates) separately.
 
 Mandatory closeout: full phase gate plus at least one substantial visual-program integration case,
 runtime asset reachability checks and failure coverage for unavailable handles or invalid operations.
