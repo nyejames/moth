@@ -807,29 +807,29 @@ impl BorrowState {
         self.layer.edges.holder_groups(holder)
     }
 
-    /// A lazy field is visible at the boundary only when it leads to retained facts.
-    pub(in super::super::super) fn retained_lazy_child(
+    /// The lazy child at `key`, when something in this function has already named it.
+    pub(in super::super::super) fn interned_child(
         &self,
         holder: AllocId,
         key: FieldKey,
     ) -> Option<AllocId> {
-        let child = *self
-            .layer
-            .table
-            .borrow()
-            .index
-            .get(&AllocKey::Child(holder, key))?;
-        (self.layer.edges.has_outgoing(child)
+        let table = self.layer.table.borrow();
+        table.index.get(&AllocKey::Child(holder, key)).copied()
+    }
+
+    /// Whether `id` has an explicit field here. A lazy child without one says nothing its holder
+    /// doesn't.
+    pub(in super::super::super) fn has_retained_facts(&self, id: AllocId) -> bool {
+        self.layer.edges.has_outgoing(id)
             || self
                 .layer
                 .contents
                 .range(
-                    CellId::Projected(child, FieldKey::Field(0))
-                        ..=CellId::Projected(child, FieldKey::MapKey),
+                    CellId::Projected(id, FieldKey::Field(0))
+                        ..=CellId::Projected(id, FieldKey::MapKey),
                 )
                 .next()
-                .is_some())
-        .then_some(child)
+                .is_some()
     }
 
     /// Visit explicit cells on the scoped graph, including cells on covered lazy paths.
@@ -1037,6 +1037,35 @@ impl BorrowState {
         .is_break()
     }
 
+    /// Loans on values this call leaves where its caller can reach them, directly or inside
+    /// something it built.
+    pub(in super::super::super) fn caller_visible_loans(&self) -> DependencySet {
+        let mut loans = DependencySet::new();
+        let mut roots = FxHashSet::default();
+        for (cell, alternatives) in &self.layer.contents {
+            if self.is_caller_cell(*cell) {
+                for alt in alternatives.iter() {
+                    loans.extend(alt.deps.iter().cloned());
+                    if let ValueKind::Allocation(stored) = alt.kind {
+                        roots.insert(stored.id);
+                    }
+                }
+            }
+        }
+        for &(holder, _) in self.layer.edges.groups.keys() {
+            if holder != AllocId::EMPTY && !self.is_call_owned(holder) {
+                roots.insert(holder);
+            }
+        }
+        let roots: Vec<_> = roots.into_iter().collect();
+        self.visit_reachable_cell_rows(&roots, |_, alternatives| {
+            for alt in alternatives {
+                loans.extend(alt.deps.iter().cloned());
+            }
+        });
+        loans
+    }
+
     /// An opaque result can observe a reachable child without a contract row naming that child.
     pub(in super::super::super) fn extend_possible_dependencies(
         &self,
@@ -1115,7 +1144,8 @@ impl BorrowState {
         );
     }
 
-    fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {
+    /// Allocations reachable from `ids` through explicit edges, excluding `ids`.
+    pub(in super::super::super) fn alloc_readable_closure(&self, ids: &[AllocId]) -> Vec<AllocId> {
         self.alloc_closure(ids, false)
     }
 

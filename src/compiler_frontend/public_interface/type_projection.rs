@@ -35,8 +35,8 @@
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
-    PublicCallableReturnContract, PublicChoiceVariantSurface, PublicCustomSemantics,
-    PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
+    PublicCallableReturnContract, PublicCallbackContract, PublicChoiceVariantSurface,
+    PublicCustomSemantics, PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
     PublicGenericParameterSurface, PublicGenericTemplateDescriptor, PublicParameterTypeSlot,
     PublicReturnTypeSlot,
 };
@@ -45,7 +45,7 @@ use crate::compiler_frontend::ast::ResolvedTraitSourceFact;
 use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValueStore};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
-use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::{
     ResolvedPublicTypeRoot, ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable,
 };
@@ -866,7 +866,7 @@ pub(super) fn project_exported_generic_parameter_surfaces(
 /// carries a [`PublicGenericTemplateDescriptor`].
 #[allow(
     clippy::too_many_arguments,
-    reason = "function projection keeps function origin and generic-list identity, signature, declared constraints, shared type and canonical projection contexts, trait fact and origin tables, string/path tables and folded-value join context separate"
+    reason = "function projection keeps function origin and generic-list identity, signature, declared constraints, shared type and canonical projection contexts, trait fact and origin tables, string table and folded-value join context separate"
 )]
 pub(super) fn project_free_function_semantics(
     function_origin: OriginFunctionId,
@@ -879,7 +879,6 @@ pub(super) fn project_free_function_semantics(
     trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
     string_table: &StringTable,
-    path_fork: &PathInternerFork,
     folded_value_context: &FoldedValueJoinContext<'_>,
     diagnostic_span: Option<SourceSpan>,
 ) -> Result<PublicFunctionSemantics, PublicInterfaceDraftBuildFailure> {
@@ -895,28 +894,13 @@ pub(super) fn project_free_function_semantics(
         diagnostic_span,
     )?;
 
-    let parameters = signature
-        .parameters
-        .iter()
-        .map(|declaration| {
-            let name = path_fork
-                .component(declaration.id)
-                .map(|name| string_table.resolve(name).to_owned());
-            let type_identity = project_type_id_to_canonical_identity(
-                declaration.type_id,
-                type_environment,
-                context,
-            )?;
-            let folded_default = project_folded_default(declaration.default, folded_value_context)?;
-            let access = project_parameter_access(declaration);
-            Ok(PublicParameterTypeSlot {
-                name,
-                type_identity,
-                access,
-                folded_default,
-            })
-        })
-        .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+    let parameters = project_parameter_slots(
+        signature,
+        type_environment,
+        context,
+        string_table,
+        folded_value_context,
+    )?;
 
     let return_contract =
         project_callable_return_contract(&signature.return_contract, type_environment, context)?;
@@ -1067,6 +1051,53 @@ pub(super) fn project_constant_type_identity(
 // ---------------------------------------------------------------------------
 //  Shared leaf projection helpers
 // ---------------------------------------------------------------------------
+
+/// Project the parameters of one callable, and the inputs of every callback it receives.
+pub(super) fn project_parameter_slots(
+    signature: &FunctionSignature,
+    type_environment: &TypeEnvironment,
+    context: &CanonicalTypeProjectionContext,
+    string_table: &StringTable,
+    folded_value_context: &FoldedValueJoinContext<'_>,
+) -> Result<Vec<PublicParameterTypeSlot>, InfrastructureFailure> {
+    signature
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let callback = match &parameter.callback {
+                Some(contract) => Some(Box::new(PublicCallbackContract {
+                    parameters: project_parameter_slots(
+                        &contract.signature,
+                        type_environment,
+                        context,
+                        string_table,
+                        folded_value_context,
+                    )?,
+                    constraints: contract.constraints,
+                })),
+                None => None,
+            };
+            Ok(PublicParameterTypeSlot {
+                name: folded_value_context
+                    .path_fork
+                    .component(parameter.id)
+                    .map(|name| string_table.resolve(name).to_owned()),
+                type_identity: project_type_id_to_canonical_identity(
+                    parameter.type_id,
+                    type_environment,
+                    context,
+                )?,
+                access: if parameter.value_mode.is_mutable() {
+                    PublicCallParameterAccess::Mutable
+                } else {
+                    PublicCallParameterAccess::Shared
+                },
+                folded_default: project_folded_default(parameter.default, folded_value_context)?,
+                callback,
+            })
+        })
+        .collect()
+}
 
 /// Project one callable's whole return contract.
 ///
@@ -1245,7 +1276,7 @@ fn project_choice_variants(
 /// A default is a resolved constant handle owned by the module-local constant store, so its
 /// folded value is read from that store. The shared folded-value converter expects normalized
 /// values and rejects unresolved templates or references at this boundary.
-pub(super) fn project_folded_default(
+fn project_folded_default(
     default: Option<ConstValueId>,
     folded_value_context: &FoldedValueJoinContext<'_>,
 ) -> Result<Option<PublicFoldedValue>, InfrastructureFailure> {
@@ -1259,7 +1290,32 @@ pub(super) fn project_folded_default(
         })
         .transpose()
 }
-/// Return the aggregate provenance carried by a parameter or field list's folded defaults.
+
+/// Return the provenance of every default in one signature, including those of callback inputs.
+pub(super) fn project_signature_provenance(
+    signature: &FunctionSignature,
+    const_values: &ConstValueStore,
+) -> Result<SyntheticInterfaceProvenance, InfrastructureFailure> {
+    let mut provenance = project_defaults_provenance(
+        signature
+            .parameters
+            .iter()
+            .map(|parameter| parameter.default),
+        const_values,
+    )?;
+    for parameter in &signature.parameters {
+        if let Some(contract) = &parameter.callback {
+            provenance.merge(&project_signature_provenance(
+                &contract.signature,
+                const_values,
+            )?);
+        }
+    }
+    Ok(provenance)
+}
+
+/// Return the combined provenance of the folded defaults in one parameter or field list.
+/// Defaults inside callbacks are not included.
 ///
 /// Each folded default's metadata already carries the union of its nested value provenance.
 pub(super) fn project_defaults_provenance(
@@ -1279,15 +1335,6 @@ pub(super) fn project_defaults_provenance(
         provenance.merge(&metadata.synthetic_interface_provenance);
     }
     Ok(provenance)
-}
-
-/// Projects parameter-owned access without consulting HIR or borrow-analysis side tables.
-pub(super) fn project_parameter_access(parameter: &FunctionParameter) -> PublicCallParameterAccess {
-    if parameter.value_mode.is_mutable() {
-        PublicCallParameterAccess::Mutable
-    } else {
-        PublicCallParameterAccess::Shared
-    }
 }
 
 /// Construct an `InfrastructureFailure` for a root-to-binding origin category mismatch.

@@ -1,0 +1,14 @@
+Kid = (title String)
+pick {kid Kid -> Kid:
+    return kid
+}
+use_kid {action {kid Kid}, kid Kid:
+    action(kid)
+}
+edit {change {target ~Kid, other Kid}, target ~Kid, other Kid:
+    change(~target, other)
+}
+kid ~= Kid("Priya")
+latest ~= Kid("a")
+use_kid({given: ~latest = pick(given)}, kid)
+io.line(latest.title)

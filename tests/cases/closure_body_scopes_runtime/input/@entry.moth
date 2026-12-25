@@ -1,0 +1,55 @@
+count_to {limit I32, count {must NOT_FAIL, limit I32 -> I32} -> I32:
+    return count(limit)
+}
+
+-- The outer loop goes on after each closure leaves its own.
+seen ~= ""
+loop 0 to 2 |round| {
+    limit = if round is 0 then 9 else 3
+    counted = count_to(limit, {most:
+        last ~= 0
+        loop 0 to 10 |index| {
+            ~last = copy index
+            if index is 7 { break }
+            if index is most { break }
+        }
+        return last
+    })
+    ~seen = [:[seen][counted]-]
+}
+io.line(seen)
+
+find {look {must NOT_FAIL, key String -> String?}, key String -> String:
+    found = look(key)
+    if found is |text| { return copy text }
+    return "none"
+}
+io.line(find({key:
+    if key is "a" { return "A" }
+    return none
+}, "a"))
+io.line(find({key: return none}, "b"))
+
+-- `?`, a handler and `catch` each leave only the closure.
+maybe {key String -> String?:
+    if key is "a" { return "A" }
+    return none
+}
+marked {key String -> String:
+    return find({name:
+        text = maybe(name)?
+        return [:[text]!]
+    }, key)
+}
+fails {-> I32, Error!:
+    return! Error("no")
+}
+sum {count {must NOT_FAIL, limit I32 -> I32}, limit I32 -> I32:
+    return count(limit)
+}
+io.line([:[marked("a")] [marked("b")] [sum({limit:
+    value = fails() catch {
+        return limit
+    }
+    return value
+}, 6)]])

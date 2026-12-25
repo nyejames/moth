@@ -69,6 +69,7 @@ pub(crate) mod expressions {
     pub(crate) mod call_argument;
     pub(crate) mod call_arguments;
     pub(crate) mod call_validation;
+    pub(super) mod closures;
     pub(crate) mod constructor_views;
     pub(crate) mod custom_type_constructor;
     pub(crate) mod error;
@@ -141,16 +142,12 @@ pub(crate) mod templates;
 // pass implementations, and parser submodules stay private to `ast/`.
 pub(in crate::compiler_frontend) use module_ast::build_context::AstBuildContext;
 pub(crate) use module_ast::environment::AstPublicInterfaceProjectionInput;
+pub(crate) use module_ast::environment::ResolvedPublicTraitRoot;
 pub(crate) use module_ast::environment::ResolvedPublicTypeRootTable;
 pub(crate) use module_ast::environment::TopLevelDeclarationTable;
 pub(crate) use module_ast::environment::{
-    ResolvedPublicTraitRoot, ResolvedTraitRequirementFact, TraitReceiverAccessKind,
-};
-pub(crate) use module_ast::environment::{
     ResolvedPublicTypeRoot, ResolvedPublicTypeRootKind, ResolvedTraitSourceFact,
 };
-#[cfg(test)]
-pub(crate) use module_ast::environment::{ResolvedTraitParameterFact, ResolvedTraitReceiverFact};
 pub(crate) use module_ast::scope_context::ScopeDeclarationRef;
 pub use module_ast::scope_context::{ContextKind, ScopeContext};
 pub(crate) use module_ast::scope_context::{
@@ -355,6 +352,11 @@ pub(crate) fn normalize_fast_operation_witnesses(witnesses: &mut Vec<AstFastOper
 /// [`AstBuildResult`] and never reach HIR.
 pub struct Ast {
     pub nodes: Vec<AstNode>,
+    /// Function nodes that are closure bodies.
+    ///
+    /// WHY: HIR gives a closure body its captures as leading parameters, so it lowers one only
+    ///      where a closure expression forms it.
+    pub(crate) closures: FxHashSet<PathId>,
     /// The module-local folded-value graph consumed by public projection, HIR and short
     /// compiler services. Authored declarations remain in the declaration table during
     /// finalization and are not duplicated into an AST declaration vector.
@@ -543,6 +545,22 @@ pub(in crate::compiler_frontend) struct AstBuildInput {
 }
 
 impl Ast {
+    /// Whether some callback contract may have to name the types it writes.
+    pub(crate) fn names_callback_types(&self) -> bool {
+        !self.closures.is_empty()
+            || self.nodes.iter().any(|node| {
+                let ast_nodes::NodeKind::Function(_, signature, _) = &node.kind else {
+                    return false;
+                };
+                signature
+                    .parameters
+                    .iter()
+                    .filter_map(|parameter| parameter.callback.as_ref())
+                    .flat_map(|contract| &contract.signature.parameters)
+                    .any(|input| input.value_mode.is_mutable())
+            })
+    }
+
     /// Constructs a complete typed AST from header-stage outputs and build services.
     ///
     /// WHAT: Orchestrates all AST construction passes in sequence, consuming sorted headers

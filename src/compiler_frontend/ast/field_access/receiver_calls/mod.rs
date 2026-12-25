@@ -133,7 +133,7 @@ pub(super) fn parse_receiver_method_call_typed(
         receiver_type_id,
         member_name,
         member_span,
-        type_interner.environment(),
+        type_interner.environment_mut_for_derived_types(),
         string_table,
         path_fork,
     )? {

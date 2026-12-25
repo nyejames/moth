@@ -1,0 +1,46 @@
+Kid = (title String)
+
+Pick type T = (
+    :
+    One = (item T),
+    Two = (item T, spare T),
+    Nothing,
+)
+
+choose type T {make {-> T} -> T:
+    return make()
+}
+
+apply type T {value T, change {input T -> T} -> T:
+    return change(value)
+}
+
+named {make {-> Kid} -> String:
+    kid = choose(make)
+    return copy kid.title
+}
+
+counted {value I64, change {input I64 -> I64} -> I64:
+    return apply(value, change)
+}
+
+pick type T {choice Pick of T, take {item T -> String} -> String:
+    if choice {
+        case One |item|: return take(item)
+        case Two |item, spare|: return [:[take(item)][take(spare)]]
+        case Nothing: return "nothing"
+    }
+}
+
+make_pick type T {seed T, make {item T -> Pick of T} -> Pick of T:
+    return make(seed)
+}
+
+name {choice Pick of Kid, take {item Kid -> String} -> String:
+    return pick(choice, take)
+}
+
+kid = Kid("Rob")
+made = make_pick(kid, {item: return Pick::Two(item, Kid("Emmy"))})
+seed I64 = 5
+io.line([:[named({: return Kid("Priya")})] [counted(seed, {input: return input * 2})] [name(made, {item: return copy item.title})]])

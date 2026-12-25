@@ -1,0 +1,16 @@
+both {read {-> I32}, extra I32, target ~I32 -> I32:
+    ~target = 5
+    return read() + extra
+}
+
+one {-> I32:
+    return 1
+}
+
+-- The ordinary call between them doesn't release the closure's hold on `count`.
+sum {-> I32:
+    count ~I32 = 1
+    return both({: return count}, one(), ~count)
+}
+
+io.line([:[sum()]])

@@ -19,17 +19,15 @@ use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_or_dispatch_mismatch_for_tag,
 };
 use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, CommonSyntaxMistakeReason, DeferredFeatureReason, DiagnosticToken,
-    InvalidConstraintUseReason, InvalidFunctionSignatureReason, InvalidSignatureMemberReason,
+    CapacityResource, CommonSyntaxMistakeReason, DiagnosticToken, InvalidConstraintUseReason,
+    InvalidFunctionSignatureReason, InvalidSignatureMemberReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
 };
-use crate::compiler_frontend::execution_constraints::{
-    AuthoredConstraint, ExecutionConstraint, RequiredConstraints,
-};
+use crate::compiler_frontend::execution_constraints::{AuthoredConstraint, RequiredConstraints};
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::identifier_policy::{
@@ -583,17 +581,6 @@ pub(crate) fn misplaced_constraint(
     }
 }
 
-/// Defer `must NOT_SUSPEND` once its whole head has parsed, because nothing verifies it yet.
-pub(crate) fn deferred_suspension_constraint(
-    constraints: &RequiredConstraints,
-) -> Option<DiagnosticDraft> {
-    let span = constraints.span(ExecutionConstraint::NotSuspend)?;
-    Some(names_declarations::deferred_feature_reason(
-        DeferredFeatureReason::NotSuspendConstraint,
-        Some(span),
-    ))
-}
-
 /// Parse a named callable head from `{constraints, parameters -> returns:`.
 ///
 /// ENTRY INVARIANT: the stream is positioned on the opening `{`.
@@ -635,9 +622,6 @@ pub(crate) fn parse_function_signature_syntax_with_evaluation(
         token_stream.advance(); // past the head/body colon
         FunctionReturnContractSyntax::Returns(Vec::new())
     };
-    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
-        return Err(diagnostic.into());
-    }
     Ok(FunctionSignatureSyntax {
         constraints,
         parameters,
@@ -1284,9 +1268,6 @@ fn parse_callback_slot(
         FunctionReturnContractSyntax::default()
     };
     let closing = close_signature_head(token_stream, string_table, opening)?;
-    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
-        return Err(diagnostic.into());
-    }
     if receiving_context.braced() {
         token_stream.skip_newlines();
     }

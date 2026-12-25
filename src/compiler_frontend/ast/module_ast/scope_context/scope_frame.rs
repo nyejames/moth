@@ -20,11 +20,16 @@
 //!   mutable from that context.
 
 use super::*;
+use crate::compiler_frontend::ast::numeric_construction::{
+    NumericBindingId, NumericConstructionDomainId,
+};
+use crate::compiler_frontend::ast::statements::functions::CallbackContract;
 use crate::compiler_frontend::instrumentation::add_ast_counter;
 use crate::compiler_frontend::instrumentation::frontend_counters::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
 use crate::compiler_frontend::source::SourceSpan;
+use std::sync::Arc;
 
 /// Stable ID for a scope frame inside a `ScopeArena`.
 ///
@@ -51,7 +56,19 @@ pub(crate) struct ScopeArena {
     pub(super) constant_owner: Option<PathId>,
     // The span only recognises repeat visits in this parse. Only the ordinal leaves the arena.
     literal_sites: FxHashMap<SourceSpan, u32>,
+    /// Contracts of the callback parameters in scope, by their unique binding path.
+    ///
+    /// WHY: a binding row carries only the function type, while a call through the slot needs its
+    ///      names, access and defaults, including from a closure nested in the receiver.
+    callbacks: FxHashMap<PathId, (TypeId, Arc<CallbackContract>)>,
+    /// Completed numeric bindings that a waiting closure may read.
+    ///
+    /// WHY: a closure is its own numeric domain, so it can't resolve a pending slot itself, and a
+    ///      cloned frame keeps its copy of a slot pending after the original is upgraded.
+    completed_numerics: FxHashMap<PendingNumericSlot, Rc<Declaration>>,
 }
+
+pub(crate) type PendingNumericSlot = (NumericConstructionDomainId, NumericBindingId);
 
 impl ScopeArena {
     /// Build an empty arena.
@@ -60,6 +77,8 @@ impl ScopeArena {
             frames: Vec::new(),
             constant_owner: None,
             literal_sites: FxHashMap::default(),
+            callbacks: FxHashMap::default(),
+            completed_numerics: FxHashMap::default(),
         }
     }
 
@@ -81,7 +100,34 @@ impl ScopeArena {
             frames,
             constant_owner: None,
             literal_sites: FxHashMap::default(),
+            callbacks: FxHashMap::default(),
+            completed_numerics: FxHashMap::default(),
         }
+    }
+
+    pub(super) fn completed_numeric(&self, slot: PendingNumericSlot) -> Option<&Rc<Declaration>> {
+        self.completed_numerics.get(&slot)
+    }
+
+    pub(crate) fn publish_completed_numeric(
+        &mut self,
+        slot: PendingNumericSlot,
+        declaration: Rc<Declaration>,
+    ) {
+        self.completed_numerics.insert(slot, declaration);
+    }
+
+    pub(super) fn callback(&self, binding: &PathId) -> Option<&(TypeId, Arc<CallbackContract>)> {
+        self.callbacks.get(binding)
+    }
+
+    pub(super) fn register_callback(
+        &mut self,
+        binding: PathId,
+        type_id: TypeId,
+        contract: Arc<CallbackContract>,
+    ) {
+        self.callbacks.insert(binding, (type_id, contract));
     }
 
     pub(crate) fn literal_site(&mut self, span: SourceSpan) -> (Option<PathId>, u32) {
@@ -193,10 +239,13 @@ impl ScopeArena {
         while let Some(id) = current_id {
             let frame = self.frame(id);
             if frame.local_declarations.iter().any(|local| {
-                matches!(
-                    &local.slot,
-                    LocalDeclarationSlot::Ready(local) if local.id == declaration_id
-                )
+                let declaration = match &local.slot {
+                    LocalDeclarationSlot::Ready(declaration) => Some(declaration),
+                    LocalDeclarationSlot::Pending { binding, domain } => {
+                        self.completed_numeric((*domain, *binding))
+                    }
+                };
+                declaration.is_some_and(|local| local.id == declaration_id)
             }) {
                 return true;
             }
@@ -338,14 +387,14 @@ mod scope_frame_tests;
 pub(crate) enum LocalDeclarationSlot {
     Ready(Rc<Declaration>),
     Pending {
-        binding: crate::compiler_frontend::ast::numeric_construction::NumericBindingId,
+        binding: NumericBindingId,
         /// The construction domain that owns `binding`.
         ///
         /// WHY: frame lookup walks parent chains, so a frame reached from another independent
         ///      body root could otherwise expose a dense binding ID that indexes a *different*
         ///      body's construction tables. Lookup compares this owner against the querying
         ///      context's domain before the ID can be used.
-        domain: crate::compiler_frontend::ast::numeric_construction::NumericConstructionDomainId,
+        domain: NumericConstructionDomainId,
     },
 }
 
@@ -488,8 +537,8 @@ impl ScopeFrame {
     pub(crate) fn add_pending_numeric_var(
         &mut self,
         binding_name: StringId,
-        binding: crate::compiler_frontend::ast::numeric_construction::NumericBindingId,
-        domain: crate::compiler_frontend::ast::numeric_construction::NumericConstructionDomainId,
+        binding: NumericBindingId,
+        domain: NumericConstructionDomainId,
         binding_span: Option<SourceSpan>,
     ) {
         let index = self.local_declarations.len() as u32;
@@ -514,9 +563,9 @@ impl ScopeFrame {
     pub(crate) fn upgrade_pending_numeric_var(
         &mut self,
         binding_name: StringId,
-        domain: crate::compiler_frontend::ast::numeric_construction::NumericConstructionDomainId,
-        binding: crate::compiler_frontend::ast::numeric_construction::NumericBindingId,
-        declaration: Declaration,
+        domain: NumericConstructionDomainId,
+        binding: NumericBindingId,
+        declaration: Rc<Declaration>,
     ) -> bool {
         let Some(indices) = self.local_declarations_by_name.get(&binding_name) else {
             return false;
@@ -538,8 +587,7 @@ impl ScopeFrame {
         let Some(matched) = matched else {
             return false;
         };
-        self.local_declarations[matched as usize].slot =
-            LocalDeclarationSlot::Ready(Rc::new(declaration));
+        self.local_declarations[matched as usize].slot = LocalDeclarationSlot::Ready(declaration);
         true
     }
 

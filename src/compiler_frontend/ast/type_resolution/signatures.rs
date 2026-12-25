@@ -3,7 +3,7 @@
 use super::ResolvedFunctionSignature;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, UnresolvedFunctionReturnContract,
+    CallbackContract, FunctionParameter, FunctionSignature, UnresolvedFunctionReturnContract,
     UnresolvedFunctionSignature,
 };
 use crate::compiler_frontend::ast::type_resolution::{
@@ -28,6 +28,7 @@ use crate::compiler_frontend::declaration_syntax::signature_members::ReturnChann
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use std::sync::Arc;
 
 /// Intern the callable contract from its resolved slots, without copying diagnostic syntax.
 pub(crate) fn intern_resolved_function_signature(
@@ -77,7 +78,28 @@ pub(crate) fn resolve_function_signature(
     // --------------------
 
     for (parameter_index, parameter) in signature.parameters.iter().enumerate() {
-        let type_id = if let Some(type_syntax) = &parameter.type_syntax {
+        let mut callback = None;
+        let type_id = if let Some(contract) = &parameter.callback {
+            let resolved = resolve_function_signature(
+                function_path,
+                &contract.signature,
+                generic_parameter_list_id,
+                type_resolution_context,
+                path_fork,
+                string_table,
+                scope_context,
+            )?;
+            let type_id = intern_resolved_function_signature(
+                &resolved.signature,
+                type_resolution_context.type_environment,
+            );
+            callback = Some(Arc::new(CallbackContract {
+                signature: resolved.signature,
+                constraints: contract.constraints.set(),
+                constraint_sites: contract.constraints,
+            }));
+            type_id
+        } else if let Some(type_syntax) = &parameter.type_syntax {
             let type_id = if let Some(type_id) = reusable_type_id_for_parsed_ref(
                 type_syntax,
                 Some(parameter.type_id),
@@ -123,6 +145,7 @@ pub(crate) fn resolve_function_signature(
             value_mode: parameter.value_mode,
             default: parameter.default,
             binding_span: parameter.binding_span,
+            callback,
         };
         if path_fork.component(resolved_parameter.id) == Some(this_name) {
             if receiver.is_some() {

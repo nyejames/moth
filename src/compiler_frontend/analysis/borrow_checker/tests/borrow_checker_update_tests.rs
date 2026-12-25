@@ -2373,6 +2373,7 @@ fn transfer_isolated_statement(
         external_package_registry: checker.external_package_registry,
         public_call_summaries: &checker.public_call_summaries,
         imported_call_summaries: &checker.module.imported_call_summaries,
+        callback_call_summaries: &checker.module.callback_call_summaries,
         module_private_call_summaries: &checker.module.module_private_call_summaries,
         generated_call_summaries: &checker.module.generated_call_summaries,
         local_types: &checker.local_types,

@@ -1,0 +1,71 @@
+@untrusted.js add_one
+
+helper {value I32 -> I32:
+    return add_one(value)
+}
+
+direct {must NOT_SUSPEND, value I32 -> I32:
+    return add_one(value)
+}
+
+through_helper {must NOT_SUSPEND, value I32 -> I32:
+    return helper(value)
+}
+
+in_live_handler {must NOT_SUSPEND, value I32 -> I32:
+    result I32 = 10 // value catch then add_one(value)
+    return result
+}
+
+open_even {must NOT_SUSPEND, value I32 -> I32:
+    if value is 0 { return add_one(value) }
+    return open_odd(value)
+}
+
+open_odd {value I32 -> I32:
+    if value is 0 { return 0 }
+    return open_even(value)
+}
+
+in_late_handler {must NOT_SUSPEND, value I32 -> I32:
+    result I32 = fails_later(value) catch then add_one(value)
+    return result
+}
+
+fails_later {value I32 -> I32:
+    return value + 1
+}
+
+ping {must NOT_SUSPEND, value I32 -> I32:
+    if value > 5 { return pong(value) }
+    return add_one(value)
+}
+
+pong {value I32 -> I32:
+    divisor I32 = 2
+    spare I32 = 10 // divisor catch then add_one(1)
+    return ping(value - spare)
+}
+
+far {must NOT_SUSPEND, value I32 -> I32:
+    return step_one(value)
+}
+
+step_one {value I32 -> I32:
+    return step_two(value)
+}
+
+step_two {value I32 -> I32:
+    return step_three(value)
+}
+
+step_three {value I32 -> I32:
+    return step_four(value)
+}
+
+step_four {value I32 -> I32:
+    return add_one(value)
+}
+
+$runtime
+[:done]

@@ -89,6 +89,8 @@ has fresh callable control targets. `break`, `continue` and `then` cannot
 cross that boundary. A nested value-producing `if`, match or `catch` uses
 `then` under the ordinary receiving-site rules, while `return` exits the
 closure. A no-success body may fall through or use bare `return`.
+A body that never returns also fits, as a closure has no signature of its own
+to declare `-> !` on.
 
 Each closure also owns its body-local numeric inference. Completed captured
 values keep their types. Its arithmetic begins in ordinary checked mode,
@@ -104,7 +106,8 @@ defaults under @../functions/#parameters-and-defaults (Parameters and defaults).
 The receiving declaration owns and checks each default in its declaring
 environment. Invocation routes supplied arguments and fills omitted defaults
 before executing the body. The literal binds every input, including inputs
-with defaults.
+with defaults. The method that implements a trait requirement calls the
+callback through its own slot, so it uses its own defaults.
 
 [codeblock, $code "moth":
     render {
@@ -176,6 +179,15 @@ exclusive access to `count`. Conflicts depend on the places involved,
 including aliases. Passing another overlapping mutable argument to the same
 receiving call would fail. A callback must leave its captures usable for
 another invocation even if a particular receiver only calls it once.
+
+A closure can't store one of its inputs in a captured value, or a captured
+value in one of its mutable inputs. The receiving callable wouldn't know that
+the two now share data. It can't store an input that it only reads in a mutable
+input either. Store `copy item` instead.
+
+A closure can edit part of a captured value through the value's own name or a
+mutable name for that part. It can't edit the part through another value that
+shares it, such as a new struct that holds it. Give the new value a `copy`.
 
 To take one snapshot, write `saved = copy items` before forming a closure
 that reads `saved`. Writing `copy items` inside the body takes a fresh copy on
@@ -296,6 +308,12 @@ its destination, or an independent copy made while the view is valid.
 Where applicable, a declared region introduced by `$region name` can supply
 the lifetime proof. See @../memory/#declared-regions (Declared regions) and
 @../memory/#lifetimes-and-result-shapes (Lifetimes and result shapes).
+
+The receiving callable never sees the closure's body, so it can't tell the
+caller what a result came from. A function that forms a closure over its own
+local value can't return the result or leave it in a mutable parameter when the
+closure may hand back part of that value. Return `copy item` from the closure, or bind the result
+and return a `copy` of it. A value the closure makes itself needs no copy.
 
 ### Failure and suspension
 

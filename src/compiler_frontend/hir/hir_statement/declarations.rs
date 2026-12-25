@@ -25,6 +25,7 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::TypeId;
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::blocks::HirLocal;
@@ -77,6 +78,7 @@ impl<'a> HirBuilder<'a> {
 
         for node in &ast.nodes {
             match &node.kind {
+                NodeKind::Function(name, ..) if ast.closures.contains(name) => {}
                 NodeKind::Function(name, signature, _) => {
                     self.register_function_declaration(name, signature, &node.span)?;
                 }
@@ -477,7 +479,7 @@ impl<'a> HirBuilder<'a> {
         self.choice_id_for_type(type_id)
     }
 
-    fn register_function_declaration(
+    pub(in crate::compiler_frontend::hir) fn register_function_declaration(
         &mut self,
         name: &PathId,
         signature: &FunctionSignature,
@@ -520,6 +522,27 @@ impl<'a> HirBuilder<'a> {
         Ok(())
     }
 
+    pub(super) fn lower_return_contract(
+        &mut self,
+        contract: &FunctionReturnContract,
+    ) -> Result<HirFunctionReturnContract, HirConstructionFailure> {
+        let FunctionReturnContract::Returns(returns) = contract else {
+            return Ok(HirFunctionReturnContract::Never);
+        };
+        let success = returns
+            .success()
+            .iter()
+            .map(|type_id| self.lower_type_id(*type_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let error = returns
+            .error()
+            .map(|type_id| self.lower_type_id(type_id))
+            .transpose()?;
+        Ok(HirFunctionReturnContract::Returns(
+            CallableReturnShape::from_slots(success, error),
+        ))
+    }
+
     /// Allocate one HIR function shell from its validated signature.
     fn allocate_function(
         &mut self,
@@ -528,26 +551,7 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<crate::compiler_frontend::hir::ids::FunctionId, HirConstructionFailure> {
         let function_id = self.allocate_function_id();
 
-        let return_contract = match &signature.return_contract {
-            crate::compiler_frontend::datatypes::FunctionReturnContract::Never => {
-                HirFunctionReturnContract::Never
-            }
-            crate::compiler_frontend::datatypes::FunctionReturnContract::Returns(returns) => {
-                let success_type_ids = returns
-                    .success()
-                    .iter()
-                    .map(|type_id| self.lower_type_id(*type_id))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let error_return_type_id = returns
-                    .error()
-                    .map(|type_id| self.lower_type_id(type_id))
-                    .transpose()?;
-                HirFunctionReturnContract::Returns(CallableReturnShape::from_slots(
-                    success_type_ids,
-                    error_return_type_id,
-                ))
-            }
-        };
+        let return_contract = self.lower_return_contract(&signature.return_contract)?;
 
         let region_id = self.allocate_region_id();
         self.module
@@ -621,6 +625,9 @@ impl<'a> HirBuilder<'a> {
 
             let function = self.function_mut_by_id_or_error(function_id)?;
             function.params.push(local_id);
+            if let Some(contract) = &param.callback {
+                self.register_callback_contract(param.id, param.type_id, contract)?;
+            }
         }
 
         Ok(())

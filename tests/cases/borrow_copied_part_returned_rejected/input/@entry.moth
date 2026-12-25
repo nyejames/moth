@@ -1,0 +1,15 @@
+Kid = (title String)
+Box = (kid Kid)
+Shelf = (box Box)
+
+keep {shelf ~Shelf, given Box -> Kid:
+    made = copy given
+    ~shelf.box = made
+    return made.kid
+}
+
+shelf ~= Shelf(Box(Kid("a")))
+kid ~= keep(~shelf, Box(Kid("c")))
+held = shelf.box.kid
+~kid.title = "changed"
+io.line(held.title)

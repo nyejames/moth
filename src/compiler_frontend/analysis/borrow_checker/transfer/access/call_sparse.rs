@@ -14,11 +14,12 @@ use super::call_capture::{
     CallMatchSite, CallSite, EntryCapture, qualified_ordered_factor, with_call_match,
 };
 use super::call_match::{
-    GuardCondition, GuardPresentation, MatchInput, NamedWritePredecessors, capture_joint_post,
-    capture_ordered_stream, capture_row, capture_typed_post, guard_presentation,
-    has_identity_choices, has_sparse_identity_choices, joint_guard_group, observe_typed_guard,
-    observed_candidates, project_matched_path, project_matching_reach, relevant_caller_groups,
-    required, returns_in_presentation, selected_components, with_coherent_actuals,
+    GuardCondition, GuardPresentation, MAX_JOINT_PRESENTATIONS, MatchInput, NamedWritePredecessors,
+    capture_joint_post, capture_ordered_stream, capture_row, capture_typed_post,
+    guard_presentation, has_identity_choices, has_sparse_identity_choices, joint_guard_group,
+    observe_typed_guard, observed_candidates, project_matched_path, project_matching_reach,
+    relevant_caller_groups, required, returns_in_presentation, selected_components,
+    with_coherent_actuals,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer::identity::AllocId;
@@ -389,6 +390,31 @@ struct SparseTuple<R> {
     reach: R,
 }
 
+/// How many ways the ports of these equalities can each select one caller identity.
+fn joint_width(input: &impl MatchInput, predicates: &[typed::guard::Predicate]) -> usize {
+    identity_ports(predicates.iter().copied())
+        .into_iter()
+        .filter_map(|(kind, port)| Some(observed_candidates(input.entry(port)?, kind).0.len()))
+        .fold(1, |width, candidates| {
+            width.saturating_mul(candidates.max(1))
+        })
+}
+
+/// The ports that a set of predicates compares, once each.
+fn identity_ports(
+    predicates: impl Iterator<Item = typed::guard::Predicate>,
+) -> Vec<(typed::guard::IdentityKind, typed::PortId)> {
+    let mut ports = Vec::new();
+    for predicate in predicates {
+        if let typed::guard::Predicate::Equal(kind, left, right) = predicate {
+            ports.extend([(kind, left), (kind, right)]);
+        }
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
 /// Visit one simultaneous tuple at a time. Decisions and captures use the
 /// same presentation even when the current lane has compressed its guards.
 pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
@@ -403,7 +429,7 @@ pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
         R,
     ) -> Result<(), InfrastructureFailure>,
 ) -> Result<(), InfrastructureFailure> {
-    let active: InlineVec<_> = basis
+    let mut active: Vec<_> = basis
         .iter()
         .copied()
         .filter(|&predicate| {
@@ -417,6 +443,13 @@ pub(super) fn visit_sparse_tuples<R: ReplayCondition>(
             })
         })
         .collect();
+    if joint_width(input, &active) > MAX_JOINT_PRESENTATIONS {
+        // Too many ports may name one another to spell out every arrangement. Split on what the
+        // callee decides, and let its writes reach every remaining candidate.
+        let mut decided = Vec::new();
+        lane.visit_guard_predicates(|predicate| decided.push(predicate));
+        active.retain(|predicate| decided.contains(predicate));
+    }
     let mut emit = |conditions, mut posts: InlineVec<CapturedPost>, reach| {
         weaken_product_collisions(input.state(), &mut posts);
         visit(conditions, posts, reach)
@@ -1070,15 +1103,7 @@ fn visit_sparse_lane<I: MatchInput>(
         entries: FxHashMap::default(),
     };
     visit_sparse_assignments(&empty, active, &mut Vec::new(), &mut |path, marginal| {
-        let mut keys = Vec::new();
-        for &(predicate, _) in path {
-            if let typed::guard::Predicate::Equal(kind, left, right) = predicate {
-                keys.extend([(kind, left), (kind, right)]);
-            }
-        }
-        keys.sort_unstable();
-        keys.dedup();
-        let choices: Vec<_> = keys
+        let choices: Vec<_> = identity_ports(path.iter().map(|&(predicate, _)| predicate))
             .into_iter()
             .filter_map(|key @ (kind, port)| {
                 let (candidates, complete) = observed_candidates(marginal.entry(port)?, kind);
@@ -1281,7 +1306,8 @@ fn visit_sparse_product<'rows, I: MatchInput>(
                             && entry.value.alternatives.iter().all(|alt| {
                                 alt.kind.is_scalar()
                                     && alt.deps.iter().all(|dep| match dep {
-                                        ReceiverDependency::Lookup { coverage, .. } => {
+                                        ReceiverDependency::Lookup { coverage, .. }
+                                        | ReceiverDependency::Graph { coverage, .. } => {
                                             *coverage == Coverage::Complete
                                         }
                                         ReceiverDependency::Selection(_)
@@ -1295,7 +1321,14 @@ fn visit_sparse_product<'rows, I: MatchInput>(
             }
         }
     }
-    if ports.is_empty() {
+    let width = ports.iter().fold(1usize, |width, &(port, kind)| {
+        let choices = input.entry(port).map_or(1, |entry| match kind {
+            TransportKind::Allocation => entry.value.values.len(),
+            TransportKind::Scalar => entry.value.alternatives.len(),
+        });
+        width.saturating_mul(choices)
+    });
+    if ports.is_empty() || width > MAX_JOINT_PRESENTATIONS {
         visit(input, rows)
     } else {
         visit_sparse_values(input, &ports, &mut InlineVec::Empty, &mut |presentation| {

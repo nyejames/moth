@@ -13,14 +13,13 @@
 //! direct trait binding and reads `remaining_names` to prove every trait root joined.
 
 use super::model::{
-    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
-    PublicTraitReturnContract, PublicTraitSemantics, TraitSurfaceTypeIdentity,
+    PublicTraitCallback, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
+    PublicTraitRequirementSurface, PublicTraitReturnContract, PublicTraitSemantics,
+    TraitSurfaceTypeIdentity,
 };
 use super::type_projection::project_trait_source_fact_to_canonical_identity;
-use crate::compiler_frontend::ast::{
-    ResolvedPublicTraitRoot, ResolvedTraitRequirementFact, ResolvedTraitSourceFact,
-    TraitReceiverAccessKind,
-};
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
+use crate::compiler_frontend::ast::{ResolvedPublicTraitRoot, ResolvedTraitSourceFact};
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     GenericParameterOriginResolver, project_type_id_to_canonical_identity,
@@ -37,6 +36,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::{
+    ResolvedTraitRequirement, TraitReceiverRequirement,
+};
 use crate::compiler_frontend::traits::ids::TraitId;
 use rustc_hash::FxHashMap;
 
@@ -355,81 +357,44 @@ fn validate_trait_root_this_type(
     Ok(())
 }
 fn project_trait_requirement(
-    requirement: &ResolvedTraitRequirementFact,
+    requirement: &ResolvedTraitRequirement,
     owning_this_type: TypeId,
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
     string_table: &StringTable,
     path_fork: &PathInternerFork,
 ) -> Result<PublicTraitRequirementSurface, InfrastructureFailure> {
-    if requirement.receiver.this_type != owning_this_type {
+    let (receiver_access, this_type) = match requirement.receiver {
+        TraitReceiverRequirement::Immutable { this_type } => {
+            (PublicTraitReceiverAccess::Immutable, this_type)
+        }
+        TraitReceiverRequirement::Mutable { this_type } => {
+            (PublicTraitReceiverAccess::Mutable, this_type)
+        }
+    };
+    if this_type != owning_this_type {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
                 "public-interface draft trait projection: a requirement receiver this_type TypeId({}) \
              does not equal the owning trait this_type TypeId({}); receiver self must match the \
              owning trait before mapping immutable or mutable access",
-                requirement.receiver.this_type.0, owning_this_type.0
+                this_type.0, owning_this_type.0
             ),
         ));
     }
 
-    let receiver_access = match requirement.receiver.access {
-        TraitReceiverAccessKind::Immutable => PublicTraitReceiverAccess::Immutable,
-        TraitReceiverAccessKind::Mutable => PublicTraitReceiverAccess::Mutable,
-    };
-
     let name = string_table.resolve(requirement.name).to_owned();
 
-    let parameters = requirement
-        .parameters
-        .iter()
-        .map(|parameter| {
-            let name = path_fork
-                .component(parameter.name)
-                .map(|name| string_table.resolve(name).to_owned());
-            let type_identity = project_trait_surface_type_identity(
-                parameter.type_id,
-                owning_this_type,
-                type_environment,
-                context,
-            )?;
-            Ok(PublicTraitRequirementParameter {
-                name,
-                value_mode: parameter.value_mode,
-                type_identity,
-            })
-        })
-        .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
-
-    let return_contract = match &requirement.return_contract {
-        FunctionReturnContract::Returns(returns) => PublicTraitReturnContract::Returns {
-            success: returns
-                .success()
-                .iter()
-                .map(|type_id| {
-                    project_trait_surface_type_identity(
-                        *type_id,
-                        owning_this_type,
-                        type_environment,
-                        context,
-                    )
-                })
-                .collect::<Result<Vec<_>, InfrastructureFailure>>()?,
-            error: returns
-                .error()
-                .map(|type_id| {
-                    project_trait_surface_type_identity(
-                        type_id,
-                        owning_this_type,
-                        type_environment,
-                        context,
-                    )
-                })
-                .transpose()?,
-        },
-        FunctionReturnContract::Never => PublicTraitReturnContract::Never,
+    let scope = TraitSurfaceScope {
+        owning_this_type,
+        type_environment,
+        context,
+        string_table,
+        path_fork,
     };
+    let parameters = scope.parameters(&requirement.parameters)?;
+    let return_contract = scope.return_contract(&requirement.return_contract)?;
 
     Ok(PublicTraitRequirementSurface {
         name,
@@ -440,19 +405,77 @@ fn project_trait_requirement(
     })
 }
 
-/// Project one trait requirement type identity.
-fn project_trait_surface_type_identity(
-    type_id: TypeId,
+/// What every slot of one trait requirement projects against.
+struct TraitSurfaceScope<'a> {
     owning_this_type: TypeId,
-    type_environment: &TypeEnvironment,
-    context: &CanonicalTypeProjectionContext,
-) -> Result<TraitSurfaceTypeIdentity, InfrastructureFailure> {
-    if type_id == owning_this_type {
-        return Ok(TraitSurfaceTypeIdentity::SelfType);
+    type_environment: &'a TypeEnvironment,
+    context: &'a CanonicalTypeProjectionContext<'a>,
+    string_table: &'a StringTable,
+    path_fork: &'a PathInternerFork,
+}
+
+impl TraitSurfaceScope<'_> {
+    fn parameters(
+        &self,
+        parameters: &[FunctionParameter],
+    ) -> Result<Vec<PublicTraitRequirementParameter>, InfrastructureFailure> {
+        parameters
+            .iter()
+            .map(|parameter| {
+                let type_identity = match &parameter.callback {
+                    Some(contract) => {
+                        TraitSurfaceTypeIdentity::Callback(Box::new(PublicTraitCallback {
+                            parameters: self.parameters(&contract.signature.parameters)?,
+                            return_contract: self
+                                .return_contract(&contract.signature.return_contract)?,
+                            constraints: contract.constraints,
+                        }))
+                    }
+                    None => self.type_identity(parameter.type_id)?,
+                };
+                Ok(PublicTraitRequirementParameter {
+                    name: self
+                        .path_fork
+                        .component(parameter.id)
+                        .map(|name| self.string_table.resolve(name).to_owned()),
+                    value_mode: parameter.value_mode,
+                    type_identity,
+                })
+            })
+            .collect()
     }
 
-    let canonical = project_type_id_to_canonical_identity(type_id, type_environment, context)?;
-    Ok(TraitSurfaceTypeIdentity::Concrete(Box::new(canonical)))
+    fn return_contract(
+        &self,
+        contract: &FunctionReturnContract,
+    ) -> Result<PublicTraitReturnContract, InfrastructureFailure> {
+        let FunctionReturnContract::Returns(returns) = contract else {
+            return Ok(PublicTraitReturnContract::Never);
+        };
+        Ok(PublicTraitReturnContract::Returns {
+            success: returns
+                .success()
+                .iter()
+                .map(|type_id| self.type_identity(*type_id))
+                .collect::<Result<Vec<_>, InfrastructureFailure>>()?,
+            error: returns
+                .error()
+                .map(|type_id| self.type_identity(type_id))
+                .transpose()?,
+        })
+    }
+
+    fn type_identity(
+        &self,
+        type_id: TypeId,
+    ) -> Result<TraitSurfaceTypeIdentity, InfrastructureFailure> {
+        if type_id == self.owning_this_type {
+            return Ok(TraitSurfaceTypeIdentity::SelfType);
+        }
+        let canonical =
+            project_type_id_to_canonical_identity(type_id, self.type_environment, self.context)?;
+        Ok(TraitSurfaceTypeIdentity::Concrete(Box::new(canonical)))
+    }
 }
 
 /// Project the publicly-authored incompatibilities for one direct public trait into ordered,

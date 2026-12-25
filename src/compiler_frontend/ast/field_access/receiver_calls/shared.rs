@@ -11,17 +11,21 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleExpressionHandling;
+use crate::compiler_frontend::ast::generic_functions::substitute_signature_types;
 use crate::compiler_frontend::ast::statements::fallible_handling::{
     call_success_is_optional, non_fallible_handler_reason,
     token_stream_starts_typed_propagation_suffix,
 };
 use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, token_lexical,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
@@ -30,6 +34,7 @@ use crate::compiler_frontend::traits::definitions::{
 };
 use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
 use crate::compiler_frontend::value_mode::ValueMode;
+use rustc_hash::FxHashMap;
 pub(super) struct TraitSurfaceReceiverMethod {
     pub(super) method_path: PathId,
     pub(super) signature: FunctionSignature,
@@ -107,18 +112,6 @@ pub(in crate::compiler_frontend::ast::field_access) fn recover_pending_producer(
     )?)
 }
 
-pub(super) fn replace_trait_this_type(
-    type_id: TypeId,
-    trait_this_type: TypeId,
-    receiver_type_id: TypeId,
-) -> TypeId {
-    if type_id == trait_this_type {
-        receiver_type_id
-    } else {
-        type_id
-    }
-}
-
 pub(super) fn requirement_receiver_is_mutable(requirement: &ResolvedTraitRequirement) -> bool {
     matches!(
         requirement.receiver,
@@ -137,30 +130,26 @@ pub(super) fn method_path_from_evidence(
         .map(|requirement_evidence| requirement_evidence.method_path)
 }
 
-fn declaration_for_trait_bound_parameter(
-    id: PathId,
-    type_id: TypeId,
-    value_mode: ValueMode,
-    span: Option<SourceSpan>,
-    binding_span: Option<SourceSpan>,
-) -> FunctionParameter {
-    FunctionParameter {
-        id,
-        type_id,
-        value_mode,
-        default: None,
-        binding_span: binding_span.or(span),
-    }
-}
-
 pub(super) fn signature_from_trait_requirement(
     method_path: &PathId,
     trait_definition: &ResolvedTraitDefinition,
     requirement: &ResolvedTraitRequirement,
     receiver_type_id: TypeId,
+    type_environment: &mut TypeEnvironment,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<FunctionSignature, ExpressionParseError> {
+    let Some(TypeDefinition::GenericParameter(this_parameter)) =
+        type_environment.get(trait_definition.this_type)
+    else {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "A trait's `This` type is not a generic parameter.",
+        )
+        .into());
+    };
+    let receiver_for_this: FxHashMap<_, _> =
+        FxHashMap::from_iter([(this_parameter.id, receiver_type_id)]);
     let receiver_mutable = requirement_receiver_is_mutable(requirement);
     let receiver_mode = if receiver_mutable {
         ValueMode::MutableReference
@@ -171,36 +160,21 @@ pub(super) fn signature_from_trait_requirement(
     let receiver_name = path_fork
         .try_intern_child(*method_path, string_table.intern("__trait_bound_receiver"))
         .ok_or_else(token_lexical::logical_path_capacity)?;
-    parameters.push(declaration_for_trait_bound_parameter(
-        receiver_name,
-        receiver_type_id,
-        receiver_mode,
-        requirement.span,
-        // Synthetic receiver has no authored binding token.
-        None,
-    ));
-
-    for parameter in &requirement.parameters {
-        let type_id = replace_trait_this_type(
-            parameter.type_id,
-            trait_definition.this_type,
-            receiver_type_id,
-        );
-        parameters.push(declaration_for_trait_bound_parameter(
-            parameter.name,
-            type_id,
-            parameter.value_mode,
-            parameter.span,
-            parameter.span,
-        ));
-    }
-
-    let return_contract = requirement.return_contract.map_type_ids(|type_id| {
-        replace_trait_this_type(type_id, trait_definition.this_type, receiver_type_id)
+    parameters.push(FunctionParameter {
+        id: receiver_name,
+        type_id: receiver_type_id,
+        value_mode: receiver_mode,
+        default: None,
+        // The receiver has no authored name, so point at the requirement.
+        binding_span: requirement.span,
+        callback: None,
     });
+    parameters.extend(requirement.parameters.iter().cloned());
 
-    Ok(FunctionSignature {
+    let mut signature = FunctionSignature {
         parameters,
-        return_contract,
-    })
+        return_contract: requirement.return_contract.clone(),
+    };
+    substitute_signature_types(&mut signature, &receiver_for_this, type_environment);
+    Ok(signature)
 }

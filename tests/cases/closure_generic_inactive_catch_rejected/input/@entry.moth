@@ -1,0 +1,29 @@
+chosen #= false
+
+identity type T {value T -> T:
+    return value
+}
+
+run {make {-> I32} -> I32:
+    return make()
+}
+
+-- Nothing forms a closure in a branch that never compiles, so its catch isn't checked.
+skipped type T {marker T, value I32 -> I32:
+    if chosen {
+        return run({: return identity(value) catch then 0})
+    }
+    return value
+}
+
+-- This closure is formed, so the catch in its own inactive branch is checked.
+message type T {marker T, value I32 -> I32:
+    return run({:
+        if chosen {
+            return identity(value) catch then 0
+        }
+        return value
+    })
+}
+
+io.line([:[skipped(true, 3)][message(true, 3)]])

@@ -19,7 +19,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalConstEvalOp, ExternalFunctionDef, ExternalFunctionLowerings, ExternalNumericContract,
-    ExternalPackageRegistry, ExternalSymbolId, TextConstEvalOp,
+    ExternalPackageRegistry, ExternalSuspension, ExternalSymbolId, TextConstEvalOp,
 };
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleSymbols, PublicExportEntry, PublicExportTarget,
@@ -716,6 +716,7 @@ fn external_binding_export_identity_resolves_in_independent_registry() {
             return_contract: external_returns(Vec::new(), None),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("decoy test function should register");
@@ -1113,6 +1114,7 @@ fn binding_backed_reexport_preserves_canonical_identity_and_route() {
             return_contract: external_returns(Vec::new(), None),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("decoy test function should register");

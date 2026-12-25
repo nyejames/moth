@@ -299,6 +299,11 @@ pub enum InvalidMutableAccessReason {
     OverlappingAccess,
     AliasedValueRequiresExclusiveAccess,
     RetainedMapKey,
+    /// A closure stores a value between its captures and its inputs, or keeps an input it only
+    /// reads.
+    RetainedByClosure,
+    /// A closure edits part of a capture in a way that the forming function can't see.
+    EditedIndirectlyByClosure,
 }
 
 /// Why an access is no longer valid during const execution.
@@ -1308,6 +1313,17 @@ pub enum InvalidSignatureMemberReason {
     ExpectedParameter,
     CallbackNestingLimit,
     ExpectedHeadMemberBoundary,
+    /// A closure names too few or too many of its slot's inputs.
+    ClosureBinderCount,
+    ClosureWithoutCallbackSlot,
+    /// A forwarded callback and its new slot disagree about `must NOT_FAIL`.
+    ForwardedCallbackFailure,
+    /// A forwarded callback and its new slot disagree about `must NOT_USE_FAST_MATH`.
+    ForwardedCallbackFastMath,
+    /// A callback is named where it is neither called nor forwarded.
+    CallbackAsValue,
+    /// A forwarded callback takes an input with different access from what its new slot gives.
+    ForwardedCallbackAccess,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1506,6 +1522,14 @@ pub enum InvalidTraitConformanceReason {
         found: usize,
     },
     ParameterModeMismatch {
+        requirement_name: StringId,
+        parameter_index: usize,
+    },
+    CallbackAccessMismatch {
+        requirement_name: StringId,
+        parameter_index: usize,
+    },
+    CallbackGuaranteeMismatch {
         requirement_name: StringId,
         parameter_index: usize,
     },
@@ -2242,7 +2266,6 @@ pub enum DeferredFeatureReason {
     DeclaredRegion,
     CallbackSlot,
     Channels,
-    NotSuspendConstraint,
 }
 
 /// Why one HTML builder root-slot contribution cannot be interpreted.
@@ -2580,12 +2603,13 @@ pub enum InvalidDocumentationReason {
     NotFinalText,
 }
 
-/// Why one `must NOT_USE_FAST_MATH` or `must NOT_FAIL` boundary failed verification.
+/// Why one constraint boundary failed verification.
 ///
 /// WHAT: one reason per hazard class the post-lane verifier can prove or cannot disprove.
 /// WHY: the user contract distinguishes a fast operation, a fast range guard, a fast write-back,
-///      a numeric trap cause, an escaping recoverable error and unavailable evidence. Stable
-///      reason keys let tests assert the class without matching prose.
+///      a numeric trap cause, an escaping recoverable error, a call that may wait and
+///      unavailable evidence. Stable reason keys let tests assert the class without matching
+///      prose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidSourceConstraintReason {
     FastOperation,
@@ -2611,4 +2635,14 @@ pub enum InvalidSourceConstraintReason {
     TrapEvidenceBeyondWitnessBound,
     TrapEvidenceRecursiveCycle,
     EscapingError,
+    /// A reachable external has no registered suspension fact.
+    UnknownSuspension,
+    /// A reachable callee can suspend and has no body here to look into.
+    SuspendingCallee,
+    SuspensionBeyondWitnessBound,
+    SuspensionRecursiveCycle,
+    /// A reachable callback parameter doesn't declare `must NOT_FAIL`.
+    CallbackMayFail,
+    /// A reachable callback parameter doesn't declare `must NOT_USE_FAST_MATH`.
+    CallbackMayUseFastMath,
 }

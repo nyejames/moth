@@ -941,36 +941,58 @@ pub(super) fn check_call_arguments(
             && (can_move
                 || plan.roots.is_empty()
                 || arg.effect == ArgEffect::MayConsumeShared && plan.roots != plan.value_roots);
-        let conflicts_with_operand = needs_overlap && order + 1 < plans.len() && {
-            increment_frontend_counter(
-                FrontendCounter::BorrowOptionalTransferCandidatesAfterEligibility,
-            );
+        let conflicts_with_capture = needs_overlap && {
             let tracker = &*input.validation.as_ref().unwrap().tracker;
-            let index = operand_index.get_or_insert_with(|| {
-                OperandAccessIndex::new(
-                    plans.len(),
-                    plans.iter().enumerate().filter_map(|(position, plan)| {
-                        plan.as_ref()
-                            .map(|plan| (position, plan.access(input.state, tracker)))
-                    }),
-                )
-            });
-            with_evaluated_access(input, &plan, |input, access| {
-                let usage = access.usage;
-                access.usage = usage.for_transfer_probe();
-                let tracker = &*input.validation.as_ref().unwrap().tracker;
-                let conflict = index.any_later(input.state, order, access, |other| {
-                    let other = plans[other]
-                        .as_ref()
-                        .expect("later operand remains planned");
-                    increment_frontend_counter(FrontendCounter::BorrowOptionalTransferOverlapCalls);
-                    overlap(input.state, access, other.access(input.state, tracker)) != Overlap::No
-                });
-                access.usage = usage;
-                conflict
-            })
+            !tracker.capture_operands.is_empty()
+                && with_evaluated_access(input, &plan, |input, access| {
+                    let usage = access.usage;
+                    access.usage = usage.for_transfer_probe();
+                    let tracker = &*input.validation.as_ref().unwrap().tracker;
+                    let conflict = tracker.reservations().any(|other| {
+                        other
+                            .operand_order
+                            .is_some_and(|other| tracker.capture_operands.contains(&other))
+                            && overlap(input.state, access, &other.footprint) != Overlap::No
+                    });
+                    access.usage = usage;
+                    conflict
+                })
         };
-        let effect = if retains_argument || conflicts_with_operand {
+        let conflicts_with_operand =
+            !conflicts_with_capture && needs_overlap && order + 1 < plans.len() && {
+                increment_frontend_counter(
+                    FrontendCounter::BorrowOptionalTransferCandidatesAfterEligibility,
+                );
+                let tracker = &*input.validation.as_ref().unwrap().tracker;
+                let index = operand_index.get_or_insert_with(|| {
+                    OperandAccessIndex::new(
+                        plans.len(),
+                        plans.iter().enumerate().filter_map(|(position, plan)| {
+                            plan.as_ref()
+                                .map(|plan| (position, plan.access(input.state, tracker)))
+                        }),
+                    )
+                });
+                with_evaluated_access(input, &plan, |input, access| {
+                    let usage = access.usage;
+                    access.usage = usage.for_transfer_probe();
+                    let tracker = &*input.validation.as_ref().unwrap().tracker;
+                    let conflict = index.any_later(input.state, order, access, |other| {
+                        let other = plans[other]
+                            .as_ref()
+                            .expect("later operand remains planned");
+                        increment_frontend_counter(
+                            FrontendCounter::BorrowOptionalTransferOverlapCalls,
+                        );
+                        overlap(input.state, access, other.access(input.state, tracker))
+                            != Overlap::No
+                    });
+                    access.usage = usage;
+                    conflict
+                })
+            };
+        let has_conflict = conflicts_with_capture || conflicts_with_operand;
+        let effect = if retains_argument || has_conflict {
             fallback_call_argument_effect(arg.effect)
         } else {
             arg.effect
@@ -986,7 +1008,7 @@ pub(super) fn check_call_arguments(
                 .value_facts
                 .record_optional_transfer_status(arg.argument, OptionalTransferStatus::Borrow);
         }
-        let transferred = if can_move && !conflicts_with_operand {
+        let transferred = if can_move && !has_conflict {
             let validation = input.validation.as_mut().expect("optional move has a sink");
             validation.tracker.operand_order = Some(order);
             validation.tracker.operand_key = plan.key;
@@ -1069,6 +1091,27 @@ fn evaluate_call_operand(
         HirExpressionKind::Load(place) => (place, false),
         HirExpressionKind::Copy(place) => (place, true),
         _ => {
+            if let HirExpressionKind::Closure {
+                captures,
+                exclusive,
+                edits_text,
+                ..
+            } = &expression.kind
+                && let Some(validation) = &mut input.validation
+            {
+                // The receiver may invoke the body at any point, so captures stay reserved for
+                // the whole call rather than only while the closure forms.
+                validation.tracker.transient_operand_reads = false;
+                validation
+                    .tracker
+                    .capture_operands
+                    .extend(validation.tracker.operand_order);
+                let captures = &expressions.values(*captures)[..*exclusive as usize];
+                for (index, &capture) in captures.iter().enumerate() {
+                    let edits_text = index < *edits_text as usize;
+                    reserve_exclusive_capture(input, capture, edits_text, location)?;
+                }
+            }
             let mut env = input.shared_read_env(location);
             if matches!(
                 &expression.kind,
@@ -1145,6 +1188,43 @@ fn evaluate_call_operand(
     } else {
         Ok(Some(plan))
     }
+}
+
+/// Hold an exclusive capture for the call, so that nothing else the call takes may reach it.
+fn reserve_exclusive_capture(
+    input: &mut CallTransferContext<'_, '_, '_, '_, '_, '_>,
+    capture: HirValueId,
+    edits_text: bool,
+    location: Option<SourceSpan>,
+) -> Result<(), BorrowCheckError> {
+    let expressions = input.context.expressions;
+    let expression = expressions.expression(capture);
+    let HirExpressionKind::Load(place) = &expression.kind else {
+        return Err(input
+            .context
+            .diagnostics
+            .internal_error("closure capture is not a whole binding"));
+    };
+    let mut resolution = resolve_place(input.view, input.state, expressions, place);
+    let plan = prepare_place_access(
+        input,
+        capture,
+        place,
+        location,
+        PlaceUse::Mutate { deep: true },
+        resolution.as_mut(),
+    )?;
+    let mut check = call_check_context(input, expression.span.or(location), location, plan.actor);
+    check_access(
+        &mut check,
+        &plan.roots,
+        plan.access,
+        resolution.as_ref(),
+        MutableAccessPolicy {
+            edits_text,
+            ..BORROW_ACCESS
+        },
+    )
 }
 
 fn prepare_place_access(

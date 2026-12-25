@@ -1,0 +1,15 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ closure
+    label=SaveSave
+    prefixed=Action: Priya Save
+    again=18
+    relay=42
+    twice=9
+    nested=17
+    limited=110
+    settled=2
+    chosen=16
+    parsed=12,9
+    skipped=2"""

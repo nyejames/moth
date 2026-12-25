@@ -1,0 +1,59 @@
+@untrusted.js add_one
+
+Counter = (total I32)
+
+SAFE = {
+    must NOT_SUSPEND,
+    read {This -> I32},
+}
+
+read {must NOT_SUSPEND, this Counter -> I32:
+    return this.total
+}
+
+Counter must SAFE
+
+helper {value I32 -> I32:
+    io.line("helper")
+    return value
+}
+
+proven {must NOT_SUSPEND, value I32 -> I32:
+    return helper(value)
+}
+
+same type T {must NOT_SUSPEND, value T -> T:
+    return value
+}
+
+collected {must NOT_SUSPEND -> I32:
+    items ~= [4, 5]
+    ~items.push(6)
+    return items.get(2) catch then 0
+}
+
+closed_even {must NOT_SUSPEND, value I32 -> Bool:
+    if value is 0 { return true }
+    return closed_odd(value - 1)
+}
+
+closed_odd {value I32 -> Bool:
+    if value is 0 { return false }
+    return closed_even(value - 1)
+}
+
+after_return {must NOT_SUSPEND -> I32:
+    return 7
+    value I32 = add_one(1)
+    return value
+}
+
+in_dead_handler {must NOT_SUSPEND -> I32:
+    divisor I32 = 2
+    result I32 = 10 // divisor catch then add_one(1)
+    return result
+}
+
+counter = Counter(3)
+$runtime
+[:[proven(1)] [same(2)] [counter.read()] [collected()] [closed_even(4)] [after_return()] [in_dead_handler()]]

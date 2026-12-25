@@ -30,6 +30,8 @@ pub(crate) enum AuthoredFailureCallee {
         target: SourceFunctionTarget,
         imported_escape: Option<bool>,
     },
+    /// A callback whose slot has no error channel, so a failure takes the private lane.
+    Callback,
     /// Checked AST call rows awaiting canonical type and evidence identity projection.
     Generated(Vec<GenericFunctionInstantiationRequest>),
     Unavailable,
@@ -47,6 +49,7 @@ impl AuthoredFailureValidation {
     ) -> Result<Self, InfrastructureFailure> {
         let mut equations = FxHashMap::default();
         let mut demanded = FxHashSet::default();
+        let mut callbacks = FxHashSet::default();
         for node in nodes {
             let (identity, signature, body) = match &node.kind {
                 NodeKind::Function(path, signature, body) => {
@@ -66,6 +69,13 @@ impl AuthoredFailureValidation {
                 selections,
             )?;
             demanded.extend(equation.demanded_paths());
+            callbacks.extend(
+                signature
+                    .parameters
+                    .iter()
+                    .filter(|parameter| parameter.callback.is_some())
+                    .map(|parameter| parameter.id),
+            );
             equations.insert(identity, equation);
         }
 
@@ -100,6 +110,8 @@ impl AuthoredFailureValidation {
                         target: import.target.clone(),
                         imported_escape: Some(import.summary.escapes_builtin_failure),
                     }
+                } else if callbacks.contains(&path) {
+                    AuthoredFailureCallee::Callback
                 } else {
                     AuthoredFailureCallee::Unavailable
                 };

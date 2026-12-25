@@ -1,0 +1,43 @@
+Kid = (title String)
+Model = (kid Kid, count I32)
+
+edit {change {target ~Model, given Model}, model ~Model, given Model:
+    change(~model, given)
+}
+
+put {kid ~Kid, title String:
+    ~kid.title = title
+}
+
+model ~= Model(Kid("a"), 1)
+given = Model(Kid("Priya"), 2)
+
+-- A number is a separate value.
+edit({target, other: ~target.count = other.count}, ~model, given)
+io.line([:[model.kid.title] [model.count]])
+
+-- The input only reaches a local that the closure drops.
+edit({target, other:
+    scratch ~= Kid("")
+    put(~scratch, other.kid.title)
+    ~target.kid.title = copy scratch.title
+}, ~model, given)
+~model.kid.title.push('!')
+io.line([:[model.kid.title] [given.kid.title]])
+
+-- Each new record holds its own text.
+edit({target, other:
+    loop 0 to 3 |index| {
+        ~target.kid = Kid([:[other.kid.title] [index]])
+    }
+}, ~model, given)
+~model.kid.title.push('?')
+io.line([:[model.kid.title] [given.kid.title]])
+
+-- Neither number is part of the other record.
+own ~= Model(Kid("o"), 0)
+edit({target, other:
+    ~target.count = 3
+    ~own.count = 4
+}, ~model, given)
+io.line([:[model.count] [own.count]])

@@ -463,10 +463,7 @@ impl ClosureWork {
 
     fn enqueue_function_dependencies(&mut self, function: &PublicFunctionSemantics) {
         for parameter in &function.parameters {
-            self.enqueue_type(&parameter.type_identity);
-            if let Some(default) = &parameter.folded_default {
-                self.enqueue_folded_value(default);
-            }
+            parameter.visit_type_identities(&mut |identity| self.enqueue_canonical_type(identity));
         }
         if let PublicCallableReturnContract::Returns { success, error } = &function.return_contract
         {
@@ -502,10 +499,7 @@ impl ClosureWork {
 
     fn enqueue_receiver_method_dependencies(&mut self, method: &PublicReceiverMethodSemantics) {
         for parameter in &method.parameters {
-            self.enqueue_type(&parameter.type_identity);
-            if let Some(default) = &parameter.folded_default {
-                self.enqueue_folded_value(default);
-            }
+            parameter.visit_type_identities(&mut |identity| self.enqueue_canonical_type(identity));
         }
         if let PublicCallableReturnContract::Returns { success, error } = &method.return_contract {
             for return_slot in success {
@@ -521,9 +515,7 @@ impl ClosureWork {
     }
 
     fn enqueue_trait_dependencies(&mut self, trait_semantics: &PublicTraitSemantics) {
-        for identity in trait_semantics.concrete_type_identities() {
-            self.enqueue_type(identity);
-        }
+        trait_semantics.visit_concrete_type_identities(&mut |identity| self.enqueue_type(identity));
         for incompatibility in &trait_semantics.incompatibilities {
             self.enqueue_trait(incompatibility);
         }
@@ -561,6 +553,7 @@ impl ClosureWork {
             | CanonicalTypeIdentity::Collection { .. }
             | CanonicalTypeIdentity::OrderedMap { .. }
             | CanonicalTypeIdentity::Option(_)
+            | CanonicalTypeIdentity::Function(_)
             | CanonicalTypeIdentity::GenericParameter(_) => {}
         }
     }
@@ -944,6 +937,7 @@ fn collect_type_origins(identity: &CanonicalTypeIdentity, origins: &mut Vec<Orig
         | CanonicalTypeIdentity::Collection { .. }
         | CanonicalTypeIdentity::OrderedMap { .. }
         | CanonicalTypeIdentity::Option(_)
+        | CanonicalTypeIdentity::Function(_)
         | CanonicalTypeIdentity::GenericParameter(_) => {}
     });
 }

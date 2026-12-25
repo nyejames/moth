@@ -1,0 +1,13 @@
+suffix #= "?"
+SHOW = {
+    show {This, decorate {must NOT_FAIL, value This, extra String = 3 -> String} -> String}
+}
+Kid = (name String)
+show {this Kid, decorate {must NOT_FAIL, value Kid, extra String = "!" -> String} -> String:
+    return decorate(this)
+}
+Kid must SHOW
+call type T is SHOW {value T -> String:
+    return value.show({item, extra: return copy extra})
+}
+io.line(call(Kid("Priya")))

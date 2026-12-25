@@ -87,9 +87,9 @@ inferred from Core or Builder naming, SDK registration,
 using Lappet, signatures, a file location or managed package certification.
 
 Trusted implementations declare closed constraint evidence per callable.
-They may explicitly permit fast arithmetic, traps or recoverable failure.
+They may explicitly permit fast arithmetic, traps, recoverable failure or waiting.
 Unknown user bindings cannot self-declare these guarantees. The compiler
-checks `must NOT_USE_FAST_MATH` and `must NOT_FAIL` through reachable calls, not by excluding
+checks `must NOT_USE_FAST_MATH`, `must NOT_FAIL` and `must NOT_SUSPEND` through reachable calls, not by excluding
 an entire package because one foreign function is imported. MothSource
 packages remain analysable regardless of where they are distributed. See
 @../directives/#constraints (Constraints).

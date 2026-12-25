@@ -1,0 +1,11 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ generic
+    text=3
+    nested=n3
+    tagged=ain?
+    named=Rob
+    mapped=b!"""

@@ -1,0 +1,18 @@
+-- The closure's edit of `model` would change `word`, which is still a key in `table`.
+Model = (title String, count I32)
+
+run {action {}:
+    action()
+}
+
+table ~[String = I32] = [=]
+word = [:w]
+model ~= Model(word, 0)
+~table.set(word, 1) catch {}
+run({:
+    ~model.count += 1
+    writer ~= ""
+    ~writer = model.title
+    ~writer.push('!')
+})
+io.line([:[table.length]])

@@ -1,0 +1,10 @@
+make {give {must NOT_FAIL, -> String} -> String:
+    return give()
+}
+loop 0 to 2 |index| {
+    made = make({:
+        if index is 1 { break }
+        return "x"
+    })
+    io.line(made)
+}

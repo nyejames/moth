@@ -1,0 +1,105 @@
+row_label {format_label {text String -> String}, title String -> String:
+    return format_label(text = title)
+}
+
+apply {action {value I32 -> I32}, value I32 -> I32:
+    return action(value)
+}
+
+again {next {value I32 -> I32}, value I32 -> I32:
+    return apply(next, apply(next, value))
+}
+
+wide {read {-> U64} -> U64:
+    return read()
+}
+
+keep_wide {value U64 -> U64:
+    return value
+}
+
+read_number {read {-> I32} -> I32:
+    return read()
+}
+
+safe {read {must NOT_FAIL, -> I32} -> I32:
+    return read()
+}
+
+-- A callback that can't fail may go to a parameter that allows failure.
+relay {read {must NOT_FAIL, -> I32} -> I32:
+    return read_number(read) + safe(read)
+}
+
+-- A closure may invoke the callback of the function that forms it.
+twice {action {value I32 -> I32}, value I32 -> I32:
+    return apply({inner: return action(action(inner))}, value)
+}
+
+prefixed {name String -> String:
+    prefix = "Action: "
+    return row_label({caption: return [:[prefix][name][caption]]}, " Save")
+}
+
+nested {outer I32 -> I32:
+    return apply({left: return apply({right: return left * right + outer}, 3)}, 5)
+}
+
+-- A closure returns from itself, not from the function around it.
+limited {limit I32 -> I32:
+    sum = apply({last:
+        total ~= 0
+        loop 0 to last |index| {
+            if index > limit {
+                return total
+            }
+            ~total += index
+        }
+        return total
+    }, 10)
+    return sum + 100
+}
+
+-- The later use gives `number` its type, and the closure only reads it.
+settled {-> U64:
+    number = 1
+    read = wide({: return number})
+    return read + keep_wide(number)
+}
+
+chosen {maybe I32? -> I32:
+    if maybe {
+        case |found|:
+            base = 10
+            return apply({value: return value + base + found}, 1)
+        case none: return 0
+    }
+}
+
+parsed {text String -> I32:
+    return read_number({: return cast text}) catch then 9
+}
+
+selected #= false
+
+-- Handling a callback in a branch that never compiles leaves nothing behind.
+skipped {-> I32:
+    if selected {
+        return read_number({: return 1}) catch then 0
+    }
+    return 2
+}
+
+io.line([: closure
+    label=[row_label({caption: return [:[caption][caption]]}, "Save")]
+    prefixed=[prefixed("Priya")]
+    again=[again({value: return value * 3}, 2)]
+    relay=[relay({: return 21})]
+    twice=[twice({value: return value + 4}, 1)]
+    nested=[nested(2)]
+    limited=[limited(4)]
+    settled=[settled()]
+    chosen=[chosen(5)]
+    parsed=[parsed("12")],[parsed("nope")]
+    skipped=[skipped()]
+])

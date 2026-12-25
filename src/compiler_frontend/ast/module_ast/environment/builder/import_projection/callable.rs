@@ -17,7 +17,7 @@ use crate::compiler_frontend::ast::generic_functions::{
 };
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::nominal::imported_nominal_path;
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
+    CallbackContract, FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature,
@@ -25,7 +25,8 @@ use crate::compiler_frontend::ast::type_resolution::{
 use crate::compiler_frontend::canonical_type_identity::GenericDeclarationOrigin;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
-use crate::compiler_frontend::execution_constraints::ConstraintObligations;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
 use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
@@ -618,38 +619,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
     ) -> Result<MaterialisedFunctionSignature, ExpressionParseError> {
-        let mut parameters = Vec::with_capacity(parameter_surfaces.len());
-        for (index, parameter) in parameter_surfaces.iter().enumerate() {
-            let type_id = self.intern_imported_canonical_type(&parameter.type_identity)?;
-            let name = parameter
-                .name
-                .as_deref()
-                .map(|name| string_table.intern(name))
-                .unwrap_or_else(|| string_table.get_or_intern(format!("parameter_{index}")));
-            let value_mode = match parameter.access {
-                PublicCallParameterAccess::Shared => ValueMode::ImmutableReference,
-                PublicCallParameterAccess::Mutable => ValueMode::MutableReference,
-            };
-            let default = match &parameter.folded_default {
-                Some(default) => Some(self.project_imported_folded_value(
-                    default,
-                    type_id,
-                    string_table,
-                    span,
-                )?),
-                None => None,
-            };
-            parameters.push(FunctionParameter {
-                id: self
-                    .path_fork
-                    .try_intern_child(*function_path, name)
-                    .ok_or_else(token_lexical::logical_path_capacity)?,
-                type_id,
-                value_mode,
-                default,
-                binding_span: None,
-            });
-        }
+        let parameters = self.project_imported_parameters(
+            function_path,
+            parameter_surfaces,
+            string_table,
+            span,
+        )?;
 
         let return_contract = match return_surfaces {
             PublicCallableReturnContract::Returns { success, error } => {
@@ -680,6 +655,79 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             signature,
             function_type_id,
         })
+    }
+
+    /// Rebuild the parameters below one callable, and the inputs of every callback they receive.
+    fn project_imported_parameters(
+        &mut self,
+        callable_path: &PathId,
+        surfaces: &[PublicParameterTypeSlot],
+        string_table: &mut StringTable,
+        span: Option<SourceSpan>,
+    ) -> Result<Vec<FunctionParameter>, ExpressionParseError> {
+        let mut parameters = Vec::with_capacity(surfaces.len());
+        for (index, parameter) in surfaces.iter().enumerate() {
+            let type_id = self.intern_imported_canonical_type(&parameter.type_identity)?;
+            let name = parameter
+                .name
+                .as_deref()
+                .map(|name| string_table.intern(name))
+                .unwrap_or_else(|| string_table.get_or_intern(format!("parameter_{index}")));
+            let id = self
+                .path_fork
+                .try_intern_child(*callable_path, name)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let value_mode = match parameter.access {
+                PublicCallParameterAccess::Shared => ValueMode::ImmutableReference,
+                PublicCallParameterAccess::Mutable => ValueMode::MutableReference,
+            };
+            let default = match &parameter.folded_default {
+                Some(default) => Some(self.project_imported_folded_value(
+                    default,
+                    type_id,
+                    string_table,
+                    span,
+                )?),
+                None => None,
+            };
+            let callback = match &parameter.callback {
+                Some(contract) => {
+                    let parameters = self.project_imported_parameters(
+                        &id,
+                        &contract.parameters,
+                        string_table,
+                        span,
+                    )?;
+                    let Some(TypeDefinition::Function(function)) =
+                        self.type_environment.get(type_id)
+                    else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Imported callback parameter has no function type",
+                        )
+                        .into());
+                    };
+                    Some(Arc::new(CallbackContract {
+                        signature: FunctionSignature {
+                            parameters,
+                            return_contract: function.return_contract.clone(),
+                        },
+                        constraints: contract.constraints,
+                        constraint_sites: RequiredConstraints::default(),
+                    }))
+                }
+                None => None,
+            };
+            parameters.push(FunctionParameter {
+                id,
+                type_id,
+                value_mode,
+                default,
+                binding_span: None,
+                callback,
+            });
+        }
+        Ok(parameters)
     }
 }
 

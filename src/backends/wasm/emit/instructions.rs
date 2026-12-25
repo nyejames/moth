@@ -84,29 +84,50 @@ pub(crate) fn emit_statement(
                 function.instruction(&Instruction::LocalGet(local_index(*arg, context)?));
             }
 
-            let callee_index = match callee {
-                WasmCalleeRef::Function(function_id) => plan
-                    .function_indices
-                    .get(function_id)
-                    .copied()
-                    .ok_or_else(|| {
-                        InfrastructureFailure::wasm_generation(format!(
-                            "Wasm emission missing callee function index for {:?} in {:?}",
-                            function_id, context.function_id
-                        ))
-                    })?,
-                WasmCalleeRef::Import(import_id) => plan
-                    .import_function_indices
-                    .get(import_id)
-                    .copied()
-                    .ok_or_else(|| {
-                        InfrastructureFailure::wasm_generation(format!(
-                            "Wasm emission missing import function index for {:?} in {:?}",
-                            import_id, context.function_id
-                        ))
-                    })?,
-            };
-            function.instruction(&Instruction::Call(callee_index));
+            match callee {
+                WasmCalleeRef::Function(function_id) => {
+                    let index =
+                        plan.function_indices
+                            .get(function_id)
+                            .copied()
+                            .ok_or_else(|| {
+                                InfrastructureFailure::wasm_generation(format!(
+                                    "Wasm emission missing callee function index for {:?} in {:?}",
+                                    function_id, context.function_id
+                                ))
+                            })?;
+                    function.instruction(&Instruction::Call(index));
+                }
+                WasmCalleeRef::Import(import_id) => {
+                    let index = plan
+                        .import_function_indices
+                        .get(import_id)
+                        .copied()
+                        .ok_or_else(|| {
+                            InfrastructureFailure::wasm_generation(format!(
+                                "Wasm emission missing import function index for {:?} in {:?}",
+                                import_id, context.function_id
+                            ))
+                        })?;
+                    function.instruction(&Instruction::Call(index));
+                }
+                WasmCalleeRef::Callback(signature) => {
+                    let (Some(callback), Some(&type_index)) =
+                        (args.first(), plan.type_index_by_signature.get(signature))
+                    else {
+                        return Err(InfrastructureFailure::wasm_generation(format!(
+                            "Wasm emission can't resolve a callback invocation in {:?}",
+                            context.function_id
+                        )));
+                    };
+                    function.instruction(&Instruction::LocalGet(local_index(*callback, context)?));
+                    function.instruction(&scalar_load_instruction(WasmScalarStorageKind::I32, 0));
+                    function.instruction(&Instruction::CallIndirect {
+                        type_index,
+                        table_index: 0,
+                    });
+                }
+            }
 
             // Wasm pushes ordered results, so consume the stack from the final slot backwards.
             for dst in results.iter().rev() {
@@ -401,6 +422,56 @@ pub(crate) fn emit_statement(
             } else {
                 &Instruction::I64ExtendI32U
             });
+            function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
+        }
+        WasmLirStmt::ClosureNew {
+            dst,
+            body,
+            captures,
+        } => {
+            let destination = local_index(*dst, context)?;
+            let slot = plan
+                .callback_table
+                .binary_search_by_key(&body.0, |entry| entry.0)
+                .map_err(|_| {
+                    InfrastructureFailure::wasm_generation(format!(
+                        "Wasm emission missing callback table slot for {body:?} in {:?}",
+                        context.function_id
+                    ))
+                })?;
+            // The allocator doesn't align, so the extra bytes leave room to round up.
+            let size = capture_offset(captures.len() as u32) + 7;
+            function.instruction(&Instruction::I32Const(size as i32));
+            function.instruction(&Instruction::Call(helper_index(
+                plan,
+                WasmRuntimeHelper::Alloc,
+            )?));
+            function.instruction(&Instruction::I32Const(7));
+            function.instruction(&Instruction::I32Add);
+            function.instruction(&Instruction::I32Const(-8));
+            function.instruction(&Instruction::I32And);
+            function.instruction(&Instruction::LocalTee(destination));
+            function.instruction(&Instruction::I32Const(slot as i32));
+            function.instruction(&scalar_store_instruction(WasmScalarStorageKind::I32, 0));
+            for (index, value) in captures.iter().enumerate() {
+                function.instruction(&Instruction::LocalGet(destination));
+                function.instruction(&Instruction::LocalGet(local_index(*value, context)?));
+                function.instruction(&scalar_store_instruction(
+                    capture_storage(*value, context)?,
+                    capture_offset(index as u32),
+                ));
+            }
+        }
+        WasmLirStmt::LoadCapture {
+            dst,
+            callback,
+            index,
+        } => {
+            function.instruction(&Instruction::LocalGet(local_index(*callback, context)?));
+            function.instruction(&scalar_load_instruction(
+                capture_storage(*dst, context)?,
+                capture_offset(*index),
+            ));
             function.instruction(&Instruction::LocalSet(local_index(*dst, context)?));
         }
         WasmLirStmt::LoadScalar {
@@ -1050,6 +1121,28 @@ fn scalar_store_instruction(kind: WasmScalarStorageKind, offset: u32) -> Instruc
         WasmScalarStorageKind::I64 | WasmScalarStorageKind::U64 => Instruction::I64Store(memarg),
         WasmScalarStorageKind::F32 => Instruction::F32Store(memarg),
         WasmScalarStorageKind::F64 => Instruction::F64Store(memarg),
+    }
+}
+
+/// Byte offset of one capture inside a callback. The first slot holds the body's table index.
+fn capture_offset(index: u32) -> u32 {
+    (index + 1) * 8
+}
+
+/// Storage that keeps one local's value unchanged inside a callback.
+fn capture_storage(
+    local: WasmLirLocalId,
+    context: &LirBodyEmitContext<'_>,
+) -> Result<WasmScalarStorageKind, InfrastructureFailure> {
+    match context.local_type_by_id.get(&local) {
+        Some(WasmAbiType::I32 | WasmAbiType::Handle) => Ok(WasmScalarStorageKind::I32),
+        Some(WasmAbiType::I64) => Ok(WasmScalarStorageKind::I64),
+        Some(WasmAbiType::F32) => Ok(WasmScalarStorageKind::F32),
+        Some(WasmAbiType::F64) => Ok(WasmScalarStorageKind::F64),
+        Some(WasmAbiType::Void) | None => Err(InfrastructureFailure::wasm_generation(format!(
+            "Wasm closure capture {local:?} has no stored value in {:?}",
+            context.function_id
+        ))),
     }
 }
 

@@ -12,6 +12,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{BuiltinTypeKey, TypeId};
+use crate::compiler_frontend::public_call_summary::CallField;
+use std::convert::Infallible;
+
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -70,13 +73,14 @@ impl HirTypeClass {
     ///
     /// WHAT: false for value classes whose mutable access replaces the place's own value.
     ///       Bool, Char, None, fixed scalars and `Dec` scales have no in-place mutation surface.
+    ///       Nor does a function value, because only a call can reach its environment.
     /// WHY: a definite slot storing a produced value keeps its own binding cell even when the
     ///      value's provenance aliases an older allocation. Writing that cell cannot reach the
     ///      older allocation for a value class, while heap-allocated types (aggregates, maps,
     ///      collections, strings and opaque resources) store shared references or expose mutable
     ///      receivers, so a callee could mutate the aliased storage in place.
     pub(crate) fn has_in_place_mutation_surface(self) -> bool {
-        matches!(self, Self::HeapAllocated | Self::Function)
+        matches!(self, Self::HeapAllocated)
     }
 }
 
@@ -98,4 +102,20 @@ pub fn classify_hir_type(
     };
 
     Ok(HirTypeClass::from_definition(definition))
+}
+
+/// The type itself and everything a value of it can contain, once each.
+pub(crate) fn reachable_types(ty: TypeId, types: &TypeEnvironment) -> Vec<TypeId> {
+    let mut reached = vec![ty];
+    let mut next = 0;
+    while let Some(&ty) = reached.get(next) {
+        next += 1;
+        let _: Result<(), Infallible> = CallField::for_each_child(ty, types, |_, child| {
+            if !reached.contains(&child) {
+                reached.push(child);
+            }
+            Ok(())
+        });
+    }
+    reached
 }

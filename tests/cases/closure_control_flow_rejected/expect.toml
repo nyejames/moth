@@ -1,0 +1,44 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0055", "MOTH-RULE-0042", "MOTH-RULE-0051", "MOTH-RULE-0028"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0055"
+reason = "invalid_return_shape.too_many_return_values"
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+column = 38
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0042"
+reason = "invalid_control_flow_statement.continue_outside_loop"
+occurrence = 1
+path = "input/@entry.moth"
+line = 12
+column = 34
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0051"
+reason = "invalid_fallible_handling.then_with_no_active_value_target"
+occurrence = 1
+path = "input/@entry.moth"
+line = 17
+column = 47
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.closure_binder_count"
+occurrence = 1
+path = "input/@entry.moth"
+line = 21
+column = 17
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 26

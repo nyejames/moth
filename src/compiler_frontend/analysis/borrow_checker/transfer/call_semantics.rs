@@ -10,7 +10,8 @@ use super::{
 };
 use crate::compiler_frontend::analysis::borrow_checker::{BorrowCheckError, BorrowChecker};
 use crate::compiler_frontend::external_packages::{
-    CallTarget, ExternalAccessKind, ExternalFunctionDef, ExternalReturnAlias, ExternalReturnSlot,
+    CallTarget, CallbackContractId, ExternalAccessKind, ExternalFunctionDef, ExternalReturnAlias,
+    ExternalReturnSlot,
 };
 use crate::compiler_frontend::public_call_summary::{
     FunctionReturnAliasSummary, PublicCallParameterAccess,
@@ -80,6 +81,7 @@ pub(super) fn resolve_call_semantics<'a>(
         registry: context.external_package_registry,
         local: context.public_call_summaries,
         imported: context.imported_call_summaries,
+        callbacks: context.callback_call_summaries,
         private: context.module_private_call_summaries,
         generated: context.generated_call_summaries,
     }
@@ -91,6 +93,7 @@ pub(in super::super) struct CallSignatures<'a> {
     registry: &'a ExternalPackageRegistry,
     local: &'a FxHashMap<FunctionId, PublicCallSummary>,
     imported: &'a FxHashMap<OriginFunctionId, PublicCallSummary>,
+    callbacks: &'a FxHashMap<CallbackContractId, PublicCallSummary>,
     private: &'a FxHashMap<ModulePrivateExecutableIdentity, PublicCallSummary>,
     generated: &'a FxHashMap<GeneratedFunctionIdentity, PublicCallSummary>,
 }
@@ -101,6 +104,7 @@ impl BorrowChecker<'_> {
             registry: self.external_package_registry,
             local: &self.public_call_summaries,
             imported: &self.module.imported_call_summaries,
+            callbacks: &self.module.callback_call_summaries,
             private: &self.module.module_private_call_summaries,
             generated: &self.module.generated_call_summaries,
         }
@@ -120,6 +124,7 @@ impl<'a> CallSignatures<'a> {
             CallTarget::CrossModule(origin) => self.imported.get(origin),
             CallTarget::ModulePrivate(identity) => self.private.get(identity),
             CallTarget::Generated(identity) => self.generated.get(identity.as_ref()),
+            CallTarget::Callback(contract) => self.callbacks.get(contract),
             CallTarget::External(_) => None,
         }
     }

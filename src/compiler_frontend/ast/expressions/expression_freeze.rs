@@ -184,6 +184,7 @@ impl FreezeRemap {
         match row.operation {
             ExpressionOp::Constant(_)
             | ExpressionOp::Reference(_)
+            | ExpressionOp::Closure(_)
             | ExpressionOp::FieldAccess { .. }
             | ExpressionOp::LogicalNot { .. }
             | ExpressionOp::LogicalBinary { .. }
@@ -274,7 +275,7 @@ impl FreezeRemap {
             side!(occurrences, id, OccurrenceFactId);
         }
         match &mut row.operation {
-            ExpressionOp::Constant(_) | ExpressionOp::Reference(_) => {}
+            ExpressionOp::Constant(_) | ExpressionOp::Reference(_) | ExpressionOp::Closure(_) => {}
             ExpressionOp::PendingDefault(_) => {
                 return Err(invariant(
                     "pending field default reached completed AST freeze",

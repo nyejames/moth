@@ -1071,7 +1071,7 @@ impl Lane {
     ) -> Result<(), E> {
         self.visit_nodes(
             &mut visit,
-            |_, _| Ok(()),
+            |_, _| Ok(true),
             |visit, guarded, front| visit(guarded, front),
         )
     }
@@ -1100,7 +1100,7 @@ impl Lane {
             &mut visit,
             |visit, predicate| {
                 visit(predicate);
-                Ok(())
+                Ok(true)
             },
             |_, _, _| Ok(()),
         );
@@ -1111,7 +1111,7 @@ impl Lane {
             &mut visit,
             |visit, test| {
                 test.visit_ports(visit);
-                Ok(())
+                Ok(true)
             },
             |visit, _, front| {
                 match front {
@@ -1147,10 +1147,12 @@ impl Lane {
         count
     }
 
+    /// Visit each physical node once. `test` decides whether to follow the branch where its
+    /// predicate holds.
     pub(super) fn visit_nodes<'lane, S, E>(
         &'lane self,
         state: &mut S,
-        mut test: impl FnMut(&mut S, Predicate) -> Result<(), E>,
+        mut test: impl FnMut(&mut S, Predicate) -> Result<bool, E>,
         mut leaf: impl FnMut(&mut S, bool, ReturningFactor<'lane>) -> Result<(), E>,
     ) -> Result<(), E> {
         #[derive(Default)]
@@ -1165,7 +1167,7 @@ impl Lane {
             guarded: bool,
             seen: &mut Seen,
             state: &mut S,
-            test: &mut impl FnMut(&mut S, Predicate) -> Result<(), E>,
+            test: &mut impl FnMut(&mut S, Predicate) -> Result<bool, E>,
             leaf: &mut impl FnMut(&mut S, bool, ReturningFactor<'lane>) -> Result<(), E>,
         ) -> Result<(), E> {
             match lane {
@@ -1175,9 +1177,11 @@ impl Lane {
                 }
                 Lane::Decision(decision) => {
                     if seen.decisions.insert(Arc::as_ptr(decision)) {
-                        test(state, decision.predicate)?;
+                        let follows_yes = test(state, decision.predicate)?;
                         walk(&decision.no, true, seen, state, test, leaf)?;
-                        walk(&decision.yes, true, seen, state, test, leaf)?;
+                        if follows_yes {
+                            walk(&decision.yes, true, seen, state, test, leaf)?;
+                        }
                     }
                     Ok(())
                 }
@@ -2483,7 +2487,7 @@ pub(super) fn align_factors(
                         routes.equalities.extend([a, b]);
                     }
                 }
-                Ok(())
+                Ok(true)
             },
             |(own, routes), _, front| {
                 if let Some(ports) = ports {

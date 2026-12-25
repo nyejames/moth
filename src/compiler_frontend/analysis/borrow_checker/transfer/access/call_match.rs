@@ -50,6 +50,9 @@ use crate::compiler_frontend::analysis::borrow_checker::state::{
     BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, SmallSet, StoredValue,
     ValueAlt, ValueKind as PayloadKind,
 };
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DiagnosticPlace;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
@@ -292,14 +295,20 @@ fn project_entry_value(
     })
 }
 
-pub(super) fn permission_may_edit_map_key(target: &typed::PermissionTarget) -> bool {
+pub(in crate::compiler_frontend::analysis::borrow_checker) fn permission_may_edit_map_key(
+    target: &typed::PermissionTarget,
+) -> bool {
     match target {
         typed::PermissionTarget::Cell(_) => false,
         typed::PermissionTarget::Referent(_) => true,
-        typed::PermissionTarget::Reach(bound) => {
-            bound.region == typed::ReachKind::Referent
-                && bound.types.iter().any(|ty| ty.is_string())
-        }
+        typed::PermissionTarget::Reach(bound) => bound.types.iter().any(|ty| match bound.region {
+            typed::ReachKind::Cell => false,
+            typed::ReachKind::Referent => ty.is_string(),
+            // This region names the cells written, so an edit to text shows as its characters.
+            typed::ReachKind::EntryStructure => {
+                *ty == CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char)
+            }
+        }),
     }
 }
 
@@ -1215,7 +1224,22 @@ fn visit_permission_reach(
             if !visited.insert((ty, value.id, value.writable, views.clone())) {
                 continue;
             }
-            if bound.region == ReachKind::Referent && includes(ty) {
+            // Writing a text's characters edits the text itself, which may be a stored map key.
+            let edits_text = || {
+                types[&ty]
+                    .identity
+                    .as_ref()
+                    .is_some_and(|ty| ty.is_string())
+                    && types[&ty]
+                        .children
+                        .iter()
+                        .any(|&(_, child)| includes(child))
+            };
+            if match bound.region {
+                ReachKind::Referent => includes(ty),
+                ReachKind::EntryStructure => edits_text(),
+                ReachKind::Cell => false,
+            } {
                 crate::compiler_frontend::analysis::borrow_checker::transfer::access::operands::record_referents(
                     matched.context,
                     matched.state,
@@ -1676,6 +1700,10 @@ pub(super) struct NamedWritePredecessors<'a> {
     pub(super) ports: &'a [typed::EntryPort],
 }
 
+/// The most arrangements of caller identities that unordered posts and guards spell out exactly.
+/// Beyond it, a post reaches every candidate at once, as it does when some of them are unknown.
+pub(super) const MAX_JOINT_PRESENTATIONS: usize = 16;
+
 pub(super) fn capture_joint_post<I: MatchInput>(
     marginal: &GuardPresentation<'_, I>,
     guard: &[typed::guard::Literal],
@@ -1712,6 +1740,14 @@ pub(super) fn capture_joint_post<I: MatchInput>(
             Ok(())
         };
     };
+    if fixed.is_empty() && ordered_holders.is_none() {
+        let width = choices.iter().fold(1usize, |width, (_, candidates)| {
+            width.saturating_mul(candidates.len())
+        });
+        if width > MAX_JOINT_PRESENTATIONS {
+            return capture(marginal, None);
+        }
+    }
     // Enumerate only identities read by this post, never the choices of an
     // independent support. The guard still checks the unobserved identities.
     for &candidate in candidates {
@@ -3366,6 +3402,7 @@ fn capture_post(
                         .flat_map(|old| &old.deps)
                         .filter(|dependency| {
                             matches!(dependency, ReceiverDependency::Lookup { entries, .. }
+                                | ReceiverDependency::Graph { entries, .. }
                                 if entries.as_slice().iter().any(|&id| state.entry_scalar_source(id).is_none()))
                         })
                         .cloned(),
@@ -3609,10 +3646,22 @@ pub(super) fn capture_dependencies(
             lowered.push(ReceiverDependency::SelectionUnknown);
             continue;
         }
+        if let typed::ReceiverDependency::Carried(port) = dependency {
+            let entry = required(input.entry(*port))?;
+            lowered.extend(
+                entry
+                    .value
+                    .alternatives
+                    .iter()
+                    .flat_map(|alt| alt.deps.iter().cloned()),
+            );
+            continue;
+        }
         let mut coverage = Coverage::Complete;
         let mut receivers = Vec::new();
         match dependency {
-            typed::ReceiverDependency::Known(objects) => {
+            typed::ReceiverDependency::Known(objects)
+            | typed::ReceiverDependency::Graph(objects) => {
                 for object in objects {
                     let entry = resolve_object(input, object)?;
                     if entry.allocation_coverage != Some(Coverage::Complete) {
@@ -3627,13 +3676,19 @@ pub(super) fn capture_dependencies(
                     receivers.extend(capture.values.iter().map(|value| value.id));
                 })?;
             }
-            typed::ReceiverDependency::Selection(_)
+            typed::ReceiverDependency::Carried(_)
+            | typed::ReceiverDependency::Selection(_)
             | typed::ReceiverDependency::SelectionRetained(..)
             | typed::ReceiverDependency::SelectionUnknown => unreachable!(),
         }
-        lowered.push(ReceiverDependency::Lookup {
-            entries: SmallSet::from_iter(receivers),
-            coverage,
+        let entries = SmallSet::from_iter(receivers);
+        lowered.push(match dependency {
+            typed::ReceiverDependency::Graph(_) => ReceiverDependency::Graph {
+                entries,
+                coverage,
+                returned: false,
+            },
+            _ => ReceiverDependency::Lookup { entries, coverage },
         });
     }
     lowered.sort_unstable();

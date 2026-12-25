@@ -41,6 +41,11 @@ impl CollectionBuiltinOp {
         )
     }
 
+    /// Whether the operation writes only whole entries and hands none of them back.
+    pub(crate) fn only_replaces_entries(self) -> bool {
+        matches!(self, Self::Set | Self::PushGrowable | Self::PushFixed)
+    }
+
     /// External execution targets implement these language-owned collection operations.
     pub(crate) fn external_function_id(self) -> ExternalFunctionId {
         match self {

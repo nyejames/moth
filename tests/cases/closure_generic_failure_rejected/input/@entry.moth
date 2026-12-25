@@ -1,0 +1,21 @@
+Broken = (detail String)
+
+choose {make {-> I32, Broken!} -> I32, Broken!:
+    return make()!
+}
+
+-- Nothing forms a closure in a branch that never compiles.
+skipped type T {item T, left I32, right I32 -> I32, Broken!:
+    if false {
+        return choose({:
+            return choose({: return left + right})!
+        })!
+    }
+    return left
+}
+
+kept type T {item T, left I32, right I32 -> I32, Broken!:
+    return choose({:
+        return choose({: return left + right})!
+    })!
+}

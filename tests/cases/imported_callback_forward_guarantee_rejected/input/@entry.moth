@@ -1,0 +1,7 @@
+@kit Kid, pick
+
+relayed {make {seed I32 -> Kid} -> Kid:
+    return pick(make)
+}
+
+io.line(relayed({seed: return Kid([:[seed]])}).title)

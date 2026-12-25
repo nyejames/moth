@@ -1,0 +1,11 @@
+Broken = (detail String)
+
+describe {make {-> I32, Broken!} -> String:
+    number = make() catch then 0
+    return [:[number]]
+}
+
+-- An assertion's message runs only when it fails, but its closure still compiles.
+checked type T {item T, left I32, right I32:
+    assert(left > 0, describe({: return left + right}))
+}

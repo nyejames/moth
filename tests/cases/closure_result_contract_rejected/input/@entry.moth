@@ -1,0 +1,18 @@
+Broken = (detail String)
+Other = (detail String)
+
+relay {source {-> I32, Other!} -> I32, Broken!:
+    return source()!
+}
+risky {-> I32, Error!:
+    return! Error("no")
+}
+stop {halt {-> !} -> !:
+    halt()
+}
+propagates {-> !:
+    stop({:
+        value = risky()!
+        assert(false)
+    })
+}

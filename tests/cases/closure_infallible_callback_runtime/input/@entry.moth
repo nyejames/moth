@@ -1,0 +1,49 @@
+Kid = (title String)
+
+pick {must NOT_FAIL, make {must NOT_FAIL, -> Kid} -> Kid:
+    return make()
+}
+
+pair {make {must NOT_FAIL, -> I32, String} -> String:
+    number, text = make()
+    return [:[number][text]]
+}
+
+tick {act {must NOT_FAIL}:
+    act()
+    act()
+}
+
+loose {make {-> I32} -> I32:
+    return make()
+}
+
+-- One closure serves a parameter that allows failure and one that doesn't.
+both {make {must NOT_FAIL, -> I32} -> I32:
+    return make() * 10 + loose(make)
+}
+
+-- A guaranteed callback adds no failure for a custom error slot to carry.
+custom {flag Bool -> I32, Kid!:
+    kid = Kid("typed")
+    count ~= 0
+    tick({: ~count = 3})
+    if flag {
+        found = pick({: return kid})
+        return! copy found
+    }
+    return count
+}
+
+seen ~= "none"
+failed = custom(true) catch |err| {
+    ~seen = copy err.title
+    then 2
+}
+passed = custom(false) catch then 0
+
+io.line([: infallible
+    custom=[failed],[passed],[seen]
+    pair=[pair({: return 4, "x"})]
+    both=[both({: return 5})]
+])

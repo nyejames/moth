@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0051"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0051"
+reason = "invalid_fallible_handling.unhandled_builtin_failure_in_exported_function"
+occurrence = 1
+path = "input/kit/@mod.moth"
+line = 2
+column = 1

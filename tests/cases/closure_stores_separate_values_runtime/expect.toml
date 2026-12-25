@@ -1,0 +1,9 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """a 2
+Priya! Priya
+Priya 2? Priya
+3 4"""

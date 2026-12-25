@@ -11,8 +11,8 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::external_packages::{
     ExternalConstEvalOp, ExternalFunctionLowerings, ExternalFunctionSpec, ExternalJsLowering,
-    ExternalNumericContract, ExternalParameter, TextConstEvalOp, external_success_returns,
-    trusted_numeric_contract,
+    ExternalNumericContract, ExternalParameter, ExternalSuspension, TextConstEvalOp,
+    external_success_returns, trusted_numeric_contract,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -95,6 +95,7 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
                     ),
                     const_eval: Some(ExternalConstEvalOp::Text(function.const_eval)),
                     numeric_contract: function.numeric_contract,
+                    suspension: ExternalSuspension::Never,
                     lowerings: ExternalFunctionLowerings {
                         js: Some(ExternalJsLowering::RuntimeFunction(
                             function.js_name.to_owned(),

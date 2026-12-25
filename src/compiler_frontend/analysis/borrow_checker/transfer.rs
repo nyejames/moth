@@ -31,7 +31,7 @@ use super::types::BorrowStateSnapshot;
 use super::types::{StatementBorrowFact, TerminatorBorrowFact};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
+use crate::compiler_frontend::external_packages::{CallbackContractId, ExternalPackageRegistry};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -427,6 +427,9 @@ impl ReplayEntry<'_> {
     }
 }
 
+/// The most alternatives that one program point replays apart.
+const MAX_REPLAY_STATES: usize = 16;
+
 pub(super) enum PendingReplayStates<R> {
     Inline([Option<ReplayState<R>>; INLINE_REPLAY_STATES]),
     Many(Vec<ReplayState<R>>),
@@ -458,6 +461,14 @@ impl<R> PendingReplayStates<R> {
     fn is_empty(&self) -> bool {
         matches!(self, Self::Inline([None, ..]))
     }
+
+    /// Take the newest state once the queue is full.
+    fn pop_full(&mut self) -> Option<ReplayState<R>> {
+        match self {
+            Self::Many(states) if states.len() >= MAX_REPLAY_STATES => states.pop(),
+            _ => None,
+        }
+    }
 }
 
 impl PendingReplayStates<ReplayReach> {
@@ -479,11 +490,11 @@ impl PendingReplayStates<ReplayReach> {
         self.push(state);
     }
 
-    fn absorb_any(&mut self, state: &BorrowState) {
+    fn absorb_any(&mut self, state: Rc<BorrowState>) {
         // Keep the first arrival's place relative to other physical states.
         let mut absorbed = false;
         let mut keep = |branch: &mut ReplayState| {
-            if branch.state.as_ref() != state {
+            if branch.state != state {
                 return true;
             }
             if absorbed {
@@ -505,6 +516,14 @@ impl PendingReplayStates<ReplayReach> {
                 inline[kept..].fill(None);
             }
             Self::Many(states) => states.retain_mut(keep),
+        }
+        if !absorbed {
+            // A full queue joined every branch of this state into another one, whose reach may
+            // be narrower.
+            self.push(ReplayState {
+                state,
+                reach: ReplayReach::Any,
+            });
         }
     }
 
@@ -552,6 +571,14 @@ struct SeenReplayState {
     reaches: InlineVec<ReplayReach>,
 }
 
+impl SeenReplayState {
+    fn covers(&self, reach: &ReplayReach) -> bool {
+        self.reaches
+            .iter()
+            .any(|old| old == reach || *old == ReplayReach::Any)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ConditionedReplaySeen {
     states: FxHashMap<Rc<BorrowState>, SeenReplayState>,
@@ -569,7 +596,11 @@ pub(super) trait ReplayCondition: Clone + Default + Eq {
     fn from_projected(reach: ReplayReach) -> Self;
     fn extend(&self, entry: Self::Entry<'_>, next: Self) -> Self;
     fn unite(&self, other: Self) -> Self;
+    /// A cheap condition that covers both.
+    fn widen(&self, other: Self) -> Self;
     fn advance(_seen: &mut Self::Seen) {}
+    /// Whether a queue that outgrew its inline slots already scheduled this state.
+    fn covers(seen: &Self::Seen, state: &ReplayState<Self>) -> bool;
     fn enqueue(
         queue: &mut ReplayStates<Self>,
         state: ReplayState<Self>,
@@ -595,6 +626,12 @@ impl ReplayCondition for () {
     fn extend(&self, (): (), (): ()) -> Self {}
 
     fn unite(&self, (): ()) -> Self {}
+
+    fn widen(&self, (): ()) -> Self {}
+
+    fn covers(seen: &Self::Seen, state: &ReplayState<Self>) -> bool {
+        seen.contains(&state.state)
+    }
 
     fn enqueue(
         queue: &mut ReplayStates<Self>,
@@ -661,8 +698,24 @@ impl ReplayCondition for ReplayReach {
         self.union(other)
     }
 
+    fn widen(&self, other: Self) -> Self {
+        if *self == other || self.unfactored() && other.unfactored() {
+            self.union(other)
+        } else {
+            // Uniting factored conditions can expand their whole product. Running always asks for
+            // no less access than running sometimes.
+            Self::Any
+        }
+    }
+
     fn advance(seen: &mut Self::Seen) {
         seen.batch += 1;
+    }
+
+    fn covers(seen: &Self::Seen, state: &ReplayState<Self>) -> bool {
+        seen.states
+            .get(&state.state)
+            .is_some_and(|seen| seen.covers(&state.reach))
     }
 
     fn enqueue(
@@ -730,11 +783,7 @@ impl ReplayCondition for ReplayReach {
                 first_batch: batch,
                 reaches: InlineVec::Empty,
             });
-        if seen
-            .reaches
-            .iter()
-            .any(|old| *old == reach || *old == ReplayReach::Any)
-        {
+        if seen.covers(&reach) {
             return false;
         }
         let repeated = !seen.reaches.is_empty();
@@ -742,7 +791,7 @@ impl ReplayCondition for ReplayReach {
             // Nothing for this physical state has executed yet. Schedule its
             // full reach once, rather than subtracting then reuniting it.
             seen.reaches = InlineVec::One(ReplayReach::Any);
-            queue.pending.absorb_any(&state);
+            queue.pending.absorb_any(state);
             return true;
         }
         if !repeated || reach.impossible() {
@@ -793,7 +842,50 @@ impl<R: ReplayCondition> ReplayStates<R> {
         revisits: bool,
         entry: R::Entry<'_>,
     ) -> bool {
-        R::enqueue(self, state, revisits, entry)
+        let Some(last) = self.pending.pop_full() else {
+            return R::enqueue(self, state, revisits, entry);
+        };
+        if R::covers(&self.seen, &state) {
+            self.pending.push(last);
+            return false;
+        }
+        // Each call multiplies the alternatives that reach it, so a run of them must stop
+        // somewhere. The joined state covers both, which is all that a summary needs.
+        let mut joined = Rc::clone(&last.state);
+        Rc::make_mut(&mut joined).join_in_place(&state.state);
+        let reach = last.reach.widen(state.reach.clone());
+        if joined != last.state {
+            return R::enqueue(
+                self,
+                ReplayState {
+                    state: joined,
+                    reach,
+                },
+                revisits,
+                entry,
+            );
+        }
+        // The newest state already covers this one, so only its reach can grow. It stays queued,
+        // because `seen` lists that reach as scheduled.
+        let unchanged = reach == last.reach;
+        self.pending.push(last);
+        if unchanged {
+            return false;
+        }
+        // Enqueueing would split a union of proven and possible reach and bring both back here.
+        let reach = match reach.event_reach() {
+            ReplayReach::Incomplete(_) => state.reach,
+            _ => reach,
+        };
+        R::enqueue(
+            self,
+            ReplayState {
+                state: joined,
+                reach,
+            },
+            revisits,
+            entry,
+        )
     }
 
     pub(super) fn take_pending(&mut self) -> PendingReplayStates<R> {
@@ -870,6 +962,7 @@ pub(super) struct BorrowTransferContext<'a> {
     pub external_package_registry: &'a ExternalPackageRegistry,
     pub public_call_summaries: &'a FxHashMap<FunctionId, PublicCallSummary>,
     pub imported_call_summaries: &'a FxHashMap<OriginFunctionId, PublicCallSummary>,
+    pub callback_call_summaries: &'a FxHashMap<CallbackContractId, PublicCallSummary>,
     pub module_private_call_summaries:
         &'a FxHashMap<ModulePrivateExecutableIdentity, PublicCallSummary>,
     pub generated_call_summaries: &'a FxHashMap<GeneratedFunctionIdentity, PublicCallSummary>,

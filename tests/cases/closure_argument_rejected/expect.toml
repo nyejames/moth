@@ -1,0 +1,49 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0028", "MOTH-RULE-0028", "MOTH-RULE-0028", "MOTH-RULE-0028", "MOTH-RULE-0002"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.closure_binder_count"
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+column = 18
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 16
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.closure_binder_count"
+occurrence = 2
+path = "input/@entry.moth"
+line = 11
+column = 25
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.closure_without_callback_slot"
+occurrence = 3
+path = "input/@entry.moth"
+line = 14
+column = 41
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.callback_as_value"
+occurrence = 4
+path = "input/@entry.moth"
+line = 17
+column = 12
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0002"
+occurrence = 1
+path = "input/@entry.moth"
+line = 21
+column = 19

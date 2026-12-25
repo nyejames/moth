@@ -87,6 +87,7 @@ fn summary(
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 

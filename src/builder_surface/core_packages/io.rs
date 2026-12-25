@@ -10,8 +10,8 @@ use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalFunctionDef, ExternalFunctionId,
     ExternalFunctionLowerings, ExternalJsLowering, ExternalNumericContract,
     ExternalPackageRegistry, ExternalReturnAlias, ExternalReturnSlot, ExternalSignatureType,
-    ExternalSymbolPath, ExternalTypeDef, IO_INPUT_EXTERNAL_TYPE_ID, external_returns,
-    external_success_returns, trusted_numeric_contract,
+    ExternalSuspension, ExternalSymbolPath, ExternalTypeDef, IO_INPUT_EXTERNAL_TYPE_ID,
+    external_returns, external_success_returns, trusted_numeric_contract,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -267,6 +267,8 @@ pub fn register_core_io_package(registry: &mut ExternalPackageRegistry) {
                 ),
                 const_eval: None,
                 numeric_contract: trusted_numeric_contract(false, false, false),
+                // Yielding hands the turn to another task or the host, so it is a wait by definition.
+                suspension: ExternalSuspension::Possible,
                 lowerings: ExternalFunctionLowerings { js: None },
             },
         )
@@ -299,6 +301,7 @@ fn register_io_console_function(
         ),
         const_eval: None,
         numeric_contract: spec.numeric_contract,
+        suspension: ExternalSuspension::Never,
         lowerings: ExternalFunctionLowerings {
             js: Some(ExternalJsLowering::RuntimeFunction(
                 spec.js_helper.to_owned(),
@@ -348,6 +351,7 @@ fn register_io_input_function(
         return_contract: external_returns(spec.returns, spec.error_return_type),
         const_eval: None,
         numeric_contract: spec.numeric_contract,
+        suspension: ExternalSuspension::Never,
         lowerings: ExternalFunctionLowerings {
             js: Some(ExternalJsLowering::RuntimeFunction(
                 spec.id.name().to_owned(),

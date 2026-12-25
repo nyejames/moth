@@ -1,0 +1,10 @@
+run {action {}:
+    action()
+}
+
+add {count I32 -> I32:
+    run({: ~count += 1})
+    return count
+}
+
+io.line([:[add(1)]])

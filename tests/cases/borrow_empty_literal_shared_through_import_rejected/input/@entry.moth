@@ -1,0 +1,15 @@
+@kit Model, put
+
+Shelf = (items [I32])
+
+fill {model ~Model, shelf ~Shelf:
+    items ~[I32] = []
+    put(~model, items)
+    ~shelf.items = items
+}
+model ~= Model([])
+shelf ~= Shelf([])
+fill(~model, ~shelf)
+held = model.items
+~shelf.items.push(1)
+io.line([:[held.length()]])

@@ -1,0 +1,30 @@
+@kit SHOW, describe, rename, wrap
+
+Kid = (
+    title String,
+)
+
+show {this Kid, decorate {must NOT_FAIL, kid Kid -> String} -> String:
+    return decorate(this)
+}
+
+edit {this ~Kid, change {must NOT_FAIL, kid ~Kid, label String}:
+    change(~this, "Rob")
+}
+
+pick {this Kid, choose {must NOT_FAIL, left Kid, right Kid -> Kid} -> Kid:
+    return choose(this, copy this)
+}
+
+Kid must SHOW
+
+kid ~= Kid("Priya")
+wrapped = wrap(1, "Emmy")
+io.line(describe(kid, "!"))
+rename(~kid)
+~kid.edit({target, label: ~target.title = copy label})
+
+io.line([: imported
+    edited=[kid.title]
+    wrapped=[wrapped]
+])

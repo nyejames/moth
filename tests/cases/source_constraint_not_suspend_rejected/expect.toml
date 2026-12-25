@@ -1,0 +1,105 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0091", "MOTH-RULE-0091", "MOTH-RULE-0091", "MOTH-RULE-0091", "MOTH-RULE-0091", "MOTH-RULE-0091", "MOTH-RULE-0091"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 1
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 2
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 11
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 12
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 3
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 15
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 16
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 4
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 20
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 21
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 5
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 30
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 31
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 6
+reason = "invalid_source_constraint.unknown_suspension"
+path = "input/@entry.moth"
+line = 39
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 41
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 7
+reason = "invalid_source_constraint.suspension_beyond_witness_bound"
+path = "input/@entry.moth"
+line = 50
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 51
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 55
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/@entry.moth"
+line = 59

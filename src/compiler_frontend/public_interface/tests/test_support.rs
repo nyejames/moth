@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::{
     ReceiverMethodEntry, ResolvedPublicTraitRoot, ResolvedPublicTypeRoot,
-    ResolvedPublicTypeRootKind, ResolvedTraitRequirementFact,
+    ResolvedPublicTypeRootKind,
 };
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::{CustomTypeDefinition, FieldDefinition};
@@ -26,6 +26,7 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::ResolvedTraitRequirement;
 
 use rustc_hash::FxHashMap;
 
@@ -71,7 +72,7 @@ pub(crate) fn this_type(env: &mut TypeEnvironment, string_table: &mut StringTabl
 pub(crate) fn trait_root(
     name: &str,
     this_type: TypeId,
-    requirements: Vec<ResolvedTraitRequirementFact>,
+    requirements: Vec<ResolvedTraitRequirement>,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> ResolvedPublicTraitRoot {

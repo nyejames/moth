@@ -1,0 +1,17 @@
+Kid = (title String)
+Model = (kid Kid)
+Shelf = (kids [Kid])
+
+steal {target ~Model, shelf ~Shelf, given [Kid]:
+    made ~= copy given
+    kid ~= ~made.remove(0) catch then Kid("z")
+    ~target.kid = kid
+    ~shelf.kids = made
+}
+model ~= Model(Kid("m"))
+shelf ~= Shelf([])
+x = Kid("a")
+steal(~model, ~shelf, [x, x])
+held = shelf.kids.get(0) catch then Kid("z")
+~model.kid.title = "changed"
+io.line(held.title)

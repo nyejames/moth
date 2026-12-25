@@ -1,0 +1,11 @@
+change {edit {value ~I32}, total ~I32:
+    edit(~total)
+}
+
+unused {:
+    total ~= 1
+    change({value: ~value = 2}, ~total)
+}
+
+$runtime
+[:ready]

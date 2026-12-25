@@ -51,6 +51,12 @@ unit_code! {
         TrapEvidenceBeyondWitnessBound = 20,
         TrapEvidenceRecursiveCycle = 26,
         EscapingError = 21,
+        UnknownSuspension = 28,
+        SuspendingCallee = 29,
+        SuspensionBeyondWitnessBound = 30,
+        SuspensionRecursiveCycle = 31,
+        CallbackMayFail = 32,
+        CallbackMayUseFastMath = 33,
     }
 }
 
@@ -110,6 +116,8 @@ diagnostic_family! {
             LabelMessageCode::REQUIRED_CONSTRAINT,
             LabelMessageCode::CONFORMANCE_CONSTRAINT,
             LabelMessageCode::TRAIT_CONSTRAINT,
+            LabelMessageCode::CLOSURE_CONSTRAINT,
+            LabelMessageCode::CALLBACK_CONSTRAINT,
             LabelMessageCode::CONSTRAINT_EVIDENCE,
             LabelMessageCode::CONSTRAINT_CALL_HOP,
         ],
@@ -161,6 +169,7 @@ pub(crate) fn invalid_source_constraint(
         ConstraintOrigin::Conformance { .. } => {
             (LabelDraftMessage::ConformanceConstraint, function)
         }
+        ConstraintOrigin::Closure { .. } => (LabelDraftMessage::ClosureConstraint, None),
     };
     let draft =
         DiagnosticDraft::with_facts(&INVALID_SOURCE_CONSTRAINT, Some(site.span), |cursor| {

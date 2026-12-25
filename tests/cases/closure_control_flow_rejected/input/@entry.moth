@@ -1,0 +1,22 @@
+apply {action {value I32 -> I32}, value I32 -> I32:
+    return action(value)
+}
+tail {action {value I32, extra I32 = 2 -> I32} -> I32:
+    return action(1)
+}
+extra {-> I32:
+    return apply({value: return value, 2}, 1)
+}
+continues {-> I32:
+    loop 0 to 3 |index| {
+        io.line([:[apply({value: continue}, index)]])
+    }
+    return 1
+}
+yields {flag Bool -> I32:
+    value = if flag then 1 else apply({value: then 3}, 1)
+    return value
+}
+omitted {-> I32:
+    return tail({value: return value})
+}

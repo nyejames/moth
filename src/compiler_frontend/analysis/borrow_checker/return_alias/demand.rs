@@ -486,6 +486,8 @@ pub(super) struct DemandBuilder<'a, 'module> {
     counts: IndexCounts,
     supports: Supports,
     sites: BTreeMap<IndexedSite, Vec<usize>>,
+    /// How many of a site's leading nodes `connect_site` already coupled with one another.
+    joined_effects: FxHashMap<IndexedSite, usize>,
     call_components: Vec<(IndexedSite, SupportId, usize)>,
     reach_sites: BTreeMap<IndexedSite, usize>,
     pub(super) linear: bool,
@@ -552,6 +554,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
             },
             supports: Supports::default(),
             sites: BTreeMap::new(),
+            joined_effects: FxHashMap::default(),
             call_components: Vec::new(),
             reach_sites: BTreeMap::new(),
             linear: false,
@@ -1264,6 +1267,8 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     tail,
                 ),
             ),
+            // Every capture feeds the loans its callback carries.
+            HirExpressionKind::Closure { .. } => ValuePredecessor::Construction,
             ref kind if kind.is_aggregate_construction() => ValuePredecessor::Construction,
             _ => ValuePredecessor::None,
         }
@@ -1349,12 +1354,18 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         }
     }
 
-    fn connect_validation_site(&mut self, node: usize, site: IndexedSite) {
-        if let Some(nodes) = self.sites.get(&site) {
-            for &effect in nodes {
-                self.supports.couple(node, effect);
-            }
+    /// Couple a node with every effect of one site.
+    fn connect_site(&mut self, node: usize, site: IndexedSite) {
+        let Some(effects @ [first, ..]) = self.sites.get(&site).map(Vec::as_slice) else {
+            return;
+        };
+        // An earlier call already joined these, so one of them stands for them all.
+        let joined = self.joined_effects.entry(site).or_default();
+        for &effect in std::iter::once(first).chain(&effects[(*joined).max(1)..]) {
+            count_index_work!(self.counts.support_candidates += 1);
+            self.supports.couple(node, effect);
         }
+        *joined = effects.len();
     }
 
     fn demand_call_result(
@@ -1383,12 +1394,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
         } else {
-            if let Some(effects) = self.sites.get(&call.site) {
-                for &effect in effects {
-                    count_index_work!(self.counts.support_candidates += 1);
-                    self.supports.couple(node, effect);
-                }
-            }
+            self.connect_site(node, call.site);
             if !validation
                 && let CallTarget::Local(target) = call.target
                 && let Some(&callee_support) = self
@@ -1548,6 +1554,11 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 let kind = if matches!(kind, DemandKind::Validation(_)) {
                     kind
                 } else {
+                    // One copy is one new graph, so its parts must share a support. Separate
+                    // supports would each name the value that both parts reach.
+                    if !tail.is_empty() {
+                        self.demand_value(value, &[], DemandKind::Value, node, before);
+                    }
                     DemandKind::Value
                 };
                 self.demand_place(source, kind, node, before);
@@ -1561,6 +1572,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     // through the object previously stored in that cell.
                     return;
                 }
+                self.join_uses(value, tail, kind, node, before);
                 if let Some((&selector, tail)) = tail.split_first()
                     && self.visit_constructed_children(
                         value,
@@ -1582,6 +1594,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 }
             }
             ValuePredecessor::None => {
+                self.join_uses(value, tail, kind, node, before);
                 if let DemandKind::Validation(_) = kind {
                     for child in expressions.child_values(value) {
                         self.demand_value(
@@ -1594,6 +1607,25 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                     }
                 }
             }
+        }
+    }
+
+    /// Give every use of a new value one support. Text and empty literals have no children where
+    /// their uses could meet, and separate supports would each name their own value.
+    fn join_uses(
+        &mut self,
+        value: HirValueId,
+        tail: &[CallField],
+        kind: DemandKind,
+        node: usize,
+        before: IndexedSite,
+    ) {
+        let ty = self.checker.module.expressions.expression(value).ty;
+        if tail.is_empty()
+            && !matches!(kind, DemandKind::Value | DemandKind::Validation(_))
+            && is_heap(self.checker, ty).is_ok_and(|heap| heap)
+        {
+            self.demand_value(value, &[], DemandKind::Value, node, before);
         }
     }
 
@@ -1849,7 +1881,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
         let mutate = DemandKind::Validation(ValidationAccess::Mutate);
         for &(site, place, _) in &self.snapshot.writes {
             let node = self.supports.insert();
-            self.connect_validation_site(node, site);
+            self.connect_site(node, site);
             self.demand_place(
                 self.place_path(place, &[]),
                 DemandKind::Validation(ValidationAccess::Replace),
@@ -2458,7 +2490,7 @@ impl<'a, 'module> DemandBuilder<'a, 'module> {
                 return;
             }
             if matches!(kind, DemandKind::Validation(_)) {
-                builder.connect_validation_site(node, site);
+                builder.connect_site(node, site);
             } else {
                 builder.sites.entry(site).or_default().push(node);
             }

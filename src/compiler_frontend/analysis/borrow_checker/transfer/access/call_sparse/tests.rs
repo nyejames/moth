@@ -400,6 +400,7 @@ fn sparse_matcher_preserves_conditioned_stores_when_widening_exposes_equality() 
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     };
     let previous_row = PublicCallSummary {
         return_alias: FunctionReturnAliasSummary::Known(Box::new(previous)),

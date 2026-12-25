@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess,
+    CapturedValueEscapesView, InvalidMutableAccessView, MultipleMutableBorrowsView, ReadOnlyAccess,
     SharedMutableConflictView, UseOfUninitializedLocalView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
@@ -172,11 +172,23 @@ pub(crate) fn render_invalid_mutable_access(
         InvalidMutableAccessReason::RetainedMapKey => format!(
             "Cannot mutably access {place_name} because the value is still used as a map key."
         ),
+        InvalidMutableAccessReason::RetainedByClosure => format!(
+            "This closure may store {place_name} where it can be reached after the closure returns. A closure can't store a surrounding value in an input, or an input in a surrounding value. It can store one input in another only when both are `~` inputs."
+        ),
+        InvalidMutableAccessReason::EditedIndirectlyByClosure => {
+            format!("This closure edits part of {place_name} through another value that shares it.")
+        }
     };
-    RenderedPayload {
-        message,
-        guidance: Vec::new(),
-    }
+    let guidance = match facts.reason {
+        InvalidMutableAccessReason::RetainedByClosure => {
+            vec!["Store a separate value with `copy`.".to_owned()]
+        }
+        InvalidMutableAccessReason::EditedIndirectlyByClosure => vec![format!(
+            "Edit {place_name} itself, or edit a `copy` of that part."
+        )],
+        _ => Vec::new(),
+    };
+    RenderedPayload { message, guidance }
 }
 
 /// Renders the particular access invalidated during const execution.
@@ -207,6 +219,23 @@ pub(crate) fn use_of_uninitialized_local_message(
         "Use of {} before initialization or after scope end.",
         diagnostic_place_name(place, context)
     )
+}
+
+pub(crate) fn render_captured_value_escapes(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &CapturedValueEscapesView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let place = diagnostic_place_name(&facts.place.diagnostic_place(), context);
+    RenderedPayload {
+        message: format!(
+            "This function returns or stores a callback result that may still be part of {place}, which ends with the function."
+        ),
+        guidance: vec![
+            "Return a `copy` from the closure, or bind the result and use a `copy` of the binding."
+                .to_owned(),
+        ],
+    }
 }
 
 pub(crate) fn render_use_of_uninitialized_local(

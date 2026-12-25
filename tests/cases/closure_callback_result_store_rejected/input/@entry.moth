@@ -1,0 +1,12 @@
+Owner = (name String)
+Task = (owner Owner)
+
+edit {change {task ~Task}, task ~Task:
+    change(~task)
+}
+
+assign {make {-> Owner}, task ~Task:
+    edit({target: ~target.owner = make()}, ~task)
+}
+
+io.line("ready")

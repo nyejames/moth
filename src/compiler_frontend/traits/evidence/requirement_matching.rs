@@ -10,6 +10,7 @@ use super::diagnostics::{invalid_conformance, requirement_and_method_labels, req
 use super::environment::TraitRequirementEvidence;
 use super::target_resolution::ConformanceTarget;
 use super::validation::ConformanceConstraints;
+use crate::compiler_frontend::ast::statements::functions::CallbackMismatchKind;
 use crate::compiler_frontend::ast::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::compiler_messages::InvalidTraitConformanceReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -224,9 +225,15 @@ fn validate_parameters(
             ));
         }
 
-        let expected_type =
-            replace_trait_this(required.type_id, trait_this_type, method.receiver_type_id);
-        if expected_type != actual.type_id {
+        if !type_satisfies_requirement(
+            required.type_id,
+            trait_this_type,
+            method.receiver_type_id,
+            actual.type_id,
+            context.type_environment,
+        ) {
+            let expected_type =
+                replace_trait_this(required.type_id, trait_this_type, method.receiver_type_id);
             return Err(invalid_conformance(
                 context.target_name,
                 Some(context.trait_name),
@@ -236,6 +243,35 @@ fn validate_parameters(
                     expected_type,
                     found_type: actual.type_id,
                 },
+                context.conformance_span,
+                requirement_and_method_labels(requirement, method.entry),
+            ));
+        }
+
+        // A caller builds its callback against the requirement, so the method must accept it.
+        if let (Some(promised), Some(needed)) = (&required.callback, &actual.callback)
+            && let Some(mismatch) = promised.mismatch_with(needed)
+        {
+            let requirement_name = requirement.name;
+            let parameter_index = index + 1;
+            let reason = match mismatch.kind {
+                CallbackMismatchKind::Access => {
+                    InvalidTraitConformanceReason::CallbackAccessMismatch {
+                        requirement_name,
+                        parameter_index,
+                    }
+                }
+                CallbackMismatchKind::Guarantee(_) => {
+                    InvalidTraitConformanceReason::CallbackGuaranteeMismatch {
+                        requirement_name,
+                        parameter_index,
+                    }
+                }
+            };
+            return Err(invalid_conformance(
+                context.target_name,
+                Some(context.trait_name),
+                reason,
                 context.conformance_span,
                 requirement_and_method_labels(requirement, method.entry),
             ));
@@ -342,6 +378,64 @@ fn validate_returns(
     }
 
     Ok(())
+}
+
+/// Compare types with `This` standing for the receiver, including inside a callback.
+///
+/// WHY: the environment is read-only here, so a callback's type can't be rebuilt with the receiver
+///      in place of `This`. Callbacks are the only compound types a requirement can put it in.
+fn type_satisfies_requirement(
+    required: TypeId,
+    trait_this_type: TypeId,
+    receiver_type_id: TypeId,
+    actual: TypeId,
+    type_environment: &TypeEnvironment,
+) -> bool {
+    if replace_trait_this(required, trait_this_type, receiver_type_id) == actual {
+        return true;
+    }
+    let (Some(TypeDefinition::Function(required)), Some(TypeDefinition::Function(actual))) =
+        (type_environment.get(required), type_environment.get(actual))
+    else {
+        return false;
+    };
+    let satisfies = |required: TypeId, actual: TypeId| {
+        type_satisfies_requirement(
+            required,
+            trait_this_type,
+            receiver_type_id,
+            actual,
+            type_environment,
+        )
+    };
+    let all_satisfy = |required: &[TypeId], actual: &[TypeId]| {
+        required.len() == actual.len()
+            && required
+                .iter()
+                .zip(actual)
+                .all(|(required, actual)| satisfies(*required, *actual))
+    };
+    required.parameters.len() == actual.parameters.len()
+        && required
+            .parameters
+            .iter()
+            .zip(&actual.parameters)
+            .all(|(required, actual)| satisfies(required.type_id, actual.type_id))
+        && match (
+            required.return_contract.ordinary(),
+            actual.return_contract.ordinary(),
+        ) {
+            (Some(required), Some(actual)) => {
+                all_satisfy(required.success(), actual.success())
+                    && match (required.error(), actual.error()) {
+                        (None, None) => true,
+                        (Some(required), Some(actual)) => satisfies(required, actual),
+                        _ => false,
+                    }
+            }
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 fn replace_trait_this(

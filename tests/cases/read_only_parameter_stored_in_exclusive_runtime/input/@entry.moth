@@ -1,0 +1,29 @@
+Kid = (title String)
+
+put {src Kid, target ~Kid:
+    ~target.title = src.title
+}
+
+both {kids [Kid], out ~[Kid]:
+    kid = kids.get(0) catch then Kid("n")
+    ~out.push(kid)
+}
+
+name {text String, target ~Kid:
+    ~target.title = text
+}
+
+target ~= Kid("start")
+put(Kid("put"), ~target)
+first = copy target.title
+name("named", ~target)
+
+out ~[Kid] = []
+both([Kid("a")], ~out)
+both([], ~out)
+
+io.line([: stored
+    put=[first]
+    name=[target.title]
+    both=[out.length()]
+])

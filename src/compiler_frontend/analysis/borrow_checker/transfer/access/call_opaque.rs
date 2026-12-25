@@ -430,6 +430,9 @@ pub(super) fn writable_projection<'a>(
     if entry.writable == Some(false) {
         return Ok((Vec::new(), field, coverage, entry));
     }
+    if entry.is_vacant {
+        return Ok((Vec::new(), field, Coverage::Complete, entry));
+    }
     let mut holders: Vec<_> = entry
         .value
         .values
@@ -1019,7 +1022,9 @@ impl CapturedReach {
                             .or_default()
                             .push(CellId::Projected(stored.id, key));
                     }
-                    if self.layout.types[&child].allocation
+                    // A map can gain a key, but no program can write inside one.
+                    if key != FieldKey::MapKey
+                        && self.layout.types[&child].allocation
                         && (!recursive || state.alloc_group_is_explicit(stored.id, key))
                     {
                         let mut graph = ResolvedPlace::from_values(&[stored], Vec::new());

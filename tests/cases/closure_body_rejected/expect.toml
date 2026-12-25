@@ -1,0 +1,39 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-TYPE-0001", "MOTH-TYPE-0001", "MOTH-RULE-0034", "MOTH-RULE-0028"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+occurrence = 1
+path = "input/@entry.moth"
+line = 8
+column = 33
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+occurrence = 2
+path = "input/@entry.moth"
+line = 12
+column = 27
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0034"
+occurrence = 1
+path = "input/@entry.moth"
+line = 18
+column = 43
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.forwarded_callback_failure"
+occurrence = 1
+path = "input/@entry.moth"
+line = 23
+column = 17
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 13

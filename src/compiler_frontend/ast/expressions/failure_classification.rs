@@ -291,6 +291,8 @@ pub(crate) struct PendingFailureFacts {
     pub(crate) summary: ExpressionFailureFacts,
     pub(crate) implicit: Vec<ImplicitFailureContributor>,
     pub(crate) deferred_custom_catches: Vec<CollectedDeferredCustomCatchCheck>,
+    /// Closures formed in code that can run.
+    pub(crate) formed_closures: Vec<PathId>,
 }
 
 pub(crate) struct CollectedDeferredCustomCatchCheck<Candidate = ImplicitFailureContributor> {
@@ -1185,6 +1187,10 @@ fn retain_assertion_message_calls(
             state.expression_builder,
         )?;
         facts
+            .body
+            .formed_closures
+            .extend(message_facts.formed_closures);
+        facts
             .assertion_message_calls
             .extend(message_facts.implicit.into_iter().filter(|contributor| {
                 matches!(contributor.source, ImplicitFailureSource::PrivateCall(_))
@@ -1714,6 +1720,14 @@ fn enter_expression<'a>(
                 classify_runtime_slot_application_handoff(handoff, template_ir_store, state);
             finish_expression(exit(false), template_ir_store, state)?;
             effect
+        }
+        ExpressionOperationView::Closure(body) => {
+            // Forming a closure runs none of its body.
+            if let Some(facts) = state.projection_mut() {
+                facts.formed_closures.push(body);
+            }
+            finish_expression(exit(false), template_ir_store, state)?;
+            Ok(None)
         }
         ExpressionOperationView::Constant(_)
         | ExpressionOperationView::Reference(_)

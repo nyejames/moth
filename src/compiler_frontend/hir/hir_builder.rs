@@ -16,6 +16,7 @@
 
 use crate::compiler_frontend::arena::FrontendArenaCapacityEstimate;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
+use crate::compiler_frontend::ast::ast_nodes::NodeKind;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{ExprId, ExpressionStore};
 use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
@@ -26,6 +27,7 @@ use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::external_packages::CallbackContractId;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalPackageRegistry};
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -36,6 +38,9 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirFastUseProvenance, HirSkippedSourceEvidence,
 };
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOriginLookup};
+use crate::compiler_frontend::hir::hir_expression::closures::{
+    Capture, FormedClosure, UnformedClosure,
+};
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::hir::hir_side_table::CallOperandStageKind;
 use crate::compiler_frontend::hir::hir_side_table::{
@@ -286,6 +291,8 @@ pub struct HirBuilder<'a> {
     /// WHAT: carries the AST-built type environment while lowering one module.
     /// WHY: HIR stores frontend `TypeId`s directly and queries this table for type facts.
     pub(super) type_environment: TypeEnvironment,
+    /// Names external types when a callback contract lists what it may write.
+    pub(super) external_packages: Option<&'a ExternalPackageRegistry>,
     frozen_identity_handle: Option<FrozenIdentityHandle>,
     prior_diagnostics: Option<&'a mut DiagnosticBag>,
 
@@ -312,6 +319,7 @@ pub struct HirBuilder<'a> {
     // by full paths, never by scope-local leaf strings.
     pub(super) locals_by_name: FxHashMap<PathId, LocalId>,
     pub(super) functions_by_name: FxHashMap<PathId, FunctionId>,
+    pub(super) callbacks_by_name: FxHashMap<PathId, CallbackContractId>,
     pub(super) imported_functions_by_name: FxHashMap<PathId, AstImportedFunctionContract>,
     pub(super) imported_fallible_results_by_origin:
         FxHashMap<OriginFunctionId, CallableReturnShape>,
@@ -329,7 +337,17 @@ pub struct HirBuilder<'a> {
     pub(super) function_index_by_id: FxHashMap<FunctionId, usize>,
     pub(super) local_index_by_id: FxHashMap<LocalId, (usize, usize)>,
 
+    /// Closure bodies no expression has formed yet, and those one has.
+    pub(super) unformed_closures: FxHashMap<PathId, UnformedClosure>,
+    pub(super) formed_closures: FxHashMap<PathId, FormedClosure>,
+    /// Effects of closures formed by operands whose call is still being lowered.
+    pub(super) pending_closure_effects: Vec<HirStatement>,
+    /// Bodies whose lowering waits for a closure they form, outermost first.
+    suspended_functions: Vec<SuspendedFunction>,
+
     // === Current Function State ===
+    /// Bindings this closure body took from the bodies around it, in the order it met them.
+    pub(super) captures: Vec<Capture>,
     current_function: Option<FunctionId>,
     current_block: Option<BlockId>,
     current_region: Option<RegionId>,
@@ -382,6 +400,20 @@ pub struct HirBuilder<'a> {
     ///      make the visit test one indexed compare, and the buffers keep their capacity between
     ///      skips.
     pub(super) skipped_source_walk: SkippedSourceWalkScratch,
+}
+
+/// The per-function lowering state of a body that is waiting for a closure it forms.
+struct SuspendedFunction {
+    captures: Vec<Capture>,
+    locals_by_name: FxHashMap<PathId, LocalId>,
+    function: Option<FunctionId>,
+    block: Option<BlockId>,
+    region: Option<RegionId>,
+    loop_targets: Vec<LoopTargets>,
+    open_call_operand_sites: CallOperandSites,
+    entry_fragment_vec_local: Option<LocalId>,
+    active_value_block_target: Option<ValueBlockTarget>,
+    active_catch_handler: Option<CatchHandlerTarget>,
 }
 
 /// Reusable traversal state for one skipped-source expression walk.
@@ -519,6 +551,7 @@ impl<'a> HirBuilder<'a> {
             string_table,
             path_fork,
             type_environment,
+            external_packages: None,
             frozen_identity_handle: None,
             prior_diagnostics: None,
             module_resources: None,
@@ -537,6 +570,7 @@ impl<'a> HirBuilder<'a> {
 
             locals_by_name: FxHashMap::default(),
             functions_by_name: FxHashMap::default(),
+            callbacks_by_name: FxHashMap::default(),
             imported_functions_by_name: FxHashMap::default(),
             imported_fallible_results_by_origin: FxHashMap::default(),
             module_private_fallible_results_by_identity: FxHashMap::default(),
@@ -550,6 +584,11 @@ impl<'a> HirBuilder<'a> {
             function_index_by_id: FxHashMap::default(),
             local_index_by_id: FxHashMap::default(),
 
+            unformed_closures: FxHashMap::default(),
+            formed_closures: FxHashMap::default(),
+            pending_closure_effects: Vec::new(),
+            suspended_functions: Vec::new(),
+            captures: Vec::new(),
             current_function: None,
             current_block: None,
             current_region: None,
@@ -738,9 +777,10 @@ impl<'a> HirBuilder<'a> {
     pub(in crate::compiler_frontend) fn build_hir_module(
         mut self,
         mut ast: Ast,
-        external_packages: &ExternalPackageRegistry,
+        external_packages: &'a ExternalPackageRegistry,
         span_sources: SpanResolutionSources<'_>,
     ) -> Result<HirLoweringResult, PreparedFailure> {
+        self.external_packages = Some(external_packages);
         self.module_const_values = std::mem::take(&mut ast.const_values);
 
         self.imported_functions_by_name = std::mem::take(&mut ast.imported_functions_by_local_path);
@@ -802,6 +842,8 @@ impl<'a> HirBuilder<'a> {
             })
             .collect();
 
+        self.take_closure_bodies(&mut ast);
+
         // 1. Prepare declarations (functions, structs, choices)
         if let Err(error) = self.prepare_hir_declarations(&ast) {
             return Err(self.lower_error_messages(error));
@@ -812,6 +854,9 @@ impl<'a> HirBuilder<'a> {
 
         // 3. Lower AST nodes to HIR expressions/statements
         for node in &ast.nodes {
+            if matches!(&node.kind, NodeKind::Function(path, ..) if ast.closures.contains(path)) {
+                continue;
+            }
             if let Err(error) = self.process_ast_node(&ast.expressions, node) {
                 return Err(self.lower_error_messages(error));
             }
@@ -1330,6 +1375,49 @@ impl<'a> HirBuilder<'a> {
         self.loop_targets.clear();
         self.entry_fragment_vec_local = None;
         self.open_call_operand_sites.truncate(0);
+    }
+
+    /// Set the current function aside while a closure it forms is lowered.
+    pub(super) fn suspend_function(&mut self) {
+        self.suspended_functions.push(SuspendedFunction {
+            captures: std::mem::take(&mut self.captures),
+            locals_by_name: std::mem::take(&mut self.locals_by_name),
+            function: self.current_function.take(),
+            block: self.current_block.take(),
+            region: self.current_region.take(),
+            loop_targets: std::mem::take(&mut self.loop_targets),
+            open_call_operand_sites: std::mem::take(&mut self.open_call_operand_sites),
+            entry_fragment_vec_local: self.entry_fragment_vec_local.take(),
+            active_value_block_target: self.active_value_block_target.take(),
+            active_catch_handler: self.active_catch_handler.take(),
+        });
+    }
+
+    /// Return to the suspended function, yielding what the finished closure captured.
+    pub(super) fn resume_function(&mut self) -> Result<Vec<Capture>, InfrastructureFailure> {
+        let outer = self.suspended_functions.pop().ok_or_else(|| {
+            InfrastructureFailure::hir_transformation(
+                "a closure body finished without a suspended function",
+            )
+        })?;
+        self.locals_by_name = outer.locals_by_name;
+        self.current_function = outer.function;
+        self.current_block = outer.block;
+        self.current_region = outer.region;
+        self.loop_targets = outer.loop_targets;
+        self.open_call_operand_sites = outer.open_call_operand_sites;
+        self.entry_fragment_vec_local = outer.entry_fragment_vec_local;
+        self.active_value_block_target = outer.active_value_block_target;
+        self.active_catch_handler = outer.active_catch_handler;
+        Ok(std::mem::replace(&mut self.captures, outer.captures))
+    }
+
+    /// The nearest surrounding body's local for a binding that a closure reads.
+    pub(super) fn surrounding_local(&self, binding: &PathId) -> Option<LocalId> {
+        self.suspended_functions
+            .iter()
+            .rev()
+            .find_map(|outer| outer.locals_by_name.get(binding).copied())
     }
 
     pub(super) fn with_temporary_local_bindings<T>(

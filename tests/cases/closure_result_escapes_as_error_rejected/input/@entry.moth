@@ -1,0 +1,15 @@
+Kid = (title String)
+Failure = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+failing {-> I32, Failure!:
+    kid = Kid("a")
+    kept = get({: return kid}) catch then Kid("none")
+    return! Failure(kept)
+}
+
+number = failing() catch then 2
+io.line([:[number]])

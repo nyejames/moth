@@ -9,6 +9,8 @@ use super::builder::{AstModuleEnvironmentBuilder, DeclarationPassLanes};
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeContext;
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::functions::SignatureDefaultMode;
 use crate::compiler_frontend::ast::statements::functions::{
     SignatureTypeFallbackPolicy, UnresolvedFunctionSignature,
     function_signature_from_syntax_with_unresolved_types,
@@ -51,7 +53,7 @@ use crate::compiler_frontend::traits::definitions::{
     ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
 };
 use crate::compiler_frontend::traits::environment::{
-    CoreTraitKind, TraitEnvironment, requirement_parameter_from_type, trait_this_name,
+    CoreTraitKind, TraitEnvironment, trait_this_name,
 };
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
@@ -452,6 +454,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 declaration,
                 &signature_syntax,
                 &visibility,
+                SignatureDefaultMode::DeferParameterDefaults,
                 string_table,
             )?;
 
@@ -467,7 +470,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             Some(&signature_context),
         )?;
 
-        let Some(first_parameter) = resolved_signature.signature.parameters.first() else {
+        let FunctionSignature {
+            mut parameters,
+            return_contract,
+        } = resolved_signature.signature;
+        let Some(first_parameter) = parameters.first() else {
             let diagnostic = generics_traits_api::unsupported_trait_feature(
                 declaration.name,
                 string_table.intern("missing This receiver"),
@@ -481,22 +488,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         } else {
             TraitReceiverRequirement::Immutable { this_type }
         };
-
-        let mut parameters = Vec::with_capacity(
-            resolved_signature
-                .signature
-                .parameters
-                .len()
-                .saturating_sub(1),
-        );
-        for parameter in resolved_signature.signature.parameters.iter().skip(1) {
-            parameters.push(requirement_parameter_from_type(
-                parameter.id,
-                parameter.value_mode,
-                parameter.type_id,
-                parameter.binding_span,
-            ));
-        }
+        parameters.remove(0);
 
         let mut constraint_sites = requirement.signature.constraints;
         constraint_sites.merge_absent(&declaration.constraints);
@@ -506,11 +498,42 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             name: requirement.name,
             receiver,
             parameters,
-            return_contract: resolved_signature.signature.return_contract.clone(),
+            return_contract,
             constraints: constraint_sites.set(),
             constraint_sites,
             span: requirement_span,
         })
+    }
+
+    /// Check the defaults that trait requirements give to callback inputs.
+    ///
+    /// WHY: only the selected method calls the callback, so no contract keeps these values. They
+    ///      can name module constants, which resolve after the traits themselves.
+    pub(super) fn check_trait_requirement_defaults(
+        &mut self,
+        sorted_headers: &[Header],
+        string_table: &mut StringTable,
+    ) -> Result<(), ExpressionParseError> {
+        for header in sorted_headers {
+            let HeaderKind::Trait { declaration } = &header.kind else {
+                continue;
+            };
+            for requirement in &declaration.requirements {
+                if !requirement.signature.has_defaults {
+                    continue;
+                }
+                let visibility = self.header_visibility(header)?;
+                self.unresolved_trait_requirement_signature(
+                    header,
+                    declaration,
+                    &requirement.signature,
+                    &visibility,
+                    SignatureDefaultMode::FoldNow,
+                    string_table,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn unresolved_trait_requirement_signature(
@@ -519,6 +542,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         declaration: &TraitDeclarationSyntax,
         signature_syntax: &FunctionSignatureSyntax,
         visibility: &Arc<FileVisibility>,
+        default_mode: SignatureDefaultMode,
         string_table: &mut StringTable,
     ) -> Result<(UnresolvedFunctionSignature, ScopeContext), ExpressionParseError> {
         // This parse is deliberately the permissive half of a two-step resolution: the caller
@@ -527,6 +551,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let signature_context = self
             .environment_header_scope(header, string_table)
             .with_file_visibility(Arc::clone(visibility))
+            .with_resolved_module_constants(Rc::clone(&self.resolved_module_constants))
             .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path));
 
         let owner_tokens = self.token_owner(header.tokens.source()).ok_or_else(|| {
@@ -563,7 +588,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &mut self.context.const_values,
             string_table,
             SignatureTypeFallbackPolicy::StrictCapacity,
-            crate::compiler_frontend::ast::statements::functions::SignatureDefaultMode::FoldNow,
+            default_mode,
             self.path_fork,
         )?;
         for warning in signature_context.take_emitted_warnings() {
@@ -763,7 +788,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     trait_name,
                     parameter.type_id,
                     public_root_file,
-                    parameter.span,
+                    parameter.binding_span,
                     trait_environment,
                 )?;
             }

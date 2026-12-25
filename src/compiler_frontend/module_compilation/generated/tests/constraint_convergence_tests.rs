@@ -71,6 +71,7 @@ fn summary_with_bits(
         uses_fast_semantics,
         may_trap,
         may_fail,
+        may_suspend: false,
     }
 }
 
@@ -171,9 +172,13 @@ fn dead_handler_module() -> (HirModule, OriginFunctionId) {
         )),
     }];
     module.start_function = Some(FunctionId(0));
-    module
-        .imported_call_summaries
-        .insert(provider.clone(), summary_with_bits(true, true, false));
+    module.imported_call_summaries.insert(
+        provider.clone(),
+        PublicCallSummary {
+            may_suspend: true,
+            ..summary_with_bits(true, true, false)
+        },
+    );
     (module, provider)
 }
 
@@ -203,6 +208,10 @@ fn dead_handler_calls_propagate_selected_fast_but_not_trap() {
     assert!(
         !caller.may_trap,
         "the dead handler must not contribute a trap"
+    );
+    assert!(
+        !caller.may_suspend,
+        "a call that never runs cannot suspend its caller"
     );
     assert!(!caller.may_fail);
 

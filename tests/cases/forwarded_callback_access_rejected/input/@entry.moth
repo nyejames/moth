@@ -1,0 +1,10 @@
+Kid = (title String)
+show {view {target Kid}, kid Kid:
+    view(kid)
+}
+relay {change {target ~Kid}, kid Kid:
+    show(change, kid)
+}
+kid = Kid("a")
+relay({target: ~target.title = "changed"}, kid)
+io.line(kid.title)

@@ -23,7 +23,7 @@ pub enum ExecutionConstraint {
     NotUseFastMath,
     /// No recoverable error or Moth-semantic trap escapes.
     NotFail,
-    /// The callable never suspends. Recognised in callable heads and not yet verified.
+    /// The callable never suspends. It applies to whole callables, never to a statement.
     NotSuspend,
 }
 
@@ -249,11 +249,17 @@ pub(crate) enum ConstraintOrigin {
     ///
     /// `trait_span` is the trait's own `must`, absent when another module declares the trait.
     Conformance { trait_span: Option<SourceSpan> },
+    /// The closure is passed to a callback parameter that states the constraint.
+    ///
+    /// `parameter_span` is that parameter's own `must`. It is absent when another module declares
+    /// the parameter or when every closure owes the constraint.
+    Closure { parameter_span: Option<SourceSpan> },
 }
 
 /// Where and why one boundary requires one constraint, as read from its obligations.
 ///
-/// `span` covers the authored `must NAME`, or the trait name in the conformance.
+/// `span` covers the authored `must NAME`, the trait name in the conformance
+/// or the closure's opening brace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConstraintSite {
     pub(crate) span: SourceSpan,
@@ -262,17 +268,19 @@ pub(crate) struct ConstraintSite {
 
 /// Every constraint one verified boundary must prove.
 ///
-/// WHAT: one site per constraint, the constraints whose site is a conformance with the traits' own
-///       `must` spans, and the authored constraints that a conformance requires as well.
-/// WHY: only the records that verification reads can hold a conformance, so authored syntax stays
+/// WHAT: one site per constraint, the constraints that a conformance or callback parameter imposes
+///       with its own `must` spans, and the authored constraints that a conformance requires as well.
+/// WHY: only the records that verification reads can hold an imposed one, so authored syntax stays
 ///      at one span per constraint. Removing an authored constraint that a trait also requires
 ///      doesn't lift the guarantee, so the diagnostic has to know.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConstraintObligations {
     sites: RequiredConstraints,
-    from_conformance: ConstraintSet,
+    imposed: ConstraintSet,
     authored_and_required_by_trait: ConstraintSet,
-    trait_sites: RequiredConstraints,
+    imposed_by: RequiredConstraints,
+    /// Whether `imposed` comes from a closure's callback parameter rather than from a conformance.
+    imposed_by_callback: bool,
 }
 
 impl From<RequiredConstraints> for ConstraintObligations {
@@ -293,31 +301,59 @@ impl ConstraintObligations {
         trait_span: Option<SourceSpan>,
     ) {
         if self.sites.require(constraint, conformance_span).is_ok() {
-            self.from_conformance.insert(constraint);
-            *self.trait_sites.slot_mut(constraint) = trait_span;
-        } else if !self.from_conformance.contains(constraint) {
+            self.imposed.insert(constraint);
+            *self.imposed_by.slot_mut(constraint) = trait_span;
+        } else if !self.imposed.contains(constraint) {
             self.authored_and_required_by_trait.insert(constraint);
         }
     }
 
+    /// The guarantees a closure owes: its own, its parameter's and never suspending.
+    pub(crate) fn for_closure(
+        authored: RequiredConstraints,
+        mut required: ConstraintSet,
+        parameter_sites: &RequiredConstraints,
+        closure_span: SourceSpan,
+    ) -> Self {
+        let mut owed = Self {
+            sites: authored,
+            imposed_by_callback: true,
+            ..Self::default()
+        };
+        required.insert(ExecutionConstraint::NotSuspend);
+        for constraint in required.iter() {
+            // A closure may repeat a guarantee. Its own `must` stays the reported site, but the
+            // parameter still requires it.
+            let _ = owed.sites.require(constraint, closure_span);
+            owed.imposed.insert(constraint);
+            *owed.imposed_by.slot_mut(constraint) = parameter_sites.span(constraint);
+        }
+        owed
+    }
+
     /// Add the guarantees that conformances require of this method.
     pub(crate) fn add_conformance_obligations(&mut self, owed: &Self) {
-        for constraint in owed.from_conformance.iter() {
+        for constraint in owed.imposed.iter() {
             if let Some(span) = owed.sites.span(constraint) {
-                self.require_from_conformance(constraint, span, owed.trait_sites.span(constraint));
+                self.require_from_conformance(constraint, span, owed.imposed_by.span(constraint));
             }
         }
     }
 
     /// Where and why this boundary requires `constraint`, if it does.
     pub(crate) fn site(&self, constraint: ExecutionConstraint) -> Option<ConstraintSite> {
-        let origin = if self.from_conformance.contains(constraint) {
-            ConstraintOrigin::Conformance {
-                trait_span: self.trait_sites.span(constraint),
-            }
-        } else {
+        let imposed_by = self.imposed_by.span(constraint);
+        let origin = if !self.imposed.contains(constraint) {
             ConstraintOrigin::Authored {
                 required_by_trait: self.authored_and_required_by_trait.contains(constraint),
+            }
+        } else if self.imposed_by_callback {
+            ConstraintOrigin::Closure {
+                parameter_span: imposed_by,
+            }
+        } else {
+            ConstraintOrigin::Conformance {
+                trait_span: imposed_by,
             }
         };
         self.sites

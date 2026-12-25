@@ -1352,6 +1352,8 @@ Direct calls distinguish module-local functions, stable cross-module functions a
 
 Closure formation records a private executable identity and its resolved environment. Reachable formation brings the body and its private dependencies into the link graph. Invocation executes the ordinary body with that environment and the completed arguments. HIR preserves authored argument evaluation order and uses the existing call, success/error and Never continuations for the resolved contract. Full bodies need no expression-body wrapper or alternate result protocol.
 
+HIR registers each callback contract once and every invocation refers to it. A backend uses the contract to agree on one physical calling shape, so closures for the same contract share one failure channel even when a particular body can't fail. The invoking body sees only the contract. The forming body also emits separate effect calls for a closure's exclusive captures, joined when those captures may come to share a value. They carry the effects found in the lowered closure body, so borrow validation checks the captures where they were lent. Setting, pushing or clearing entries of a built-in container writes only those entries. Any other use of a capture with `~` counts as writing everything inside it. Once every body summary has settled, borrow validation compares it with those effects and rejects a closure whose body edits part of a capture in a way that the effects leave out.
+
 Borrow validation resolves calls to access/effect summaries. Target validation and lowerers resolve executable targets through explicit graph, capability and link-plan inputs.
 
 ### Stage 6: borrow validation

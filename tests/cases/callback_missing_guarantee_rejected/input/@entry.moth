@@ -1,0 +1,17 @@
+total {must NOT_FAIL, read {-> I32} -> I32:
+    return read()
+}
+
+exact {must NOT_USE_FAST_MATH, read {-> F64} -> F64:
+    return read()
+}
+
+forwarded {must NOT_FAIL, read {-> I32} -> I32:
+    return plain(read)
+}
+
+plain {read {-> I32} -> I32:
+    return read()
+}
+
+io.line([:[total({: return 1})][exact({: return 1.0})][forwarded({: return 1})]])

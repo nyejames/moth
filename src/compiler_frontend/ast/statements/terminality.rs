@@ -229,6 +229,9 @@ pub(crate) struct NeverProofNode<K = PathId> {
 /// so depth-first materialisation rejects it as recursive generic instantiation (MOTH-RULE-0057)
 /// before this check runs.
 ///
+/// A closure passed to a Never call isn't an edge, because only the receiving body decides whether
+/// to run it. Declarations that lean on each other that way can only recurse, never return.
+///
 /// One iterative Tarjan pass over a flattened edge list keeps the check linear in declarations
 /// plus dependency edges; a per-declaration reachability search would rescan shared suffixes.
 pub(crate) fn never_proof_cycle<K: Copy + Eq + Hash>(

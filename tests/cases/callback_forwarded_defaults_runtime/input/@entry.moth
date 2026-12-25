@@ -1,0 +1,15 @@
+greet {say {must NOT_FAIL, name String, tail String = "!" -> String} -> String:
+    return [:[say("Rob")] [say("Emmy", tail = "?")] [say(name = "Huw")]]
+}
+outer {say {must NOT_FAIL, who String, ending String = "." -> String} -> String:
+    return [:[greet(say)] [say("Priya")]]
+}
+io.line(outer({who, ending: return [:[who][ending]]}))
+note {text String -> String:
+    io.line(text)
+    return copy text
+}
+pair {left {must NOT_FAIL, -> String}, right String, give {must NOT_FAIL, -> String} -> String:
+    return [:[left()][right][give()]]
+}
+io.line(pair({: return "l"}, right = note("one"), give = {: return note("two")}))

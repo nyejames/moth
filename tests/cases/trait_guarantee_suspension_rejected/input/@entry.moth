@@ -1,0 +1,29 @@
+@untrusted.js add_one
+
+WHOLE = {
+    must NOT_SUSPEND,
+    first {This -> I32},
+}
+
+ONE_METHOD = {
+    second {must NOT_SUSPEND, This -> I32},
+    third {This -> I32},
+}
+
+Cell = (value I32)
+
+first {this Cell -> I32:
+    return add_one(this.value)
+}
+
+second {this Cell -> I32:
+    return add_one(this.value)
+}
+
+third {this Cell -> I32:
+    return add_one(this.value)
+}
+
+Cell must WHOLE, ONE_METHOD
+
+io.line("unused")

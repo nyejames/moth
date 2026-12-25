@@ -220,6 +220,20 @@ pub(crate) fn lower_expression(
                 "Wasm lowering only supports empty Vec<String> collection literals in this pass"
             )
         }
+        HirExpressionKind::Closure { body, captures, .. } => {
+            let mut lowered = Vec::new();
+            for &capture in hir.expressions.values(*captures) {
+                lowered.push(lower_expression(context, capture, statements)?);
+            }
+            let body = context.module_context.function_map[body];
+            let dst = context.alloc_temp(WasmAbiType::Handle);
+            statements.push(WasmLirStmt::ClosureNew {
+                dst,
+                body,
+                captures: lowered,
+            });
+            Ok(dst)
+        }
         HirExpressionKind::MapLiteral(_) => crate::compiler_bug!(
             CompilerStage::BackendLowering,
             "Wasm hashmap literal reached lowering before backend feature validation"

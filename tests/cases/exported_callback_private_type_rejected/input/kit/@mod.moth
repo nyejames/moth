@@ -1,0 +1,8 @@
+Hidden = (
+    title String,
+)
+
+$export
+show {read {must NOT_FAIL, -> Hidden} -> String:
+    return read().title
+}

@@ -269,6 +269,48 @@ fn emit_permission_guards(
     }
 }
 
+/// Drop every test whose outcomes all ask for the same access.
+///
+/// WHY: each entry arrangement is replayed apart, so a write that never depended on one would
+///      otherwise be checked once per arrangement by every caller.
+fn merge_permission_guards(
+    mut requirements: BTreeSet<typed::PermissionRequirement>,
+) -> Vec<typed::PermissionRequirement> {
+    let mut pending: Vec<_> = requirements
+        .iter()
+        .filter(|requirement| !requirement.guard.literals().is_empty())
+        .cloned()
+        .collect();
+    while let Some(requirement) = pending.pop() {
+        if !requirements.contains(&requirement) {
+            continue;
+        }
+        let with = |guard| typed::PermissionRequirement {
+            target: requirement.target.clone(),
+            guard,
+            prefix: requirement.prefix.clone(),
+        };
+        for index in 0..requirement.guard.literals().len() {
+            let (merged, siblings) = requirement.guard.without_test(index);
+            let siblings: InlineVec<_> = siblings.map(with).collect();
+            if siblings
+                .iter()
+                .all(|sibling| requirements.contains(sibling))
+            {
+                for sibling in siblings.iter() {
+                    requirements.remove(sibling);
+                }
+                requirements.remove(&requirement);
+                let merged = with(merged);
+                requirements.insert(merged.clone());
+                pending.push(merged);
+                break;
+            }
+        }
+    }
+    requirements.into_iter().collect()
+}
+
 fn predicate_port(predicate: Predicate) -> PortId {
     match predicate {
         Predicate::Equal(_, port, _)
@@ -819,11 +861,13 @@ impl SparseFunction {
                                 state: &state,
                                 acyclic: self.transfer.recurring.is_empty(),
                                 entries: &entries,
+                                facts: &facts,
                                 entry_ports: &self.ports,
                                 entry_allocations: &entry_allocations,
                                 entry_views: &entry_views,
                                 retained: FxHashMap::default(),
                                 retained_cells: FxHashMap::default(),
+                                untouched: Vec::new(),
                                 loans: Vec::new(),
                                 uncovered: BTreeMap::new(),
                                 post: typed::Post::default(),
@@ -912,7 +956,7 @@ impl SparseFunction {
             success,
             error,
             may_retain: may_retain.into_iter().collect(),
-            permissions: permissions.into_iter().collect(),
+            permissions: merge_permission_guards(permissions),
         })
     }
 

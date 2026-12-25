@@ -139,6 +139,7 @@ fn param_declaration(
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
+        callback: None,
     }
 }
 

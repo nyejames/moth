@@ -1,0 +1,10 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """inner!
+ traits
+    renamed=Priya
+    picked=Priya
+    named=given"""

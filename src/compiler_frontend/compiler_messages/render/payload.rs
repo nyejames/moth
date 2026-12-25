@@ -581,6 +581,14 @@ fn invalid_trait_conformance_message(
             "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' has a different value mode.",
             reason_name()
         ),
+        Shape::CallbackAccessMismatch { parameter_index } => format!(
+            "'{target}' cannot conform{trait_text} because the callback in parameter {parameter_index} of '{}' disagrees about which inputs are `~`. Give each input the same access in both signatures.",
+            reason_name()
+        ),
+        Shape::CallbackGuaranteeMismatch { parameter_index } => format!(
+            "'{target}' cannot conform{trait_text} because the callback in parameter {parameter_index} of '{}' has different guarantees. The method must accept every callback that the requirement accepts.",
+            reason_name()
+        ),
         Shape::ParameterTypeMismatch {
             parameter_index,
             expected_type,

@@ -22,7 +22,11 @@ use crate::compiler_frontend::hir::statements::HirLocalDestination;
 /// expression (emit as a substituted expression template without call wrapping).
 pub(crate) enum LoweredCallTarget {
     FunctionName(String),
-    InlineExpression { template: String },
+    InlineExpression {
+        template: String,
+    },
+    /// The callee is the first argument.
+    FirstArgument,
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -68,6 +72,7 @@ impl<'hir> JsEmitter<'hir> {
                         "JavaScript backend received unresolved generated function target {identity:?}"
                     ))
                 }),
+            CallTarget::Callback(_) => Ok(LoweredCallTarget::FirstArgument),
             CallTarget::External(id) => {
                 self.referenced_external_functions.insert(*id);
                 let function_def = self
@@ -122,7 +127,12 @@ impl<'hir> JsEmitter<'hir> {
         args: HirValueRange,
         results: &[HirLocalDestination],
     ) -> Result<(), InfrastructureFailure> {
-        let call = self.lower_call_expression(target, args)?;
+        let mut call = self.lower_call_expression(target, args)?;
+        if matches!(target, CallTarget::Callback(_)) && !results.is_empty() {
+            // Only a callback that can't fail is called without a failure edge. It still returns
+            // the carrier that its function type promises.
+            call.push_str(".value");
+        }
         match results {
             [] => self.emit_line(&format!("{call};")),
             [result] => self.emit_value_destination(*result, &call)?,
@@ -199,6 +209,10 @@ impl<'hir> JsEmitter<'hir> {
                 {
                     return self.lower_retained_edge(*arg);
                 }
+                // The callee is read as the function value itself, never as a passed binding.
+                if index == 0 && matches!(target, CallTarget::Callback(_)) {
+                    return self.lower_expr(*arg);
+                }
                 let use_context = if !matches!(target, CallTarget::External(_))
                     || (index == 0 && text_call.is_some_and(|(_, needs_place)| needs_place))
                 {
@@ -213,6 +227,15 @@ impl<'hir> JsEmitter<'hir> {
         let call = match &lowered_target {
             LoweredCallTarget::FunctionName(name) => {
                 format!("{name}({})", args.join(", "))
+            }
+            LoweredCallTarget::FirstArgument => {
+                let (callee, args) = args.split_first().ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::BackendLowering,
+                        "JavaScript backend received a callback invocation without its callee",
+                    )
+                })?;
+                format!("({callee})({})", args.join(", "))
             }
             LoweredCallTarget::InlineExpression { template } => {
                 substitute_inline_expression(template, &args)?

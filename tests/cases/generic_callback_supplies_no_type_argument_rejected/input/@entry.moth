@@ -1,0 +1,4 @@
+choose type T {make {-> T} -> T:
+    return make()
+}
+io.line(choose({: return "a"}))

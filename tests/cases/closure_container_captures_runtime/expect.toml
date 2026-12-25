@@ -1,0 +1,11 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ containers
+    added=1
+    cleared=0
+    keyed=2
+    several=2-1-1-last!?-1
+    observed=log-x-2-changed-3
+    stored=1-kept
+    ticked=b"""

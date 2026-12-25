@@ -577,4 +577,31 @@ impl Guard {
         normalised.dedup();
         Some(Self(normalised))
     }
+
+    /// This guard without the test at `index`, and one guard for each other outcome of that test.
+    ///
+    /// The shorter guard covers exactly the entries that this guard and those others cover
+    /// between them.
+    pub(crate) fn without_test(&self, index: usize) -> (Self, impl Iterator<Item = Self> + '_) {
+        let (test, truth) = self.0[index];
+        let others = match test {
+            Predicate::Role(port, role) if truth => {
+                [Role::Slot, Role::WholeAlias, Role::ProjectedAlias]
+                    .into_iter()
+                    .filter(move |&other| other != role)
+                    .map(move |other| (Predicate::Role(port, other), true))
+                    .collect()
+            }
+            _ => vec![(test, !truth)],
+        };
+        let mut rest = self.0.clone();
+        rest.remove(index);
+        let siblings = others.into_iter().map(move |literal| {
+            let mut sibling = self.0.clone();
+            sibling[index] = literal;
+            sibling.sort_unstable();
+            Self(sibling)
+        });
+        (Self(rest), siblings)
+    }
 }

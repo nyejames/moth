@@ -1,0 +1,24 @@
+apply {action {value I32 -> I32}, value I32 -> I32:
+    return action(value)
+}
+safe {read {must NOT_FAIL, -> I32} -> I32:
+    return read()
+}
+wrong_result {-> I32:
+    return apply({value: return "text"}, 1)
+}
+unsettled {-> U64:
+    number = 1
+    return wide({: return number})
+}
+wide {read {-> U64} -> U64:
+    return read()
+}
+later {-> I32:
+    result = apply({value: return value + after}, 1)
+    after = 2
+    return result + after
+}
+weaker {read {-> I32} -> I32:
+    return safe(read)
+}

@@ -111,7 +111,7 @@ fn never_function_type_display_spells_a_bare_bang_after_the_arrow() {
 
     assert_eq!(
         display_type(function, &environment, &strings, paths.paths()),
-        "Function(I32 -> !)"
+        "{I32 -> !}"
     );
 }
 

@@ -124,6 +124,18 @@ impl<'hir> JsEmitter<'hir> {
                 }
             }
 
+            // `bind` evaluates the captures now and needs no runtime helper.
+            HirExpressionKind::Closure { body, captures, .. } => {
+                let mut bound = String::from("null");
+                for capture in self.hir.expressions.values(*captures) {
+                    bound.push_str(", ");
+                    bound.push_str(
+                        &self.lower_expression_for_use(*capture, JsValueUse::MothCallArgument)?,
+                    );
+                }
+                Ok(format!("{}.bind({bound})", self.function_name(*body)?))
+            }
+
             HirExpressionKind::MapLiteral(entries) => {
                 self.lower_map_literal(expression.ty, *entries)
             }

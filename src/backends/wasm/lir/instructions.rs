@@ -5,7 +5,8 @@
 //! before Wasm HIR-to-LIR lowering.
 
 use crate::backends::wasm::lir::types::{
-    WasmAbiType, WasmImportId, WasmLirBlockId, WasmLirFunctionId, WasmLirLocalId, WasmStaticDataId,
+    WasmAbiType, WasmImportId, WasmLirBlockId, WasmLirFunctionId, WasmLirLocalId, WasmLirSignature,
+    WasmStaticDataId,
 };
 use crate::backends::wasm::runtime::memory::WasmScalarStorageKind;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -522,6 +523,21 @@ pub(crate) enum WasmLirStmt {
         offset: u32,
         kind: WasmScalarStorageKind,
     },
+    /// Allocate a callback: the table slot of `body`, then one eight-byte slot per capture.
+    ///
+    /// A callback only lives for the call that receives it, so a capture keeps the value or handle
+    /// that its binding has when the callback forms.
+    ClosureNew {
+        dst: WasmLirLocalId,
+        body: WasmLirFunctionId,
+        captures: Vec<WasmLirLocalId>,
+    },
+    /// Read one capture back from the callback that a closure's body received.
+    LoadCapture {
+        dst: WasmLirLocalId,
+        callback: WasmLirLocalId,
+        index: u32,
+    },
     /// Store a typed scalar to linear memory at `address + offset`.
     ///
     /// Producers must validate the source value against its semantic scalar range first. The
@@ -538,12 +554,14 @@ pub(crate) enum WasmLirStmt {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WasmCalleeRef {
     /// Direct call to another lowered function.
     Function(WasmLirFunctionId),
     /// Call through imported host function.
     Import(WasmImportId),
+    /// Call through the callback passed as the first argument.
+    Callback(WasmLirSignature),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

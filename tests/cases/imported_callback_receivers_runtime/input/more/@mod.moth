@@ -1,0 +1,15 @@
+$export
+@kit Kid, KitError, run, each, edit, pick, read, relay
+
+$export
+twice {action {}, -> Error!:
+    run(action)!
+    run(action)!
+}
+
+$export
+pick_twice {make {must NOT_FAIL, seed I32 -> Kid} -> Kid:
+    first = pick(make)
+    second = make(4)
+    return Kid([:[first.title][second.title]])
+}

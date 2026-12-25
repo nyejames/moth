@@ -49,6 +49,7 @@ fn empty_public_call_summary() -> PublicCallSummary {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 
@@ -72,6 +73,7 @@ fn public_parameter() -> PublicParameterTypeSlot {
         )),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
+        callback: None,
     }
 }
 

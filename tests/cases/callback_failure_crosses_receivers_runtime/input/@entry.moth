@@ -1,0 +1,27 @@
+apply {value I32, change {value I32 -> I32} -> I32:
+    return change(value)
+}
+
+outer {value I32, change {value I32 -> I32} -> I32:
+    return apply(value, change)
+}
+
+big = 2_147_483_647
+kept = outer(big, {value: return value + 1}) catch then 7
+fine = outer(1, {value: return value + 1}) catch then 7
+direct = outer(big, {value: return value - 1}) catch then 7
+io.line([:[kept] [fine] [direct]])
+
+run {step {-> I32} -> I32:
+    return step()
+}
+
+repeat_action {action {}, count I32:
+    loop 0 to count |index| {
+        action()
+    }
+}
+
+total ~= 0
+repeat_action({: ~total += run({: return 5}) catch then 0}, 3) catch {}
+io.line([:[total]])

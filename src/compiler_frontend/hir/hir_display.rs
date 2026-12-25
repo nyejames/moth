@@ -737,6 +737,24 @@ impl<'a> HirDisplayContext<'a> {
                     .join(", ");
                 format!("{{{joined}}}")
             }
+            HirExpressionKind::Closure {
+                body,
+                captures,
+                exclusive,
+                ..
+            } => {
+                let joined = expressions
+                    .values(*captures)
+                    .iter()
+                    .enumerate()
+                    .map(|(index, capture)| {
+                        let access = if index < *exclusive as usize { "~" } else { "" };
+                        format!("{access}{}", self.render_expression(expressions, *capture))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("closure {body:?}[{joined}]")
+            }
             HirExpressionKind::Collection(elements) => {
                 let joined = expressions
                     .values(*elements)
@@ -895,6 +913,7 @@ impl<'a> HirDisplayContext<'a> {
             CallTarget::Generated(identity) => {
                 format!("generated {}", identity.declaration().defining_name())
             }
+            CallTarget::Callback(contract) => format!("callback {contract:?}"),
             CallTarget::External(id) => id.name().to_owned(),
         }
     }

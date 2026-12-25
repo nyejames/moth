@@ -13,9 +13,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings, ExternalJsLowering,
     ExternalNumericContract, ExternalPackageRegistry, ExternalParameter, ExternalRegistrationError,
     ExternalReturnAlias, ExternalReturnSlot, ExternalReturnsMut, ExternalReturnsView,
-    ExternalSignatureType, ExternalSymbolCategory, ExternalSymbolId, ExternalSymbolPath,
-    ExternalTypeDef, ExternalTypeId, IO_INPUT_EXTERNAL_TYPE_ID, TextConstEvalOp,
-    external_success_returns,
+    ExternalSignatureType, ExternalSuspension, ExternalSymbolCategory, ExternalSymbolId,
+    ExternalSymbolPath, ExternalTypeDef, ExternalTypeId, IO_INPUT_EXTERNAL_TYPE_ID,
+    TextConstEvalOp, external_success_returns,
 };
 use crate::compiler_frontend::external_packages::{external_never, external_returns};
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
@@ -75,6 +75,7 @@ fn return_slots_preserve_alias_metadata() {
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings::default(),
     };
 
@@ -128,6 +129,7 @@ fn register_function_rejects_duplicates() {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .unwrap();
@@ -141,6 +143,7 @@ fn register_function_rejects_duplicates() {
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings::default(),
     });
 
@@ -297,6 +300,7 @@ fn const_eval_registration_requires_trusted_core_origin_and_exact_signature() {
             ),
             const_eval: Some(ExternalConstEvalOp::Text(TextConstEvalOp::Contains)),
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         };
 
@@ -488,6 +492,7 @@ fn register_function_rejects_slots_without_a_moth_value() {
             return_contract: external_returns(returns, None),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         }
     };
@@ -825,6 +830,7 @@ fn empty_void_function(name: &str) -> ExternalFunctionDef {
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings::default(),
     }
 }
@@ -2541,6 +2547,7 @@ fn register_numeric_contract_function(
             ),
             const_eval: None,
             numeric_contract,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         },
     )
@@ -2700,4 +2707,50 @@ fn core_io_registers_total_reads_and_a_fallible_open() {
             .is_fallible(),
         "the trusted may_fail claim needs the registered fallible return contract"
     );
+}
+
+#[test]
+fn only_core_packages_may_register_suspension_facts() {
+    let definition = |suspension| ExternalFunctionDef {
+        name: "poll".to_owned(),
+        parameters: Vec::new(),
+        return_contract: external_returns(
+            external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
+            None,
+        ),
+        const_eval: None,
+        numeric_contract: ExternalNumericContract::Unknown,
+        suspension,
+        lowerings: ExternalFunctionLowerings::default(),
+    };
+    let register = |origin, suspension| {
+        let mut registry = ExternalPackageRegistry::default();
+        let path = match origin {
+            PackageOrigin::Core => "@core/test/suspension",
+            _ => "@builder/test/suspension",
+        };
+        let package = registry
+            .register_package(path, origin)
+            .expect("test package should register");
+        registry.register_function_in_package(
+            package,
+            ExternalFunctionId::Synthetic(9_100),
+            definition(suspension),
+        )
+    };
+
+    for suspension in [ExternalSuspension::Never, ExternalSuspension::Possible] {
+        assert!(
+            matches!(
+                register(PackageOrigin::Builder, suspension),
+                Err(ExternalRegistrationError::Infrastructure(_))
+            ),
+            "{suspension:?}"
+        );
+        assert!(
+            register(PackageOrigin::Core, suspension).is_ok(),
+            "{suspension:?}"
+        );
+    }
+    assert!(register(PackageOrigin::Builder, ExternalSuspension::Unknown).is_ok());
 }

@@ -1695,7 +1695,7 @@ fn phase_1_2_renderers_keep_source_language_terminology() {
         "cannot be empty",
         "User-defined cast evidence must be fully evaluable at compile time",
         "`value String? = none`",
-        "Callback slots are not supported yet",
+        "Keeping a callback after its call is not supported yet",
         "This template must be fully evaluated at compile time",
         "the pattern subject cannot be evaluated at compile time",
     ] {

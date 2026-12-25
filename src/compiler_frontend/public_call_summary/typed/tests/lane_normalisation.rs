@@ -326,6 +326,7 @@ fn local_normalisation_matches_legacy_on_error_posts() {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: true,
+        may_suspend: false,
     };
     let opaque_result = |source| Post {
         coverage: Coverage::Unresolved(vec![OpaqueClause {

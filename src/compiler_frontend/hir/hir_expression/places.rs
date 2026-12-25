@@ -33,7 +33,7 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(Vec<HirStatement>, HirPlace), HirConstructionFailure> {
         let metadata = place.metadata();
         let (mut prelude, mut hir_place, mut current_type) =
-            if let Some(local) = self.locals_by_name.get(&metadata.root).copied() {
+            if let Some(local) = self.local_for(&metadata.root)? {
                 let ty = self.local_type_id_or_error(local)?;
                 (Vec::new(), HirPlace::local(local), ty)
             } else {
@@ -182,7 +182,7 @@ impl<'a> HirBuilder<'a> {
         let region = self.current_region_or_error()?;
         let ty = self.lower_type_id(type_id)?;
 
-        if let Some(local_id) = self.locals_by_name.get(name).copied() {
+        if let Some(local_id) = self.local_for(name)? {
             return Ok(LoweredExpression {
                 prelude: vec![],
                 value: self.make_expression(
@@ -262,6 +262,9 @@ impl<'a> HirBuilder<'a> {
 
         if let Some(function_id) = self.functions_by_name.get(name).copied() {
             return Ok(CallTarget::Local(function_id));
+        }
+        if let Some(contract) = self.callbacks_by_name.get(name).copied() {
+            return Ok(CallTarget::Callback(contract));
         }
         if let Some(contract) = self.imported_functions_by_name.get(name) {
             return match &contract.target {

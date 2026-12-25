@@ -7,8 +7,8 @@ use crate::backends::wasm::hir_to_lir::ownership::insert_advisory_drops;
 use crate::backends::wasm::hir_to_lir::stmt::lower_statement;
 use crate::backends::wasm::hir_to_lir::terminator::lower_terminator;
 use crate::backends::wasm::lir::function::{WasmLirFunction, WasmLirFunctionOrigin};
-use crate::backends::wasm::lir::instructions::WasmLirTerminator;
-use crate::backends::wasm::lir::types::{WasmLirSignature, WasmLocalRole};
+use crate::backends::wasm::lir::instructions::{WasmLirStmt, WasmLirTerminator};
+use crate::backends::wasm::lir::types::{WasmAbiType, WasmLirSignature, WasmLocalRole};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -68,7 +68,7 @@ pub(crate) fn lower_function(
         &reachable_blocks,
         hir_function.id,
     )?;
-    alloc_function_locals(&mut function_context, &local_type_map);
+    let mut capture_loads = alloc_function_locals(&mut function_context, &local_type_map);
     for block_id in &reachable_blocks {
         function_context.alloc_block(*block_id);
     }
@@ -79,7 +79,11 @@ pub(crate) fn lower_function(
             block_by_id_or_error(function_context.module_context, *block_id, hir_function.id)?
                 .clone();
 
-        let mut lowered_statements = Vec::new();
+        let mut lowered_statements = if *block_id == hir_function.entry {
+            std::mem::take(&mut capture_loads)
+        } else {
+            Vec::new()
+        };
         let mut loop_step_trap = false;
         for statement in &hir_block.statements {
             if let HirStatementKind::LoopStepFailure { .. } = &statement.kind {
@@ -126,8 +130,12 @@ fn lower_function_signature(
 ) -> Result<WasmLirSignature, InfrastructureFailure> {
     let local_type_map = collect_local_type_map(context, reachable_blocks, function.id)?;
 
-    let mut params = Vec::with_capacity(function.params.len());
-    for local_id in &function.params {
+    let (captures, inputs) = split_captures(context, function);
+    let mut params = Vec::with_capacity(inputs.len() + 1);
+    if captures.is_some() {
+        params.push(WasmAbiType::Handle);
+    }
+    for local_id in inputs {
         let Some(type_id) = local_type_map.get(local_id).copied() else {
             return Err(InfrastructureFailure::lir_transformation(format!(
                 "Wasm lowering could not resolve parameter type for local {:?} in function {:?}",
@@ -151,20 +159,42 @@ fn lower_function_signature(
     Ok(WasmLirSignature { params, results })
 }
 
+/// Splits a closure body's captures from its inputs. Other functions have no captures.
+///
+/// WHY: a closure's body is only called through a callback, so it takes the callback in place of
+///      its captures and reads them from there.
+fn split_captures<'function>(
+    context: &WasmLirLoweringContext<'_>,
+    function: &'function HirFunction,
+) -> (Option<&'function [LocalId]>, &'function [LocalId]) {
+    match context.hir_module.function_origins.get(&function.id) {
+        Some(HirFunctionOrigin::Closure { captures }) => {
+            let (captures, inputs) = function.params.split_at(*captures as usize);
+            (Some(captures), inputs)
+        }
+        _ => (None, &function.params),
+    }
+}
+
+/// Allocates a function's locals and returns the loads that a closure's body starts with.
 fn alloc_function_locals(
     context: &mut WasmFunctionLoweringContext<'_, '_>,
     local_type_map: &FxHashMap<LocalId, TypeId>,
-) {
+) -> Vec<WasmLirStmt> {
     // WHAT: allocate parameter locals first.
     // WHY: stable argument ordering is required for call ABI correctness.
-    let param_set = context
-        .hir_function
-        .params
-        .iter()
-        .copied()
-        .collect::<FxHashSet<_>>();
+    let (captures, inputs) = split_captures(context.module_context, context.hir_function);
+    let param_set = inputs.iter().copied().collect::<FxHashSet<_>>();
+    let callback = captures.map(|captures| {
+        let local = context.alloc_local(
+            Some("callback".to_owned()),
+            WasmAbiType::Handle,
+            WasmLocalRole::Param,
+        );
+        (local, captures)
+    });
 
-    for param_local in &context.hir_function.params {
+    for param_local in inputs {
         let Some(type_id) = local_type_map.get(param_local).copied() else {
             crate::compiler_bug!(
                 CompilerStage::BackendLowering,
@@ -200,6 +230,18 @@ fn alloc_function_locals(
         );
         context.local_map.insert(local_id, lir_local);
     }
+
+    let mut loads = Vec::new();
+    if let Some((callback, captures)) = callback {
+        for (index, capture) in captures.iter().enumerate() {
+            loads.push(WasmLirStmt::LoadCapture {
+                dst: context.local_map[capture],
+                callback,
+                index: index as u32,
+            });
+        }
+    }
+    loads
 }
 
 fn collect_local_type_map(
@@ -282,7 +324,9 @@ fn build_debug_name(
 
 fn map_function_origin(origin: HirFunctionOrigin) -> WasmLirFunctionOrigin {
     match origin {
-        HirFunctionOrigin::Normal => WasmLirFunctionOrigin::Normal,
+        HirFunctionOrigin::Normal | HirFunctionOrigin::Closure { .. } => {
+            WasmLirFunctionOrigin::Normal
+        }
         HirFunctionOrigin::EntryStart => WasmLirFunctionOrigin::EntryStart,
     }
 }

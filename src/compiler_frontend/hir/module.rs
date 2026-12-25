@@ -23,7 +23,7 @@ use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::definitions::{FunctionTypeDefinition, TypeDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::external_packages::CallTarget;
+use crate::compiler_frontend::external_packages::{CallTarget, CallbackContractId};
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::failure_facts::HirFunctionFailureFacts;
@@ -45,6 +45,7 @@ use crate::compiler_frontend::symbols::path_interner::PathIdRemap;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use rustc_hash::FxHashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 // -------------------------
@@ -93,6 +94,14 @@ pub struct HirChoiceField {
 //  HIR Module Container
 // -------------------------
 
+/// What a closure effect in `HirModule::closure_effects` describes.
+#[derive(Debug, Clone)]
+pub(crate) struct ClosureEffect {
+    pub(crate) body: FunctionId,
+    /// The body's parameters that hold the effect's exclusive captures, which come first in it.
+    pub(crate) captures: Range<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct HirModule {
     pub expressions: HirExpressionStore,
@@ -125,6 +134,18 @@ pub struct HirModule {
         FxHashMap<ModulePrivateExecutableIdentity, FunctionId>,
     pub(crate) function_ids_by_generated: FxHashMap<GeneratedFunctionIdentity, FunctionId>,
     pub(crate) imported_call_summaries: FxHashMap<OriginFunctionId, PublicCallSummary>,
+    /// Contracts of callback parameters and of the closure effects listed in `closure_effects`.
+    /// HIR lowering fixes both.
+    pub(crate) callback_call_summaries: FxHashMap<CallbackContractId, PublicCallSummary>,
+    /// The authored name of each callback parameter.
+    pub(crate) callback_names: FxHashMap<CallbackContractId, String>,
+    /// Contracts for what a closure's body may do to its exclusive captures.
+    ///
+    /// WHAT: a call to one of these precedes the call that receives the closure. It passes the
+    ///       captures without a callee and exists for analysis alone, so targets emit nothing.
+    /// WHY: a receiver only knows its slot. The write belongs to the caller, whose own call
+    ///      analysis then handles it like any other write through an argument.
+    pub(crate) closure_effects: FxHashMap<CallbackContractId, ClosureEffect>,
     pub(crate) module_private_call_summaries:
         FxHashMap<ModulePrivateExecutableIdentity, PublicCallSummary>,
     pub(crate) generated_call_summaries: FxHashMap<GeneratedFunctionIdentity, PublicCallSummary>,
@@ -278,6 +299,11 @@ impl BlockIdRemap {
 }
 
 impl HirModule {
+    /// Whether a call only describes a closure's writes to its captures.
+    pub(crate) fn is_closure_effect(&self, target: &CallTarget) -> bool {
+        matches!(target, CallTarget::Callback(contract) if self.closure_effects.contains_key(contract))
+    }
+
     pub fn new() -> Self {
         Self {
             call_result_contracts: FxHashMap::default(),
@@ -293,6 +319,9 @@ impl HirModule {
             function_ids_by_private_origin: FxHashMap::default(),
             function_ids_by_generated: FxHashMap::default(),
             imported_call_summaries: FxHashMap::default(),
+            callback_call_summaries: FxHashMap::default(),
+            callback_names: FxHashMap::default(),
+            closure_effects: FxHashMap::default(),
             module_private_call_summaries: FxHashMap::default(),
             generated_call_summaries: FxHashMap::default(),
             ordered_call_descriptors: FxHashMap::default(),
@@ -338,7 +367,7 @@ impl HirModule {
                 .function_ids_by_generated
                 .get(identity.as_ref())
                 .copied(),
-            CallTarget::External(_) => None,
+            CallTarget::External(_) | CallTarget::Callback(_) => None,
         }
     }
 

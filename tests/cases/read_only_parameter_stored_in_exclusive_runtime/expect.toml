@@ -1,0 +1,7 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ stored
+    put=put
+    name=named
+    both=2"""

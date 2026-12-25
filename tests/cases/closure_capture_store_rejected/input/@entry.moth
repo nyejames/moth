@@ -1,0 +1,15 @@
+Owner = (name String)
+Task = (owner Owner)
+
+edit {change {task ~Task}, task ~Task:
+    change(~task)
+}
+
+name {-> String:
+    priya = Owner("Priya")
+    task ~= Task(Owner("Rob"))
+    edit({target: ~target.owner = priya}, ~task)
+    return task.owner.name
+}
+
+io.line(name())

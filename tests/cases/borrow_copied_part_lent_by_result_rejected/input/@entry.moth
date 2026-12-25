@@ -1,0 +1,11 @@
+Stats = (scores [I32])
+
+split {given Stats -> Stats, I32:
+    made = copy given
+    first = made.scores.get(0) catch then 0
+    return made, first
+}
+
+stats ~Stats, first = split(Stats([7, 8]))
+removed = ~stats.scores.remove(0) catch then 0
+io.line([:[first + removed]])

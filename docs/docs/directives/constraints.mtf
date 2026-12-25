@@ -197,7 +197,7 @@ re-exports preserve the guarantee.
 
 Moth-source packages are analysed normally. User-authored Rust host, browser
 JavaScript, WAT and WIT/component bindings cannot establish the absence of fast
-operations, traps or escaping failures from a type signature or package claim.
+operations, traps, escaping failures or waits from a type signature or package claim.
 Only compiler-maintained packages and approved vendored Rust libraries
 may have trusted evidence, issued through a compiler-controlled registration.
 Ordinary builder SDK and source registrations cannot grant that authority.
@@ -207,8 +207,9 @@ belongs to each callable. An approved implementation must declare which
 behaviours are possible rather than receiving `must NOT_USE_FAST_MATH` or `must NOT_FAIL`
 automatically. A trusted callable with known fast behaviour fails `must NOT_USE_FAST_MATH`.
 A trusted callable with possible traps or escaping errors fails `must NOT_FAIL`.
-An unknown callable fails both guarantees when reachable, including through a
-Moth-source wrapper. Unused foreign imports do not taint unrelated functions.
+Whether a callable can wait is registered separately, so a trusted numeric
+contract never proves `must NOT_SUSPEND`. An unknown callable fails each guarantee
+when reachable, including through a Moth-source wrapper. Unused foreign imports do not taint unrelated functions.
 
 This evidence concerns Moth semantic traps and recoverable errors, including
 required compiler-generated foreign value guards. Native host panics,

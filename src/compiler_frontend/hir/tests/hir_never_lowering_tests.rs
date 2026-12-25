@@ -636,6 +636,7 @@ fn private_failure_lane_installation_leaves_a_never_contract_unchanged() {
             uses_fast_semantics: false,
             may_trap: false,
             may_fail: false,
+            may_suspend: false,
         },
     );
     let mut type_environment = TypeEnvironment::new();
@@ -884,7 +885,7 @@ fn never_receiver_method_lowers_the_receiver_to_argument_slot_zero() {
 fn never_external_binding_lowers_to_an_external_terminating_call() {
     use crate::compiler_frontend::external_packages::{
         ExternalFunctionDef, ExternalFunctionLowerings, ExternalNumericContract,
-        ExternalPackageRegistry, external_never,
+        ExternalPackageRegistry, ExternalSuspension, external_never,
     };
 
     let mut path_fork = super::PathInternerFork::empty();
@@ -900,6 +901,7 @@ fn never_external_binding_lowers_to_an_external_terminating_call() {
             return_contract: external_never(),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("synthetic Never binding should register");
@@ -1019,6 +1021,7 @@ fn never_call_records_the_never_contract_for_an_imported_target() {
                 uses_fast_semantics: false,
                 may_trap: false,
                 may_fail: false,
+                may_suspend: false,
             },
             return_contract: FunctionReturnContract::Never,
         },
@@ -1106,6 +1109,7 @@ fn never_call_records_the_never_contract_for_a_generated_target() {
                 uses_fast_semantics: false,
                 may_trap: false,
                 may_fail: false,
+                may_suspend: false,
             },
             return_contract: FunctionReturnContract::Never,
         },
@@ -1313,6 +1317,7 @@ fn lane_split_moves_an_authored_terminator_location_to_the_success_block() {
             uses_fast_semantics: false,
             may_trap: false,
             may_fail: false,
+            may_suspend: false,
         },
     );
 

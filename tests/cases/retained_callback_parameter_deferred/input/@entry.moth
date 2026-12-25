@@ -1,0 +1,9 @@
+Widget = (value I32)
+
+configure {this ~Widget, on_ready {prepare {value I32 = 1}}, on_close {-> !} into this: }
+
+choose_value type T {format {value T -> T}, later T -> T: return later}
+
+make {owner ~Widget, on_change {value I32} into owner, on_open {} into return -> Widget:
+    return Widget(1)
+}

@@ -435,7 +435,7 @@ fn direct_callers_by_target(
     for (caller, target) in link_facts.direct_call_edges() {
         match &target {
             CallTarget::CrossModule(origin) if !is_active_public_origin(origin) => continue,
-            CallTarget::External(_) => continue,
+            CallTarget::External(_) | CallTarget::Callback(_) => continue,
             CallTarget::Local(_)
             | CallTarget::CrossModule(_)
             | CallTarget::ModulePrivate(_)
@@ -576,7 +576,7 @@ fn add_model_edges(
 ) {
     for target in targets {
         let callee = match target {
-            CallTarget::Local(_) | CallTarget::External(_) => None,
+            CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => None,
             CallTarget::CrossModule(origin) => {
                 if !base_public_origins.contains(&origin) {
                     None
@@ -1160,7 +1160,7 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
             CallTarget::Generated(identity) => {
                 live_generated.insert(*identity);
             }
-            CallTarget::Local(_) | CallTarget::External(_) => {}
+            CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => {}
         }
     }
     hir.imported_call_summaries
@@ -1173,6 +1173,7 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
         CallTarget::CrossModule(origin) => live_imported.contains(origin),
         CallTarget::ModulePrivate(identity) => live_private.contains(identity),
         CallTarget::Generated(identity) => live_generated.contains(identity.as_ref()),
+        CallTarget::Callback(_) => true,
         CallTarget::Local(_) | CallTarget::External(_) => false,
     };
     hir.ordered_call_descriptors
@@ -1734,6 +1735,7 @@ fn install_call_inputs<K: Clone + Eq + std::hash::Hash>(
         previous.uses_fast_semantics = summary.uses_fast_semantics;
         previous.may_trap = summary.may_trap;
         previous.may_fail = summary.may_fail;
+        previous.may_suspend = summary.may_suspend;
     }
 }
 
@@ -1751,6 +1753,7 @@ fn retained_call_failure(
         CallTarget::CrossModule(origin) => hir.imported_call_summaries.get(origin),
         CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get(identity),
         CallTarget::Generated(identity) => hir.generated_call_summaries.get(identity.as_ref()),
+        CallTarget::Callback(contract) => hir.callback_call_summaries.get(contract),
         CallTarget::External(_) => {
             crate::compiler_bug!(
                 CompilerStage::ProjectBuildAssembly,
@@ -1938,7 +1941,9 @@ fn builtin_failure_witness_search<'a>(
                     .function_ids_by_generated
                     .get(identity.as_ref())
                     .copied(),
-                CallTarget::CrossModule(_) | CallTarget::External(_) => None,
+                CallTarget::CrossModule(_) | CallTarget::External(_) | CallTarget::Callback(_) => {
+                    None
+                }
             };
             let Some(callee) = callee else {
                 hops.push(contributor.span);

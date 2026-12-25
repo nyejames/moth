@@ -961,6 +961,19 @@ pub(super) fn intern_generated_canonical_type(
             type_environment
                 .intern_generic_instance(nominal_id, interned_arguments.into_boxed_slice())
         }
+        CanonicalTypeIdentity::Function(function) => {
+            let key = function.intern_key(|nested| {
+                intern_generated_canonical_type(
+                    nested,
+                    type_environment,
+                    external_registry,
+                    nominal_source,
+                    string_table,
+                    path_fork,
+                )
+            })?;
+            type_environment.intern_function(key)
+        }
         CanonicalTypeIdentity::GenericParameter(_) => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,

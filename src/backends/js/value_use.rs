@@ -294,6 +294,7 @@ impl JsEmitter<'_> {
             CallTarget::Generated(identity) => {
                 self.hir.generated_call_summaries.get(identity.as_ref())
             }
+            CallTarget::Callback(contract) => self.hir.callback_call_summaries.get(contract),
             CallTarget::External(_) => None,
         }
     }

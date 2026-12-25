@@ -36,7 +36,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::{NumericOperator, Nu
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionDef, ExternalFunctionLowerings, ExternalNumericContract,
-    ExternalPackageRegistry, external_never,
+    ExternalPackageRegistry, ExternalSuspension, external_never,
 };
 use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirValueRange};
@@ -3168,6 +3168,7 @@ fn wasm_feature_validation_rejects_host_never_call_at_the_authored_call() {
             return_contract: external_never(),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("host Never function should register");

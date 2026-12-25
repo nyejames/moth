@@ -1,0 +1,224 @@
+Kid = (
+    title String
+)
+
+Model = (
+    kid Kid,
+    count I32
+)
+
+Label = (
+    text String
+)
+
+run {action {}:
+    action()
+}
+
+each {action {value I32}:
+    action(1)
+    action(2)
+}
+
+read_number {read {-> I32} -> I32:
+    return read()
+}
+
+edit {change {target ~Model}, model ~Model:
+    change(~model)
+    ~model.count += 1
+}
+
+pick {choose {left Kid, right Kid -> Kid}, left Kid, right Kid -> String:
+    chosen = choose(left, right)
+    return chosen.title
+}
+
+use_kid {action {kid Kid}, kid Kid:
+    action(kid)
+}
+
+bump {number ~I32:
+    ~number += 1
+}
+
+one {-> I32:
+    return 1
+}
+
+both {read {-> I32}, extra I32, target ~I32 -> I32:
+    ~target = 5
+    return read() + extra
+}
+
+strict {read {must NOT_SUSPEND, -> I32} -> I32:
+    return read()
+}
+
+-- No callback may suspend, so an ordinary one meets this guarantee already.
+relay {read {-> I32} -> I32:
+    return strict(read)
+}
+
+grow {this ~Model:
+    each({value: ~this.count += value})
+}
+
+show {this Label, format {text String, prefix String = "Label: " -> String} -> String:
+    return format(this.text)
+}
+
+counted {-> I32:
+    count ~I32 = 0
+    each({value: ~count += value})
+    each({value: bump(~count)})
+    run({: each({value: ~count += value * 10})})
+    return count
+}
+
+-- The write replaces what the caller knew about `count`.
+replaced {-> I32:
+    count ~I32 = 0
+    run({: ~count = 7})
+    return count + 1
+}
+
+pushed {-> I32:
+    items ~[I32] = [1]
+    each({value: ~items.push(value)})
+    ~items.push(9)
+    return items.length()
+}
+
+edited {-> String:
+    model ~= Model(Kid("a"), 1)
+    run({: ~model.kid.title = "b"})
+    ~model.grow()
+    first = [:[model.kid.title]-[model.count]]
+    run({: ~model = Model(Kid("c"), 8)})
+    ~model.kid.title = [:[model.kid.title]!]
+    return [:[first]-[model.kid.title]-[model.count]]
+}
+
+given {-> String:
+    model ~= Model(Kid("a"), 1)
+    edit({target:
+        ~target.count += 5
+        ~target.kid.title = "given"
+    }, ~model)
+    return [:[model.kid.title]-[model.count]]
+}
+
+-- A copied input stays separate from the captured value.
+copied {-> String:
+    kid = Kid("kid")
+    model ~= Model(Kid("a"), 1)
+    use_kid({given_kid: ~model.kid = copy given_kid}, kid)
+    ~model.kid.title = "changed"
+    return [:[kid.title]-[model.kid.title]]
+}
+
+written {-> String:
+    text ~= "a"
+    run({: ~text = [:[text]b]})
+    run({: ~text = [:[text]c]})
+    return text
+}
+
+last {-> I32:
+    latest ~I32? = none
+    each({value: ~latest = value})
+    if latest {
+        case |number|: return number
+        case none: return 0
+    }
+}
+
+separate {-> I32:
+    count ~I32 = 1
+    other ~I32 = 2
+    return both({: return count}, one(), ~other) + other
+}
+
+-- A mutable name for a captured value writes that value.
+renamed {-> I32:
+    count ~I32 = 0
+    latest ~I32? = 1
+    run({:
+        alias ~= count
+        ~alias = 20
+        if latest is |~number| { ~number += 1 }
+    })
+    if latest is |number| { return count + number }
+    return 0
+}
+
+pair {-> I32, I32:
+    return 4, 5
+}
+
+updated {-> I32:
+    count ~I32 = 0
+    run({:
+        other, ~count = pair()
+        ~count += other
+    })
+    return count
+}
+
+-- Reading `owner` lends nothing to `model`, so both stay separate afterwards.
+beside {-> String:
+    owner ~= Kid("a")
+    model ~= Model(Kid("m"), 1)
+    use_kid({passed: run({: if passed.title is "k" { ~model.count += 1 }})}, Kid("k"))
+    run({: if owner.title is "a" { ~model.count += 1 }})
+    ~owner.title = "changed"
+    ~model.kid.title = "own"
+    return [:[owner.title]-[model.kid.title]-[model.count]]
+}
+
+swap {change {target ~Model, kid Kid}, model ~Model, kid Kid:
+    change(~model, kid)
+}
+
+-- An input that the closure only reads needs a copy before it is stored in another.
+swapped {-> String:
+    count ~I32 = 0
+    kid = Kid("k")
+    model ~= Model(Kid("a"), 1)
+    swap({target, given_kid:
+        ~target.kid = copy given_kid
+        ~count += 1
+    }, ~model, kid)
+    return [:[model.kid.title]-[count]]
+}
+
+-- A failure leaves the writes made before it.
+parsed {text String -> I32:
+    count ~I32 = 1
+    number = read_number({:
+        ~count += 1
+        return cast text
+    }) catch then 50
+    return number + count
+}
+
+io.line([: exclusive
+    counted=[counted()]
+    replaced=[replaced()]
+    pushed=[pushed()]
+    edited=[edited()]
+    given=[given()]
+    copied=[copied()]
+    written=[written()]
+    last=[last()]
+    separate=[separate()]
+    renamed=[renamed()]
+    updated=[updated()]
+    beside=[beside()]
+    swapped=[swapped()]
+    parsed=[parsed("3")],[parsed("x")]
+    relay=[relay({: return 3})]
+    picked=[pick({left, right: return right}, Kid("left"), Kid("right"))]
+    shown=[Label("Priya").show({text, prefix: return [:[prefix][text]]})]
+])

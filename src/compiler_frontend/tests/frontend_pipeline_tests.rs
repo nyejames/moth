@@ -67,7 +67,7 @@ use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAbiType, ExternalAccessKind, ExternalFunctionDef,
     ExternalFunctionLowerings, ExternalNumericContract, ExternalParameter, ExternalReturnSlot,
-    ExternalSignatureType,
+    ExternalSignatureType, ExternalSuspension,
 };
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
@@ -730,6 +730,7 @@ fn function_origins(hir: &HirModule) -> Vec<HirFunctionOrigin> {
     origins.sort_by_key(|origin| match origin {
         HirFunctionOrigin::EntryStart => 0,
         HirFunctionOrigin::Normal => 1,
+        HirFunctionOrigin::Closure { .. } => 2,
     });
     origins
 }
@@ -2367,6 +2368,7 @@ fn implicit_failure_lanes_and_builtin_catch_preserve_float_integrity_guards() {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("float host signature must register");
@@ -6012,6 +6014,7 @@ fn implicit_failure_zero_success_host_catch_lowers_pending_numeric_argument() {
             return_contract: external_returns(vec![], Some(ExternalSignatureType::BuiltinError)),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("fallible host test signature must register");
@@ -6091,6 +6094,7 @@ fn implicit_failure_catches_keep_external_float_checks_on_function_boundary() {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("float host signature must register");
@@ -6130,6 +6134,7 @@ fn implicit_failure_catches_keep_external_float_checks_on_function_boundary() {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("float host signature must register");

@@ -90,6 +90,7 @@ fn empty_summary() -> PublicCallSummary {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 
@@ -110,6 +111,7 @@ fn function_record(
                 )),
                 access: crate::compiler_frontend::public_call_summary::PublicCallParameterAccess::Shared,
                 folded_default: None,
+                callback: None,
             })
             .collect(),
         return_contract: PublicCallableReturnContract::Returns {
@@ -1020,6 +1022,10 @@ fn disagreeing_provider_summary_constraint_bits_fail_deterministically() {
         Widening {
             name: "recoverable failure",
             apply: |summary| summary.may_fail = true,
+        },
+        Widening {
+            name: "suspension",
+            apply: |summary| summary.may_suspend = true,
         },
     ];
 

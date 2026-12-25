@@ -18,11 +18,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
 use crate::compiler_frontend::compiler_messages::render::{
-    render_empty_collection_type_ambiguity, render_incompatible_choice_comparison,
-    render_invalid_const_access, render_invalid_mutable_access, render_multiple_mutable_borrows,
-    render_shared_mutable_conflict, render_type_mismatch, render_unsupported_backend_feature,
-    render_unsupported_external_function, render_unsupported_operator_types,
-    render_use_of_uninitialized_local,
+    render_captured_value_escapes, render_empty_collection_type_ambiguity,
+    render_incompatible_choice_comparison, render_invalid_const_access,
+    render_invalid_mutable_access, render_multiple_mutable_borrows, render_shared_mutable_conflict,
+    render_type_mismatch, render_unsupported_backend_feature, render_unsupported_external_function,
+    render_unsupported_operator_types, render_use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticOperator, DiagnosticPlace, DiagnosticSeverity,
@@ -99,6 +99,8 @@ unit_code! {
         OverlappingAccess = 2,
         AliasedValueRequiresExclusiveAccess = 3,
         RetainedMapKey = 4,
+        RetainedByClosure = 5,
+        EditedIndirectlyByClosure = 6,
     }
 }
 
@@ -267,6 +269,36 @@ pub(crate) fn use_of_uninitialized_local(
     DiagnosticDraft::with_facts(&USE_OF_UNINITIALIZED_LOCAL, span, |cursor| {
         cursor.push::<PlaceFact>(&place)
     })
+}
+
+diagnostic_family! {
+    CAPTURED_VALUE_ESCAPES {
+        internal: 5011,
+        stable: "MOTH-BORROW-0011",
+        category: DiagnosticCategory::Borrow,
+        severity: DiagnosticSeverity::Error,
+        title: "Callback result outlives a captured value",
+        facts: [place: PlaceFact],
+        labels: [LabelMessageCode::CAPTURED_VALUE_DECLARED],
+        extra: None,
+        ctor: manual,
+        view: CapturedValueEscapesView,
+        render: render_captured_value_escapes,
+    }
+}
+
+pub(crate) fn captured_value_escapes(
+    place: DiagnosticPlace,
+    declared: Option<SourceSpan>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let draft = DiagnosticDraft::with_facts(&CAPTURED_VALUE_ESCAPES, span, |cursor| {
+        cursor.push::<PlaceFact>(&place)
+    });
+    match declared {
+        Some(_) => draft.with_label(declared, Some(LabelDraftMessage::CapturedValueDeclared)),
+        None => draft,
+    }
 }
 
 diagnostic_family! {
@@ -671,6 +703,7 @@ diagnostic_family! {
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     TYPE_MISMATCH,
     USE_OF_UNINITIALIZED_LOCAL,
+    CAPTURED_VALUE_ESCAPES,
     INVALID_CONST_ACCESS,
     EMPTY_COLLECTION_TYPE_AMBIGUITY,
     UNSUPPORTED_OPERATOR_TYPES,

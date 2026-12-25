@@ -1,0 +1,21 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ exclusive
+    counted=35
+    replaced=8
+    pushed=4
+    edited=b-4-c!-8
+    given=given-7
+    copied=kid-changed
+    written=abc
+    last=2
+    separate=7
+    renamed=22
+    updated=9
+    beside=changed-own-3
+    swapped=k-1
+    parsed=5,52
+    relay=3
+    picked=right
+    shown=Label: Priya"""

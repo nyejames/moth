@@ -1061,7 +1061,7 @@ fn native_fresh_slot_excludes_actuals_but_can_share_with_another_native_slot() {
     use crate::compiler_frontend::external_packages::{
         CallTarget, ExternalAbiType, ExternalAccessKind, ExternalFunctionDef,
         ExternalFunctionLowerings, ExternalNumericContract, ExternalParameter, ExternalReturnSlot,
-        external_returns,
+        ExternalSuspension, external_returns,
     };
     use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
     use crate::compiler_frontend::hir::ids::HirNodeId;
@@ -1105,6 +1105,7 @@ probe {  -> String:\n\
                     return_contract: external_returns(slots, None),
                     const_eval: None,
                     numeric_contract: ExternalNumericContract::Unknown,
+                    suspension: ExternalSuspension::Unknown,
                     lowerings: ExternalFunctionLowerings::default(),
                 })
                 .expect("native fixture registration")

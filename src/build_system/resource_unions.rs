@@ -277,9 +277,7 @@ fn append_exported_declaration_resources(
     match &declaration.semantics {
         PublicDeclarationSemantics::Function(function) => {
             for parameter in &function.parameters {
-                if let Some(default) = &parameter.folded_default {
-                    append_public_folded_value(union, default);
-                }
+                parameter.visit_defaults(&mut |default| append_public_folded_value(union, default));
             }
         }
         PublicDeclarationSemantics::Custom(custom) => {
@@ -295,9 +293,8 @@ fn append_exported_declaration_resources(
             }
             for method in &custom.receiver_methods {
                 for parameter in &method.parameters {
-                    if let Some(default) = &parameter.folded_default {
-                        append_public_folded_value(union, default);
-                    }
+                    parameter
+                        .visit_defaults(&mut |default| append_public_folded_value(union, default));
                 }
             }
         }

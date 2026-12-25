@@ -217,6 +217,7 @@ fn parse_args_with_parameter_names(
     let expectations = parameter_names
         .iter()
         .map(|name| ParameterExpectation {
+            callback: None,
             name: Some(string_table.intern(name)),
             expected_type: ExpectedParameterType::UnknownExternal,
             access_mode: ExpectedAccessMode::Shared,
@@ -632,12 +633,14 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
     let i32_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let expectations = [
         ParameterExpectation {
+            callback: None,
             name: Some(string_table.intern("first")),
             expected_type: ExpectedParameterType::Known(i32_type_id),
             access_mode: ExpectedAccessMode::Mutable,
             default_value: None,
         },
         ParameterExpectation {
+            callback: None,
             name: Some(string_table.intern("second")),
             expected_type: ExpectedParameterType::Known(i32_type_id),
             access_mode: ExpectedAccessMode::Shared,
@@ -646,6 +649,7 @@ fn final_validation_consumes_retained_slots_for_defaults_and_access_policy() {
             ), None).expect("fixture default"))),
         },
         ParameterExpectation {
+            callback: None,
             name: Some(string_table.intern("third")),
             expected_type: ExpectedParameterType::Known(i32_type_id),
             access_mode: ExpectedAccessMode::Shared,
@@ -730,6 +734,7 @@ fn flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans() {
     );
     let destinations = [sequence, map, sequence, map];
     let expectations = destinations.map(|ty| ParameterExpectation {
+        callback: None,
         name: None,
         expected_type: ExpectedParameterType::Known(ty),
         access_mode: ExpectedAccessMode::Shared,
@@ -797,6 +802,7 @@ fn argument_shape_does_not_type_independent_bracket_operands() {
 #[test]
 fn whole_numeric_call_arguments_use_f64_parameter_destinations() {
     let expectation = [ParameterExpectation {
+        callback: None,
         name: None,
         expected_type: ExpectedParameterType::Known(builtin_type_ids::fixed_scalar(
             FixedScalar::F64,

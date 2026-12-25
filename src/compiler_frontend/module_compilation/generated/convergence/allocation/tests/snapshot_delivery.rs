@@ -35,8 +35,8 @@ use crate::compiler_frontend::hir::private_failure_lane::PrivateFailureLaneRecei
 use crate::compiler_frontend::module_compilation::GeneratedFunctionSidecar;
 use crate::compiler_frontend::public_call_summary::typed::{
     BindingPost, CellPort, CellPost, EntryPort, ObjectRef, PathAccess, Permission,
-    PermissionTarget, PortId, Post, RetainedRoute, SupportId, TypedCallAllocationFacts,
-    ValueSource,
+    PermissionRequirement, PermissionTarget, PortId, Post, RetainedRoute, SupportId,
+    TypedCallAllocationFacts, ValueSource,
     guard::{Guard, IdentityKind, Predicate, Role},
     lane::{
         Component, Lane, OrderedDescriptor, OrderedFactor, OrderedProvider, OrderedStream, Product,
@@ -970,12 +970,25 @@ fn quotient_provider_row(
     };
     if delivery == QuotientDelivery::NestedHolders {
         assert!(matches!(facts.success, Lane::Decision(_)));
-        assert!(
-            facts
-                .permissions
-                .iter()
-                .any(|row| !row.guard.literals().is_empty())
-        );
+        // Every arrangement of holders needs the same access here. Ask once per arrangement, as
+        // a function whose access differs between them must.
+        let mut test = None;
+        facts
+            .success
+            .visit_guard_predicates(|predicate| test = test.or(Some(predicate)));
+        let test = test.expect("a decision tests something");
+        facts.permissions = facts
+            .permissions
+            .iter()
+            .flat_map(|requirement| {
+                assert!(requirement.guard.literals().is_empty());
+                [false, true].map(|truth| PermissionRequirement {
+                    guard: Guard::new([(test, truth)]).unwrap(),
+                    ..requirement.clone()
+                })
+            })
+            .collect();
+        facts.permissions.sort_unstable();
         return row;
     }
     if delivery == QuotientDelivery::ReturnedLoan {

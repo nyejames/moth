@@ -32,6 +32,7 @@ use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAbiType, ExternalFunctionDef, ExternalFunctionLowerings,
     ExternalNumericContract, ExternalParameter, ExternalReturnSlot, ExternalSignatureType,
+    ExternalSuspension,
 };
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirValueRange};
@@ -2949,6 +2950,7 @@ fn a_retained_native_slot_borrows_the_argument_without_aliasing_the_fresh_slot()
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("unknown external fixture registration should succeed");

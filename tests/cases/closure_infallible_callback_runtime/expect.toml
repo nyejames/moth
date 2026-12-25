@@ -1,0 +1,7 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ infallible
+    custom=2,3,typed
+    pair=4x
+    both=55"""

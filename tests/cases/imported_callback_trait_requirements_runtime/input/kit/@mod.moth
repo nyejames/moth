@@ -1,0 +1,61 @@
+$export
+SHOW = {
+    show {This, decorate {must NOT_FAIL, value This -> String} -> String},
+    edit {~This, change {must NOT_FAIL, target ~This, label String}},
+    pick {This, choose {must NOT_FAIL, left This, right This -> This} -> This}
+}
+
+
+$export
+describe type T is SHOW {value T, suffix String -> String:
+    return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
+}
+
+$export
+rename type T is SHOW {value ~T:
+    ~value.edit({target, label:
+        ~target.edit({inner, text: })
+    })
+}
+
+-- The wrapper's generic body needs the private trait and its evidence in the module that calls it.
+OWN_SHOW = {
+    show {This, decorate {must NOT_FAIL, value This -> String} -> String},
+    edit {~This, change {must NOT_FAIL, target ~This, label String}},
+    pick {This, choose {must NOT_FAIL, left This, right This -> This} -> This}
+}
+
+Kid = (
+    title String,
+)
+
+show {this Kid, decorate {must NOT_FAIL, kid Kid -> String} -> String:
+    return decorate(this)
+}
+
+edit {this ~Kid, change {must NOT_FAIL, kid ~Kid, label String}:
+    change(~this, "Rob")
+}
+
+pick {this Kid, choose {must NOT_FAIL, left Kid, right Kid -> Kid} -> Kid:
+    return choose(this, copy this)
+}
+
+Kid must OWN_SHOW
+
+inner_describe type T is OWN_SHOW {value T, suffix String -> String:
+    return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
+}
+
+inner_rename type T is OWN_SHOW {value ~T:
+    ~value.edit({target, label:
+        ~target.edit({inner, text: })
+    })
+}
+
+$export
+wrap type U {seed U, title String -> String:
+    kid ~= Kid(copy title)
+    inner_rename(~kid)
+    return inner_describe(kid, "?")
+}

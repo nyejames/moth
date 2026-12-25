@@ -304,6 +304,9 @@ pub(crate) fn compact_label_message_text(
         DurableLabelMessage::EarlierCaptureBinding => "binding first used here".to_owned(),
         DurableLabelMessage::ConflictingAccess => "earlier conflicting access here".to_owned(),
         DurableLabelMessage::MapKeyUse => "the map uses the retained key here".to_owned(),
+        DurableLabelMessage::CapturedValueDeclared => {
+            "the captured value is declared here".to_owned()
+        }
         DurableLabelMessage::EarlierMapKey => "the same key appears here first".to_owned(),
         DurableLabelMessage::ConstReferenceAcquired => "reference acquired here".to_owned(),
         DurableLabelMessage::ConstInvalidatingWrite => "invalidating write here".to_owned(),
@@ -399,6 +402,15 @@ pub(crate) fn compact_label_message_text(
             "this trait's guarantee is not satisfied".to_owned()
         }
         DurableLabelMessage::TraitConstraint => "the trait requires the guarantee here".to_owned(),
+        DurableLabelMessage::ClosureConstraint => {
+            "this closure's guarantee is not satisfied".to_owned()
+        }
+        DurableLabelMessage::CallbackConstraint => {
+            "the callback parameter requires the guarantee here".to_owned()
+        }
+        DurableLabelMessage::UnnamedCallbackInput => {
+            "the closure has no name for this input".to_owned()
+        }
         DurableLabelMessage::EarlierConstraint => "earlier constraint here".to_owned(),
         DurableLabelMessage::EarlierDocumentation => "earlier documentation here".to_owned(),
         DurableLabelMessage::ConstraintEvidence => {

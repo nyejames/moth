@@ -270,6 +270,12 @@ impl<'a> HirBuilder<'a> {
             CallTarget::Generated(identity) => self
                 .generated_fallible_results_by_identity
                 .get(identity.as_ref()),
+            CallTarget::Callback(_) => self
+                .module
+                .call_result_contracts
+                .get(target)
+                .and_then(HirFunctionReturnContract::ordinary)
+                .filter(|returns| returns.is_fallible()),
             CallTarget::External(_) => None,
         };
         results.cloned().ok_or_else(|| {

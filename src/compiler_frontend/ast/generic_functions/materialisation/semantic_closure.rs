@@ -9,18 +9,21 @@ use super::preparation_freeze::ModuleMaterialisationCapture;
 use super::stable_types::{
     GeneratedValueMaterialisationServices, GenericTemplateArtefact, MaterialisationNominalSource,
     StableCallableBinding, StableDeclarationBinding, StableFunctionSignature, StableFunctionTarget,
-    StableNominalBinding, const_store_error_into_prepared_failure,
+    StableNominalBinding, StableParameterType, const_store_error_into_prepared_failure,
 };
 use super::visibility::collect_namespace_source_paths;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionBody;
 use crate::compiler_frontend::ast::module_ast::environment::AstModuleEnvironment;
+use crate::compiler_frontend::ast::statements::functions::{
+    CallbackContract, FunctionParameter, FunctionSignature,
+};
+use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
-use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -40,8 +43,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, Path
 use crate::compiler_frontend::symbols::string_interning::{FrozenStringTable, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitParameter, ResolvedTraitRequirement,
-    TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
 };
 use crate::compiler_frontend::traits::environment::trait_this_name;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
@@ -51,8 +53,8 @@ use crate::compiler_frontend::traits::evidence::environment::{
 use crate::compiler_frontend::traits::ids::TraitEvidenceId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 /// Module-owned facts needed to reconstruct private declarations referenced by retained bodies.
 ///
 /// Public/imported declarations continue to use the published declaration closure retained by
@@ -162,10 +164,16 @@ struct StablePrivateTrait {
 struct StablePrivateTraitRequirement {
     name: String,
     receiver_mutable: bool,
-    parameters: Box<[StablePrivateTraitParameter]>,
-    return_contract: StableTraitReturnContract,
+    signature: StableTraitSignature,
     constraints: ConstraintSet,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
+}
+
+/// Frozen parameters and return contract of one private trait requirement, or of a callback in it.
+#[derive(Clone)]
+struct StableTraitSignature {
+    parameters: Box<[StablePrivateTraitParameter]>,
+    return_contract: StableTraitReturnContract,
 }
 
 /// Frozen whole return contract of one private trait requirement.
@@ -202,8 +210,17 @@ struct StableTraitReturns {
 struct StablePrivateTraitParameter {
     name: PathId,
     value_mode: ValueMode,
-    parameter_type: StableTraitTypeBlueprint,
+    parameter_type: StableTraitParameterType,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
+}
+
+#[derive(Clone)]
+enum StableTraitParameterType {
+    Value(StableTraitTypeBlueprint),
+    Callback {
+        signature: StableTraitSignature,
+        constraints: ConstraintSet,
+    },
 }
 
 #[derive(Clone)]
@@ -234,22 +251,47 @@ impl StablePrivateTrait {
         self.canonical_path = remap.get(self.canonical_path);
         self.source_file = remap.get(self.source_file);
         for requirement in &mut self.requirements {
-            requirement.remap_path_ids(remap);
+            requirement.signature.remap_path_ids(remap);
         }
     }
 }
 
-impl StablePrivateTraitRequirement {
+impl StableTraitSignature {
     fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         for parameter in &mut self.parameters {
-            parameter.remap_path_ids(remap);
+            parameter.name = remap.get(parameter.name);
+            if let StableTraitParameterType::Callback { signature, .. } =
+                &mut parameter.parameter_type
+            {
+                signature.remap_path_ids(remap);
+            }
+        }
+    }
+
+    fn collect_nominal_identities(&self, identities: &mut FxHashSet<CanonicalTypeIdentity>) {
+        for parameter in &self.parameters {
+            match &parameter.parameter_type {
+                StableTraitParameterType::Value(value) => {
+                    value.collect_nominal_identities(identities)
+                }
+                StableTraitParameterType::Callback { signature, .. } => {
+                    signature.collect_nominal_identities(identities)
+                }
+            }
+        }
+        if let Some(returns) = self.return_contract.ordinary() {
+            for returned in returns.success.iter().chain(returns.error.iter()) {
+                returned.collect_nominal_identities(identities);
+            }
         }
     }
 }
 
-impl StablePrivateTraitParameter {
-    fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        self.name = remap.get(self.name);
+impl StableTraitTypeBlueprint {
+    fn collect_nominal_identities(&self, identities: &mut FxHashSet<CanonicalTypeIdentity>) {
+        if let Self::Type(blueprint) = self {
+            blueprint.collect_nominal_identities(identities);
+        }
     }
 }
 
@@ -268,9 +310,14 @@ impl StablePrivateEvidence {
 impl StableFunctionSignature {
     fn collect_nominal_identities(&self, identities: &mut FxHashSet<CanonicalTypeIdentity>) {
         for parameter in &self.parameters {
-            parameter
-                .parameter_type
-                .collect_nominal_identities(identities);
+            match &parameter.parameter_type {
+                StableParameterType::Value(blueprint) => {
+                    blueprint.collect_nominal_identities(identities)
+                }
+                StableParameterType::Callback { signature, .. } => {
+                    signature.collect_nominal_identities(identities)
+                }
+            }
             if let Some(default) = &parameter.folded_default {
                 default.visit_type_identities(&mut |identity| {
                     collect_reachable_nominal_identities(identity, identities);
@@ -402,7 +449,6 @@ pub(super) fn install_private_semantic_closure(
     context: &ModuleMaterialisationContext,
     environment: &mut AstModuleEnvironment,
     services: &mut GeneratedValueMaterialisationServices<'_>,
-    template_ir_store: &Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     string_table: &mut StringTable,
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
 ) -> Result<(), PreparedFailure> {
@@ -428,66 +474,18 @@ pub(super) fn install_private_semantic_closure(
             } else {
                 TraitReceiverRequirement::Immutable { this_type }
             };
-            let parameters = stable_requirement
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    Ok(ResolvedTraitParameter {
-                        name: parameter.name,
-                        value_mode: parameter.value_mode,
-                        type_id: intern_stable_trait_type(
-                            &parameter.parameter_type,
-                            this_type,
-                            nominal_source,
-                            &mut environment.type_environment,
-                            external_package_registry,
-                            template_ir_store,
-                            string_table,
-                            path_fork,
-                        )?,
-                        span: parameter.span,
-                    })
-                })
-                .collect::<Result<Vec<_>, PreparedFailure>>()?;
-            let return_contract = match &stable_requirement.return_contract {
-                StableTraitReturnContract::Returns(returns) => {
-                    FunctionReturnContract::Returns(CallableReturnShape::from_slots(
-                        returns
-                            .success
-                            .iter()
-                            .map(|returned| {
-                                intern_stable_trait_type(
-                                    returned,
-                                    this_type,
-                                    nominal_source,
-                                    &mut environment.type_environment,
-                                    external_package_registry,
-                                    template_ir_store,
-                                    string_table,
-                                    path_fork,
-                                )
-                            })
-                            .collect::<Result<Vec<_>, PreparedFailure>>()?,
-                        returns
-                            .error
-                            .as_ref()
-                            .map(|returned| {
-                                intern_stable_trait_type(
-                                    returned,
-                                    this_type,
-                                    nominal_source,
-                                    &mut environment.type_environment,
-                                    external_package_registry,
-                                    template_ir_store,
-                                    string_table,
-                                    path_fork,
-                                )
-                            })
-                            .transpose()?,
-                    ))
-                }
-                StableTraitReturnContract::Never => FunctionReturnContract::Never,
-            };
+            let FunctionSignature {
+                parameters,
+                return_contract,
+            } = intern_stable_trait_signature(
+                &stable_requirement.signature,
+                this_type,
+                nominal_source,
+                &mut environment.type_environment,
+                external_package_registry,
+                string_table,
+                path_fork,
+            )?;
             requirements.push(ResolvedTraitRequirement {
                 id: requirement_id,
                 name: string_table.intern(&stable_requirement.name),
@@ -630,19 +628,98 @@ pub(super) fn install_private_semantic_closure(
     Ok(())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "stable trait interning keeps the blueprint, this type, nominal source, mutable type environment, registry, template store, and mutable string/path forks as separate borrows"
-)]
+fn intern_stable_trait_signature(
+    stable: &StableTraitSignature,
+    this_type: TypeId,
+    nominal_source: &impl MaterialisationNominalSource,
+    type_environment: &mut TypeEnvironment,
+    external_package_registry: &ExternalPackageRegistry,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<FunctionSignature, PreparedFailure> {
+    let mut parameters = Vec::with_capacity(stable.parameters.len());
+    for parameter in &stable.parameters {
+        let (type_id, callback) = match &parameter.parameter_type {
+            StableTraitParameterType::Value(value) => (
+                intern_stable_trait_type(
+                    value,
+                    this_type,
+                    nominal_source,
+                    type_environment,
+                    external_package_registry,
+                    string_table,
+                    path_fork,
+                )?,
+                None,
+            ),
+            StableTraitParameterType::Callback {
+                signature,
+                constraints,
+            } => {
+                let signature = intern_stable_trait_signature(
+                    signature,
+                    this_type,
+                    nominal_source,
+                    type_environment,
+                    external_package_registry,
+                    string_table,
+                    path_fork,
+                )?;
+                (
+                    intern_resolved_function_signature(&signature, type_environment),
+                    Some(Arc::new(CallbackContract {
+                        signature,
+                        constraints: *constraints,
+                        constraint_sites: RequiredConstraints::default(),
+                    })),
+                )
+            }
+        };
+        parameters.push(FunctionParameter {
+            id: parameter.name,
+            type_id,
+            value_mode: parameter.value_mode,
+            default: None,
+            binding_span: parameter.span,
+            callback,
+        });
+    }
+    let return_contract = match &stable.return_contract {
+        StableTraitReturnContract::Returns(returns) => {
+            let mut intern = |returned| {
+                intern_stable_trait_type(
+                    returned,
+                    this_type,
+                    nominal_source,
+                    type_environment,
+                    external_package_registry,
+                    string_table,
+                    path_fork,
+                )
+            };
+            FunctionReturnContract::from_slots(
+                returns
+                    .success
+                    .iter()
+                    .map(&mut intern)
+                    .collect::<Result<Vec<_>, _>>()?,
+                returns.error.as_ref().map(intern).transpose()?,
+            )
+        }
+        StableTraitReturnContract::Never => FunctionReturnContract::Never,
+    };
+    Ok(FunctionSignature {
+        parameters,
+        return_contract,
+    })
+}
+
 fn intern_stable_trait_type(
     blueprint: &StableTraitTypeBlueprint,
     this_type: TypeId,
     nominal_source: &impl MaterialisationNominalSource,
     type_environment: &mut TypeEnvironment,
     external_package_registry: &ExternalPackageRegistry,
-    _template_ir_store: &Rc<
-        RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>,
-    >,
     string_table: &mut StringTable,
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
 ) -> Result<TypeId, PreparedFailure> {
@@ -748,41 +825,11 @@ impl ModuleMaterialisationCapture {
                 .requirements
                 .iter()
                 .map(|requirement| {
-                    let parameters = requirement
-                        .parameters
-                        .iter()
-                        .map(|parameter| {
-                            Ok(StablePrivateTraitParameter {
-                                name: parameter.name,
-                                value_mode: parameter.value_mode,
-                                parameter_type: self.stable_trait_type(
-                                    parameter.type_id,
-                                    definition.this_type,
-                                )?,
-                                span: parameter.span,
-                            })
-                        })
-                        .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
-                    let return_contract = match &requirement.return_contract {
-                        FunctionReturnContract::Returns(returns) => {
-                            StableTraitReturnContract::Returns(StableTraitReturns {
-                                success: returns
-                                    .success()
-                                    .iter()
-                                    .map(|type_id| {
-                                        self.stable_trait_type(*type_id, definition.this_type)
-                                    })
-                                    .collect::<Result<Box<[_]>, InfrastructureFailure>>()?,
-                                error: returns
-                                    .error()
-                                    .map(|type_id| {
-                                        self.stable_trait_type(type_id, definition.this_type)
-                                    })
-                                    .transpose()?,
-                            })
-                        }
-                        FunctionReturnContract::Never => StableTraitReturnContract::Never,
-                    };
+                    let signature = self.stable_trait_signature(
+                        &requirement.parameters,
+                        &requirement.return_contract,
+                        definition.this_type,
+                    )?;
                     let receiver_mutable = matches!(
                         requirement.receiver,
                         crate::compiler_frontend::traits::definitions::TraitReceiverRequirement::Mutable { .. }
@@ -790,8 +837,7 @@ impl ModuleMaterialisationCapture {
                     Ok(StablePrivateTraitRequirement {
                         name: self.string_table.resolve(requirement.name).to_owned(),
                         receiver_mutable,
-                        parameters,
-                        return_contract,
+                        signature,
                         constraints: requirement.constraints,
                         span: requirement.span,
                     })
@@ -897,6 +943,58 @@ impl ModuleMaterialisationCapture {
                 .then_with(|| left.trait_identity.cmp(&right.trait_identity))
         });
         Ok(evidence.into_boxed_slice())
+    }
+
+    fn stable_trait_signature(
+        &self,
+        parameters: &[FunctionParameter],
+        return_contract: &FunctionReturnContract,
+        this_type: TypeId,
+    ) -> Result<StableTraitSignature, InfrastructureFailure> {
+        let parameters = parameters
+            .iter()
+            .map(|parameter| {
+                let parameter_type = match &parameter.callback {
+                    Some(contract) => StableTraitParameterType::Callback {
+                        signature: self.stable_trait_signature(
+                            &contract.signature.parameters,
+                            &contract.signature.return_contract,
+                            this_type,
+                        )?,
+                        constraints: contract.constraints,
+                    },
+                    None => StableTraitParameterType::Value(
+                        self.stable_trait_type(parameter.type_id, this_type)?,
+                    ),
+                };
+                Ok(StablePrivateTraitParameter {
+                    name: parameter.id,
+                    value_mode: parameter.value_mode,
+                    parameter_type,
+                    span: parameter.binding_span,
+                })
+            })
+            .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
+        let return_contract = match return_contract {
+            FunctionReturnContract::Returns(returns) => {
+                StableTraitReturnContract::Returns(StableTraitReturns {
+                    success: returns
+                        .success()
+                        .iter()
+                        .map(|type_id| self.stable_trait_type(*type_id, this_type))
+                        .collect::<Result<Box<[_]>, InfrastructureFailure>>()?,
+                    error: returns
+                        .error()
+                        .map(|type_id| self.stable_trait_type(type_id, this_type))
+                        .transpose()?,
+                })
+            }
+            FunctionReturnContract::Never => StableTraitReturnContract::Never,
+        };
+        Ok(StableTraitSignature {
+            parameters,
+            return_contract,
+        })
     }
 
     fn stable_trait_type(
@@ -1236,18 +1334,9 @@ impl ModuleMaterialisationCapture {
         }
         for trait_definition in &semantic_closure.traits {
             for requirement in &trait_definition.requirements {
-                for parameter in &requirement.parameters {
-                    if let StableTraitTypeBlueprint::Type(blueprint) = &parameter.parameter_type {
-                        blueprint.collect_nominal_identities(&mut identities);
-                    }
-                }
-                if let Some(returns) = requirement.return_contract.ordinary() {
-                    for returned in returns.success.iter().chain(returns.error.iter()) {
-                        if let StableTraitTypeBlueprint::Type(blueprint) = returned {
-                            blueprint.collect_nominal_identities(&mut identities);
-                        }
-                    }
-                }
+                requirement
+                    .signature
+                    .collect_nominal_identities(&mut identities);
             }
         }
         for evidence in &semantic_closure.evidence {

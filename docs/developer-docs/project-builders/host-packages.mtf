@@ -151,8 +151,8 @@ function bodies. It doesn't infer purity, absence of panics or application
 permissions from a function signature.
 
 Host packages registered through this public SDK remain untrusted for Moth
-constraint proofs. A descriptor cannot claim `must NOT_USE_FAST_MATH` or `must NOT_FAIL`
-evidence. The compiler grants per-callable evidence only through its private
+constraint proofs. A descriptor cannot claim `must NOT_USE_FAST_MATH`, `must NOT_FAIL` or
+`must NOT_SUSPEND` evidence. The compiler grants per-callable evidence only through its private
 official-provider path for maintained or explicitly approved vendored Rust
 implementations. Runtime Rust trust and managed package certification do not
 grant that authority.

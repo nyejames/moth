@@ -75,7 +75,7 @@ pub(crate) fn lower_terminator(
             for value in values {
                 lowered_args.push(lower_expression(context, *value, statements)?);
             }
-            let callee = lower_call_callee(context, target)?;
+            let callee = lower_call_callee(context, target, values)?;
             statements.push(WasmLirStmt::Call {
                 results: Vec::new(),
                 callee,

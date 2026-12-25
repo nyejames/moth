@@ -1,0 +1,14 @@
+$export
+Kid = (
+    title String,
+)
+
+$export
+edit {change {must NOT_FAIL, target ~Kid}, kid ~Kid:
+    change(~kid)
+}
+
+$export
+pick {make {must NOT_FAIL, seed I32 -> Kid} -> Kid:
+    return make(3)
+}

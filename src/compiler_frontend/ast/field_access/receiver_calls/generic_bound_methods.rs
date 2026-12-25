@@ -97,7 +97,7 @@ fn generic_bound_requirement_candidates<'a>(
     parameter_ids: &[GenericParameterId],
     member_name: StringId,
     scope_context: &'a ScopeContext,
-    type_environment: &'a TypeEnvironment,
+    type_environment: &TypeEnvironment,
 ) -> Vec<GenericBoundRequirementCandidate<'a>> {
     let mut candidates = Vec::new();
     let mut seen_traits = FxHashSet::default();
@@ -163,7 +163,7 @@ pub(super) fn lookup_generic_bound_receiver_method(
     receiver_type_id: TypeId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
-    type_environment: &TypeEnvironment,
+    type_environment: &mut TypeEnvironment,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<Option<TraitSurfaceReceiverMethod>, ExpressionParseError> {
@@ -247,6 +247,7 @@ pub(super) fn lookup_generic_bound_receiver_method(
                 candidate.trait_definition,
                 candidate.requirement,
                 receiver_type_id,
+                type_environment,
                 string_table,
                 path_fork,
             )?;

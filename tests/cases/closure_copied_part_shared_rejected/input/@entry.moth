@@ -1,0 +1,19 @@
+Kid = (title String)
+Box = (kid Kid)
+Crate = (box Box)
+Model = (kid Kid)
+Shelf = (crate Crate)
+
+edit {change {target ~Model, given Crate}, target ~Model, given Crate:
+    change(~target, given)
+}
+
+shelf ~= Shelf(Crate(Box(Kid("a"))))
+model ~= Model(Kid("b"))
+edit({target, other:
+    made = copy other
+    ~target.kid = made.box.kid
+    ~shelf.crate = made
+}, ~model, Crate(Box(Kid("c"))))
+~model.kid.title = "changed"
+io.line(shelf.crate.box.kid.title)

@@ -13,10 +13,11 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
 };
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity,
-    CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
-    ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, GenericParameterOriginResolver,
-    NominalOriginResolver, custom_member_route, project_type_id_to_canonical_identity,
+    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalFunctionIdentity,
+    CanonicalFunctionReturns, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalTypeProjectionContext, ExportedGenericParameterIdentity, ExternalOpaqueTypeIdentity,
+    GenericDeclarationOrigin, GenericParameterOriginResolver, NominalOriginResolver,
+    custom_member_route, project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -964,31 +965,45 @@ fn unresolved_generic_parameter_returns_infrastructure_failure() {
 }
 
 #[test]
-fn function_type_returns_infrastructure_failure() {
+fn function_type_identity_names_its_inputs_and_results() {
     let mut env = TypeEnvironment::new();
     let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-    let function_id = env.insert_function_type_for_test(FunctionTypeDefinition {
-        parameters: Box::new([FunctionParameterDefinition {
-            name: None,
-            type_id: int_id,
-        }]),
-        return_contract: (CallableReturnShape::from_slots([int_id], None)).into(),
-    });
+    let bool_id = builtin_type_ids::BOOL;
+    let mut function = |success: &[TypeId], error| {
+        env.insert_function_type_for_test(FunctionTypeDefinition {
+            parameters: Box::new([FunctionParameterDefinition {
+                name: None,
+                type_id: int_id,
+            }]),
+            return_contract: CallableReturnShape::from_slots(success.iter().copied(), error).into(),
+        })
+    };
+    let returning = function(&[bool_id, int_id], None);
+    let failing = function(&[bool_id], Some(int_id));
 
     let resolver = MapNominalOriginResolver::new();
     let generic_resolver = MapGenericParameterOriginResolver::new();
     let registry = ExternalPackageRegistry::new();
     let context = projection_context(&resolver, &generic_resolver, &registry);
 
-    let error = project_type_id_to_canonical_identity(function_id, &env, &context)
-        .expect_err("function type must return an error");
-
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert!(
-        error.message.contains("function"),
-        "error should name the function type state: {}",
-        error.message
-    );
+    let integer =
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
+    let boolean = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool);
+    for (function, success, error) in [
+        (returning, vec![boolean.clone(), integer.clone()], None),
+        (failing, vec![boolean], Some(integer.clone())),
+    ] {
+        assert_eq!(
+            project_type_id_to_canonical_identity(function, &env, &context).unwrap(),
+            CanonicalTypeIdentity::Function(Box::new(CanonicalFunctionIdentity {
+                parameters: Box::new([integer.clone()]),
+                returns: Some(CanonicalFunctionReturns {
+                    success: success.into(),
+                    error,
+                }),
+            }))
+        );
+    }
 }
 
 #[test]

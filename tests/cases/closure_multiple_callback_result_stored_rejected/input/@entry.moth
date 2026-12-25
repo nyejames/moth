@@ -1,0 +1,19 @@
+Kid = (title String)
+Model = (kid Kid, count I32)
+
+run {action {}:
+    action()
+}
+
+assign {make {-> Kid, I32}, task ~Model:
+    run({:
+        kid, count = make()
+        ~task.kid = kid
+    })
+}
+
+priya ~= Kid("Priya")
+task ~= Model(Kid("Rob"), 1)
+assign({: return priya, 1}, ~task)
+~priya.title = "changed"
+io.line(task.kid.title)

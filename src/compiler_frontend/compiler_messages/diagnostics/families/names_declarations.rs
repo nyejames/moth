@@ -351,7 +351,6 @@ unit_code! {
         DeclaredRegion = 8,
         CallbackSlot = 12,
         Channels = 13,
-        NotSuspendConstraint = 14,
     }
 }
 
@@ -370,7 +369,6 @@ impl DeferredFeatureCode {
             DeferredFeatureReason::DeclaredRegion => (Self::DeclaredRegion, None),
             DeferredFeatureReason::CallbackSlot => (Self::CallbackSlot, None),
             DeferredFeatureReason::Channels => (Self::Channels, None),
-            DeferredFeatureReason::NotSuspendConstraint => (Self::NotSuspendConstraint, None),
         }
     }
 
@@ -384,7 +382,6 @@ impl DeferredFeatureCode {
             Self::DeclaredRegion => DeferredFeatureReason::DeclaredRegion,
             Self::CallbackSlot => DeferredFeatureReason::CallbackSlot,
             Self::Channels => DeferredFeatureReason::Channels,
-            Self::NotSuspendConstraint => DeferredFeatureReason::NotSuspendConstraint,
         })
     }
 }
@@ -409,6 +406,12 @@ unit_code! {
         ExpectedParameter = 11,
         CallbackNestingLimit = 12,
         ExpectedHeadMemberBoundary = 13,
+        ClosureBinderCount = 14,
+        ClosureWithoutCallbackSlot = 15,
+        ForwardedCallbackFailure = 16,
+        ForwardedCallbackAccess = 17,
+        ForwardedCallbackFastMath = 18,
+        CallbackAsValue = 19,
     }
 }
 
@@ -826,7 +829,10 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid signature member",
         facts: [reason: UnitFact<InvalidSignatureMemberReason>],
-        labels: [],
+        labels: [
+            LabelMessageCode::CALLBACK_CONSTRAINT,
+            LabelMessageCode::UNNAMED_CALLBACK_INPUT,
+        ],
         extra: None,
         ctor: generated invalid_signature_member,
         reason_key: reason,

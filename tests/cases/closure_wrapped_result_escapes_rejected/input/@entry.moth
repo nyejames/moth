@@ -1,0 +1,19 @@
+Kid = (title String)
+Model = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+run {action {}:
+    action()
+}
+
+fill {out ~[Model]:
+    kid = Kid("a")
+    ~out.push(Model(get({: return kid})))
+}
+
+items ~[Model] = []
+fill(~items)
+io.line([:[items.length()]])

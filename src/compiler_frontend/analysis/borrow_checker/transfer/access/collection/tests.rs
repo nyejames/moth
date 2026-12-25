@@ -69,6 +69,7 @@ fn check_typed_lookup(copied: bool) {
         external_package_registry: &packages,
         public_call_summaries: &Default::default(),
         imported_call_summaries: &module.imported_call_summaries,
+        callback_call_summaries: &module.callback_call_summaries,
         module_private_call_summaries: &module.module_private_call_summaries,
         generated_call_summaries: &module.generated_call_summaries,
         local_types: &Default::default(),

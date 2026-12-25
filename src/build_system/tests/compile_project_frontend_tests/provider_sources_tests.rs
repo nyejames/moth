@@ -8,7 +8,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::imports:
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::render::terminal;
-use crate::compiler_frontend::external_packages::ExternalNumericContract;
+use crate::compiler_frontend::external_packages::{ExternalNumericContract, ExternalSuspension};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 fn fresh_warning_owner() -> BoundaryAccumulator {
@@ -170,6 +170,7 @@ fn register_dummy_draw_function(
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings::default(),
             },
         )
@@ -196,6 +197,7 @@ fn register_dummy_make_widget_function(
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings::default(),
             },
         )
@@ -229,6 +231,7 @@ fn register_dummy_use_widget_function(
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings::default(),
             },
         )
@@ -396,6 +399,7 @@ fn register_dummy_draw_function_with_js_lowering(
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction("draw".to_owned())),
                 },

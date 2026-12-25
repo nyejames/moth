@@ -599,6 +599,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) struct Stat
     pub operand_order: Option<usize>,
     pub transient_operand_reads: bool,
     pub reserving_whole: bool,
+    /// Closure operands. Their captures are reserved, although they have no access of their own.
+    pub capture_operands: Vec<usize>,
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) shared_roots: RootSet,
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) mutable_roots: RootSet,
     /// Roots whose storage this statement writes, separate from roots it accesses exclusively.
@@ -617,6 +619,7 @@ impl StatementAccessTracker {
             operand_order: None,
             transient_operand_reads: false,
             reserving_whole: false,
+            capture_operands: Vec::new(),
             shared_roots: RootSet::empty(root_count),
             mutable_roots: RootSet::empty(root_count),
             written_roots: RootSet::empty(root_count),
@@ -737,6 +740,7 @@ impl StatementAccessTracker {
         self.operand_order = None;
         self.transient_operand_reads = false;
         self.reserving_whole = false;
+        self.capture_operands.clear();
     }
 
     pub(in crate::compiler_frontend::analysis::borrow_checker::transfer) fn report(

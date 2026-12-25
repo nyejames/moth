@@ -1856,22 +1856,26 @@ impl Completion<'_, '_> {
             (row.frame, row.name)
         };
         let domain = self.progress.state.borrow().domain_id();
-        let declaration = resolved
-            .declaration
-            .as_ref()
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "a resolved binding reached its frame slot after its declaration payload moved",
-                )
-            })?
-            .to_owned();
-        let upgraded = self
-            .context
-            .arena
-            .borrow_mut()
-            .frame_mut(frame)
-            .upgrade_pending_numeric_var(name, domain, binding, declaration);
+        let declaration = Rc::new(
+            resolved
+                .declaration
+                .as_ref()
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "a resolved binding reached its frame slot after its declaration payload moved",
+                    )
+                })?
+                .to_owned(),
+        );
+        let mut arena = self.context.arena.borrow_mut();
+        if !self.context.unparsed_closures.borrow().is_empty() {
+            arena.publish_completed_numeric((domain, binding), Rc::clone(&declaration));
+        }
+        let upgraded =
+            arena
+                .frame_mut(frame)
+                .upgrade_pending_numeric_var(name, domain, binding, declaration);
         if !upgraded {
             return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction,
                 "numeric construction completion found no pending frame slot for a resolved binding",
@@ -4516,6 +4520,7 @@ impl Completion<'_, '_> {
             completed_arguments,
             &expectations,
             call_span,
+            self.context,
             self.string_table,
             self.type_interner,
             self.expression_builder,

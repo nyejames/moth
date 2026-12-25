@@ -163,6 +163,11 @@ impl<'a> HirBuilder<'a> {
         // invariant failure rather than a silent deferral to public-interface finalization.
         self.function_origin_lookup.validate_all_seeds_consumed()?;
 
+        for closure in self.formed_closures.values() {
+            self.module
+                .function_origins
+                .insert(closure.function, closure.origin());
+        }
         if let Some(start_function) = self.module.start_function {
             self.module
                 .function_origins
@@ -201,6 +206,13 @@ impl<'a> HirBuilder<'a> {
             let Some(identity) = node.function_identity() else {
                 continue;
             };
+            // A closure in discarded code was never formed, so it has no function to describe.
+            if let AstFunctionIdentity::Authored(path) = identity
+                && ast.closures.contains(&path)
+                && !self.formed_closures.contains_key(&path)
+            {
+                continue;
+            }
             let function_id = match identity {
                 AstFunctionIdentity::Authored(path) => self.resolve_function_id_or_error(&path)?,
                 AstFunctionIdentity::Entry => self.module.start_function.ok_or_else(|| {

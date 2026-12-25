@@ -267,7 +267,7 @@ fn display_renders_single_success_fallible_function_signature() {
 
     assert_eq!(
         display_type(result, &env, &table, &empty_path_table()),
-        "Function( -> I32, String!)"
+        "{-> I32, String!}"
     );
 }
 
@@ -286,7 +286,7 @@ fn display_renders_multi_success_fallible_function_signature() {
 
     assert_eq!(
         display_type(result, &env, &table, &empty_path_table()),
-        "Function( -> I32, String, String!)"
+        "{-> I32, String, String!}"
     );
 }
 
@@ -303,7 +303,7 @@ fn display_renders_error_only_function_signature() {
 
     assert_eq!(
         display_type(result, &env, &table, &empty_path_table()),
-        "Function( -> String!)"
+        "{-> String!}"
     );
 }
 
@@ -322,7 +322,7 @@ fn display_renders_function_error_return_slot() {
 
     assert_eq!(
         display_type(function, &env, &table, &empty_path_table()),
-        "Function(I32 -> String, String!)"
+        "{I32 -> String, String!}"
     );
 }
 

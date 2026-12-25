@@ -19,9 +19,10 @@ use crate::compiler_frontend::ast::expressions::call_validation::{
     ExpectedParameterType, ParameterExpectation, expectations_from_user_parameters,
     generic_template_expectations, resolve_call_arguments, resolve_call_arguments_shape_and_access,
 };
+use crate::compiler_frontend::ast::expressions::closures::instantiate_closure_slot;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, OwnedExpr,
+    AstExpressionBuilder, ExpressionOperationView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleExpressionHandling;
 use crate::compiler_frontend::ast::expressions::function_calls::{
@@ -77,6 +78,7 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::parse_context::ExpectedType;
 use rustc_hash::FxHashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// Input bundle for generic call inference.
 pub(crate) struct GenericFunctionCallParseInput<'a, 'b, 'tokens> {
@@ -387,6 +389,7 @@ fn parse_ready_instance_call(
     let inference = infer_generic_function_call_with_expectations(
         GenericFunctionInferenceInput {
             template,
+            context,
             raw_arguments: &raw_arguments,
             expression_builder,
             expected_context,
@@ -535,6 +538,7 @@ fn validate_ready_template_call(
     let inference = infer_generic_function_call_with_expectations(
         GenericFunctionInferenceInput {
             template,
+            context,
             raw_arguments: &raw_arguments,
             expression_builder,
             expected_context,
@@ -756,6 +760,7 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
     let inference = infer_generic_function_call_with_expectations(
         GenericFunctionInferenceInput {
             template: &template,
+            context,
             raw_arguments: &raw_arguments,
             expression_builder,
             expected_context,
@@ -1102,6 +1107,8 @@ fn finish_generic_function_call(
 
 pub(crate) struct GenericFunctionInferenceInput<'a> {
     pub(crate) template: &'a GenericFunctionTemplate,
+    /// Holds the closures among the arguments, whose bodies wait for this call's type arguments.
+    pub(crate) context: &'a ScopeContext,
     pub(crate) raw_arguments: &'a [CallArgument<OwnedExpr>],
     pub(crate) expression_builder: &'a AstExpressionBuilder,
     /// The hidden receiver's concrete type, derived from its actual argument for ready calls or
@@ -1191,6 +1198,7 @@ fn infer_generic_function_call_with_expectations(
 ) -> Result<GenericFunctionInference, ExpressionParseError> {
     let GenericFunctionInferenceInput {
         template,
+        context,
         raw_arguments,
         expression_builder,
         known_receiver_type_id,
@@ -1270,6 +1278,14 @@ fn infer_generic_function_call_with_expectations(
             )
         })?;
     let signature = substitute_function_signature(&template.signature, &mapping, type_environment);
+    for (argument, parameter) in routed_arguments.iter().zip(&signature.parameters) {
+        if let (Some(argument), Some(slot)) = (argument, &parameter.callback)
+            && let ExpressionOperationView::Closure(closure) =
+                expression_builder.view_owned(argument.value)?.operation()
+        {
+            instantiate_closure_slot(context, closure, slot);
+        }
+    }
     let instance_path = generic_function_instance_path(
         template.function_path,
         type_arguments.as_ref(),
@@ -1402,6 +1418,13 @@ fn collect_call_argument_bindings(
             (0, Some(receiver_type_id), _) => (receiver_type_id, known_receiver_span),
             (_, _, Some(argument)) => {
                 let argument_view = expression_builder.view_owned(argument.value)?;
+                // A closure takes its types from the slot, so it says nothing about them.
+                if matches!(
+                    argument_view.operation(),
+                    ExpressionOperationView::Closure(_)
+                ) {
+                    continue;
+                }
                 let argument_type_id =
                     argument_view.require_single(ValueReceiverContext::FunctionArgument)?;
                 (argument_type_id, argument.span)
@@ -1548,13 +1571,34 @@ pub(crate) fn substitute_function_signature(
         FrontendCounter::CensusGenericCallAndMaterialisationSignatureSubstitutions,
     );
     let mut concrete = signature.clone();
-    for parameter in &mut concrete.parameters {
-        parameter.type_id = type_environment.substitute_type_id(parameter.type_id, mapping);
+    substitute_signature_types(&mut concrete, mapping, type_environment);
+    concrete
+}
+
+/// Replace generic parameters throughout a signature, including inside its callbacks.
+pub(crate) fn substitute_signature_types(
+    signature: &mut FunctionSignature,
+    mapping: &FxHashMap<GenericParameterId, TypeId>,
+    type_environment: &mut TypeEnvironment,
+) {
+    for parameter in &mut signature.parameters {
+        let type_id = type_environment.substitute_type_id(parameter.type_id, mapping);
+        // A callback's type names every type in its contract, so if it didn't change, nothing
+        // inside needs substituting.
+        if type_id != parameter.type_id
+            && let Some(contract) = &mut parameter.callback
+        {
+            substitute_signature_types(
+                &mut Arc::make_mut(contract).signature,
+                mapping,
+                type_environment,
+            );
+        }
+        parameter.type_id = type_id;
     }
-    concrete.return_contract = concrete
+    signature.return_contract = signature
         .return_contract
         .map_type_ids(|type_id| type_environment.substitute_type_id(type_id, mapping));
-    concrete
 }
 
 fn missing_generic_parameter_names(

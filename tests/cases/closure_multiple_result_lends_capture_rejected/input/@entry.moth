@@ -1,0 +1,19 @@
+Kid = (title String)
+Model = (kid Kid, count I32)
+
+run {action {}:
+    action()
+}
+
+split {owner Kid -> Kid, I32:
+    return owner, 1
+}
+
+owner ~= Kid("a")
+model ~= Model(Kid("m"), 1)
+run({:
+    kid, count = split(owner)
+    ~model.kid = kid
+})
+~owner.title = "changed"
+io.line(model.kid.title)

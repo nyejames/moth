@@ -9,10 +9,12 @@ use crate::backends::wasm::lir::instructions::{
     WasmIntegerRangeCandidateScratch, WasmIntegerScratch, WasmLirStmt,
     WasmNumericOperationOperands, WasmRangeCandidateKind,
 };
-use crate::backends::wasm::lir::types::{WasmAbiType, WasmLirLocalId};
+use crate::backends::wasm::lir::types::{WasmAbiType, WasmLirLocalId, WasmLirSignature};
 use crate::backends::wasm::support::{self, WasmTextCall};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::CallTarget;
@@ -126,7 +128,7 @@ pub(crate) fn lower_statement(
                 return Ok(());
             }
 
-            let callee = lower_call_callee(context, target)?;
+            let callee = lower_call_callee(context, target, args)?;
 
             let mut lowered_results = Vec::with_capacity(results.len());
             for destination in results {
@@ -272,6 +274,7 @@ pub(crate) fn lower_statement(
 pub(crate) fn lower_call_callee(
     context: &mut WasmFunctionLoweringContext<'_, '_>,
     target: &CallTarget,
+    args: &[HirValueId],
 ) -> Result<WasmCalleeRef, InfrastructureFailure> {
     Ok(match target {
         CallTarget::Local(function_id) => {
@@ -304,10 +307,46 @@ pub(crate) fn lower_call_callee(
             CompilerStage::BackendLowering,
             "Wasm lowering received unresolved generated function target {identity:?}"
         ),
+        // HIR validation requires the callee as the first operand.
+        CallTarget::Callback(_) => WasmCalleeRef::Callback(callback_signature(
+            context,
+            expression_type(context, args[0]),
+        )),
         CallTarget::External(id) => {
             return Err(unsupported_external_call(context.module_context, *id));
         }
     })
+}
+
+/// The signature behind one callback type: the callback itself, then its inputs.
+///
+/// `lower_function` gives a closure's body the same shape, so both sides of an indirect call agree.
+fn callback_signature(
+    context: &WasmFunctionLoweringContext<'_, '_>,
+    callback: TypeId,
+) -> WasmLirSignature {
+    let module = &*context.module_context;
+    let Some(TypeDefinition::Function(function)) = module.type_environment.get(callback) else {
+        crate::compiler_bug!(
+            CompilerStage::BackendLowering,
+            "Wasm callback invocation received {callback:?} instead of a function type"
+        )
+    };
+    let inputs = function
+        .parameters
+        .iter()
+        .map(|parameter| lower_type_to_abi(module, parameter.type_id));
+    WasmLirSignature {
+        params: std::iter::once(WasmAbiType::Handle).chain(inputs).collect(),
+        results: function
+            .return_contract
+            .ordinary()
+            .map(|returns| returns.success())
+            .unwrap_or_default()
+            .iter()
+            .map(|result| lower_type_to_abi(module, *result))
+            .collect(),
+    }
 }
 
 /// Lowers one integer operation's operands in source evaluation order.

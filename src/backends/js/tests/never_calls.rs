@@ -11,7 +11,7 @@ use crate::backends::js::NEVER_RETURNED_MESSAGE;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings, ExternalJsLowering,
-    ExternalNumericContract, ExternalPackageRegistry, external_never,
+    ExternalNumericContract, ExternalPackageRegistry, ExternalSuspension, external_never,
 };
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionReturnContract};
@@ -185,6 +185,7 @@ fn returning_external_never_function_throws_at_runtime() {
                 return_contract: external_never(),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::InlineExpression(
                         "(() => { globalThis.__moth_never_calls = (globalThis.__moth_never_calls || 0) + 1; return 7; })()".to_owned(),

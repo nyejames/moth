@@ -11,7 +11,8 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_front
 use super::abi::{ExternalAccessKind, ExternalReturnAlias};
 use super::definitions::{
     ExternalConstantDef, ExternalFunctionDef, ExternalFunctionReturnContract, ExternalFunctionSpec,
-    ExternalNumericContract, ExternalPackage, ExternalTypeDef, ExternalTypeSpec,
+    ExternalNumericContract, ExternalPackage, ExternalSuspension, ExternalTypeDef,
+    ExternalTypeSpec,
 };
 use super::ids::{
     CanonicalBindingSymbolIdentity, ExternalConstantId, ExternalFunctionId, ExternalPackageId,
@@ -323,6 +324,21 @@ impl ExternalPackageRegistry {
                     ),
                 ));
             }
+        }
+
+        if function.suspension != ExternalSuspension::Unknown
+            && package.metadata.origin != crate::builder_surface::PackageOrigin::Core
+        {
+            return Err(ExternalRegistrationError::Infrastructure(
+                InfrastructureFailure::internal(
+                    CompilerStage::DependencyResolution,
+                    format!(
+                        "Invalid external suspension registration for '{}' in package '{}': Core origin is required (compiler bug).",
+                        path.display_text(),
+                        package_path_str
+                    ),
+                ),
+            ));
         }
 
         if let Err(reason) = validate_signature_slots(&function) {
@@ -1306,8 +1322,8 @@ pub(crate) mod test_support {
         ExternalSignatureType,
     };
     use super::super::definitions::{
-        ExternalFunctionDef, ExternalFunctionLowerings, ExternalNumericContract, external_returns,
-        external_success_returns,
+        ExternalFunctionDef, ExternalFunctionLowerings, ExternalNumericContract,
+        ExternalSuspension, external_returns, external_success_returns,
     };
     use super::super::ids::ExternalFunctionId;
     use super::ExternalPackageRegistry;
@@ -1386,6 +1402,7 @@ pub(crate) mod test_support {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
     }

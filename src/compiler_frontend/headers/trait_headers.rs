@@ -18,8 +18,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    deferred_suspension_constraint, misplaced_constraint, parse_head_constraints,
-    parse_trait_requirement_signature_syntax,
+    misplaced_constraint, parse_head_constraints, parse_trait_requirement_signature_syntax,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
@@ -181,16 +180,6 @@ pub(super) fn parse_trait_declaration(
             context.string_table,
             InvalidConstraintUseReason::TraitWithoutRequirement,
         ));
-    }
-
-    // Suspension waits for the whole declaration, so grammar errors report first.
-    let mut levels = std::iter::once(&constraints).chain(
-        requirements
-            .iter()
-            .map(|requirement| &requirement.signature.constraints),
-    );
-    if let Some(deferred) = levels.find_map(deferred_suspension_constraint) {
-        return Err(deferred.into());
     }
 
     Ok(TraitDeclarationSyntax {

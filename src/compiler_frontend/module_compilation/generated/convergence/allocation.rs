@@ -102,7 +102,7 @@ impl AllocationGraph {
                         CallTarget::Generated(identity) => {
                             generated_roots.get(identity.as_ref()).copied()
                         }
-                        CallTarget::External(_) => None,
+                        CallTarget::External(_) | CallTarget::Callback(_) => None,
                     };
                     let Some(source) = source else { continue };
                     graph
@@ -237,7 +237,8 @@ fn installed_allocation_input<'a>(
         CallTarget::Generated(identity) => hir.generated_call_summaries.get(identity.as_ref()),
         CallTarget::CrossModule(origin) => hir.imported_call_summaries.get(origin),
         CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get(identity),
-        CallTarget::Local(_) | CallTarget::External(_) => None,
+        // HIR lowering fixes every callback contract, so no convergence round revises it.
+        CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => None,
     }
 }
 
@@ -249,7 +250,8 @@ fn installed_allocation_input_mut<'a>(
         CallTarget::Generated(identity) => hir.generated_call_summaries.get_mut(identity.as_ref()),
         CallTarget::CrossModule(origin) => hir.imported_call_summaries.get_mut(origin),
         CallTarget::ModulePrivate(identity) => hir.module_private_call_summaries.get_mut(identity),
-        CallTarget::Local(_) | CallTarget::External(_) => None,
+        // HIR lowering fixes every callback contract, so no convergence round revises it.
+        CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => None,
     }
 }
 
@@ -471,7 +473,7 @@ pub(super) fn reset_final_call_metadata(
                 CallTarget::CrossModule(origin) => dirty_public(origin),
                 CallTarget::ModulePrivate(identity) => dirty_private(identity),
                 CallTarget::Generated(identity) => dirty_generated(identity),
-                CallTarget::Local(_) | CallTarget::External(_) => false,
+                CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => false,
             });
         };
         reset_matching_inputs(&mut hir.imported_call_summaries, dirty_public);

@@ -1,0 +1,5 @@
+stop {finish {-> !} -> !:
+    finish()
+}
+
+stop({: assert(false, "stop")})

@@ -1899,6 +1899,7 @@ fn borrow_problem_hir_extractor_imports_call_access_and_result_alias_facts() {
             uses_fast_semantics: false,
             may_trap: false,
             may_fail: false,
+            may_suspend: false,
         },
     );
     let problem = from_hir(&module, &function, Some(&summaries), None, None)
@@ -2482,6 +2483,7 @@ fn boracle_refuses_family_only_store_on_selected_outcome() {
                 uses_fast_semantics: false,
                 may_trap: false,
                 may_fail: true,
+                may_suspend: false,
             },
         )]);
         for exits in [
@@ -2666,6 +2668,7 @@ fn borrow_problem_hir_extractor_preserves_invoke_edge_definitions_and_return_cha
             uses_fast_semantics: false,
             may_trap: false,
             may_fail: false,
+            may_suspend: false,
         },
     );
     let problem = from_hir(&module, &function, Some(&summaries), None, None)
@@ -3525,6 +3528,7 @@ fn borrow_problem_never_call_ends_argument_liveness_at_the_terminator() {
             uses_fast_semantics: false,
             may_trap: false,
             may_fail: false,
+            may_suspend: false,
         },
     );
     let problem = from_hir(&module, &function, Some(&summaries), None, None)
@@ -3984,6 +3988,7 @@ fn no_store_call_summary(
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 

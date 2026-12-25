@@ -1,0 +1,55 @@
+mix {
+    left Bool,
+    pick {must NOT_FAIL, small I16, large U64, flag Bool, left Bool -> Bool, U64, String},
+    -> Bool, U64, String
+:
+    value, large, text = pick(-3, 18446744073709551615, true, left)
+    return value, large, text
+}
+
+each {text String, visit {must NOT_FAIL, letter Char -> String} -> String:
+    joined ~= ""
+    loop text |letter| {
+        ~joined = [:[joined][visit(letter)]]
+    }
+    return joined
+}
+
+same {check {must NOT_FAIL, single F32, double F64 -> Bool}, single F32, double F64 -> Bool:
+    return check(single, double)
+}
+
+read_now {read {must NOT_FAIL, -> String} -> String:
+    return read()
+}
+
+lend {use_reader {must NOT_FAIL, read {must NOT_FAIL, -> String} -> String}, text String -> String:
+    return use_reader({: return copy text})
+}
+
+wrap {read {must NOT_FAIL, -> String} -> String:
+    return read_now({: return [:<[read()]>]})
+}
+
+wide I64 = 9000000000
+label = "café"
+narrow I8 = -8
+
+value, large, text = mix(true, {small, large, flag, left:
+    if flag {
+        return left, large, [:[label] [small] [wide] [narrow]]
+    }
+    return false, 0, copy label
+})
+
+mark = "-"
+joined = each("abc", {letter: return [:[letter][mark]]})
+
+half F32 = 0.5
+tenth F64 = 0.1
+matched = same({single, double: return single is half and double is tenth}, half, tenth)
+crossed = same({single, double: return single is half and double is tenth}, half, 0.2)
+lent = lend({read: return [:[read_now(read)][mark]]}, "in")
+wrapped = wrap({: return copy label})
+$runtime
+[:[if value: yes] [large] [text] [joined] [if matched: same] [if crossed is false: differ] [lent] [wrapped]]

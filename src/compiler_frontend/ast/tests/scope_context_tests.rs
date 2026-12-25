@@ -1037,7 +1037,12 @@ fn pending_numeric_binding_upgrades_in_place_and_keeps_its_name() {
         .arena
         .borrow_mut()
         .frame_mut(context.current_frame_id)
-        .upgrade_pending_numeric_var(name, context.numeric_domain_id(), binding, declaration);
+        .upgrade_pending_numeric_var(
+            name,
+            context.numeric_domain_id(),
+            binding,
+            std::rc::Rc::new(declaration),
+        );
     assert!(upgraded, "the pending slot must upgrade in place");
 
     let reference = context

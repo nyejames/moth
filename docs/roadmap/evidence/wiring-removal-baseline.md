@@ -96,7 +96,7 @@ On that clean revision, `just fmt-check`, `just clippy`, `just validate-common` 
 
 The Phase 2 checkpoint containing this section was tested over `b34c4107072f6d1eb2cd1fec83d2df57bef05122`. All 97 former case IDs reconcile: 21 carried as closure witnesses, 22 moved to ordinary owners and 54 retired. No former case ID, tag or active implementation remains. Historical names and unrelated URL, export and argument routes are not compatibility paths.
 
-Phase 2 retained required parameter expectations at both ready generic receiver entry points, updated the shared-first borrow fixture's project name and exercised `Wire` and `Route` as value parameters in `identifier_naming_warnings_mixed`. The latter checks the ordinary Alpha naming warnings and both runtime values. It does not activate hard casing errors or closure syntax.
+Phase 2 retained required parameter expectations at both ready generic receiver entry points, updated the shared-first borrow fixture's project name and exercised `Wire` and `Route` as value parameters in `identifier_naming_warnings_mixed`, now `identifier_naming_mixed_categories`. The latter checks the ordinary Alpha naming warnings and both runtime values. It does not activate hard casing errors or closure syntax.
 
 | Command | Result |
 |---|---|
@@ -110,3 +110,20 @@ Phase 2 retained required parameter expectations at both ready generic receiver 
 [Eight scoped Phase 2 audits](../audit-log.md#audited-areas) and independent correction reviews covered the retirement boundary. The [performance report](../audits/closed_audits/AUD-0080-wiring-phase-2-performance.md) records the three matched frontend probes and their limits. The existing named-constructor operand-order lead remains in the [bug queue](../../bug-reports.md#named-runtime-constructor-operands-may-evaluate-in-field-order). It predates retirement.
 
 This is a feature-branch checkpoint, not merge readiness. No full feature matrix, cross-platform run, `just validate-full` or cache maintenance ran. The syntax activation tree still needs its own G1 replay and const/access gates. The coordinated syntax migration and closure implementation remain separate work.
+
+## Closure delivery
+
+Call-bounded callbacks replaced the 21 carried witnesses with closure cases. The former syntax, trailing-field inference and the Wasm Route refusal were not carried.
+
+| Former suffixes | Closure cases |
+|---|---|
+| `wire_runtime` | `callback_reader_runtime` keeps direct and forwarded reads, a read after a completed write and distinct loop bindings, with one exact output on JavaScript and HTML-Wasm. |
+| `wire_numeric_binding_runtime` | `callback_scalar_captures_runtime` keeps each numeric width on both targets. `closure_shared_capture_runtime` settles a captured literal from its later use. |
+| `wire_underlying_alias_runtime`, `wire_multiline_runtime` | `callback_message_runtime` uses an alias in the callback signature and forwards a closure written across several lines. |
+| `generic_wire_runtime`, `import_export`, `imported_generic_wire_runtime` | `generic_callback_receivers_runtime`, `imported_callback_receivers_runtime` and `imported_generic_callback_receivers_runtime`. |
+| `route_arrow_and_return_arrow`, `route_capture_error_runtime` | `callback_message_runtime` runs preparation once in written order for zero, one and two calls. A failed lookup stops before the closure exists. |
+| `route_capture_borrow_conflict_rejected` | `closure_staged_capture_conflict_rejected`. |
+| `generic_route_output_runtime`, `generic_route_input_runtime`, `generic_route_retained_capture_runtime`, `route_retained_input_runtime`, `route_retained_capture_input_runtime` | `generic_callback_receivers_runtime` infers from the receiver, with completed captures and numeric inputs. `generic_callback_supplies_no_type_argument_rejected` shows that a closure adds no evidence of its own. |
+| `imported_route_forwarding_runtime` | `imported_generic_callback_receivers_runtime` keeps the provider's `Kid` through a forwarded callback. |
+| `route_forward_retained_runtime`, `route_forwarded_generic_input_runtime` | `callback_forwarded_to_generic_receiver_runtime` passes callbacks with concrete signatures to generic receivers. |
+| `generic_choice_route_retained_sample_runtime`, `generic_choice_route_retained_expected_runtime`, `generic_choice_route_output_runtime` | `callback_forwarded_to_generic_receiver_runtime` builds a generic choice in a closure and reads it through another callback. |

@@ -167,6 +167,11 @@ impl ExternalSymbolId {
     }
 }
 
+/// Module-local identity of a callback parameter's contract or of a closure's effect on its
+/// captures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallbackContractId(pub u32);
+
 /// Call target for a function invocation in HIR.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CallTarget {
@@ -176,4 +181,7 @@ pub enum CallTarget {
     /// Keep the large stable key out of every call and Invoke's inline payload.
     Generated(Box<GeneratedFunctionIdentity>),
     External(ExternalFunctionId),
+    /// A call to the callback passed as the first argument. For a contract in
+    /// `HirModule::closure_effects`, the arguments are captures and nothing runs.
+    Callback(CallbackContractId),
 }

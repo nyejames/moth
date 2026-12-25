@@ -208,6 +208,7 @@ fn graph_epoch_reset_clears_only_dirty_unpublished_root_payloads() {
         uses_fast_semantics: true,
         may_trap: true,
         may_fail: true,
+        may_suspend: false,
     };
     let mut solved = seed.clone();
     solved.parameters[0].mutation = PublicCallMutationEffect::Writes;

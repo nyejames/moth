@@ -1,0 +1,19 @@
+@untrusted.js add_one
+
+read {source {-> I32} -> I32:
+    return source()
+}
+
+helper {value I32 -> I32:
+    return add_one(value)
+}
+
+direct {-> I32:
+    return read({: return add_one(1)})
+}
+
+indirect {-> I32:
+    return read({: return helper(1)})
+}
+
+io.line([:[direct()][indirect()]])

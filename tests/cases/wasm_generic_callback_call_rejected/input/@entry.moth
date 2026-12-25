@@ -1,0 +1,6 @@
+pick type T {value T, make {must NOT_FAIL, item T -> T} -> T:
+    return make(value)
+}
+
+$runtime
+[:picked [pick(3, {value: return value})]]

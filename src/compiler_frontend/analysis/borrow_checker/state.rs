@@ -129,7 +129,8 @@ fn remap_routes(
         *cell = remap_cell(*cell);
         for dep in deps.iter_mut() {
             match dep {
-                ReceiverDependency::Lookup { entries, .. } => entries.remap(&mut remap_alloc),
+                ReceiverDependency::Lookup { entries, .. }
+                | ReceiverDependency::Graph { entries, .. } => entries.remap(&mut remap_alloc),
                 ReceiverDependency::Selection(cell) => *cell = remap_cell(*cell),
                 ReceiverDependency::SelectionUnknown => {}
             }
@@ -147,6 +148,13 @@ pub(super) enum ReceiverDependency {
         entries: SmallSet<AllocId>,
         coverage: Coverage,
     },
+    /// Anything reachable from these allocations may be read, as by a callback that captured them.
+    Graph {
+        entries: SmallSet<AllocId>,
+        coverage: Coverage,
+        /// A closure formed in this function may hand back part of what it captured here.
+        returned: bool,
+    },
     Selection(CellId),
     SelectionUnknown,
 }
@@ -154,7 +162,7 @@ pub(super) enum ReceiverDependency {
 impl ReceiverDependency {
     pub(super) fn entries(&self) -> &[AllocId] {
         match self {
-            Self::Lookup { entries, .. } => entries.as_slice(),
+            Self::Lookup { entries, .. } | Self::Graph { entries, .. } => entries.as_slice(),
             Self::Selection(_) | Self::SelectionUnknown => &[],
         }
     }
@@ -226,7 +234,8 @@ pub(super) fn remap_dependencies(
 ) {
     for dep in &mut *deps {
         match dep {
-            ReceiverDependency::Lookup { entries, .. } => entries.remap(&mut remap),
+            ReceiverDependency::Lookup { entries, .. }
+            | ReceiverDependency::Graph { entries, .. } => entries.remap(&mut remap),
             ReceiverDependency::Selection(CellId::Projected(holder, _)) => *holder = remap(*holder),
             ReceiverDependency::Selection(CellId::Slot(_))
             | ReceiverDependency::SelectionUnknown => {}
@@ -250,12 +259,19 @@ pub(super) fn remap_dependency_cells(
 }
 
 fn dependencies_name(deps: &DependencySet, names: &impl Fn(AllocId) -> bool) -> bool {
-    deps.iter().any(|dep| match dep {
-        ReceiverDependency::Lookup { entries, .. } => entries.as_slice().iter().copied().any(names),
-        ReceiverDependency::Selection(CellId::Projected(holder, _)) => names(*holder),
-        ReceiverDependency::Selection(CellId::Slot(_)) | ReceiverDependency::SelectionUnknown => {
-            false
-        }
+    named_allocations(deps).any(names)
+}
+
+pub(super) fn named_allocations(deps: &DependencySet) -> impl Iterator<Item = AllocId> + '_ {
+    deps.iter().flat_map(|dep| {
+        let (entries, holder) = match dep {
+            ReceiverDependency::Lookup { entries, .. }
+            | ReceiverDependency::Graph { entries, .. } => (entries.as_slice(), None),
+            ReceiverDependency::Selection(CellId::Projected(holder, _)) => (&[][..], Some(*holder)),
+            ReceiverDependency::Selection(CellId::Slot(_))
+            | ReceiverDependency::SelectionUnknown => (&[][..], None),
+        };
+        entries.iter().copied().chain(holder)
     })
 }
 

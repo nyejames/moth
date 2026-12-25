@@ -28,9 +28,9 @@ use crate::compiler_frontend::ast::receiver_methods::{
     build_receiver_method_catalog,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
-    function_signature_from_syntax_with_unresolved_types, parse_signature_default_expression,
-    signature_member_error_with_span,
+    FunctionParameter, FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy,
+    fold_signature_default, function_signature_from_syntax_with_unresolved_types,
+    parse_signature_default_expression, signature_member_error_with_span,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
@@ -57,7 +57,8 @@ use crate::compiler_frontend::datatypes::ids::{
 };
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureDependency, SignatureMemberKind,
+    FunctionReturnContractSyntax, FunctionSignatureSyntax, SignatureDependency,
+    SignatureMemberKind, SignatureMemberSyntax,
 };
 use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
@@ -188,25 +189,24 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let HeaderKind::Function { signature, .. } = &header.kind else {
             return Ok(());
         };
-        let pending: Vec<(usize, PathId, TypeId)> = {
+        let mut pending = Vec::new();
+        if let Some(resolved) = self
+            .resolved_function_signatures_by_path
+            .get(&header.declaration_path)
+        {
             let early = self.early_const_function_signatures.borrow();
-            let resolved = self
-                .resolved_function_signatures_by_path
-                .get(&header.declaration_path);
-            signature
+            for (index, (member, parameter)) in signature
                 .parameters
                 .iter()
+                .zip(&resolved.signature.parameters)
                 .enumerate()
-                .filter(|(_, parameter)| {
-                    parameter.default.is_some()
-                        && early.pending_defaults.contains_key(&parameter.id)
-                })
-                .filter_map(|(index, parameter)| {
-                    let type_id = resolved?.signature.parameters.get(index)?.type_id;
-                    Some((index, parameter.id, type_id))
-                })
-                .collect()
-        };
+            {
+                if member.default.is_some() && early.pending_defaults.contains_key(&member.id) {
+                    pending.push((vec![index], member, parameter.type_id));
+                }
+                pending_callback_defaults(member, parameter, &[index], &mut pending);
+            }
+        }
         if pending.is_empty() {
             return Ok(());
         }
@@ -228,8 +228,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let mut compatibility = TypeCompatibilityCache::new();
             let mut type_interner =
                 AstTypeInterner::new(&mut self.type_environment, &mut compatibility);
-            for (index, _, type_id) in pending {
-                let member = &signature.parameters[index];
+            for (position, member, type_id) in pending {
                 let parsed = parse_signature_default_expression(
                     member,
                     &source_owner,
@@ -251,16 +250,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     string_table,
                 )
                 .map_err(|error| signature_member_error_with_span(error, member))?;
-                folded_defaults.push((index, member.id, default));
+                folded_defaults.push((position, member.id, default));
             }
         }
         for warning in scope.take_emitted_warnings() {
             self.warnings.push(warning);
         }
-        for (index, parameter_id, default) in folded_defaults {
+        for (position, parameter_id, default) in folded_defaults {
             self.publish_resolved_parameter_default(
                 header.declaration_path,
-                index,
+                &position,
                 parameter_id,
                 default,
             );
@@ -272,21 +271,21 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn publish_resolved_parameter_default(
         &mut self,
         declaration_path: PathId,
-        index: usize,
+        position: &[usize],
         parameter_id: PathId,
         default: crate::compiler_frontend::ast::const_values::store::ConstValueId,
     ) {
         if let Some(resolved) = self
             .resolved_function_signatures_by_path
             .get_mut(&declaration_path)
-            && let Some(parameter) = resolved.signature.parameters.get_mut(index)
+            && let Some(parameter) = parameter_at(&mut resolved.signature, position)
         {
             parameter.default = Some(default);
         }
         {
             let mut early = self.early_const_function_signatures.borrow_mut();
             if let Some(signature) = early.signatures.get_mut(&declaration_path)
-                && let Some(parameter) = signature.signature.parameters.get_mut(index)
+                && let Some(parameter) = parameter_at(&mut signature.signature, position)
             {
                 parameter.default = Some(default);
             }
@@ -295,7 +294,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if let Some(template) = self
             .generic_function_templates_by_path
             .get_mut(&declaration_path)
-            && let Some(parameter) = template.signature.parameters.get_mut(index)
+            && let Some(parameter) = parameter_at(&mut template.signature, position)
         {
             parameter.default = Some(default);
         }
@@ -983,7 +982,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         )
         .map_err(|error| signature_member_error_with_span(error, member))?;
 
-        self.publish_resolved_parameter_default(header.declaration_path, index, member.id, default);
+        self.publish_resolved_parameter_default(
+            header.declaration_path,
+            &[index],
+            member.id,
+            default,
+        );
 
         let body_index = self
             .prepared_const_function_bodies
@@ -1429,4 +1433,43 @@ fn validate_const_function_declaration(
     }
 
     Ok(())
+}
+
+/// Collect the defaults that a deferred signature left out of a callback's own inputs.
+fn pending_callback_defaults<'syntax>(
+    member: &'syntax SignatureMemberSyntax,
+    parameter: &FunctionParameter,
+    position: &[usize],
+    pending: &mut Vec<(Vec<usize>, &'syntax SignatureMemberSyntax, TypeId)>,
+) {
+    let (SignatureMemberKind::Callback(slot), Some(contract)) = (&member.kind, &parameter.callback)
+    else {
+        return;
+    };
+    for (index, (input, resolved)) in slot
+        .parameters
+        .iter()
+        .zip(&contract.signature.parameters)
+        .enumerate()
+    {
+        let position = [position, &[index]].concat();
+        if input.default.is_some() && resolved.default.is_none() {
+            pending.push((position.clone(), input, resolved.type_id));
+        }
+        pending_callback_defaults(input, resolved, &position, pending);
+    }
+}
+
+/// The parameter at a position, where each further index names an input of a callback parameter.
+fn parameter_at<'signature>(
+    signature: &'signature mut FunctionSignature,
+    position: &[usize],
+) -> Option<&'signature mut FunctionParameter> {
+    let (index, nested) = position.split_first()?;
+    let parameter = signature.parameters.get_mut(*index)?;
+    if nested.is_empty() {
+        return Some(parameter);
+    }
+    let contract = Arc::make_mut(parameter.callback.as_mut()?);
+    parameter_at(&mut contract.signature, nested)
 }

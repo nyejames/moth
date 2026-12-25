@@ -14,8 +14,8 @@ use crate::backends::wasm::request::WasmBackendRequest;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use rustc_hash::FxHashMap;
 use wasm_encoder::{
-    ConstExpr, FunctionSection, GlobalSection, GlobalType, MemorySection, MemoryType, Module,
-    TypeSection,
+    ConstExpr, ElementSection, Elements, FunctionSection, GlobalSection, GlobalType, MemorySection,
+    MemoryType, Module, RefType, TableSection, TableType, TypeSection,
 };
 
 pub(crate) fn emit_lir_to_wasm_module(
@@ -65,6 +65,22 @@ pub(crate) fn emit_lir_to_wasm_module(
         wasm_module.section(&function_section);
     }
 
+    // WHAT: one table holds every closure body. A callback carries its body's slot.
+    // WHY: core Wasm can only call an unknown target through a table.
+    let has_callback_table = plan.calls_callbacks || !plan.callback_table.is_empty();
+    if has_callback_table {
+        let size = plan.callback_table.len() as u64;
+        let mut table_section = TableSection::new();
+        table_section.table(TableType {
+            element_type: RefType::FUNCREF,
+            table64: false,
+            minimum: size,
+            maximum: Some(size),
+            shared: false,
+        });
+        wasm_module.section(&table_section);
+    }
+
     let mut memory_section = MemorySection::new();
     memory_section.memory(MemoryType {
         minimum: u64::from(plan.initial_memory_pages),
@@ -94,6 +110,21 @@ pub(crate) fn emit_lir_to_wasm_module(
     if has_exports {
         let export_section = build_export_section(lir_module, &plan, request)?;
         wasm_module.section(&export_section);
+    }
+
+    if !plan.callback_table.is_empty() {
+        let bodies: Vec<u32> = plan
+            .callback_table
+            .iter()
+            .map(|body| plan.function_indices[body])
+            .collect();
+        let mut element_section = ElementSection::new();
+        element_section.active(
+            None,
+            &ConstExpr::i32_const(0),
+            Elements::Functions(bodies.into()),
+        );
+        wasm_module.section(&element_section);
     }
 
     let mut lir_functions = FxHashMap::default();

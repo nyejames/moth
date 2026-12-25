@@ -1,0 +1,9 @@
+Envelope type T = (payload = (value T))
+
+edit {change {target ~Envelope of String}, target ~Envelope of String:
+    change(~target)
+}
+
+first ~Envelope of String = Envelope(payload = (value = "a"))
+edit({target: ~target.payload.value = "b"}, ~first)
+io.line(first.payload.value)

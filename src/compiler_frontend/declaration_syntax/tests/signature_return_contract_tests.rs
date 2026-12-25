@@ -32,7 +32,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
     LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
-    parse_single_file_ast_diagnostic,
+    parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{
@@ -729,43 +729,19 @@ fn a_missing_comma_after_a_head_constraint_is_an_ordinary_token_error() {
 }
 
 #[test]
-fn suspension_constraints_defer_on_every_head_and_trait() {
-    for source in [
-        "run {must NOT_SUSPEND: }\n",
-        "same type T {must NOT_SUSPEND, value T -> T:\n    return value\n}\n",
-        "run {action {must NOT_SUSPEND}: }\n",
-        "SAFE = {\n    must NOT_SUSPEND,\n    run {This}\n}\n",
-        "SAFE = {\n    must NOT_FAIL,\n    run {must NOT_SUSPEND, This}\n}\n",
-        "apply {value I32: }\nrun {:\n    apply({must NOT_SUSPEND, item: return})\n}\n",
+fn a_closure_head_accepts_its_guarantees_before_its_inputs() {
+    for (slot, head) in [
+        ("", "must NOT_FAIL"),
+        ("", "must NOT_FAIL,"),
+        ("must NOT_SUSPEND", "must NOT_SUSPEND"),
+        (
+            "first I32, second I32",
+            "\n        must NOT_FAIL,\n        must NOT_USE_FAST_MATH,\n        first,\n        second,\n    ",
+        ),
+        ("first I32, second I32", "first, second"),
     ] {
-        let failure = parse_single_file_ast_diagnostic(source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-DEFERRED-0001",
-            Some("deferred_feature.not_suspend_constraint"),
-        );
-        assert_eq!(
-            ast_error_primary_span(diagnostic),
-            Some(LayoutSite::first("must NOT_SUSPEND").span_in(source)),
-            "{source}"
-        );
-    }
-}
-
-#[test]
-fn constrained_closure_literals_reach_the_callback_deferral() {
-    for head in [
-        "must NOT_FAIL",
-        "must NOT_FAIL,",
-        "\n        must NOT_FAIL,\n        must NOT_USE_FAST_MATH,\n        first,\n        second,\n    ",
-        "first, second",
-    ] {
-        let source = format!("apply {{value I32: }}\nrun {{:\n    apply({{{head}: return}})\n}}\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        assert_ast_diagnostic(
-            &failure,
-            "MOTH-DEFERRED-0001",
-            Some("deferred_feature.callback_slot"),
-        );
+        parse_single_file_ast(&format!(
+            "apply {{action {{{slot}}}: }}\nrun {{:\n    apply({{{head}: return}})\n}}\n"
+        ));
     }
 }

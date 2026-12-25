@@ -12,8 +12,8 @@ use super::stable_types::{
     ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
     StableCallableBinding, StableDeclarationBinding, StableFunctionParameter,
     StableFunctionReturnContract, StableFunctionSignature, StableFunctionTarget,
-    StableGenericCallableContract, StableGenericParameter, StableNominalBinding, StableReceiverKey,
-    StableReturns,
+    StableGenericCallableContract, StableGenericParameter, StableNominalBinding,
+    StableParameterType, StableReceiverKey, StableReturns,
 };
 use super::visibility::{
     StableExternalSymbol, StableFileVisibility, StableNamespaceBinding, StableReceiverMethod,
@@ -284,6 +284,24 @@ impl ModuleMaterialisationPreparationBuilder {
             resources,
             path_fork,
         )
+    }
+
+    /// Give another view of this module's types the stable names of its own nominals.
+    pub(crate) fn share_nominal_identities(
+        &self,
+        types: &mut TypeEnvironment,
+    ) -> Result<(), InfrastructureFailure> {
+        for (_, type_id) in self.context.nominal_base_types() {
+            if types.canonical_identity_for_type_id(type_id).is_none()
+                && let Some(identity) = self
+                    .context
+                    .type_environment
+                    .canonical_identity_for_type_id(type_id)
+            {
+                types.register_canonical_identity(identity.clone(), type_id)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn generic_function_templates_mut(
@@ -1667,8 +1685,25 @@ impl ModuleMaterialisationCapture {
                             self.stable_folded_value(const_values, value_id, resources, path_fork)
                         })
                         .transpose()?,
-                    parameter_type: self
-                        .materialisation_type_blueprint(parameter.type_id, parameter_slots)?,
+                    parameter_type: match &parameter.callback {
+                        Some(contract) => StableParameterType::Callback {
+                            signature: Box::new(self.stable_function_signature(
+                                const_values,
+                                &contract.signature,
+                                parameter_slots,
+                                resources,
+                                path_fork,
+                            )?),
+                            constraints: contract.constraints,
+                            constraint_sites: contract.constraint_sites,
+                        },
+                        None => {
+                            StableParameterType::Value(self.materialisation_type_blueprint(
+                                parameter.type_id,
+                                parameter_slots,
+                            )?)
+                        }
+                    },
                     span: parameter.binding_span,
                 })
             })
@@ -2174,24 +2209,26 @@ impl ModuleMaterialisationCapture {
         Ok(())
     }
 
+    /// Each nominal's own type. An inline member of a generic type is recorded under an open
+    /// instance of itself instead.
+    fn nominal_base_types(&self) -> impl Iterator<Item = (PathId, TypeId)> + '_ {
+        self.nominal_type_ids_by_path.iter().map(|(path, type_id)| {
+            let base_type = self
+                .type_environment
+                .nominal_id_for_path(path)
+                .and_then(|nominal| self.type_environment.type_id_for_nominal_id(nominal))
+                .unwrap_or(*type_id);
+            (*path, base_type)
+        })
+    }
+
     fn install_private_semantic_identities(
         &mut self,
         module_origin: &crate::compiler_frontend::semantic_identity::StableModuleOriginIdentity,
         public_nominal_origins_by_path: &FxHashMap<PathId, OriginTypeId>,
         path_fork: &PathInternerFork,
     ) -> Result<(), InfrastructureFailure> {
-        let nominal_types = self
-            .nominal_type_ids_by_path
-            .iter()
-            .map(|(path, type_id)| {
-                let base_type = self
-                    .type_environment
-                    .nominal_id_for_path(path)
-                    .and_then(|nominal| self.type_environment.type_id_for_nominal_id(nominal))
-                    .unwrap_or(*type_id);
-                (*path, base_type)
-            })
-            .collect::<Vec<_>>();
+        let nominal_types = self.nominal_base_types().collect::<Vec<_>>();
         for &(path, type_id) in &nominal_types {
             if self
                 .type_environment

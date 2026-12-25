@@ -1,0 +1,22 @@
+$export
+Caption as String
+
+$export
+EditMessage = (
+:
+    Rename = (id I32, text String),
+    Close,
+)
+
+$export
+send {make {must NOT_FAIL, text Caption -> EditMessage}, text Caption -> EditMessage:
+    return make(text)
+}
+
+$export
+forward_send {make {must NOT_FAIL, text Caption -> EditMessage}, text Caption -> EditMessage:
+    return send(
+        make,
+        text,
+    )
+}

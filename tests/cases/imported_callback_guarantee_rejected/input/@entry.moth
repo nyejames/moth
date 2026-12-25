@@ -1,0 +1,10 @@
+@kit Kid, pick
+
+go {text String -> Kid:
+    return pick({seed:
+        number I32 = cast text
+        return Kid([:[seed + number]])
+    })
+}
+
+io.line(go("1").title)

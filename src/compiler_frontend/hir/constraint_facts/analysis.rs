@@ -1,8 +1,8 @@
 //! Post-lane function constraint analysis shared by phase B convergence and verification.
 //!
 //! WHAT: one deterministic pass over final HIR computes a function's selected fast semantics,
-//!       reachable traps and reachable recoverable escapes, and returns the first local witness
-//!       for each bit.
+//!       reachable traps, reachable recoverable escapes and reachable suspension, and returns the
+//!       first local witness for each bit.
 //! WHY: `escapes_builtin_failure` routes private failure lanes and must never double as the
 //!      post-lane proof bit. `analyze_function` therefore re-walks the rewritten HIR with the D16
 //!      proof policy and liveness-conditioned `Invoke` failure edges. Phase B calls it to widen
@@ -29,7 +29,9 @@ use std::collections::VecDeque;
 
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::external_packages::{CallTarget, ExternalNumericContract};
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalFunctionDef, ExternalNumericContract, ExternalSuspension,
+};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::constraint_facts::proof::{self, BlockLiteralFacts};
 use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
@@ -49,12 +51,13 @@ use crate::compiler_frontend::hir::utils::{collect_structural_blocks, for_each_t
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::source::{SourceSpan, SpanResolutionSources};
 
-/// The three post-lane summary bits one function owns.
+/// The post-lane summary bits one function owns.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ConstraintSummaryBits {
     pub(crate) uses_fast_semantics: bool,
     pub(crate) may_trap: bool,
     pub(crate) may_fail: bool,
+    pub(crate) may_suspend: bool,
 }
 
 impl ConstraintSummaryBits {
@@ -63,6 +66,7 @@ impl ConstraintSummaryBits {
             uses_fast_semantics: summary.uses_fast_semantics,
             may_trap: summary.may_trap,
             may_fail: summary.may_fail,
+            may_suspend: summary.may_suspend,
         }
     }
 
@@ -72,6 +76,7 @@ impl ConstraintSummaryBits {
             uses_fast_semantics: true,
             may_trap: true,
             may_fail: true,
+            may_suspend: true,
         }
     }
 
@@ -81,6 +86,7 @@ impl ConstraintSummaryBits {
             uses_fast_semantics: self.uses_fast_semantics || other.uses_fast_semantics,
             may_trap: self.may_trap || other.may_trap,
             may_fail: self.may_fail || other.may_fail,
+            may_suspend: self.may_suspend || other.may_suspend,
         }
     }
 
@@ -89,12 +95,13 @@ impl ConstraintSummaryBits {
         summary.uses_fast_semantics |= self.uses_fast_semantics;
         summary.may_trap |= self.may_trap;
         summary.may_fail |= self.may_fail;
+        summary.may_suspend |= self.may_suspend;
     }
 }
 
 /// Callee evidence returned by the caller's target resolver.
 ///
-/// WHAT: the callee's three bits plus whether the evidence is an untrusted external contract.
+/// WHAT: the callee's bits plus whether its numeric evidence is an untrusted external contract.
 /// WHY: an unknown external must be both hazard evidence and a distinct diagnostic leaf, while a
 ///      local summary's bit is derived evidence. The analyzer never owns target lookup: phase B
 ///      reads report/leaf maps and the verifier reads the same retained summaries.
@@ -120,15 +127,6 @@ impl ConstraintCalleeFacts {
         }
     }
 
-    /// A trusted external contract: its flags are used verbatim, with no local exclusion.
-    pub(crate) fn trusted_external(bits: ConstraintSummaryBits) -> Self {
-        Self {
-            bits,
-            unknown_external: false,
-            external_contract: true,
-        }
-    }
-
     /// An untrusted external cannot certify absence, so every open question is evidence.
     pub(crate) fn unknown_external() -> Self {
         Self {
@@ -138,19 +136,19 @@ impl ConstraintCalleeFacts {
         }
     }
 
-    /// Project a registered external contract. A trusted contract is used verbatim, while an
+    /// Project one registered external. A trusted numeric contract is used verbatim, while an
     /// untrusted one is unknown evidence, exactly like a callable with no registration.
-    pub(crate) fn from_external_contract(contract: ExternalNumericContract) -> Self {
-        match contract {
-            ExternalNumericContract::Trusted(trusted) => {
-                Self::trusted_external(ConstraintSummaryBits {
-                    uses_fast_semantics: trusted.uses_fast_semantics,
-                    may_trap: trusted.may_trap,
-                    may_fail: trusted.may_fail,
-                })
-            }
-            ExternalNumericContract::Unknown => Self::unknown_external(),
+    /// Suspension has its own registration, so neither fact stands in for the other.
+    pub(crate) fn from_external(definition: &ExternalFunctionDef) -> Self {
+        let mut facts = Self::unknown_external();
+        if let ExternalNumericContract::Trusted(trusted) = definition.numeric_contract {
+            facts.unknown_external = false;
+            facts.bits.uses_fast_semantics = trusted.uses_fast_semantics;
+            facts.bits.may_trap = trusted.may_trap;
+            facts.bits.may_fail = trusted.may_fail;
         }
+        facts.bits.may_suspend = definition.suspension != ExternalSuspension::Never;
+        facts
     }
 }
 
@@ -171,6 +169,8 @@ pub(crate) enum ConstraintWitnessKind {
     TrapCallee,
     TrapUnknownExternal,
     EscapingError,
+    /// A reachable call that can suspend, whether or not its callee has evidence.
+    SuspendingCall,
 }
 
 /// The compact set of numeric trap causes remaining at one arithmetic witness.
@@ -242,6 +242,7 @@ pub(crate) struct FunctionConstraintAnalysis {
     pub(crate) fast_witness: Option<ConstraintWitness>,
     pub(crate) trap_witness: Option<ConstraintWitness>,
     pub(crate) fail_witness: Option<ConstraintWitness>,
+    pub(crate) suspend_witness: Option<ConstraintWitness>,
 }
 
 impl FunctionConstraintAnalysis {
@@ -304,7 +305,7 @@ fn note_fast_callee(
 /// Analyze one final-HIR function against the caller's current callee evidence.
 ///
 /// WHAT: `uses_fast_semantics` from the projected ledger plus every call target (regardless of
-///       liveness); `may_trap`/`may_fail` from a liveness-conditioned CFG walk.
+///       liveness); `may_trap`, `may_fail` and `may_suspend` from a liveness-conditioned CFG walk.
 /// WHY: phase B calls this repeatedly as callee bits widen, and verification calls it once with
 ///      the final summaries. It never mutates HIR or reads the backend proof table. Callers pass
 ///      post-lane HIR, whose block ids `compact_block_ids` has made dense.
@@ -836,6 +837,43 @@ pub(crate) fn collect_function_call_sites(
     sites.into_sites()
 }
 
+/// The call sites in one function that can run, in structural order.
+///
+/// WHAT: the final-CFG sites whose block the live walk reaches under the callers' callee facts.
+/// WHY: traps and suspension are reachable hazards, so a diagnostic must never blame a call in a
+///      dead handler. Only a failed boundary asks, so passing functions never pay for this walk.
+pub(crate) fn collect_live_call_sites(
+    hir: &HirModule,
+    function_id: FunctionId,
+    resolve_callee: impl Fn(&CallTarget) -> ConstraintCalleeFacts,
+) -> Vec<HirSelectedCallSite> {
+    let Some(entry) = hir
+        .functions
+        .iter()
+        .find(|function| function.id == function_id)
+        .and_then(|function| hir.block(function.entry))
+    else {
+        return Vec::new();
+    };
+    let live = walk_live_blocks(
+        hir,
+        entry.id,
+        &mut FunctionConstraintAnalysis::default(),
+        &resolve_callee,
+        &mut WalkScope::WholeFunction,
+    );
+
+    let mut sites = HirSelectedCallSiteLedger::default();
+    for block_id in collect_structural_blocks(hir, entry.id) {
+        if live.contains(&block_id)
+            && let Some(block) = hir.block(block_id)
+        {
+            visit_call_targets(hir, block, |target, span| sites.push(target, span));
+        }
+    }
+    sites.into_sites()
+}
+
 /// Every call target in one function, including targets inside pruned catch handlers.
 ///
 /// WHAT: the target-only view of [`collect_function_call_sites`].
@@ -878,21 +916,22 @@ fn visit_call_targets(
 
 /// Walk the liveness-conditioned CFG from the function entry or inside one statement region.
 ///
-/// WHAT: scans each reachable block once for trap sites, escaping `ReturnError` terminators and
-///       live successors. The success edge of an `Invoke` is always followed; its failure edge is
-///       followed only when the operation can actually fail under the proof policy and callee bits.
-///       `scope` decides which sites contribute witnesses and whether a failure edge leaves the
-///       boundary.
-/// WHY: a dead catch handler must not contribute traps or escapes, while a callee widening can
-///       make its edge live again during phase B. Whole-function and statement verification share
-///       this body so proof, delivery and termination classification cannot drift between them.
+/// WHAT: scans each reachable block once for trap sites, escaping `ReturnError` terminators,
+///       suspending calls and live successors, and returns the blocks it reached. The success edge
+///       of an `Invoke` is always followed; its failure edge is followed only when the operation
+///       can actually fail under the proof policy and callee bits. `scope` decides which sites
+///       contribute witnesses and whether a failure edge leaves the boundary.
+/// WHY: a dead catch handler must not contribute traps, escapes or suspension, while a callee
+///       widening can make its edge live again during phase B. Whole-function and statement
+///       verification share this body so proof, delivery and termination classification cannot
+///       drift between them.
 fn walk_live_blocks(
     hir: &HirModule,
     entry: BlockId,
     analysis: &mut FunctionConstraintAnalysis,
     resolve_callee: &impl Fn(&CallTarget) -> ConstraintCalleeFacts,
     scope: &mut WalkScope<'_, '_>,
-) {
+) -> FxHashSet<BlockId> {
     let mut visited = FxHashSet::default();
     let mut queue = VecDeque::from([entry]);
     let mut literals = BlockLiteralFacts::new();
@@ -910,7 +949,7 @@ fn walk_live_blocks(
             if let SiteAttribution::Owned(witness_span) =
                 scope.statement_attribution(statement, fallback_span)
             {
-                scan_statement_for_traps(
+                scan_statement_hazards(
                     hir,
                     statement,
                     witness_span,
@@ -935,14 +974,7 @@ fn walk_live_blocks(
                 if let SiteAttribution::Owned(span) = terminator_site
                     && let HirFallibleOperation::Call { target, .. } = operation
                 {
-                    let callee = resolve_callee(target);
-                    if callee.bits.may_trap {
-                        record_trap_witness(
-                            analysis,
-                            call_trap_witness_kind(callee.unknown_external),
-                            span,
-                        );
-                    }
+                    note_live_execution_hazards(analysis, resolve_callee(target), span);
                 }
                 let failure_is_live =
                     invoke_failure_is_live(hir, operation, &literals, resolve_callee);
@@ -962,14 +994,7 @@ fn walk_live_blocks(
             }
             HirTerminator::NeverCall { target, .. } => {
                 if let SiteAttribution::Owned(span) = terminator_site {
-                    let callee = resolve_callee(target);
-                    if callee.bits.may_trap {
-                        record_trap_witness(
-                            analysis,
-                            call_trap_witness_kind(callee.unknown_external),
-                            span,
-                        );
-                    }
+                    note_live_execution_hazards(analysis, resolve_callee(target), span);
                 }
             }
             HirTerminator::RuntimeFailure { kind, .. } => {
@@ -1002,14 +1027,15 @@ fn walk_live_blocks(
             for_each_terminator_target(&block.terminator, |target| queue.push_back(target));
         }
     }
+    visited
 }
 
-/// Scan one block statement for trap and escaping-failure evidence.
+/// Scan one block statement for trap, escaping-failure and suspension evidence.
 ///
 /// WHAT: classifies numeric proof, generated guards and conversions, float validation, and direct
 ///       call hazards. It records the first witness at `witness_span` so a region can attribute a
 ///       generated site through its block.
-fn scan_statement_for_traps(
+fn scan_statement_hazards(
     hir: &HirModule,
     statement: &HirStatement,
     witness_span: Option<SourceSpan>,
@@ -1077,13 +1103,12 @@ fn scan_statement_for_traps(
     }
 }
 
-/// Record the liveness-conditioned hazards of one direct call.
+/// Record the hazards that running one reachable call has, however its result is delivered.
 ///
-/// WHAT: a trap witness for a callee that may trap and an escaping-failure witness for a plain
-///       Moth-source callee whose summary widened to `may_fail`.
-/// WHY: trap and escaping-failure hazards are liveness-conditioned, so only calls the live walk
-///      reaches may contribute them.
-fn note_live_call_hazards(
+/// WHAT: a trap witness for a callee that may trap and a suspension witness for one that may wait.
+/// WHY: plain, fallible and Never calls all execute their callee, so they share one rule. Only the
+///      live walk calls this, because a call that never runs can neither trap nor wait.
+fn note_live_execution_hazards(
     analysis: &mut FunctionConstraintAnalysis,
     callee: ConstraintCalleeFacts,
     span: Option<SourceSpan>,
@@ -1095,6 +1120,25 @@ fn note_live_call_hazards(
             span,
         );
     }
+    if callee.bits.may_suspend {
+        analysis.bits.may_suspend = true;
+        analysis.suspend_witness.get_or_insert_with(|| {
+            ConstraintWitness::new(ConstraintWitnessKind::SuspendingCall, span)
+        });
+    }
+}
+
+/// Record the liveness-conditioned hazards of one plain call.
+///
+/// WHAT: its execution hazards, plus an escaping-failure witness for a Moth-source callee whose
+///       summary widened to `may_fail`.
+/// WHY: a fallible call delivers its failure through an edge that the walk follows instead.
+fn note_live_call_hazards(
+    analysis: &mut FunctionConstraintAnalysis,
+    callee: ConstraintCalleeFacts,
+    span: Option<SourceSpan>,
+) {
+    note_live_execution_hazards(analysis, callee, span);
     // A plain external call is infallible-shaped, so its contract cannot contribute an error
     // channel. A plain Moth-source call whose callee widened to `may_fail` has a real escape
     // path, even though lowering saw a then-infallible contract.

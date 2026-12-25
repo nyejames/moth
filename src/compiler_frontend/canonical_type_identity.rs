@@ -18,11 +18,12 @@ use crate::compiler_frontend::builtins::casts::targets::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{
-    BuiltinTypeConstructor, BuiltinTypeKey, GenericParameterId, NominalTypeId, TypeConstructor,
-    TypeId,
+    BuiltinTypeConstructor, BuiltinTypeKey, FunctionTypeKey, GenericParameterId, NominalTypeId,
+    TypeConstructor, TypeId,
 };
 use crate::compiler_frontend::declaration_syntax::custom_type::VARIANT_NAMESPACE;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
@@ -87,6 +88,53 @@ pub(crate) enum CanonicalTypeIdentity {
         arguments: Box<[CanonicalTypeIdentity]>,
     },
     GenericParameter(ExportedGenericParameterIdentity),
+    /// The type of a callback parameter. Names, access, defaults and guarantees belong to the
+    /// parameter's own record, because two slots of one type can state them differently.
+    Function(Box<CanonicalFunctionIdentity>),
+}
+
+/// The input and result types of one callback.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct CanonicalFunctionIdentity {
+    pub(crate) parameters: Box<[CanonicalTypeIdentity]>,
+    /// `None` when the callback never returns.
+    pub(crate) returns: Option<CanonicalFunctionReturns>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct CanonicalFunctionReturns {
+    pub(crate) success: Box<[CanonicalTypeIdentity]>,
+    pub(crate) error: Option<CanonicalTypeIdentity>,
+}
+
+impl CanonicalFunctionIdentity {
+    /// Name this type in one environment, interning each contained type through `intern`.
+    pub(crate) fn intern_key<E>(
+        &self,
+        mut intern: impl FnMut(&CanonicalTypeIdentity) -> Result<TypeId, E>,
+    ) -> Result<FunctionTypeKey, E> {
+        let parameters = self
+            .parameters
+            .iter()
+            .map(&mut intern)
+            .collect::<Result<_, E>>()?;
+        let return_contract = match &self.returns {
+            None => FunctionReturnContract::Never,
+            Some(returns) => {
+                let success = returns
+                    .success
+                    .iter()
+                    .map(&mut intern)
+                    .collect::<Result<Vec<_>, E>>()?;
+                let error = returns.error.as_ref().map(&mut intern).transpose()?;
+                FunctionReturnContract::from_slots(success, error)
+            }
+        };
+        Ok(FunctionTypeKey {
+            parameters,
+            return_contract,
+        })
+    }
 }
 
 impl CanonicalTypeIdentity {
@@ -128,6 +176,16 @@ impl CanonicalTypeIdentity {
             Self::ModulePrivateGenericInstance { arguments, .. } => {
                 for argument in arguments.iter() {
                     argument.visit(visitor);
+                }
+            }
+            Self::Function(function) => {
+                let returns = function.returns.iter();
+                for nested in function
+                    .parameters
+                    .iter()
+                    .chain(returns.flat_map(|returns| returns.success.iter().chain(&returns.error)))
+                {
+                    nested.visit(visitor);
                 }
             }
             Self::Builtin(_)
@@ -683,7 +741,6 @@ impl<'a> CanonicalTypeProjectionContext<'a> {
 /// - missing source nominal origin (the nominal has no exported `OriginTypeId`)
 /// - missing exported generic-parameter identity (the `GenericParameterId` has no resolver entry)
 /// - missing external stable identity (the `ExternalTypeId` was never registered)
-/// - function types (not a canonical type)
 /// - tuple and other internal-only constructed shapes
 /// - malformed arity (wrong argument count for a builtin constructor or a generic instance)
 ///
@@ -753,14 +810,35 @@ pub(crate) fn project_type_id_to_canonical_identity(
         TypeDefinition::GenericInstance(instance) => {
             project_generic_instance(instance, type_environment, context)
         }
-        TypeDefinition::Function(_) => Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "canonical type projection does not support function types; TypeId({}) is a function \
-             type, which is not a closed canonical type identity",
-                type_id.0
-            ),
-        )),
+        TypeDefinition::Function(function) => {
+            let project =
+                |type_id| project_type_id_to_canonical_identity(type_id, type_environment, context);
+            let parameters = function
+                .parameters
+                .iter()
+                .map(|parameter| project(parameter.type_id))
+                .collect::<Result<_, _>>()?;
+            let returns = function
+                .return_contract
+                .ordinary()
+                .map(|returns| {
+                    Ok::<_, InfrastructureFailure>(CanonicalFunctionReturns {
+                        success: returns
+                            .success()
+                            .iter()
+                            .map(|&type_id| project(type_id))
+                            .collect::<Result<_, _>>()?,
+                        error: returns.error().map(project).transpose()?,
+                    })
+                })
+                .transpose()?;
+            Ok(CanonicalTypeIdentity::Function(Box::new(
+                CanonicalFunctionIdentity {
+                    parameters,
+                    returns,
+                },
+            )))
+        }
         TypeDefinition::GenericParameter(parameter) => {
             let identity = context
                 .generic_parameter_origins

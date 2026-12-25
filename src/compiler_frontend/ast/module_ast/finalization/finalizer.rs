@@ -32,7 +32,7 @@ use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitSummary, analyze_control_flow_exits_with_never_targets,
 };
 use crate::compiler_frontend::ast::statements::terminality::{
-    NeverProofNode, never_proof_cycle, terminality_policy_for_signature,
+    FunctionTerminalityPolicy, NeverProofNode, never_proof_cycle, terminality_policy_for_signature,
     validate_function_body_terminality, validate_function_body_terminality_with_exits,
 };
 use crate::compiler_frontend::ast::templates::top_level_templates::collect_const_top_level_fragments;
@@ -60,7 +60,7 @@ use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::CoreTraitKind;
 use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract;
 use crate::timing_scope_attributed_opt;
@@ -310,6 +310,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &emitted.ast,
                 &emitted.validated_generic_template_bodies,
                 &emitted.const_function_bodies,
+                &emitted.closures,
             );
         self.validate_never_proof_cycles(&never_proof_nodes, &mut emitted.warnings, string_table)?;
         never_proof_nodes.truncate(executable_never_count);
@@ -317,18 +318,21 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         self.validate_specialized_function_terminality(
             &emitted.ast,
             &never_exit_summaries,
+            &emitted.closures,
             &mut emitted.warnings,
             string_table,
         )?;
         self.validate_specialized_function_terminality(
             &emitted.validated_generic_template_bodies,
             &never_exit_summaries,
+            &emitted.closures,
             &mut emitted.warnings,
             string_table,
         )?;
         self.validate_specialized_function_terminality(
             &emitted.const_function_bodies,
             &never_exit_summaries,
+            &emitted.closures,
             &mut emitted.warnings,
             string_table,
         )?;
@@ -365,6 +369,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 self.validate_generic_builtin_failure_boundaries(
                     &summaries,
                     &emitted.validated_generic_template_bodies,
+                    &emitted.closures,
                     &infallible_cast_evidence,
                     &mut emitted.warnings,
                     string_table,
@@ -571,6 +576,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             authored_failure_validation,
             ast: Ast {
                 nodes: emitted.ast,
+                closures: emitted.closures,
                 expressions,
                 const_values,
                 doc_fragments,
@@ -956,6 +962,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         &self,
         summaries: &AstBuiltinFailureSummaries,
         generic_template_bodies: &[AstNode],
+        closures: &FxHashSet<PathId>,
         infallible_cast_evidence: &FxHashMap<PathId, InfallibleCastEvidenceContract>,
         warnings: &mut Vec<DiagnosticDraft>,
         string_table: &mut StringTable,
@@ -966,6 +973,24 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
                 CanonicalBuiltinType::Error,
             ));
+        // Discarded code keeps its closures as separate nodes, but nothing forms them.
+        let is_closure = |identity: AstFunctionIdentity| matches!(identity, AstFunctionIdentity::Authored(path) if closures.contains(&path));
+        let mut live: Vec<_> = generic_template_bodies
+            .iter()
+            .filter_map(AstNode::function_identity)
+            .filter(|identity| !is_closure(*identity))
+            .collect();
+        let mut formed = FxHashSet::default();
+        while let Some(facts) = live.pop().map(|body| summaries.function_facts(body)) {
+            for path in facts
+                .into_iter()
+                .flat_map(|facts| &facts.body.formed_closures)
+            {
+                if formed.insert(AstFunctionIdentity::Authored(*path)) {
+                    live.push(AstFunctionIdentity::Authored(*path));
+                }
+            }
+        }
         for node in generic_template_bodies {
             let signature = match &node.kind {
                 NodeKind::Function(_, signature, _) | NodeKind::EntryStart(signature, _) => {
@@ -976,6 +1001,9 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             let Some(identity) = node.function_identity() else {
                 continue;
             };
+            if is_closure(identity) && !formed.contains(&identity) {
+                continue;
+            }
             let Some(pending) = summaries.function_facts(identity) else {
                 continue;
             };
@@ -1128,9 +1156,23 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         string_table: &mut StringTable,
     ) -> Result<(), PreparedFailure> {
         let templates = &self.environment.lookups.generic_function_templates_by_path;
-        let template_declaration = |target: PathId| match self.path_fork.parent(target) {
-            Some(parent) if templates.contains_key(&parent) => parent,
-            _ => target,
+        let template_declaration = |target: PathId| {
+            let Some(parent) = self.path_fork.parent(target) else {
+                return target;
+            };
+            match templates.get(&parent) {
+                // A template's callback parameter is its child too, but no instance of it.
+                Some(template)
+                    if !template
+                        .signature
+                        .parameters
+                        .iter()
+                        .any(|parameter| parameter.id == target) =>
+                {
+                    parent
+                }
+                _ => target,
+            }
         };
         let Some((_, diagnostic)) = never_proof_cycle(nodes, template_declaration) else {
             return Ok(());
@@ -1153,6 +1195,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         executable: &[AstNode],
         template_bodies: &[AstNode],
         const_bodies: &[AstNode],
+        closures: &FxHashSet<PathId>,
     ) -> (
         Vec<NeverProofNode>,
         usize,
@@ -1181,7 +1224,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 summaries.insert(*path, summary);
                 nodes.push(NeverProofNode {
                     key: *path,
-                    function_name: self.path_fork.component(*path),
+                    function_name: self.authored_function_name(*path, closures),
                     span: node.span,
                     dependencies,
                 });
@@ -1193,10 +1236,22 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         (nodes, executable_count, summaries)
     }
 
+    /// The name an author gave this function. A closure has only a compiler-made one.
+    fn authored_function_name(
+        &self,
+        path: PathId,
+        closures: &FxHashSet<PathId>,
+    ) -> Option<StringId> {
+        (!closures.contains(&path))
+            .then(|| self.path_fork.component(path))
+            .flatten()
+    }
+
     fn validate_specialized_function_terminality(
         &self,
         ast_nodes: &[crate::compiler_frontend::ast::ast_nodes::AstNode],
         never_exit_summaries: &FxHashMap<PathId, ControlFlowExitSummary>,
+        closures: &FxHashSet<PathId>,
         warnings: &mut Vec<DiagnosticDraft>,
         string_table: &mut StringTable,
     ) -> Result<(), PreparedFailure> {
@@ -1205,16 +1260,24 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 NodeKind::Function(path, signature, body) => (
                     signature,
                     body,
-                    self.path_fork.component(*path),
+                    self.authored_function_name(*path, closures),
                     Some(*path),
                 ),
                 NodeKind::EntryStart(signature, body) => (signature, body, None, None),
                 _ => continue,
             };
-            let policy = terminality_policy_for_signature(
+            let policy = match terminality_policy_for_signature(
                 signature,
                 matches!(&node.kind, NodeKind::EntryStart(..)),
-            );
+            ) {
+                // A closure can't declare `-> !`, so one that never returns still fits its slot.
+                FunctionTerminalityPolicy::RejectUnannotatedDivergence
+                    if function_path.is_some_and(|path| closures.contains(&path)) =>
+                {
+                    FunctionTerminalityPolicy::AllowImplicitUnit
+                }
+                policy => policy,
+            };
             let terminality_diagnostic =
                 match function_path.and_then(|path| never_exit_summaries.get(&path)) {
                     Some(exits) => validate_function_body_terminality_with_exits(
@@ -1401,6 +1464,7 @@ fn collect_callable_body_provenance(
                             }
                         }
                     }
+                    ExpressionOperationView::Closure(body) => call_edges.push((*path, body)),
                     ExpressionOperationView::Template(template) => {
                         let reference = template.tir_reference;
                         let tir_view = TirView::new(

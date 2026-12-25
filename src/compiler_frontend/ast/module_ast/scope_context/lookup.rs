@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
+use crate::compiler_frontend::ast::statements::functions::CallbackContract;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, generics_traits_api, names_declarations,
 };
@@ -21,11 +22,13 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
 use crate::compiler_frontend::symbols::identifier_policy::compiler_owned_name_collision;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// A local or source-visible declaration, including a pending numeric binding.
 pub(crate) enum ScopeDeclarationRef<'a> {
@@ -90,13 +93,22 @@ impl ScopeContext {
                     });
                 }
                 LocalDeclarationSlot::Pending { binding, domain } => {
-                    // A pending binding from another independent body root is not visible here:
+                    // An unfinished binding from another independent body root is not visible here:
                     // its dense ID indexes that body's construction tables. The name keeps
                     // resolving through the ordinary module-visible path below, exactly as if the
                     // foreign body-local declaration did not shadow it.
                     if domain == self.numeric_domain_id() {
                         return Some(ScopeDeclarationRef::PendingNumeric {
                             binding,
+                            binding_span,
+                        });
+                    }
+                    // A closure reads the finished binding of the body that formed it.
+                    if let Some(declaration) =
+                        self.arena.borrow().completed_numeric((domain, binding))
+                    {
+                        return Some(ScopeDeclarationRef::Local {
+                            declaration: Rc::clone(declaration),
                             binding_span,
                         });
                     }
@@ -471,6 +483,11 @@ impl ScopeContext {
             })
     }
 
+    /// The function type and contract of a callback binding.
+    pub(crate) fn callback(&self, binding: &PathId) -> Option<(TypeId, Arc<CallbackContract>)> {
+        self.arena.borrow().callback(binding).cloned()
+    }
+
     /// Only local private no-slot calls may contribute inferred failure to an outer expression.
     ///
     /// Visibility permits the lane but never proves failure. A completed body's proof can close
@@ -487,6 +504,9 @@ impl ScopeContext {
         };
         if known_infallible(path) {
             return false;
+        }
+        if let Some((_, contract)) = self.callback(&path) {
+            return !contract.constraints.contains(ExecutionConstraint::NotFail);
         }
         if lookups.exported_callable_paths.contains(&path) {
             return false;

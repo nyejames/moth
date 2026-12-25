@@ -107,8 +107,8 @@ page, docs index, sidebar, pager and this map together.
   permanent JS helper.
 - The intended `@builder/web/events` requires Channel delivery, structured async,
   host-to-Moth ingress, scheduling and lifetime ownership. Browser events
-  become ordinary typed messages. In the planned closure design, a Moth-owned
-  component can call a handler to construct a message. The consumer chooses
+  become ordinary typed messages. With the planned retained handlers, a
+  Moth-owned component can call a handler to construct a message. The consumer chooses
   where to send it and when to redraw.
 - There is no accepted final user-facing event subscription API yet. Do not
   fabricate concrete `listen()`, `mount()`, `on_change()` or callback

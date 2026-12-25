@@ -7,8 +7,8 @@ use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckError;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
-    invalid_mutable_access, multiple_mutable_borrows, shared_mutable_conflict,
-    use_of_uninitialized_local,
+    captured_value_escapes, invalid_mutable_access, multiple_mutable_borrows,
+    shared_mutable_conflict, use_of_uninitialized_local,
 };
 use crate::compiler_frontend::compiler_messages::{
     BorrowAccessKind, DiagnosticPlace, InvalidMutableAccessReason,
@@ -65,6 +65,12 @@ impl<'a> BorrowDiagnostics<'a> {
         self.module
             .side_table
             .hir_source_span_for_hir(HirLocation::Local(local_id))
+    }
+
+    pub(super) fn function_source_span(&self, function: FunctionId) -> Option<SourceSpan> {
+        self.module
+            .side_table
+            .hir_source_span_for_hir(HirLocation::Function(function))
     }
 
     pub(super) fn function_name(&self, function_id: FunctionId) -> String {
@@ -148,5 +154,15 @@ impl<'a> BorrowDiagnostics<'a> {
         span: Option<SourceSpan>,
     ) -> BorrowCheckError {
         use_of_uninitialized_local(place, span).into()
+    }
+
+    /// A callback result leaves this function while it may still be part of `place`.
+    pub(super) fn captured_value_escapes(
+        &self,
+        place: DiagnosticPlace,
+        declared: Option<SourceSpan>,
+        span: Option<SourceSpan>,
+    ) -> BorrowCheckError {
+        captured_value_escapes(place, declared, span).into()
     }
 }

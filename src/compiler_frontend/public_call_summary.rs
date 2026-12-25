@@ -241,7 +241,7 @@ impl CallField {
     }
 }
 
-/// Complete semantic call contract for one local or generated function.
+/// Complete semantic call contract for one function, callback parameter or closure effect.
 ///
 /// Parameter positions use vector order and the indices in [`FunctionReturnAliasSummary`]. No
 /// donor-local HIR identity crosses this frontend semantic boundary.
@@ -267,6 +267,10 @@ pub(crate) struct PublicCallSummary {
     /// Deliberately independent of [`Self::escapes_builtin_failure`]: that field routes private
     /// failure lanes, while this field records the post-lane proof-based escape fact.
     pub may_fail: bool,
+    /// Whether a reachable call can suspend the current task, or lacks evidence that it cannot.
+    ///
+    /// The initial `false` is a seed. It proves absence only after constraint convergence.
+    pub may_suspend: bool,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -387,6 +391,7 @@ pub(crate) fn validate_call_effect_transition(
         ),
         ("trap", previous.may_trap, next.may_trap),
         ("recoverable failure", previous.may_fail, next.may_fail),
+        ("suspension", previous.may_suspend, next.may_suspend),
     ] {
         if previous && !next {
             return Err(InfrastructureFailure::internal(

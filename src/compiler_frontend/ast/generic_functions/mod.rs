@@ -20,9 +20,9 @@ pub(crate) use calls::{
     GenericCallExpectedContext, GenericFunctionCallParseInput, GenericFunctionInferenceInput,
     choose_retained_argument_destination, complete_deferred_generic_call,
     infer_generic_function_call, parse_generic_function_call_expression,
-    substitute_function_signature, validate_generic_function_bound_evidence,
-    validate_generic_function_template_call_expression, verify_completed_error_return,
-    verify_retained_propagation_error,
+    substitute_function_signature, substitute_signature_types,
+    validate_generic_function_bound_evidence, validate_generic_function_template_call_expression,
+    verify_completed_error_return, verify_retained_propagation_error,
 };
 pub(crate) use diagnostics::{
     GenericInstantiationDiagnosticContext, recursive_generic_function_instantiation,

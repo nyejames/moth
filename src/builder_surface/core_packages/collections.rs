@@ -8,7 +8,7 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalNumericContract, ExternalParameter,
-    ExternalReturnAlias, ExternalSignatureType,
+    ExternalReturnAlias, ExternalSignatureType, ExternalSuspension,
 };
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionDef, ExternalFunctionLowerings, ExternalJsLowering, external_success_returns,
@@ -42,6 +42,7 @@ fn push_definition(id: ExternalFunctionId) -> ExternalFunctionDef {
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Never,
         lowerings: ExternalFunctionLowerings {
             js: Some(ExternalJsLowering::RuntimeFunction(name.clone())),
         },
@@ -87,6 +88,7 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_GET_HOST_NAME.to_owned(),
@@ -109,6 +111,7 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_SET_HOST_NAME.to_owned(),
@@ -142,6 +145,7 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_REMOVE_HOST_NAME.to_owned(),
@@ -163,6 +167,7 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
                 ),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(
                         COLLECTION_LENGTH_HOST_NAME.to_owned(),

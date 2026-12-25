@@ -1,0 +1,7 @@
+choose type T {make {-> T} -> T:
+    return make()
+}
+broken type T {item T -> T:
+    return choose({: io.line("a")})
+}
+io.line("x")

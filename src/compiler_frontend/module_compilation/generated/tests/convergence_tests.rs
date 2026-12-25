@@ -132,6 +132,7 @@ fn empty_summary(error_reachable: bool) -> PublicCallSummary {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 

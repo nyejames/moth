@@ -1,0 +1,12 @@
+Kid = (title String)
+Box = (kid Kid)
+edit {change {target ~Box, label String}, box ~Box, label String:
+    change(~box, label)
+}
+name = [:Rob]
+box ~= Box(Kid("a"))
+edit({target, label:
+    kept = Kid(label)
+    ~target.kid = kept
+}, ~box, name)
+io.line([:[name] [box.kid.title]])

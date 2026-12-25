@@ -39,7 +39,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
-use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::templates::create_template_node::PreparedTemplateConstruction;
 use crate::compiler_frontend::ast::templates::create_template_node::TemplatePosition;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
@@ -156,6 +156,8 @@ pub(in crate::compiler_frontend::ast) struct AstEmission {
     pub(in crate::compiler_frontend::ast) constraint_boundaries: Vec<AstConstraintBoundary>,
     /// Selected fast numeric operations recorded during expression resolution.
     pub(in crate::compiler_frontend::ast) fast_operation_witnesses: Vec<AstFastOperationWitness>,
+    /// Function nodes here that are closure bodies.
+    pub(in crate::compiler_frontend::ast) closures: FxHashSet<PathId>,
 }
 
 #[cfg(test)]
@@ -355,6 +357,7 @@ pub(in crate::compiler_frontend::ast) struct AstEmitter<'context, 'services, 'en
     doc_fragments: Rc<RefCell<Vec<AstDocFragment>>>,
     source_constraint_boundaries: Rc<RefCell<Vec<AstConstraintBoundary>>>,
     fast_operation_witnesses: Rc<RefCell<Vec<AstFastOperationWitness>>>,
+    closures: FxHashSet<PathId>,
     publish_source_docs: bool,
 }
 impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environment> {
@@ -389,6 +392,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             doc_fragments: Rc::new(RefCell::new(Vec::new())),
             source_constraint_boundaries: Rc::new(RefCell::new(Vec::new())),
             fast_operation_witnesses: Rc::new(RefCell::new(Vec::new())),
+            closures: FxHashSet::default(),
             publish_source_docs: true,
         }
     }
@@ -441,6 +445,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             fast_operation_witnesses: std::mem::take(
                 &mut self.fast_operation_witnesses.borrow_mut(),
             ),
+            closures: self.closures,
         })
     }
 
@@ -501,36 +506,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         }
         if let Some(services) = &self.context.config_resolution {
             context = context.with_config_resolution(Rc::clone(services));
-        }
-        context
-    }
-
-    /// Applies one callable body's fast mode and records the constraints its head and the
-    /// conformances that select it require.
-    ///
-    /// WHAT: installs the body identity on the fresh scope, sets the declared fast mode and adds a
-    ///       whole-function boundary fact when at least one constraint is required.
-    /// WHY: every function, generic template and generic instance body starts from an independent
-    ///      context, so this is the one place a declaration's own mode enters a body and the only
-    ///      place a callee could inherit a caller's mode if it were done by mutation.
-    fn apply_callable_constraints(
-        &self,
-        context: ScopeContext,
-        function: AstFunctionIdentity,
-        fast_math: bool,
-        required: ConstraintObligations,
-    ) -> ScopeContext {
-        let context = context.with_constraint_function(function);
-        context.set_fast_math(fast_math);
-        if !required.is_empty() {
-            self.source_constraint_boundaries
-                .borrow_mut()
-                .push(AstConstraintBoundary {
-                    function,
-                    scope: context.scope,
-                    statement: None,
-                    required,
-                });
         }
         context
     }
@@ -955,6 +930,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             fast_operation_witnesses: std::mem::take(
                 &mut self.fast_operation_witnesses.borrow_mut(),
             ),
+            closures: self.closures,
         })
     }
 
@@ -1197,19 +1173,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         active_instance_stack.push(request.key.clone());
 
         let mut context = self
-            .apply_callable_constraints(
-                self.build_base_scope_context(BaseScopeContextInput {
-                    kind: ContextKind::Function,
-                    scope: request.instance_path,
-                    top_level_declarations: &Rc::clone(&self.environment.lookups.declaration_table),
-                    visibility,
-                    // Materialised bodies carry their retained donor owner; the scope threads it so
-                    // Stage 0 lookups validate against the frozen facts owner and never alias the
-                    // requester call-site source.
-                    declaring_file_id: body_source_id,
-                    source_file_scope: template.source_file,
-                    scope_frame_capacity: 0,
-                }),
+            .build_base_scope_context(BaseScopeContextInput {
+                kind: ContextKind::Function,
+                scope: request.instance_path,
+                top_level_declarations: &Rc::clone(&self.environment.lookups.declaration_table),
+                visibility,
+                // Materialised bodies carry their retained donor owner; the scope threads it so
+                // Stage 0 lookups validate against the frozen facts owner and never alias the
+                // requester call-site source.
+                declaring_file_id: body_source_id,
+                source_file_scope: template.source_file,
+                scope_frame_capacity: 0,
+            })
+            .with_callable_constraints(
                 AstFunctionIdentity::Authored(request.instance_path),
                 template.fast_math,
                 template.required_constraints,
@@ -1244,15 +1220,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             EnclosingCallableOwner::Function,
         ));
         context
-            .set_local_declarations(
-                signature
-                    .parameters
-                    .iter()
-                    .map(FunctionParameter::to_local_declaration)
-                    .collect(),
-                &*self.path_fork,
-                string_table,
-            )
+            .install_parameters(&signature.parameters, &*self.path_fork, string_table)
             .map_err(|diagnostic| self.diagnostic_messages(diagnostic, string_table))?;
         // --------------------------
         //  Parse body and materialize nested instances
@@ -1262,6 +1230,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.compatibility_cache,
         );
         let mut body_warnings = DiagnosticBag::new();
+        let closures = Rc::clone(&context.closures);
         let body_result = function_body_to_ast(
             &mut body_cursor,
             context,
@@ -1334,12 +1303,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                 key: request.key,
             },
         );
-        self.ast.push(AstNode {
+        let node = AstNode {
             kind: NodeKind::Function(request.instance_path, signature, body),
             // Generated instance has no consumer-local authored declaration range.
             span: None,
             scope: request.instance_path,
-        });
+        };
+        self.push_executable_body(node, &closures);
 
         Ok(())
     }
@@ -1399,8 +1369,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             source_file_scope,
             scope_frame_capacity,
         });
-        context = self.apply_callable_constraints(
-            context,
+        context = context.with_callable_constraints(
             AstFunctionIdentity::Authored(header.declaration_path),
             template.fast_math,
             template.required_constraints,
@@ -1416,13 +1385,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             EnclosingCallableOwner::Function,
         ));
         context
-            .set_local_declarations(
-                resolved_signature
-                    .signature
-                    .parameters
-                    .iter()
-                    .map(FunctionParameter::to_local_declaration)
-                    .collect(),
+            .install_parameters(
+                &resolved_signature.signature.parameters,
                 &*self.path_fork,
                 string_table,
             )
@@ -1432,6 +1396,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.environment.type_environment,
             &mut self.compatibility_cache,
         );
+        let closures = Rc::clone(&context.closures);
         let body = validate_generic_body_template(GenericFunctionBodyValidationInput {
             template: &template,
             context,
@@ -1450,6 +1415,10 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             span: None,
             scope: header.declaration_path,
         });
+        for closure in closures.take() {
+            self.closures.insert(closure.scope);
+            self.validated_generic_template_bodies.push(closure);
+        }
         Ok(())
     }
 
@@ -1523,8 +1492,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         {
             required_constraints.add_conformance_obligations(owed);
         }
-        context = self.apply_callable_constraints(
-            context,
+        context = context.with_callable_constraints(
             AstFunctionIdentity::Authored(header.declaration_path),
             header.selects_fast_math(),
             required_constraints,
@@ -1534,13 +1502,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             EnclosingCallableOwner::Function,
         ));
         context
-            .set_local_declarations(
-                resolved_signature
-                    .signature
-                    .parameters
-                    .iter()
-                    .map(FunctionParameter::to_local_declaration)
-                    .collect(),
+            .install_parameters(
+                &resolved_signature.signature.parameters,
                 &*self.path_fork,
                 string_table,
             )
@@ -1570,6 +1533,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             &mut self.compatibility_cache,
         );
         let mut body_warnings = DiagnosticBag::new();
+        let closures = Rc::clone(&context.closures);
         // Validation needs the declaration scope after the body parse consumes it. The clone shares
         // the module tables and allocates one sibling frame, so body locals never leak into the
         // reference check. Ordinary bodies do not pay for it.
@@ -1623,10 +1587,19 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             self.const_function_bodies.nodes.push(node);
             increment_ast_counter(AstCounter::ConstFunctionBodiesPrepared);
         } else {
-            self.ast.push(node);
+            self.push_executable_body(node, &closures);
         }
 
         Ok(())
+    }
+
+    /// Publish an executable body with the closures it forms.
+    fn push_executable_body(&mut self, node: AstNode, closures: &RefCell<Vec<AstNode>>) {
+        self.ast.push(node);
+        for closure in closures.take() {
+            self.closures.insert(closure.scope);
+            self.ast.push(closure);
+        }
     }
 
     /// Prove that one parsed const declaration body compiles into a const executable.
@@ -1728,6 +1701,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         );
         body_cursor.set_entry_runs(&mut runs);
         let mut body_warnings = DiagnosticBag::new();
+        let closures = Rc::clone(&context.closures);
         let body_result = function_body_to_ast(
             &mut body_cursor,
             context,
@@ -1749,12 +1723,13 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         //  Emit the compiler-owned entry without changing root selection or activation.
         //  The entry is a typed node, not a named declaration, so it never enters the
         //  declaration table, exports or dependency binding.
-        self.ast.push(AstNode {
+        let node = AstNode {
             kind: NodeKind::EntryStart(start_signature, body),
             // The implicit entry has no authored declaration span.
             span: None,
             scope: start_scope,
-        });
+        };
+        self.push_executable_body(node, &closures);
 
         Ok(())
     }

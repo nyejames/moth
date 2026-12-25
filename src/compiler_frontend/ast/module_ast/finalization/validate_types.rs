@@ -403,7 +403,7 @@ fn expand_expression<'a>(
                 )
             })?;
         }
-        Operation::Reference(_) => {}
+        Operation::Reference(_) | Operation::Closure(_) => {}
         Operation::PendingDefault(_) => {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
@@ -896,6 +896,9 @@ fn validate_signature(
                     "Default constant ID outside owner",
                 )
             })?;
+        }
+        if let Some(contract) = &parameter.callback {
+            validate_signature(&contract.signature, context)?;
         }
     }
     if let Some(returns) = signature.return_contract.ordinary() {

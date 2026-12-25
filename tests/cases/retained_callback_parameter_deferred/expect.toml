@@ -1,0 +1,28 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-DEFERRED-0001", "MOTH-DEFERRED-0001", "MOTH-DEFERRED-0001"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.callback_slot"
+occurrence = 1
+path = "input/@entry.moth"
+line = 3
+column = 62
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.callback_slot"
+occurrence = 2
+path = "input/@entry.moth"
+line = 7
+column = 22
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-DEFERRED-0001"
+reason = "deferred_feature.callback_slot"
+occurrence = 3
+path = "input/@entry.moth"
+line = 7
+column = 56

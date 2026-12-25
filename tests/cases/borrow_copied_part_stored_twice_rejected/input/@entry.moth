@@ -1,0 +1,17 @@
+Kid = (title String)
+Box = (kid Kid)
+Model = (kid Kid)
+Shelf = (box Box)
+
+spread {target ~Model, shelf ~Shelf, given Box:
+    made = copy given
+    ~target.kid = made.kid
+    ~shelf.box = made
+}
+
+shelf ~= Shelf(Box(Kid("a")))
+model ~= Model(Kid("b"))
+spread(~model, ~shelf, Box(Kid("c")))
+held = shelf.box.kid
+~model.kid.title = "changed"
+io.line(held.title)

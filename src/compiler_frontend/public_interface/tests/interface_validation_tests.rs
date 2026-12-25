@@ -62,6 +62,7 @@ fn empty_summary() -> PublicCallSummary {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 
@@ -133,6 +134,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
                 type_identity: CanonicalTypeIdentity::SourceNominal(target_origin.clone()),
                 access: PublicCallParameterAccess::Shared,
                 folded_default: None,
+                callback: None,
             }],
             return_contract: PublicCallableReturnContract::Returns {
                 success: Vec::new(),
@@ -893,6 +895,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         },
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
+        callback: None,
     });
     function.return_contract = PublicCallableReturnContract::Returns {
         success: vec![PublicReturnTypeSlot {
@@ -1038,6 +1041,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
             type_identity,
             access: PublicCallParameterAccess::Shared,
             folded_default: None,
+            callback: None,
         }),
     );
     function.return_contract = PublicCallableReturnContract::Returns {
@@ -1223,6 +1227,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
                 type_identity: CanonicalTypeIdentity::SourceNominal(origin),
                 access: PublicCallParameterAccess::Mutable,
                 folded_default: None,
+                callback: None,
             }),
         );
     let new_direct = |allocation, fields| {
@@ -1495,6 +1500,7 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
         type_identity: CanonicalTypeIdentity::string(),
         access: PublicCallParameterAccess::Shared,
         folded_default: None,
+        callback: None,
     });
     let mut interface = evidence_interface(&[]);
     interface.declarations.push(declaration);
@@ -1920,6 +1926,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
                     type_identity: CanonicalTypeIdentity::SourceNominal(other_origin),
                     access: PublicCallParameterAccess::Shared,
                     folded_default: None,
+                    callback: None,
                 }],
                 return_contract: PublicCallableReturnContract::Returns {
                     success: Vec::new(),

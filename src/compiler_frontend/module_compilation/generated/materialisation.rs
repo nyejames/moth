@@ -60,7 +60,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -83,16 +83,22 @@ pub(super) enum GeneratedFailureCallee {
         #[cfg(test)]
         sites: Vec<Option<SourceSpan>>,
     },
+    Callback,
     Unavailable,
 }
 
 pub(super) struct GeneratedFailureValidation {
     pub(super) instance_path: PathId,
     pub(super) equation: AuthoredFailureEquation,
+    /// Closures in the body, by path. The body's own equation leaves them out.
+    pub(super) closures: FxHashMap<PathId, AuthoredFailureEquation>,
     pub(super) callees: FxHashMap<PathId, GeneratedFailureCallee>,
     pub(super) requester: Option<ModuleMaterialisationPreparation>,
     pub(super) source_owner: FrozenIdentityHandle,
 }
+
+/// A generated body with inactive obligations, or the path of a closure in that body.
+pub(super) type GeneratedObligationOwner = (Rc<GeneratedFunctionIdentity>, Option<PathId>);
 
 /// Detached authored facts from every sidecar produced by the existing transaction.
 ///
@@ -112,17 +118,26 @@ impl SelectedGeneratedFailureFacts {
     pub(super) fn into_obligations_and_memo(
         self,
     ) -> (
-        Vec<Rc<GeneratedFunctionIdentity>>,
+        Vec<GeneratedObligationOwner>,
         FxHashMap<Rc<GeneratedFunctionIdentity>, GeneratedFailureValidation>,
     ) {
         let obligations = self
             .entries
             .iter()
-            .filter(|(_, facts)| {
-                !facts.equation.inactive_catches.is_empty()
-                    || !facts.equation.inactive_assertions.is_empty()
+            .flat_map(|(identity, facts)| {
+                std::iter::once((None, &facts.equation))
+                    .chain(
+                        facts
+                            .closures
+                            .iter()
+                            .map(|(path, equation)| (Some(*path), equation)),
+                    )
+                    .filter(|(_, equation)| {
+                        !equation.inactive_catches.is_empty()
+                            || !equation.inactive_assertions.is_empty()
+                    })
+                    .map(|(closure, _)| (Rc::clone(identity), closure))
             })
-            .map(|(identity, _)| Rc::clone(identity))
             .collect();
         (obligations, self.entries)
     }
@@ -219,6 +234,14 @@ fn detach_generated_failure_validation(
                 "Generated failure demand omitted its root equation",
             )
         })?;
+    let closures = validation
+        .equations
+        .into_iter()
+        .filter_map(|(owner, equation)| match owner {
+            AstFunctionIdentity::Authored(path) => Some((path, equation)),
+            AstFunctionIdentity::Entry => None,
+        })
+        .collect();
     let mut callees = FxHashMap::default();
     // Consume local paths in order so a malformed binding cannot pick a randomized error.
     let mut bindings = validation.callees.into_iter().collect::<Vec<_>>();
@@ -245,6 +268,7 @@ fn detach_generated_failure_validation(
                     sites: rows.into_iter().map(|row| row.call_span).collect(),
                 }
             }
+            AuthoredFailureCallee::Callback => GeneratedFailureCallee::Callback,
             AuthoredFailureCallee::Unavailable => GeneratedFailureCallee::Unavailable,
         };
         callees.insert(path, callee);
@@ -252,6 +276,7 @@ fn detach_generated_failure_validation(
     Ok(GeneratedFailureValidation {
         instance_path,
         equation,
+        closures,
         callees,
         requester: None,
         source_owner,
@@ -510,6 +535,15 @@ fn materialise_generated_request<'build>(
             type_environment,
             metadata: lowering_metadata,
         } = generated_lowering;
+        // Discarded code keeps its closures as separate nodes, but HIR never forms them.
+        let lowered_functions: FxHashSet<_> = hir_module
+            .functions
+            .iter()
+            .filter_map(|function| hir_module.side_table.function_name_path(function.id))
+            .collect();
+        failure_validation
+            .closures
+            .retain(|path, _| lowered_functions.contains(path));
         let resource_table = Rc::try_unwrap(module_resources)
             .map(|cell| cell.into_inner())
             .map_err(|_| {

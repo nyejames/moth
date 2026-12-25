@@ -1,0 +1,15 @@
+Kid = (title String)
+Model = (kid Kid)
+edit {act {target ~Model}, target ~Model:
+    act(~target)
+}
+join {choose {kid Kid -> Kid}, cap ~Model, box ~Model:
+    edit({target:
+        loop 0 to 2 |index| {
+            made = Kid([:[index]])
+            ~target.kid = made
+            ~cap.kid = choose(made)
+        }
+    }, ~box)
+}
+io.line("x")

@@ -1,0 +1,14 @@
+Kid = (title String)
+Model = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+made {-> Kid:
+    kid = Kid("a")
+    result = get({: return kid})
+    return result
+}
+
+io.line(made().title)

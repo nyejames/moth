@@ -11,8 +11,8 @@ use super::model::{
     PublicCallableReturnContract, PublicDeclarationSemantics, PublicEvidenceRecord,
     PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
     PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
-    TraitSurfaceTypeIdentity,
+    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
+    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
@@ -617,17 +617,7 @@ fn validate_evidence_method_shape(
         return Err(evidence_shape_error(evidence_identity, requirement, method));
     }
     for (required, actual) in requirement.parameters.iter().zip(method_parameters) {
-        let access_matches = match actual.access {
-            PublicCallParameterAccess::Shared => !required.value_mode.is_mutable(),
-            PublicCallParameterAccess::Mutable => required.value_mode.is_mutable(),
-        };
-        if !access_matches
-            || !trait_surface_type_matches(
-                &required.type_identity,
-                &receiver.type_identity,
-                &actual.type_identity,
-            )
-        {
+        if !trait_parameter_matches(required, &receiver.type_identity, actual) {
             return Err(evidence_shape_error(evidence_identity, requirement, method));
         }
     }
@@ -692,6 +682,30 @@ fn receiver_type_matches_evidence_target(
     )
 }
 
+fn trait_parameter_matches(
+    required: &PublicTraitRequirementParameter,
+    receiver: &CanonicalTypeIdentity,
+    actual: &PublicParameterTypeSlot,
+) -> bool {
+    let access_matches =
+        required.value_mode.is_mutable() == (actual.access == PublicCallParameterAccess::Mutable);
+    // Conformance already proved the guarantees, whose direction reverses at each nesting level.
+    let inputs_match =
+        match (&required.type_identity, &actual.callback) {
+            (TraitSurfaceTypeIdentity::Callback(required), Some(actual)) => {
+                required.parameters.len() == actual.parameters.len()
+                    && required.parameters.iter().zip(&actual.parameters).all(
+                        |(required, actual)| trait_parameter_matches(required, receiver, actual),
+                    )
+            }
+            (TraitSurfaceTypeIdentity::Callback(_), None) | (_, Some(_)) => false,
+            (_, None) => true,
+        };
+    access_matches
+        && inputs_match
+        && trait_surface_type_matches(&required.type_identity, receiver, &actual.type_identity)
+}
+
 fn trait_surface_type_matches(
     required: &TraitSurfaceTypeIdentity,
     receiver: &CanonicalTypeIdentity,
@@ -700,6 +714,32 @@ fn trait_surface_type_matches(
     match required {
         TraitSurfaceTypeIdentity::SelfType => actual == receiver,
         TraitSurfaceTypeIdentity::Concrete(required) => actual == required.as_ref(),
+        // `trait_parameter_matches` compares the callback's inputs, which also need access checks.
+        TraitSurfaceTypeIdentity::Callback(required) => {
+            let CanonicalTypeIdentity::Function(actual) = actual else {
+                return false;
+            };
+            match (&required.return_contract, &actual.returns) {
+                (PublicTraitReturnContract::Never, None) => true,
+                (PublicTraitReturnContract::Returns { success, error }, Some(actual)) => {
+                    success.len() == actual.success.len()
+                        && success
+                            .iter()
+                            .zip(&actual.success)
+                            .all(|(required, actual)| {
+                                trait_surface_type_matches(required, receiver, actual)
+                            })
+                        && match (error, &actual.error) {
+                            (None, None) => true,
+                            (Some(required), Some(actual)) => {
+                                trait_surface_type_matches(required, receiver, actual)
+                            }
+                            _ => false,
+                        }
+                }
+                _ => false,
+            }
+        }
     }
 }
 fn evidence_shape_error(
@@ -1453,7 +1493,7 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
             | CanonicalBuiltinType::Number(_) => false,
             CanonicalBuiltinType::Range | CanonicalBuiltinType::Error => true,
         },
-        CanonicalTypeIdentity::GenericParameter(_) => false,
+        CanonicalTypeIdentity::GenericParameter(_) | CanonicalTypeIdentity::Function(_) => false,
         CanonicalTypeIdentity::SourceNominal(_)
         | CanonicalTypeIdentity::ModulePrivateNominal(_)
         | CanonicalTypeIdentity::ExternalOpaque(_)
@@ -1514,9 +1554,7 @@ fn visit_declaration_type_identities(
             constant.folded_value.visit_type_identities(visitor);
         }
         PublicDeclarationSemantics::Trait(trait_semantics) => {
-            for identity in trait_semantics.concrete_type_identities() {
-                identity.visit(visitor);
-            }
+            trait_semantics.visit_concrete_type_identities(&mut |identity| identity.visit(visitor));
         }
     }
 }
@@ -1527,10 +1565,7 @@ fn visit_callable_type_identities(
     visitor: &mut impl FnMut(&CanonicalTypeIdentity),
 ) {
     for parameter in parameters {
-        parameter.type_identity.visit(visitor);
-        if let Some(default) = &parameter.folded_default {
-            default.visit_type_identities(visitor);
-        }
+        parameter.visit_type_identities(visitor);
     }
     let PublicCallableReturnContract::Returns { success, error } = return_contract else {
         return;

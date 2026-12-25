@@ -7,6 +7,7 @@ mod tests;
 use super::super::layout::{OrderKey, cyclic_blocks};
 use super::super::{BorrowState, SmallSet};
 use super::routed_families::CallRoutes;
+use crate::compiler_frontend::analysis::borrow_checker::state::ReceiverDependency;
 use crate::compiler_frontend::hir::ids::BlockId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -176,6 +177,8 @@ pub(super) struct AllocTable {
     // Fixed at entry and shared across flow states. Most functions need only a few markers.
     entry_roots: SmallSet<usize>,
     pub(super) has_entry_views: bool,
+    /// Whether some closure here may hand one of its captures back.
+    lends_captures: bool,
     cyclic_blocks: Option<RecurringBlocks>,
     call_exports: BTreeMap<crate::compiler_frontend::public_call_summary::typed::ObjectRef, u32>,
     call_view_rows: BTreeMap<crate::compiler_frontend::public_call_summary::typed::Post, u32>,
@@ -426,6 +429,60 @@ impl BorrowState {
 
     pub(in super::super) fn mark_entry_root(&mut self, local: usize) {
         self.layer.table.borrow_mut().entry_roots.insert(local);
+    }
+
+    /// Whether an allocation belongs to this call rather than to its caller.
+    pub(super) fn is_call_owned(&self, id: AllocId) -> bool {
+        if id == AllocId::EMPTY {
+            return false;
+        }
+        let table = self.layer.table.borrow();
+        match table.base(id) {
+            AllocBase::Root(local) | AllocBase::Old(local, _) | AllocBase::Departed(local) => {
+                !table.entry_roots.contains(local as usize)
+            }
+            AllocBase::EntryScalar(_) | AllocBase::EntryAllocation(_) | AllocBase::EntryView(_) => {
+                false
+            }
+            _ => true,
+        }
+    }
+
+    pub(in super::super::super) fn note_lent_captures(&self) {
+        self.layer.table.borrow_mut().lends_captures = true;
+    }
+
+    pub(in super::super::super) fn may_lend_captures(&self) -> bool {
+        self.layer.table.borrow().lends_captures
+    }
+
+    /// The first allocation of this call that a closure may have handed back through `loans`.
+    pub(in super::super::super) fn returned_capture(
+        &self,
+        loans: &[ReceiverDependency],
+    ) -> Option<AllocId> {
+        loans.iter().find_map(|loan| match loan {
+            ReceiverDependency::Graph {
+                entries,
+                returned: true,
+                ..
+            } => entries
+                .as_slice()
+                .iter()
+                .copied()
+                .find(|&id| self.is_call_owned(id)),
+            _ => None,
+        })
+    }
+
+    /// Whether a cell outlives this call because its caller can still reach it.
+    pub(super) fn is_caller_cell(&self, cell: CellId) -> bool {
+        match cell {
+            CellId::Projected(holder, _) => holder != AllocId::EMPTY && !self.is_call_owned(holder),
+            CellId::Slot(slot) => {
+                !slot.is_call_owned() && self.layer.table.borrow().entry_roots.contains(slot.local)
+            }
+        }
     }
 
     pub(super) fn entry_scalar_id(&self, source: u32) -> AllocId {

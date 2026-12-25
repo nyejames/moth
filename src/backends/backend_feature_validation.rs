@@ -28,6 +28,7 @@ use crate::compiler_frontend::hir::blocks::HirLocal;
 use crate::compiler_frontend::hir::expressions::{
     HirExpression, HirExpressionKind, HirVariantCarrier, ValueKind,
 };
+use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOrigin};
 use crate::compiler_frontend::hir::hir_datatypes::{HirTypeClass, classify_hir_type};
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
@@ -868,11 +869,9 @@ fn validate_wasm_fallible_control_flow(
     }
     if authored_occurrence.is_none() {
         for function in &hir.functions {
-            let function_is_fallible = function
-                .return_contract
-                .ordinary()
-                .is_some_and(|returns| returns.is_fallible());
-            if !selection.contains_function(function.id) || !function_is_fallible {
+            if !selection.contains_function(function.id)
+                || declared_failure_channel(hir, function).is_none()
+            {
                 continue;
             }
             let occurrence = ReachableTypeOccurrence {
@@ -948,7 +947,12 @@ fn validate_wasm_mutable_function_parameters(
                 continue;
             }
 
-            if let Some(span) = parameter.span {
+            // A closure's capture has no declaration in the closure, so point at the closure itself.
+            let span = parameter.span.or_else(|| {
+                hir.side_table
+                    .hir_source_span_for_hir(HirLocation::Function(function.id))
+            });
+            if let Some(span) = span {
                 let diagnostic = types_borrows_targets::unsupported_backend_feature(
                     string_table.intern(target.as_str()),
                     UnsupportedBackendFeatureReason::MutableFunctionParameters,
@@ -1459,6 +1463,7 @@ fn search_expression(
             | HirExpressionKind::StringLiteral(_)
             | HirExpressionKind::StructuralString { .. }
             | HirExpressionKind::Cast { .. }
+            | HirExpressionKind::Closure { .. }
             | HirExpressionKind::MapLiteral(_) => {}
         }
         next = expressions.push_child_values_in_source_order(current, &mut pending, |child| child);
@@ -1629,6 +1634,21 @@ where
     search.finish(authored)
 }
 
+/// The error channel that a function's own signature asks a target to support.
+///
+/// WHY: every closure body carries a channel, so that one calling convention suits every slot. It
+///      asks nothing of a target until a body returns through it or an invocation reads it, and
+///      those terminators are checked where they occur.
+fn declared_failure_channel(module: &HirModule, function: &HirFunction) -> Option<TypeId> {
+    if matches!(
+        module.function_origins.get(&function.id),
+        Some(HirFunctionOrigin::Closure { .. })
+    ) {
+        return None;
+    }
+    function.return_contract.ordinary()?.error()
+}
+
 /// Finds a reachable function whose return type a type-shape gate rejects.
 ///
 /// WHAT: scans reachable functions in module order after block occurrences.
@@ -1653,7 +1673,7 @@ where
                     .success()
                     .iter()
                     .copied()
-                    .chain(returns.error())
+                    .chain(declared_failure_channel(module, function))
                     .any(&mut *search.is_unsupported)
             });
         if !selection.contains_function(function.id) || !has_unsupported_return_type {
@@ -2063,16 +2083,16 @@ impl<'environment> BackendTypeFacts<'environment> {
                 }
             }
             TypeDefinition::Function(function) => {
-                for parameter in function.parameters.iter() {
-                    visit.merge(self.visit(parameter.type_id));
-                }
-                if let Some(returns) = function.return_contract.ordinary() {
-                    for returned in returns.success() {
-                        visit.merge(self.visit(*returned));
-                    }
-                    if let Some(error_return) = returns.error() {
-                        visit.merge(self.visit(error_return));
-                    }
+                let inputs = function.parameters.iter().map(|input| input.type_id);
+                let returns = function.return_contract.ordinary();
+                let results = returns
+                    .into_iter()
+                    .flat_map(|returns| returns.success().iter().copied().chain(returns.error()));
+                for member in inputs.chain(results) {
+                    let mut facts = self.visit(member);
+                    // A callback passes a scalar like any call does. Nothing stores it.
+                    facts.contains_fixed_scalar &= type_environment.fixed_scalar(member).is_none();
+                    visit.merge(facts);
                 }
             }
             TypeDefinition::GenericInstance(instance) => {

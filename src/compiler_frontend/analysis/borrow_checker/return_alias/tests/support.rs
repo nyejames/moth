@@ -32,6 +32,42 @@ mod snapshot_diagnostics;
 mod snapshot_work;
 
 #[test]
+fn permission_guards_merge_only_when_every_outcome_asks_for_the_same_access() {
+    use typed::PermissionRequirement;
+    use typed::guard::{Guard, IdentityKind, Predicate, Role};
+
+    let same = Predicate::Equal(IdentityKind::Allocation, PortId(1), PortId(2));
+    let requirement = |target: u32, literals: &[_]| PermissionRequirement {
+        target: PermissionTarget::Cell(PortId(target)),
+        guard: Guard::new(literals.iter().copied()).unwrap(),
+        prefix: None,
+    };
+    let mut requirements = std::collections::BTreeSet::new();
+    for role in [Role::Slot, Role::WholeAlias, Role::ProjectedAlias] {
+        let role = (Predicate::Role(PortId(0), role), true);
+        for truth in [false, true] {
+            requirements.insert(requirement(3, &[role, (same, truth)]));
+        }
+        requirements.insert(requirement(4, &[role, (same, true)]));
+    }
+    // One role is missing, so this access still depends on the other two.
+    for role in [Role::Slot, Role::WholeAlias] {
+        let role = (Predicate::Role(PortId(0), role), true);
+        requirements.insert(requirement(5, &[role]));
+    }
+    let expected = [
+        requirement(3, &[]),
+        requirement(4, &[(same, true)]),
+        requirement(5, &[(Predicate::Role(PortId(0), Role::Slot), true)]),
+        requirement(5, &[(Predicate::Role(PortId(0), Role::WholeAlias), true)]),
+    ];
+    assert_eq!(
+        super::super::support::merge_permission_guards(requirements),
+        expected
+    );
+}
+
+#[test]
 fn ordered_scalar_requires_a_closed_overlapping_stream() {
     const STORES: &str = "    ~pair.right.n = 17\n    ~pair.left.n = 23\n";
     let source = |body: &str| {

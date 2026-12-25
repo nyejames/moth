@@ -14,6 +14,7 @@ use super::*;
 
 #[cfg(test)]
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
+use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 
 #[cfg(test)]
 impl ScopeContext {
@@ -214,6 +215,35 @@ impl ScopeContext {
     ) -> ScopeContext {
         Rc::make_mut(&mut self.shared).constraint_function = Some(function);
         self
+    }
+
+    /// Applies one callable body's fast mode and records the constraints it must meet.
+    ///
+    /// WHAT: installs the body identity on the fresh scope, sets the declared fast mode and adds a
+    ///       whole-function boundary fact when at least one constraint is required.
+    /// WHY: every callable body starts from an independent context, so this is the one place a
+    ///      declaration's own mode enters a body and the only place a callee could inherit a
+    ///      caller's mode if it were done by mutation.
+    pub(crate) fn with_callable_constraints(
+        self,
+        function: AstFunctionIdentity,
+        fast_math: bool,
+        required: ConstraintObligations,
+    ) -> ScopeContext {
+        let context = self.with_constraint_function(function);
+        context.set_fast_math(fast_math);
+        if !required.is_empty() {
+            context
+                .source_constraint_boundaries
+                .borrow_mut()
+                .push(AstConstraintBoundary {
+                    function,
+                    scope: context.scope,
+                    statement: None,
+                    required,
+                });
+        }
+        context
     }
 
     /// Share the module-wide statement constraint boundary ledger.

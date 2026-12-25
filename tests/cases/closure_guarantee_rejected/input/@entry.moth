@@ -1,0 +1,17 @@
+safe {read {must NOT_FAIL, -> I32} -> I32:
+    return read()
+}
+loose {read {-> I32} -> I32:
+    return read()
+}
+imposed {left I32, right I32 -> I32:
+    return safe({: return left + right})
+}
+authored {left I32, right I32 -> I32:
+    return loose({must NOT_FAIL: return left + right})
+}
+-- The parameter already asks for this, so removing it here wouldn't help.
+repeated {left I32, right I32 -> I32:
+    return safe({must NOT_FAIL: return left + right})
+}
+io.line([:[imposed(1, 2)][repeated(1, 2)][authored(1, 2)]])

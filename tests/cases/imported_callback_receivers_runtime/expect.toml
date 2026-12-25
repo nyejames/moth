@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ imported
+    counted=2142
+    named=Emmy Rob!
+    picked=3
+    forwarded=34
+    answered=5
+    refused=7
+    relayed=(Huw)"""

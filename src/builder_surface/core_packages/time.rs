@@ -14,8 +14,8 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalFunctionLowerings, ExternalFunctionSpec,
     ExternalJsLowering, ExternalNumericContract, ExternalPackageId, ExternalParameter,
-    ExternalReturnSlot, ExternalSignatureType, ExternalTypeId, ExternalTypeSpec, external_returns,
-    trusted_numeric_contract,
+    ExternalReturnSlot, ExternalSignatureType, ExternalSuspension, ExternalTypeId,
+    ExternalTypeSpec, external_returns, trusted_numeric_contract,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -288,6 +288,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
                     return_contract: external_returns(returns, function.error_return_type.cloned()),
                     const_eval: None,
                     numeric_contract: function.numeric_contract,
+                    suspension: ExternalSuspension::Never,
                     lowerings: ExternalFunctionLowerings {
                         js: Some(js_lowering),
                     },

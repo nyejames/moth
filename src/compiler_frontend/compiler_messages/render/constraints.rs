@@ -105,14 +105,13 @@ pub(crate) fn render_invalid_constraint_use(
     }
 }
 
-/// Renders a failed `must NOT_USE_FAST_MATH` or `must NOT_FAIL` boundary.
+/// Renders a boundary that failed to prove one of its constraints.
 pub(crate) fn render_invalid_source_constraint(
     diagnostic: &DiagnosticView<'_>,
     view: &InvalidSourceConstraintView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
     let callee = view.callee.map(|name| context.string_table.resolve(name));
-    let message = source_constraint_message(view.reason, callee);
     let from_trait = matches!(
         diagnostic.primary_label_message(),
         Some(DurableLabelMessage::ConformanceConstraint)
@@ -128,8 +127,14 @@ pub(crate) fn render_invalid_source_constraint(
             "The guarantee comes from the trait in this conformance. {method} must prove it, even when nothing calls it."
         ));
     }
-    // A method cannot drop a guarantee that its trait requires, so the way out differs.
+    let from_callback = matches!(
+        diagnostic.primary_label_message(),
+        Some(DurableLabelMessage::ClosureConstraint)
+    );
+    let message = source_constraint_message(view.reason, callee, from_callback);
+    // Neither a method nor a closure can drop a guarantee it was given, so the way out differs.
     let removal = match (from_trait, view.conforming_method) {
+        _ if from_callback => ConstraintRemoval::Callback,
         (true, _) => ConstraintRemoval::Conformance,
         (false, Some(_)) => ConstraintRemoval::BoundaryAndConformance,
         (false, None) => ConstraintRemoval::Boundary,
@@ -153,6 +158,7 @@ pub(crate) fn render_invalid_source_constraint(
 fn source_constraint_message(
     reason: InvalidSourceConstraintReason,
     callee: Option<&str>,
+    in_closure: bool,
 ) -> String {
     match reason {
         InvalidSourceConstraintReason::FastOperation => {
@@ -247,7 +253,47 @@ fn source_constraint_message(
             "`must NOT_FAIL` forbids escaping recoverable errors, but this boundary can return an `Error`."
                 .to_owned()
         }
+        InvalidSourceConstraintReason::CallbackMayFail => format!(
+            "`must NOT_FAIL` cannot be proved because the callback `{}` may fail.",
+            callee.unwrap_or("called here")
+        ),
+        InvalidSourceConstraintReason::CallbackMayUseFastMath => format!(
+            "`must NOT_USE_FAST_MATH` cannot be proved because the callback `{}` may use fast math.",
+            callee.unwrap_or("called here")
+        ),
+        InvalidSourceConstraintReason::UnknownSuspension
+        | InvalidSourceConstraintReason::SuspendingCallee
+        | InvalidSourceConstraintReason::SuspensionBeyondWitnessBound
+        | InvalidSourceConstraintReason::SuspensionRecursiveCycle => {
+            suspension_message(reason, callee.unwrap_or("a called function"), in_closure)
+        }
     }
+}
+
+/// Nobody has to write `must NOT_SUSPEND` for a closure to owe it, so its rule is stated instead.
+fn suspension_message(
+    reason: InvalidSourceConstraintReason,
+    callee: &str,
+    in_closure: bool,
+) -> String {
+    let rule = if in_closure {
+        "Every closure must finish without waiting"
+    } else {
+        "`must NOT_SUSPEND` forbids waiting"
+    };
+    let evidence = match reason {
+        InvalidSourceConstraintReason::UnknownSuspension => {
+            format!("nothing shows that `{callee}` returns without waiting")
+        }
+        InvalidSourceConstraintReason::SuspensionBeyondWitnessBound => {
+            format!("a call that may wait lies more than three calls away, through `{callee}`")
+        }
+        InvalidSourceConstraintReason::SuspensionRecursiveCycle => format!(
+            "the search returned to `{callee}` through recursion before it found the call that may wait"
+        ),
+        _ => format!("this boundary calls `{callee}`, which may wait"),
+    };
+    format!("{rule}, but {evidence}.")
 }
 
 /// Everything that has to go before a boundary stops owing one guarantee.
@@ -256,6 +302,7 @@ enum ConstraintRemoval {
     Boundary,
     Conformance,
     BoundaryAndConformance,
+    Callback,
 }
 
 fn source_constraint_guidance(
@@ -266,6 +313,9 @@ fn source_constraint_guidance(
     let remove = |constraint: ExecutionConstraint| {
         let name = constraint.name();
         match removal {
+            ConstraintRemoval::Callback => {
+                format!("remove `must {name}` from the callback parameter")
+            }
             ConstraintRemoval::Boundary => format!("remove `must {name}` from this boundary"),
             ConstraintRemoval::Conformance => "remove the trait from this conformance".to_owned(),
             ConstraintRemoval::BoundaryAndConformance => format!(
@@ -275,6 +325,11 @@ fn source_constraint_guidance(
     };
     let remove_not_fast = || remove(ExecutionConstraint::NotUseFastMath);
     let remove_not_fail = || remove(ExecutionConstraint::NotFail);
+    let remove_not_suspend = || match removal {
+        // Every closure owes this one, so there is nothing to remove.
+        ConstraintRemoval::Callback => String::new(),
+        _ => format!(", or {}", remove(ExecutionConstraint::NotSuspend)),
+    };
     match reason {
         InvalidSourceConstraintReason::FastOperation
         | InvalidSourceConstraintReason::FastRangeGuard
@@ -345,9 +400,35 @@ fn source_constraint_guidance(
             "Inspect `{}` directly. The recursive cycle hides the trap evidence that rejects this boundary.",
             callee.unwrap_or("the named callee")
         ),
+        InvalidSourceConstraintReason::CallbackMayFail => format!(
+            "Declare `must NOT_FAIL` first in the signature of `{}`, or {}.",
+            callee.unwrap_or("the callback"),
+            remove_not_fail()
+        ),
+        InvalidSourceConstraintReason::CallbackMayUseFastMath => format!(
+            "Declare `must NOT_USE_FAST_MATH` first in the signature of `{}`, or {}.",
+            callee.unwrap_or("the callback"),
+            remove_not_fast()
+        ),
         InvalidSourceConstraintReason::EscapingError => format!(
             "Catch and handle the error inside the boundary, or {}.",
             remove_not_fail()
+        ),
+        InvalidSourceConstraintReason::UnknownSuspension
+        | InvalidSourceConstraintReason::SuspendingCallee => format!(
+            "Call `{}` outside this {}{}.",
+            callee.unwrap_or("the function"),
+            match removal {
+                ConstraintRemoval::Callback => "closure",
+                _ => "function",
+            },
+            remove_not_suspend()
+        ),
+        InvalidSourceConstraintReason::SuspensionBeyondWitnessBound
+        | InvalidSourceConstraintReason::SuspensionRecursiveCycle => format!(
+            "Check what `{}` calls{}.",
+            callee.unwrap_or("the named function"),
+            remove_not_suspend()
         ),
     }
 }

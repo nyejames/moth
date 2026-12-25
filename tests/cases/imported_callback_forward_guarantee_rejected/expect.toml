@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0028"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0028"
+reason = "invalid_signature_member.forwarded_callback_failure"
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+column = 17

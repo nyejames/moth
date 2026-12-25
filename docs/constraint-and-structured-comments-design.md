@@ -1,6 +1,6 @@
 # Constraint contracts and structured comments
 
-Status: structured comments (section 6) are delivered, and so are the constraint sections for callable heads, statements, traits and public contracts. [Comments and naming](docs/language-overview/comments-and-naming.mtf) and [template directives](docs/template-directives/template-directives.mtf) own the current comment rules. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own the constraint rules, and the progress matrix records actual support. Three constraint parts are still to come: callback compatibility with [closures](roadmap/plans/constrained-closures.md), the `must NOT_SUSPEND` proof and matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md). Section 7 points to pending research, not accepted proof syntax or a prerequisite.
+Status: structured comments (section 6) are delivered, and so are the constraint sections for callable heads, statements, traits, public contracts and call-bounded callbacks. [Comments and naming](docs/language-overview/comments-and-naming.mtf) and [template directives](docs/template-directives/template-directives.mtf) own the current comment rules. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own the constraint rules, and the progress matrix records actual support. Matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md) is still to come. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
 
 This design separates three roles: directives configure a construct, constraints require proof of a property and comments document source. Preserve existing semantics unless this document explicitly changes them. There is no compatibility dialect.
 
@@ -24,7 +24,7 @@ The constraint spellings replaced the source directives:
 | `$infallible` | `must NOT_FAIL` | Prove that no recoverable error escapes and no reachable Moth semantic trap can execute. |
 | `$no_suspend` | `must NOT_SUSPEND` | Prove that an invocation cannot suspend, including reachable callees and invocation-owned joins. |
 
-The first two guarantees are verified. Non-suspension has a separate delivery gate, so its name and grammar report a deferred feature. No other builtin constraint is approved here.
+All three guarantees are verified. No other builtin constraint is approved here.
 
 ## 2. Callable and statement constraints
 
@@ -135,7 +135,7 @@ When forwarding a callback whose body is not available, use only its established
 
 Preserve exact ordinary signature compatibility and retention rules. For nested callback inputs, compatibility must also respect the opposite direction of the input obligation: a supplied callable cannot require a stronger callback argument than its receiver promises to supply. Check this recursively at each nested receiving signature. For a method satisfying a trait, its accepted callback argument contracts must admit every callback allowed by the corresponding trait requirement. Its own execution guarantees must meet the requirement. Do not infer variance of ordinary types, access, error slots, Never, defaults or retention from this rule. Names and defaults keep the established receiving-call semantics.
 
-The grammar and retained constraints can be delivered before closure execution. Only the closure implementation may establish actual callback effects, storage and invocation support. Keep the existing capability gate on valid but unavailable closure execution. A well-formed `NOT_SUSPEND` obligation must receive a precise deferred-capability diagnostic until the shared suspension proof exists. Closures deliver or consume that proof and Channels extends it to the actual operations and joins. Head-only foreign annotations cannot assert builtin constraint evidence. Trusted per-callable registration remains the only way to establish absent foreign hazards. See [closures](docs/closures/closures.mtf), [Channels](docs/async/channels.mtf) and [external binding contracts](docs/packages/external-binding-contracts.mtf).
+Callback fields and the `into this`, `into owner` and `into return` forms report a deferred feature until retained storage is delivered. The shared suspension proof covers `NOT_SUSPEND` on calls. Closures consume it and Channels extends it to the actual operations and joins. Head-only foreign annotations cannot assert builtin constraint evidence. Trusted per-callable registration remains the only way to establish absent foreign hazards. See [closures](docs/closures/closures.mtf), [Channels](docs/async/channels.mtf) and [external binding contracts](docs/packages/external-binding-contracts.mtf).
 
 ## 5. Exact semantic reservation and evidence ownership
 

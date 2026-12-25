@@ -66,6 +66,7 @@ pub(crate) fn classify_const_expression(
         ExpressionOperationView::RuntimeSlotApplication(_) => {
             ConstExpressionSafety::Unsupported(labels::RUNTIME_TEMPLATE_SLOT)
         }
+        ExpressionOperationView::Closure(_) => ConstExpressionSafety::Unsupported("closure"),
         ExpressionOperationView::Map(_) => ConstExpressionSafety::Unsupported("map construction"),
         ExpressionOperationView::MapBuiltin { .. } => {
             ConstExpressionSafety::Unsupported("map operation")

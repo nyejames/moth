@@ -823,6 +823,7 @@ fn fixed_schema_preserves_unresolved_coverage_as_a_whole_row() {
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     };
     let unknown = PublicCallSummary {
         return_alias: FunctionReturnAliasSummary::Known(Box::new(unknown)),

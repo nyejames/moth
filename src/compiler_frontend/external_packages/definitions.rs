@@ -60,6 +60,23 @@ pub const fn trusted_numeric_contract(
     })
 }
 
+/// Whether calling one external can suspend the current task.
+///
+/// WHAT: the wait evidence registered for one callable, apart from its numeric contract.
+/// WHY: the two facts are independent. A trusted numeric contract says nothing about waiting,
+///      and a compiler-owned collection helper never waits although its numeric behaviour stays
+///      unclassified. Only a Core registration can state anything but `Unknown`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExternalSuspension {
+    /// No registered evidence. Callers treat a wait as possible.
+    #[default]
+    Unknown,
+    /// Every call returns without suspending.
+    Never,
+    /// A call can suspend.
+    Possible,
+}
+
 /// Backend-specific lowering metadata for an external function.
 #[derive(Debug, Clone, Default)]
 pub struct ExternalFunctionLowerings {
@@ -312,6 +329,8 @@ pub struct ExternalFunctionDef {
     pub const_eval: Option<ExternalConstEvalOp>,
     /// Registered closed numeric evidence; `Unknown` until a Core provider certifies it.
     pub numeric_contract: ExternalNumericContract,
+    /// Whether a call can wait; `Unknown` until a Core provider certifies it.
+    pub suspension: ExternalSuspension,
     /// Backend-specific lowering metadata.
     pub lowerings: ExternalFunctionLowerings,
 }
@@ -325,6 +344,7 @@ impl Clone for ExternalFunctionDef {
             return_contract: self.return_contract.clone(),
             const_eval: self.const_eval,
             numeric_contract: self.numeric_contract,
+            suspension: self.suspension,
             lowerings: self.lowerings.clone(),
         }
     }
@@ -569,6 +589,8 @@ pub struct ExternalFunctionSpec {
     pub const_eval: Option<ExternalConstEvalOp>,
     /// Registered closed numeric evidence; defaults to `Unknown`.
     pub numeric_contract: ExternalNumericContract,
+    /// Whether a call can wait; `Unknown` until a Core provider certifies it.
+    pub suspension: ExternalSuspension,
     pub lowerings: ExternalFunctionLowerings,
 }
 
@@ -580,6 +602,7 @@ impl From<ExternalFunctionSpec> for ExternalFunctionDef {
             return_contract: spec.return_contract,
             const_eval: spec.const_eval,
             numeric_contract: spec.numeric_contract,
+            suspension: spec.suspension,
             lowerings: spec.lowerings,
         }
     }

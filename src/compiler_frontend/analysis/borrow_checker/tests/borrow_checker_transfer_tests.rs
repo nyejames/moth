@@ -39,7 +39,7 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) fn check_rejection(
     check_rejection_at(check_source(source), source, access, reason);
 }
 
-fn check_rejection_at(
+pub(super) fn check_rejection_at(
     decision: Result<(), BorrowCheckError>,
     source: &str,
     access: &str,

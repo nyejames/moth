@@ -145,7 +145,6 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
         .expect("detachment retains the requester template contract");
     let mut value_services = GeneratedValueMaterialisationServices {
         external_registry: &requester.external_package_registry,
-        template_ir_store: &phase_context.template_ir_store,
         module_resources: resources,
         const_values: &mut phase_context.const_values,
         budget_span: None,

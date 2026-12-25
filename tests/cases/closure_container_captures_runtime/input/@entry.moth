@@ -1,0 +1,93 @@
+Kid = (title String)
+Model = (kid Kid)
+
+run {action {}:
+    action()
+}
+
+-- The caller's collection may be empty when the closure adds to it.
+added {names ~[String]:
+    run({: ~names.push("a")})
+}
+
+-- Clearing a map leaves nothing of its old keys or values.
+cleared {kids ~[String = Kid]:
+    run({: ~kids.clear()})
+}
+
+keyed {-> I32:
+    kids ~[String = Kid] = [=]
+    run({:
+        ~kids.set("a", Kid("z")) catch {}
+    })
+    ~kids.set("b", Kid("y")) catch {}
+    return kids.length
+}
+
+-- Each capture gains its own new values, so all of them stay separate afterwards.
+several {-> String:
+    first ~[Kid] = []
+    second ~[Kid] = []
+    kids ~[String = Kid] = [=]
+    last ~= Kid("last")
+    total ~I32 = 0
+    run({:
+        ~first.push(Kid("x"))
+        ~second.push(Kid("y"))
+        ~kids.set("k", Kid("z")) catch {}
+        ~last.title.push('!')
+        ~total += 1
+    })
+    ~first.push(Kid("w"))
+    ~last.title.push('?')
+    return [:[first.length()]-[second.length()]-[kids.length]-[last.title]-[total]]
+}
+
+-- Comparing, printing or measuring a capture keeps nothing of it.
+observed {-> String:
+    name ~= "x"
+    names ~= ["a", "b"]
+    log ~= "log"
+    count ~= ["q"]
+    run({:
+        if name is "x" { ~log = [:[log]-[name]] }
+        if names.length() > 1 { ~count.push("r") }
+    })
+    ~name = "changed"
+    ~names.push("c")
+    return [:[log]-[count.length()]-[name]-[names.length()]]
+}
+
+-- The captured collection keeps a shared capture that only it can read.
+stored {-> String:
+    kid = Kid("kept")
+    kids ~[Kid] = []
+    run({: ~kids.push(kid)})
+    return [:[kids.length()]-[kid.title]]
+}
+
+-- A callback without a result lends nothing to what the closure writes.
+ticked {tick {} -> String:
+    model ~= Model(Kid("a"))
+    run({:
+        tick()
+        ~model.kid = Kid("n")
+    })
+    ~model.kid.title = "b"
+    return model.kid.title
+}
+
+names ~[String] = []
+added(~names)
+kids ~[String = Kid] = ["a" = Kid("b")]
+cleared(~kids)
+
+io.line([: containers
+    added=[names.length()]
+    cleared=[kids.length]
+    keyed=[keyed()]
+    several=[several()]
+    observed=[observed()]
+    stored=[stored()]
+    ticked=[ticked({: return})]
+])

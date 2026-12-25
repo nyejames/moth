@@ -5408,7 +5408,7 @@ role = "primary"
 id = "closure_in_condition_capability"
 path = "closure_in_condition_capability"
 tags = ["integration", "control-flow", "diagnostics"]
-contract = "language.control_flow.closure_in_condition_capability"
+contract = "language.control_flow.closure_in_a_condition_needs_a_callback_parameter"
 role = "primary"
 
 [[case]]
@@ -23311,6 +23311,27 @@ contract = "language.directives.lexical_constraint_lone_divide_by_zero_rejected"
 role = "primary"
 
 [[case]]
+id = "source_constraint_not_suspend_success"
+path = "source_constraint_not_suspend_success"
+tags = ["integration", "directives", "constraints", "runtime"]
+contract = "language.directives.not_suspend_success"
+role = "primary"
+
+[[case]]
+id = "source_constraint_not_suspend_rejected"
+path = "source_constraint_not_suspend_rejected"
+tags = ["integration", "directives", "constraints", "diagnostics", "external"]
+contract = "language.directives.not_suspend_rejected"
+role = "primary"
+
+[[case]]
+id = "source_constraint_not_suspend_imported_rejected"
+path = "source_constraint_not_suspend_imported_rejected"
+tags = ["integration", "directives", "constraints", "diagnostics", "external", "modules"]
+contract = "language.directives.not_suspend_imported_rejected"
+role = "primary"
+
+[[case]]
 id = "source_constraint_not_fail_map_get_caught_accepted"
 path = "source_constraint_not_fail_map_get_caught_accepted"
 tags = ["integration", "directives", "runtime", "constraints"]
@@ -26707,11 +26728,732 @@ contract = "language.borrows.direct_aggregate_copy_and_replace_allowed"
 role = "primary"
 
 [[case]]
-id = "callback_parameter_deferred"
-path = "callback_parameter_deferred"
+id = "retained_callback_parameter_deferred"
+path = "retained_callback_parameter_deferred"
 tags = ["integration","diagnostics","functions"]
-contract = "language.functions.callback_parameter_reaches_capability_boundary"
+contract = "language.functions.retained_callback_parameter_reaches_capability_boundary"
 role = "primary"
+
+[[case]]
+id = "closure_shared_capture_runtime"
+path = "closure_shared_capture_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.closure_reads_captured_bindings"
+role = "primary"
+
+[[case]]
+id = "closure_result_kept_runtime"
+path = "closure_result_kept_runtime"
+tags = ["integration", "functions", "closures", "borrows", "runtime"]
+contract = "language.functions.callback_result_can_be_kept"
+role = "primary"
+
+[[case]]
+id = "closure_infallible_callback_runtime"
+path = "closure_infallible_callback_runtime"
+tags = ["integration", "functions", "closures", "errors", "runtime"]
+contract = "language.functions.guaranteed_callback_needs_no_recovery"
+role = "primary"
+
+[[case]]
+id = "closure_exclusive_capture_runtime"
+path = "closure_exclusive_capture_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.closure_writes_captured_bindings"
+role = "primary"
+
+[[case]]
+id = "closure_argument_rejected"
+path = "closure_argument_rejected"
+tags = ["integration", "diagnostics", "functions", "closures"]
+contract = "language.functions.closure_argument_matches_its_callback_parameter"
+role = "primary"
+
+[[case]]
+id = "closure_body_rejected"
+path = "closure_body_rejected"
+tags = ["integration", "diagnostics", "functions", "closures"]
+contract = "language.functions.closure_body_follows_its_callback_signature"
+role = "primary"
+
+[[case]]
+id = "closure_missing_return_rejected"
+path = "closure_missing_return_rejected"
+tags = ["integration", "diagnostics", "functions", "closures"]
+contract = "language.functions.closure_body_returns_on_every_path"
+role = "primary"
+
+[[case]]
+id = "closure_guarantee_rejected"
+path = "closure_guarantee_rejected"
+tags = ["integration", "diagnostics", "functions", "closures", "constraints"]
+contract = "language.functions.closure_proves_every_required_guarantee"
+role = "primary"
+
+[[case]]
+id = "closure_staged_capture_conflict_rejected"
+path = "closure_staged_capture_conflict_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_capture_stays_held_past_later_operands"
+role = "primary"
+
+[[case]]
+id = "closure_exclusive_captures_overlap_rejected"
+path = "closure_exclusive_captures_overlap_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closures_in_one_call_write_separate_bindings"
+role = "primary"
+
+[[case]]
+id = "closure_input_store_rejected"
+path = "closure_input_store_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_input_must_be_copied_into_capture"
+role = "primary"
+
+[[case]]
+id = "closure_capture_store_rejected"
+path = "closure_capture_store_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_capture_must_be_copied_into_input"
+role = "primary"
+
+[[case]]
+id = "closure_immutable_capture_rejected"
+path = "closure_immutable_capture_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_writes_only_mutable_captures"
+role = "primary"
+
+[[case]]
+id = "closure_wrapped_capture_stays_borrowed"
+path = "closure_wrapped_capture_stays_borrowed"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_store_keeps_a_wrapped_capture_borrowed"
+role = "primary"
+
+[[case]]
+id = "closure_stored_callback_result_stays_borrowed"
+path = "closure_stored_callback_result_stays_borrowed"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_store_keeps_callback_loans"
+role = "primary"
+
+[[case]]
+id = "closure_callback_result_store_rejected"
+path = "closure_callback_result_store_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_callback_result_must_be_copied_into_input"
+role = "primary"
+
+[[case]]
+id = "closure_result_outlives_capture_rejected"
+path = "closure_result_outlives_capture_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_result_cannot_outlive_a_capture"
+role = "primary"
+
+[[case]]
+id = "closure_result_escapes_through_input_rejected"
+path = "closure_result_escapes_through_input_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_result_cannot_escape_through_an_input"
+role = "primary"
+
+[[case]]
+id = "closure_result_escapes_as_error_rejected"
+path = "closure_result_escapes_as_error_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_result_cannot_escape_as_an_error"
+role = "primary"
+
+[[case]]
+id = "closure_wrapped_result_escapes_rejected"
+path = "closure_wrapped_result_escapes_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.wrapped_callback_result_cannot_escape_through_an_input"
+role = "primary"
+
+[[case]]
+id = "closure_stored_result_outlives_capture_rejected"
+path = "closure_stored_result_outlives_capture_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_result_cannot_outlive_the_capture_that_stores_it"
+role = "primary"
+
+[[case]]
+id = "closure_loop_capture_outlives_rejected"
+path = "closure_loop_capture_outlives_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_result_cannot_outlive_a_capture_declared_in_a_loop"
+role = "primary"
+
+[[case]]
+id = "closure_value_shared_between_captures_rejected"
+path = "closure_value_shared_between_captures_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.one_new_value_cannot_enter_two_exclusive_captures"
+role = "primary"
+
+[[case]]
+id = "closure_map_key_edit_rejected"
+path = "closure_map_key_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.repeated_invocation_cannot_edit_a_stored_map_key"
+role = "primary"
+
+[[case]]
+id = "closure_container_captures_runtime"
+path = "closure_container_captures_runtime"
+tags = ["integration", "functions", "closures", "borrows", "runtime"]
+contract = "language.functions.closure_edits_captured_containers"
+role = "primary"
+
+[[case]]
+id = "closure_multiple_result_lends_capture_rejected"
+path = "closure_multiple_result_lends_capture_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.one_of_several_results_cannot_leave_a_shared_capture_in_an_exclusive_one"
+role = "primary"
+
+[[case]]
+id = "closure_multiple_result_joins_captures_rejected"
+path = "closure_multiple_result_joins_captures_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.one_of_several_results_cannot_join_two_exclusive_captures"
+role = "primary"
+
+[[case]]
+id = "closure_multiple_callback_result_stored_rejected"
+path = "closure_multiple_callback_result_stored_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.one_of_several_callback_results_cannot_be_stored_in_a_capture"
+role = "primary"
+
+[[case]]
+id = "callback_input_map_key_edit_rejected"
+path = "callback_input_map_key_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.callback_input_cannot_edit_a_key_that_its_receiver_stored"
+role = "primary"
+
+[[case]]
+id = "read_only_parameter_stored_in_exclusive_runtime"
+path = "read_only_parameter_stored_in_exclusive_runtime"
+tags = ["integration", "functions", "borrows", "runtime"]
+contract = "language.functions.read_only_parameter_can_precede_the_exclusive_one_that_stores_it"
+role = "primary"
+
+[[case]]
+id = "callback_repeated_exclusive_input_runtime"
+path = "callback_repeated_exclusive_input_runtime"
+tags = ["integration", "functions", "closures", "borrows", "runtime"]
+contract = "language.functions.receiver_can_forward_its_exclusive_parameter_to_a_callback_repeatedly"
+role = "primary"
+
+[[case]]
+id = "imported_callback_guarantee_rejected"
+path = "imported_callback_guarantee_rejected"
+tags = ["integration", "functions", "closures", "modules", "diagnostics"]
+contract = "language.functions.imported_receiver_enforces_its_callback_guarantee"
+role = "primary"
+
+[[case]]
+id = "imported_callback_shared_input_conflict_rejected"
+path = "imported_callback_shared_input_conflict_rejected"
+tags = ["integration", "functions", "closures", "modules", "borrows", "diagnostics"]
+contract = "language.functions.closure_cannot_read_what_an_imported_receiver_lends_it_exclusively"
+role = "primary"
+
+[[case]]
+id = "exported_callback_private_type_rejected"
+path = "exported_callback_private_type_rejected"
+tags = ["integration", "functions", "closures", "modules", "diagnostics"]
+contract = "language.functions.exported_receiver_cannot_expose_a_private_type_through_a_callback"
+role = "primary"
+
+[[case]]
+id = "imported_callback_receivers_runtime"
+path = "imported_callback_receivers_runtime"
+tags = ["integration", "functions", "closures", "modules", "runtime"]
+contract = "language.functions.exported_receivers_keep_their_callback_contracts_relayed_reexports"
+role = "primary"
+
+[[case]]
+id = "imported_callback_forward_guarantee_rejected"
+path = "imported_callback_forward_guarantee_rejected"
+tags = ["integration", "functions", "closures", "modules", "diagnostics"]
+contract = "language.functions.weaker_callback_cannot_be_forwarded_to_an_imported_receiver"
+role = "primary"
+
+[[case]]
+id = "imported_generic_callback_receivers_runtime"
+path = "imported_generic_callback_receivers_runtime"
+tags = ["integration", "functions", "closures", "generics", "modules", "runtime"]
+contract = "language.functions.imported_generic_receivers_settle_their_callback_slots"
+role = "primary"
+
+[[case]]
+id = "imported_generic_callback_guarantee_rejected"
+path = "imported_generic_callback_guarantee_rejected"
+tags = ["integration", "functions", "closures", "modules", "generics", "diagnostics"]
+contract = "language.functions.imported_generic_receiver_enforces_its_callback_guarantee"
+role = "primary"
+
+[[case]]
+id = "generic_callback_supplies_no_type_argument_rejected"
+path = "generic_callback_supplies_no_type_argument_rejected"
+tags = ["integration", "functions", "closures", "generics", "diagnostics"]
+contract = "language.functions.closure_supplies_no_evidence_for_a_type_argument"
+role = "primary"
+
+[[case]]
+id = "generic_callback_result_type_rejected"
+path = "generic_callback_result_type_rejected"
+tags = ["integration", "functions", "closures", "generics", "diagnostics"]
+contract = "language.functions.generic_callback_result_uses_the_settled_type"
+role = "primary"
+
+[[case]]
+id = "generic_callback_receivers_runtime"
+path = "generic_callback_receivers_runtime"
+tags = ["integration", "functions", "closures", "generics", "runtime"]
+contract = "language.functions.generic_receivers_settle_their_callback_slots"
+role = "primary"
+
+[[case]]
+id = "callback_result_shapes_runtime"
+path = "callback_result_shapes_runtime"
+tags = ["integration", "functions", "closures", "results", "runtime"]
+contract = "language.functions.callbacks_support_every_result_shape"
+role = "primary"
+
+[[case]]
+id = "forwarded_callback_access_rejected"
+path = "forwarded_callback_access_rejected"
+tags = ["integration", "functions", "closures", "diagnostics"]
+contract = "language.functions.forwarded_callback_agrees_with_its_slot_about_access"
+role = "primary"
+
+[[case]]
+id = "callback_trait_guarantee_mismatch_rejected"
+path = "callback_trait_guarantee_mismatch_rejected"
+tags = ["integration", "functions", "closures", "traits", "diagnostics"]
+contract = "language.functions.trait_method_cannot_ask_a_callback_for_a_stronger_guarantee"
+role = "primary"
+
+[[case]]
+id = "callback_trait_access_mismatch_rejected"
+path = "callback_trait_access_mismatch_rejected"
+tags = ["integration", "functions", "closures", "traits", "diagnostics"]
+contract = "language.functions.trait_method_agrees_with_its_requirement_about_callback_access"
+role = "primary"
+
+[[case]]
+id = "callback_trait_input_type_mismatch_rejected"
+path = "callback_trait_input_type_mismatch_rejected"
+tags = ["integration", "functions", "closures", "traits", "diagnostics"]
+contract = "language.functions.trait_method_takes_the_callback_its_requirement_declares"
+role = "primary"
+
+[[case]]
+id = "exported_method_callback_private_type_rejected"
+path = "exported_method_callback_private_type_rejected"
+tags = ["integration", "functions", "closures", "modules", "diagnostics"]
+contract = "language.functions.exported_method_cannot_expose_a_private_type_through_a_callback"
+role = "primary"
+
+[[case]]
+id = "closure_shared_input_stored_rejected"
+path = "closure_shared_input_stored_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_copies_an_input_it_only_reads_before_storing_it"
+role = "primary"
+
+[[case]]
+id = "callback_cell_replacement_keeps_map_key_runtime"
+path = "callback_cell_replacement_keeps_map_key_runtime"
+tags = ["integration", "functions", "closures", "maps", "runtime"]
+contract = "language.functions.replacing_an_element_does_not_edit_a_key_that_shares_its_text"
+role = "primary"
+
+[[case]]
+id = "callback_conflict_past_replay_limits_rejected"
+path = "callback_conflict_past_replay_limits_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.coarse_replay_still_rejects_a_conflicting_write"
+role = "primary"
+
+[[case]]
+id = "callback_trait_requirements_runtime"
+path = "callback_trait_requirements_runtime"
+tags = ["integration", "functions", "closures", "traits", "generics", "runtime"]
+contract = "language.functions.trait_requirements_take_callbacks"
+role = "primary"
+
+[[case]]
+id = "imported_callback_trait_requirements_runtime"
+path = "imported_callback_trait_requirements_runtime"
+tags = ["integration", "functions", "closures", "traits", "generics", "modules", "runtime"]
+contract = "language.functions.imported_trait_requirements_keep_their_callbacks"
+role = "primary"
+
+[[case]]
+id = "callback_reader_runtime"
+path = "callback_reader_runtime"
+tags = ["integration", "functions", "closures", "loops", "html-wasm", "runtime"]
+contract = "language.functions.scoped_readers_run_on_both_targets"
+role = "primary"
+
+[[case]]
+id = "callback_scalar_captures_runtime"
+path = "callback_scalar_captures_runtime"
+tags = ["integration", "functions", "closures", "numeric", "html-wasm", "runtime"]
+contract = "language.functions.captures_and_inputs_keep_their_width_on_both_targets"
+role = "primary"
+
+[[case]]
+id = "callback_unused_wasm_runtime"
+path = "callback_unused_wasm_runtime"
+tags = ["integration", "functions", "closures", "html-wasm", "runtime"]
+contract = "language.functions.dormant_callback_adds_no_wasm_demand"
+role = "primary"
+
+[[case]]
+id = "closure_exclusive_capture_wasm_rejected"
+path = "closure_exclusive_capture_wasm_rejected"
+tags = ["integration", "functions", "closures", "html-wasm", "diagnostics"]
+contract = "language.functions.wasm_rejects_a_closure_that_edits_a_capture"
+role = "primary"
+
+[[case]]
+id = "callback_fallible_slot_wasm_rejected"
+path = "callback_fallible_slot_wasm_rejected"
+tags = ["integration", "functions", "closures", "html-wasm", "diagnostics"]
+contract = "language.functions.wasm_rejects_a_callback_that_may_fail"
+role = "primary"
+
+[[case]]
+id = "callback_failure_crosses_receivers_runtime"
+path = "callback_failure_crosses_receivers_runtime"
+tags = ["integration", "functions", "closures", "errors", "runtime"]
+contract = "language.functions.callback_failure_reaches_the_caller_through_private_receivers"
+role = "primary"
+
+[[case]]
+id = "callback_in_const_function_rejected"
+path = "callback_in_const_function_rejected"
+tags = ["integration", "functions", "closures", "diagnostics"]
+contract = "language.functions.const_function_cannot_call_a_callback"
+role = "primary"
+
+[[case]]
+id = "callback_never_runtime"
+path = "callback_never_runtime"
+tags = ["integration", "functions", "closures", "html-wasm", "runtime"]
+contract = "language.functions.callback_that_never_returns_ends_the_program"
+role = "primary"
+
+[[case]]
+id = "closure_body_scopes_runtime"
+path = "closure_body_scopes_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.closure_body_breaks_its_own_loops_and_returns_optionals"
+role = "primary"
+
+[[case]]
+id = "callback_forwarded_defaults_runtime"
+path = "callback_forwarded_defaults_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.forwarded_callback_uses_the_destination_names_and_defaults"
+role = "primary"
+
+[[case]]
+id = "closure_loop_exit_rejected"
+path = "closure_loop_exit_rejected"
+tags = ["integration", "functions", "closures", "diagnostics"]
+contract = "language.functions.closure_cannot_leave_the_forming_loop"
+role = "primary"
+
+[[case]]
+id = "closure_wrapped_input_stored_rejected"
+path = "closure_wrapped_input_stored_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_cannot_store_an_input_it_reads_inside_a_new_value"
+role = "primary"
+
+[[case]]
+id = "callback_forwarded_key_edit_rejected"
+path = "callback_forwarded_key_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.forwarded_callback_cannot_edit_the_text_of_a_stored_key"
+role = "primary"
+
+[[case]]
+id = "callback_trait_nested_guarantee_mismatch_rejected"
+path = "callback_trait_nested_guarantee_mismatch_rejected"
+tags = ["integration", "functions", "closures", "traits", "diagnostics"]
+contract = "language.functions.nested_callback_guarantees_reverse_in_conformance"
+role = "primary"
+
+[[case]]
+id = "closure_stores_separate_values_runtime"
+path = "closure_stores_separate_values_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.closure_may_store_values_that_share_nothing_with_its_inputs"
+role = "primary"
+
+[[case]]
+id = "callback_trait_input_default_runtime"
+path = "callback_trait_input_default_runtime"
+tags = ["integration", "functions", "closures", "traits", "runtime"]
+contract = "language.functions.requirement_callback_default_may_name_a_constant"
+role = "primary"
+
+[[case]]
+id = "callback_trait_input_default_rejected"
+path = "callback_trait_input_default_rejected"
+tags = ["integration", "functions", "closures", "traits", "diagnostics"]
+contract = "language.functions.requirement_callback_default_is_checked"
+role = "primary"
+
+[[case]]
+id = "closure_assigned_input_rejected"
+path = "closure_assigned_input_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_cannot_assign_an_input_it_reads_to_a_capture"
+role = "primary"
+
+[[case]]
+id = "closure_loop_result_shared_rejected"
+path = "closure_loop_result_shared_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_cannot_share_a_loop_value_through_a_callback_result"
+role = "primary"
+
+[[case]]
+id = "closure_copied_part_shared_rejected"
+path = "closure_copied_part_shared_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_cannot_share_a_copy_through_one_of_its_parts"
+role = "primary"
+
+[[case]]
+id = "borrow_copied_part_stored_twice_rejected"
+path = "borrow_copied_part_stored_twice_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.bindings.parts_of_one_copy_stay_shared_after_a_call"
+role = "primary"
+
+[[case]]
+id = "borrow_copied_part_returned_rejected"
+path = "borrow_copied_part_returned_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.bindings.returned_part_of_a_stored_copy_stays_shared"
+role = "primary"
+
+[[case]]
+id = "borrow_copied_part_beside_whole_result_rejected"
+path = "borrow_copied_part_beside_whole_result_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.bindings.returning_a_copy_beside_its_part_keeps_them_shared"
+role = "primary"
+
+[[case]]
+id = "borrow_removed_element_of_copy_shared_rejected"
+path = "borrow_removed_element_of_copy_shared_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.bindings.element_removed_from_a_copied_collection_may_stay_in_it"
+role = "primary"
+
+[[case]]
+id = "borrow_empty_literal_shared_through_import_rejected"
+path = "borrow_empty_literal_shared_through_import_rejected"
+tags = ["integration", "borrows", "modules", "diagnostics"]
+contract = "language.bindings.empty_literal_stored_by_an_imported_call_stays_shared"
+role = "primary"
+
+[[case]]
+id = "borrow_text_shared_through_import_rejected"
+path = "borrow_text_shared_through_import_rejected"
+tags = ["integration", "borrows", "modules", "diagnostics"]
+contract = "language.bindings.text_stored_by_an_imported_call_stays_shared"
+role = "primary"
+
+[[case]]
+id = "borrow_separate_copies_runtime"
+path = "borrow_separate_copies_runtime"
+tags = ["integration", "borrows", "runtime"]
+contract = "language.bindings.separate_copies_stay_separate_after_a_call"
+role = "primary"
+
+[[case]]
+id = "borrow_copied_part_lent_by_result_rejected"
+path = "borrow_copied_part_lent_by_result_rejected"
+tags = ["integration", "borrows", "diagnostics"]
+contract = "language.bindings.returned_lookup_lends_part_of_a_returned_copy"
+role = "primary"
+
+[[case]]
+id = "callback_message_runtime"
+path = "callback_message_runtime"
+tags = ["integration", "functions", "closures", "modules", "runtime"]
+contract = "language.functions.callback_builds_a_message_from_its_input_and_captures"
+role = "primary"
+
+[[case]]
+id = "closure_suspension_rejected"
+path = "closure_suspension_rejected"
+tags = ["integration", "functions", "closures", "modules", "diagnostics"]
+contract = "language.functions.closure_cannot_call_an_import_that_may_wait"
+role = "primary"
+
+[[case]]
+id = "closure_fast_math_runtime"
+path = "closure_fast_math_runtime"
+tags = ["integration", "functions", "closures", "numeric", "runtime"]
+contract = "language.functions.closure_ignores_the_fast_math_around_it_and_may_choose_its_own"
+role = "primary"
+
+[[case]]
+id = "closure_fast_math_guarantee_rejected"
+path = "closure_fast_math_guarantee_rejected"
+tags = ["integration", "functions", "closures", "numeric", "diagnostics"]
+contract = "language.functions.closure_and_receiver_prove_must_not_use_fast_math"
+role = "primary"
+
+[[case]]
+id = "callback_missing_guarantee_rejected"
+path = "callback_missing_guarantee_rejected"
+tags = ["integration", "functions", "closures", "diagnostics"]
+contract = "language.functions.guaranteed_function_needs_the_same_guarantee_from_its_callback"
+role = "primary"
+
+[[case]]
+id = "exported_callback_failure_rejected"
+path = "exported_callback_failure_rejected"
+tags = ["integration", "functions", "closures", "modules", "errors", "diagnostics"]
+contract = "language.functions.exported_receiver_cannot_let_a_callback_failure_escape"
+role = "primary"
+
+[[case]]
+id = "closure_never_returns_runtime"
+path = "closure_never_returns_runtime"
+tags = ["integration", "functions", "closures", "errors", "runtime"]
+contract = "language.functions.closure_that_never_returns_fits_a_callback_without_results"
+role = "primary"
+
+[[case]]
+id = "closure_generic_missing_return_rejected"
+path = "closure_generic_missing_return_rejected"
+tags = ["integration", "functions", "closures", "generics", "diagnostics"]
+contract = "language.functions.closure_in_an_unused_generic_function_is_still_checked"
+role = "primary"
+
+[[case]]
+id = "callback_forwarded_to_generic_receiver_runtime"
+path = "callback_forwarded_to_generic_receiver_runtime"
+tags = ["integration", "functions", "closures", "generics", "choices", "runtime"]
+contract = "language.functions.callback_with_concrete_types_reaches_a_generic_receiver_and_choice"
+role = "primary"
+
+[[case]]
+id = "closure_control_flow_rejected"
+path = "closure_control_flow_rejected"
+tags = ["integration", "functions", "closures", "control-flow", "diagnostics"]
+contract = "language.functions.closure_body_owns_its_control_flow"
+role = "primary"
+
+[[case]]
+id = "closure_result_contract_rejected"
+path = "closure_result_contract_rejected"
+tags = ["integration", "functions", "closures", "errors", "diagnostics"]
+contract = "language.functions.callback_errors_and_never_results_keep_their_contract"
+role = "primary"
+
+[[case]]
+id = "closure_never_result_returns_rejected"
+path = "closure_never_result_returns_rejected"
+tags = ["integration", "functions", "closures", "diagnostics"]
+contract = "language.functions.closure_for_a_never_callback_cannot_return"
+role = "primary"
+
+[[case]]
+id = "closure_generic_failure_rejected"
+path = "closure_generic_failure_rejected"
+tags = ["integration", "functions", "closures", "generics", "errors", "diagnostics"]
+contract = "language.functions.closure_failure_is_checked_in_an_unused_generic_function"
+role = "primary"
+
+[[case]]
+id = "closure_assertion_message_failure_rejected"
+path = "closure_assertion_message_failure_rejected"
+tags = ["integration", "functions", "closures", "generics", "errors", "diagnostics"]
+contract = "language.functions.closure_failure_is_checked_in_an_unused_generic_function"
+role = "adversarial"
+
+[[case]]
+id = "closure_alias_edits_runtime"
+path = "closure_alias_edits_runtime"
+tags = ["integration", "functions", "closures", "runtime"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "primary"
+
+[[case]]
+id = "closure_assigned_alias_edit_rejected"
+path = "closure_assigned_alias_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "adversarial"
+
+[[case]]
+id = "closure_field_alias_edit_rejected"
+path = "closure_field_alias_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "adversarial"
+
+[[case]]
+id = "closure_branch_alias_edit_rejected"
+path = "closure_branch_alias_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "adversarial"
+
+[[case]]
+id = "closure_map_alias_edit_rejected"
+path = "closure_map_alias_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "adversarial"
+
+[[case]]
+id = "closure_shrinking_alias_edit_rejected"
+path = "closure_shrinking_alias_edit_rejected"
+tags = ["integration", "functions", "closures", "borrows", "diagnostics"]
+contract = "language.functions.closure_edits_through_aliases_reach_the_forming_function"
+role = "adversarial"
+
+[[case]]
+id = "wasm_generic_callback_call_rejected"
+path = "wasm_generic_callback_call_rejected"
+tags = ["integration", "backend", "wasm", "closures", "diagnostics"]
+contract = "backend.html_wasm.unsupported_backend_feature_rejected"
+role = "adversarial"
+
+[[case]]
+id = "closure_generic_inactive_catch_rejected"
+path = "closure_generic_inactive_catch_rejected"
+tags = ["integration", "functions", "closures", "generics", "errors", "diagnostics"]
+contract = "language.functions.closure_inactive_catch_is_checked_in_a_generic_function"
+role = "primary"
+
+[[case]]
+id = "closure_generic_inline_member_runtime"
+path = "closure_generic_inline_member_runtime"
+tags = ["integration", "functions", "closures", "generics", "runtime"]
+contract = "language.functions.callback_with_concrete_types_reaches_a_generic_receiver_and_choice"
+role = "adversarial"
 
 [[case]]
 id = "callback_struct_field_deferred"
@@ -26725,13 +27467,6 @@ id = "callback_choice_payload_deferred"
 path = "callback_choice_payload_deferred"
 tags = ["integration","diagnostics","choices"]
 contract = "language.choices.callback_payload_reaches_capability_boundary"
-role = "primary"
-
-[[case]]
-id = "callback_trait_requirement_deferred"
-path = "callback_trait_requirement_deferred"
-tags = ["integration","diagnostics","traits"]
-contract = "language.traits.callback_parameter_reaches_capability_boundary"
 role = "primary"
 
 [[case]]
@@ -27274,17 +28009,10 @@ contract = "language.traits.constraint_without_requirement_rejected"
 role = "primary"
 
 [[case]]
-id = "trait_constraint_not_suspend_deferred"
-path = "trait_constraint_not_suspend_deferred"
+id = "trait_guarantee_suspension_rejected"
+path = "trait_guarantee_suspension_rejected"
 tags = ["integration", "traits", "constraints", "diagnostics"]
-contract = "language.traits.constraint_not_suspend_deferred"
-role = "primary"
-
-[[case]]
-id = "trait_requirement_not_suspend_deferred"
-path = "trait_requirement_not_suspend_deferred"
-tags = ["integration", "traits", "constraints", "diagnostics"]
-contract = "language.traits.requirement_not_suspend_deferred"
+contract = "language.traits.guarantee_suspension_rejected"
 role = "primary"
 
 [[case]]

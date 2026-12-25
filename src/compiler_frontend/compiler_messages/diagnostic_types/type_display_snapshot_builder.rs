@@ -181,6 +181,8 @@ fn canonical_argument_text(
         CanonicalTypeIdentity::GenericParameter(parameter) => {
             bounded_origin_part(parameter.authored_name())
         }
+        // A nominal's own arguments can't be callbacks, so no route reaches one here.
+        CanonicalTypeIdentity::Function(_) => "Function".to_owned(),
     }
 }
 

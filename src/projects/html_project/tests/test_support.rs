@@ -15,7 +15,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionLowerings, ExternalFunctionSpec, ExternalJsLowering,
-    ExternalNumericContract, ExternalPackageRegistry,
+    ExternalNumericContract, ExternalPackageRegistry, ExternalSuspension,
 };
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
@@ -155,6 +155,7 @@ pub(crate) fn add_reachable_external_import(
                 return_contract: external_returns(vec![], None),
                 const_eval: None,
                 numeric_contract: ExternalNumericContract::Unknown,
+                suspension: ExternalSuspension::Unknown,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::InlineExpression("undefined".to_owned())),
                 },

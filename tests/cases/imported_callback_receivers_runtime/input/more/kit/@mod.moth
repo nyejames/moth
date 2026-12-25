@@ -1,0 +1,50 @@
+$export
+Kid = (
+    title String,
+)
+
+$export
+KitError = (
+    detail String,
+)
+
+$export
+run {action {}, -> Error!:
+    action()
+}
+
+start #= 41
+
+$export
+each {action {value I32 = start}, -> Error!:
+    action(1)
+    action()
+}
+
+$export
+edit {change {must NOT_FAIL, target ~Kid}, kid ~Kid:
+    change(~kid)
+}
+
+$export
+pick {make {must NOT_FAIL, seed I32 -> Kid} -> Kid:
+    return make(3)
+}
+
+$export
+read {source {-> I32, KitError!} -> I32, KitError!:
+    return source()!
+}
+
+$export
+relay {outer {must NOT_FAIL, inner {must NOT_FAIL, text String -> String} -> String} -> String:
+    return outer({text: return [:([text])]})
+}
+
+show {this Kid, style {must NOT_FAIL, title String -> String} -> String:
+    return style(this.title)
+}
+
+rename {this ~Kid, choose {must NOT_FAIL, title String -> String}:
+    ~this.title = choose(this.title)
+}

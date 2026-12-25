@@ -1,0 +1,21 @@
+Kid = (title String)
+Model = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+run {action {}:
+    action()
+}
+
+fill {out ~Model, count I32:
+    loop 0 to count |index| {
+        kid = Kid("a")
+        ~out.kid = get({: return kid})
+    }
+}
+
+model ~= Model(Kid("b"))
+fill(~model, 2)
+io.line(model.kid.title)

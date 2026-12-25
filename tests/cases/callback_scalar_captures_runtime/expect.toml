@@ -1,0 +1,9 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = " yes 18446744073709551615 café -3 9000000000 -8 a-b-c-  same  differ in- <café>"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = " yes 18446744073709551615 café -3 9000000000 -8 a-b-c-  same  differ in- <café>"

@@ -44,7 +44,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidAssignmentTargetReason,
-    NameNamespace, TypeUsedAsValueReason,
+    InvalidSignatureMemberReason, NameNamespace, TypeUsedAsValueReason,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ids::TypeId;
@@ -54,6 +54,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::borrow::Cow;
 
 #[allow(
     clippy::too_many_arguments,
@@ -675,7 +676,16 @@ pub(super) fn lower_resolved_declaration_expression(
     // templates retain their module-local reference and overlays.
     // A const callable is not itself a value, but a call to it is a compile-time value in a
     // constant context. Defer to the call parser instead of rejecting the callable reference.
-    let callable = context.source_callable_contract(declaration);
+    // The argument parser forwards a bare callback itself, so one that arrives here must be called.
+    let callback = context.callback(&declaration.id);
+    let callable = context.source_callable_contract(declaration).or_else(|| {
+        callback.as_ref().map(|(_, contract)| {
+            (
+                Cow::Borrowed(&contract.signature),
+                CallableEvaluation::Runtime,
+            )
+        })
+    });
     if callable.is_none()
         && matches!(
             declaration.value,
@@ -724,6 +734,14 @@ pub(super) fn lower_resolved_declaration_expression(
                 Some(token_stream.current_span()),
             ),
         ));
+    }
+
+    if callback.is_some() && token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
+        return Err(names_declarations::invalid_signature_member(
+            InvalidSignatureMemberReason::CallbackAsValue,
+            Some(token_stream.current_span()),
+        )
+        .into());
     }
 
     match callable {

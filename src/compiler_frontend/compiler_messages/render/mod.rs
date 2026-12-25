@@ -1245,12 +1245,11 @@ fn deferred_feature_static_message(reason: &DeferredFeatureReason) -> &'static s
         DeferredFeatureReason::DeclaredRegion => {
             "Declared regions using `$region name` and `into name` are not implemented yet."
         }
-        DeferredFeatureReason::CallbackSlot => "Callback slots are not supported yet.",
+        DeferredFeatureReason::CallbackSlot => {
+            "Keeping a callback after its call is not supported yet. A plain callback parameter lasts for one call."
+        }
         DeferredFeatureReason::Channels => {
             "Channel operations and child tasks are not supported yet."
-        }
-        DeferredFeatureReason::NotSuspendConstraint => {
-            "`must NOT_SUSPEND` is not supported yet. Remove it until suspension checking is available."
         }
     }
 }

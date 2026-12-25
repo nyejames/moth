@@ -35,6 +35,7 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use crate::hir_log;
 
+pub(super) mod callbacks;
 mod control_flow;
 mod declarations;
 mod entry_start;
@@ -136,7 +137,7 @@ impl<'a> HirBuilder<'a> {
     }
 
     /// Lowers one already-resolved function through the full enter/init/leave lifecycle.
-    fn lower_resolved_function_body(
+    pub(super) fn lower_resolved_function_body(
         &mut self,
         expressions: &ExpressionStore,
         function_id: FunctionId,
@@ -483,13 +484,14 @@ impl<'a> HirBuilder<'a> {
                     )
                     .map(HirWriteTarget::DefineLocal)?,
                 MultiBindTargetKind::Assignment => {
-                    let Some(local_id) = self.locals_by_name.get(&bind_target.id).copied() else {
+                    let Some(local_id) = self.local_for(&bind_target.id)? else {
                         return Err(InfrastructureFailure::hir_transformation(format!(
                             "Multi-bind assignment target '{}' is missing from local bindings",
                             self.symbol_name_for_diagnostics(&bind_target.id)
                         ))
                         .into());
                     };
+                    self.note_capture_write(local_id, &[target_type]);
 
                     let Some((block_index, local_index)) =
                         self.local_index_by_id.get(&local_id).copied()

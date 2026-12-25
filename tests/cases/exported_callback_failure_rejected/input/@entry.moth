@@ -1,0 +1,2 @@
+@kit run
+run({: io.line("a")})

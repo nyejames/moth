@@ -17,6 +17,7 @@ impl<'a> HirValidator<'a> {
             let has_signature_owner = match target {
                 crate::compiler_frontend::external_packages::CallTarget::Local(_)
                 | crate::compiler_frontend::external_packages::CallTarget::External(_) => true,
+                crate::compiler_frontend::external_packages::CallTarget::Callback(_) => false,
                 crate::compiler_frontend::external_packages::CallTarget::Generated(identity) => {
                     self.module
                         .function_ids_by_generated

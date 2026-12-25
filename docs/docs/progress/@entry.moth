@@ -28,7 +28,8 @@ listed = sync_navigation(sidebar_id)!
       reusable generics (`Item = {}`) and structural traits, both deferred.
       Value-producing scopes (`{ ... then value }`) remain pending design.
       Channel syntax (`>>`, `<<`, `when`) is accepted design with deferred
-      execution. Constrained closures and `must NOT_SUSPEND` stay deferred.
+      execution. Callbacks last for one call. Retained handlers stay
+      deferred.
     - **Trackers:** see @../design-scope/ (Design scope) for language
       boundaries,
       @https://github.com/nyejames/moth/blob/main/docs/roadmap/plans/production-borrow-checker.md
@@ -262,7 +263,7 @@ listed = sync_navigation(sidebar_id)!
             [: Fast math mode and execution constraints]
             [:[status_partial]]
             [: Frontend / HTML-JS, HTML-Wasm (supported scalars)]
-            [$md: `$fast_math` selects typed fast mode (ordinary arithmetic stays checked and `Dec` never enters fast mode). `must NOT_USE_FAST_MATH` and `must NOT_FAIL` are verified (`MOTH-RULE-0091`, three-hop witnesses). Trusted Core contracts cover math, io, text, random and time (`@core/collections` stays unknown). `must NOT_SUSPEND` and callback constraints report a deferred feature. See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).]
+            [$md: `$fast_math` selects typed fast mode (ordinary arithmetic stays checked and `Dec` never enters fast mode). `must NOT_USE_FAST_MATH`, `must NOT_FAIL` and `must NOT_SUSPEND` are verified (`MOTH-RULE-0091`, three-hop witnesses). Trusted Core contracts cover math, io, text, random and time. The numeric contract of `@core/collections` stays unknown, but its calls are known never to wait. Callback guarantees are checked when a closure is formed or forwarded. See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).]
         ]
 
         [matrix_data:
@@ -341,14 +342,14 @@ listed = sync_navigation(sidebar_id)!
             [: Channels]
             [:[status_deferred]]
             [: Frontend (deferred diagnostics)]
-            [$md: Accepted design, see @../async (Channels), uses prefix `>>` (child dispatch), infix `>>` (send), prefix `<<` (receive) and subjectless `if` `when` arms. Well-formed operations report a deferred feature. Directional endpoints, transferring sends, bounded buffering, closure, fair selection, host integration, invocation-owned join/cancellation and the shared `must NOT_SUSPEND` proof remain deferred.]
+            [$md: Accepted design, see @../async (Channels), uses prefix `>>` (child dispatch), infix `>>` (send), prefix `<<` (receive) and subjectless `if` `when` arms. Well-formed operations report a deferred feature. Directional endpoints, transferring sends, bounded buffering, closure, fair selection, host integration and invocation-owned join/cancellation remain deferred. `must NOT_SUSPEND` already checks calls, and channel operations, host waits and joins will add their own evidence.]
         ]
 
         [matrix_data:
             [: Constrained closures]
-            [:[status_deferred]]
-            [: Frontend (deferred diagnostics)]
-            [$md: The former `Wire` and `Route` parameter contracts have been removed from all targets and are ordinary names. Braced callback syntax reaches deferred diagnostics with no closure execution coverage. Implementation of the accepted @../closures/ (Closures V1 design) follows the coordinated syntax migration.]
+            [:[status_partial]]
+            [: HTML-JS, HTML-Wasm (callbacks that can't fail)]
+            [$md: Functions, methods and trait requirements take callbacks for the duration of a call, across modules and in generic code. Closures infer shared and `~` captures. HTML-Wasm runs `must NOT_FAIL` and `-> !` callbacks inside one module when they only read their inputs and captures. It rejects callbacks in imported or generic calls, and keeps its ordinary limits inside a closure's body, such as recoverable numeric operations. Callback fields, retained handlers (`into this`, `into owner` and `into return`) and results that may outlive a capture wait for the memory safety foundations. See @../closures/ (Closures).]
         ]
 
         [matrix_data:

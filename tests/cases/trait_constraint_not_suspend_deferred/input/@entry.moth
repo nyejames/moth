@@ -1,4 +1,0 @@
-SAFE = {
-    must NOT_SUSPEND,
-    add {This},
-}

@@ -1,7 +1,7 @@
 //! Transient AST-owned resolved public trait-root facts.
 //!
 //! WHAT: builds one deterministic vector of directly-defined active-root public trait
-//! declarations with their owning `this_type`, ordered location-free requirement facts and
+//! declarations with their owning `this_type`, ordered requirement facts and
 //! publicly-authored incompatible trait ids, from the same already-resolved
 //! `TraitEnvironment` consumed by public-surface validation.
 //! Also owns [`AstPublicInterfaceProjectionInput`], the one closed aggregate that bundles the
@@ -15,67 +15,19 @@
 use crate::compiler_frontend::ast::module_ast::environment::resolved_public_type_roots::ResolvedPublicTypeRootTable;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
-};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::{ResolvedTraitRequirement, TraitVisibility};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
-use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
-
-/// Required receiver access kind for one trait requirement, stored separately from the self type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TraitReceiverAccessKind {
-    Immutable,
-    Mutable,
-}
-
-/// Transient location-free receiver fact for one trait requirement.
-///
-/// WHAT: carries the receiver access kind and the embedded `this_type` `TypeId`. The
-/// `this_type` is retained so the projection validates it equals the owning trait `this_type`
-/// before accepting immutable or mutable receiver access. Mutability is stored separately
-/// from the self type.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ResolvedTraitReceiverFact {
-    pub(crate) access: TraitReceiverAccessKind,
-    pub(crate) this_type: TypeId,
-}
-
-/// One non-receiver requirement parameter, location-free.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ResolvedTraitParameterFact {
-    pub(crate) name: PathId,
-    pub(crate) value_mode: ValueMode,
-    pub(crate) type_id: TypeId,
-}
-
-/// One resolved trait method requirement, location-free and transient.
-///
-/// WHAT: carries the owned requirement name (`StringId`), the receiver access plus embedded
-/// `this_type`, the ordered non-receiver parameters and the ordered return slots. It drops
-/// every source-coordinate record from the resolved trait requirement so the transient fact stays
-/// minimal. Donor-local `TypeId`, `StringId` and `PathId` are consumed transiently and
-/// never cross the module result boundary.
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedTraitRequirementFact {
-    pub(crate) name: StringId,
-    pub(crate) receiver: ResolvedTraitReceiverFact,
-    pub(crate) parameters: Vec<ResolvedTraitParameterFact>,
-    pub(crate) return_contract: FunctionReturnContract,
-    pub(crate) constraints: ConstraintSet,
-}
 
 /// One directly-defined active-root public trait root, transient and donor-local.
 ///
@@ -93,7 +45,7 @@ pub(crate) struct ResolvedTraitRequirementFact {
 pub(crate) struct ResolvedPublicTraitRoot {
     pub(crate) canonical_path: PathId,
     pub(crate) this_type: TypeId,
-    pub(crate) requirements: Vec<ResolvedTraitRequirementFact>,
+    pub(crate) requirements: Vec<ResolvedTraitRequirement>,
     /// The publicly-authored incompatible trait ids for this direct public trait, in
     /// authored source order.
     ///
@@ -142,7 +94,7 @@ pub(crate) struct AstPublicInterfaceProjectionInput {
 /// Build the transient resolved public trait roots from completed AST environment facts.
 ///
 /// WHAT: iterates sorted headers once to admit only directly-defined active-root public trait
-/// declarations, then resolves each through the `TraitEnvironment` into a location-free
+/// declarations, then resolves each through the `TraitEnvironment` into a
 /// [`ResolvedPublicTraitRoot`] with its owning `this_type`, ordered requirement facts and the
 /// publicly-authored incompatible trait ids for that trait. A trait header that passes the
 /// active-root public declaration gate must resolve to exactly one definition; a missing
@@ -197,7 +149,7 @@ fn is_active_root_public_trait_declaration(header: &Header) -> bool {
 /// directly-defined active-root public trait header.
 ///
 /// WHAT: looks up the trait by its canonical declaration path in the `TraitEnvironment`,
-/// then copies its owning `this_type` and its ordered requirements into location-free
+/// then copies its owning `this_type` and its ordered requirements into
 /// transient facts. A trait header that passes the active-root public declaration gate must
 /// resolve to exactly one definition; a missing definition or a missing `this_type` is a
 /// `InfrastructureFailure` rather than a silent omission. The requirement order is preserved exactly
@@ -244,12 +196,6 @@ fn build_trait_root(
         ));
     }
 
-    let requirements = definition
-        .requirements
-        .iter()
-        .map(build_trait_requirement_fact)
-        .collect();
-
     // Carry the publicly-authored incompatible trait ids for this direct public trait. They
     // are donor-local and transient; the public-interface draft projection canonicalizes them
     // to stable `CanonicalTraitIdentity` values before they cross the draft boundary. The
@@ -261,43 +207,7 @@ fn build_trait_root(
     Ok(ResolvedPublicTraitRoot {
         canonical_path: canonical_path.to_owned(),
         this_type: definition.this_type,
-        requirements,
+        requirements: definition.requirements.clone(),
         incompatible_trait_ids,
     })
-}
-
-/// Copy one resolved trait requirement into a location-free transient fact.
-///
-/// WHAT: keeps the owned name, the receiver access kind plus embedded `this_type`, the ordered
-/// non-receiver parameters and the ordered return slots, dropping every source-coordinate record.
-/// resolved receiver enum always contains `this_type`, so this copy is infallible.
-fn build_trait_requirement_fact(
-    requirement: &ResolvedTraitRequirement,
-) -> ResolvedTraitRequirementFact {
-    let (access, this_type) = match requirement.receiver {
-        TraitReceiverRequirement::Immutable { this_type } => {
-            (TraitReceiverAccessKind::Immutable, this_type)
-        }
-        TraitReceiverRequirement::Mutable { this_type } => {
-            (TraitReceiverAccessKind::Mutable, this_type)
-        }
-    };
-
-    let parameters = requirement
-        .parameters
-        .iter()
-        .map(|parameter| ResolvedTraitParameterFact {
-            name: parameter.name,
-            value_mode: parameter.value_mode,
-            type_id: parameter.type_id,
-        })
-        .collect();
-
-    ResolvedTraitRequirementFact {
-        name: requirement.name,
-        receiver: ResolvedTraitReceiverFact { access, this_type },
-        parameters,
-        return_contract: requirement.return_contract.clone(),
-        constraints: requirement.constraints,
-    }
 }

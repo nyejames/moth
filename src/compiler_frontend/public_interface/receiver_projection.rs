@@ -13,20 +13,19 @@
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
-    PublicGenericTemplateDescriptor, PublicParameterTypeSlot, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics,
+    PublicGenericTemplateDescriptor, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
 };
 use super::type_projection::{
     ProjectedReceiverMethodSignature, RootIndex, origin_category_mismatch_error,
-    project_callable_return_contract, project_defaults_provenance,
-    project_exported_generic_parameter_surfaces, project_folded_default, project_parameter_access,
+    project_callable_return_contract, project_exported_generic_parameter_surfaces,
+    project_parameter_slots, project_signature_provenance,
 };
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::{
     ReceiverMethodEntry, ResolvedPublicTypeRootKind, ResolvedPublicTypeRootTable,
 };
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeProjectionContext, GenericDeclarationOrigin, project_type_id_to_canonical_identity,
+    CanonicalTypeProjectionContext, GenericDeclarationOrigin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -312,7 +311,6 @@ pub(super) struct ReceiverProjectionContext<'a> {
     pub(super) type_environment: &'a TypeEnvironment,
     pub(super) projection_context: &'a CanonicalTypeProjectionContext<'a>,
     pub(super) string_table: &'a StringTable,
-    pub(super) path_fork: &'a PathInternerFork,
     pub(super) folded_value_context: &'a FoldedValueJoinContext<'a>,
     /// Generic templates by declaration path; a generic receiver method's own parameter list is
     /// read from its template.
@@ -364,39 +362,17 @@ pub(crate) fn project_receiver_method_signatures(
             )
         })?;
 
-        let default_provenance = project_defaults_provenance(
-            entry
-                .signature
-                .parameters
-                .iter()
-                .map(|parameter| parameter.default),
+        let default_provenance = project_signature_provenance(
+            &entry.signature,
             context.folded_value_context.const_values,
         )?;
-        let parameters = entry
-            .signature
-            .parameters
-            .iter()
-            .map(|declaration| {
-                let name = context
-                    .path_fork
-                    .component(declaration.id)
-                    .map(|name| string_table.resolve(name).to_owned());
-                let type_identity = project_type_id_to_canonical_identity(
-                    declaration.type_id,
-                    type_environment,
-                    canonical_context,
-                )?;
-                let folded_default =
-                    project_folded_default(declaration.default, context.folded_value_context)?;
-                let access = project_parameter_access(declaration);
-                Ok(PublicParameterTypeSlot {
-                    name,
-                    type_identity,
-                    access,
-                    folded_default,
-                })
-            })
-            .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+        let parameters = project_parameter_slots(
+            &entry.signature,
+            type_environment,
+            canonical_context,
+            string_table,
+            context.folded_value_context,
+        )?;
 
         let return_contract = project_callable_return_contract(
             &entry.signature.return_contract,

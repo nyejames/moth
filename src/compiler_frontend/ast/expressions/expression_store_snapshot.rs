@@ -58,6 +58,7 @@ impl<'a> ExpressionView<'a> {
         let operation = match self.row().operation.map_edges(|id| builder.own(id)) {
             ExpressionOp::Constant(v) => O::Constant(v),
             ExpressionOp::Reference(v) => O::Reference(v),
+            ExpressionOp::Closure(v) => O::Retained(ExpressionOp::Closure(v)),
             ExpressionOp::PendingDefault(_) => {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,

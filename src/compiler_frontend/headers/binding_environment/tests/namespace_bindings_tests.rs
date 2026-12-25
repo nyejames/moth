@@ -33,8 +33,8 @@ use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalConstantDef, ExternalConstantId, ExternalConstantValue,
     ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings, ExternalNumericContract,
-    ExternalPackageRegistry, ExternalReturnAlias, ExternalSymbolId, ExternalSymbolPath,
-    ExternalTypeDef, ExternalTypeId, external_success_returns,
+    ExternalPackageRegistry, ExternalReturnAlias, ExternalSuspension, ExternalSymbolId,
+    ExternalSymbolPath, ExternalTypeDef, ExternalTypeId, external_success_returns,
 };
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
 use crate::compiler_frontend::headers::binding_environment::{
@@ -115,6 +115,7 @@ fn empty_void_function(name: &str) -> ExternalFunctionDef {
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings::default(),
     }
 }
@@ -2599,6 +2600,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 uses_fast_semantics: false,
                 may_trap: false,
                 may_fail: false,
+                may_suspend: false,
             },
         }],
     }
@@ -3905,6 +3907,7 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     };
     let second = PublicCallSummary {
         parameters: Vec::new(),
@@ -3913,6 +3916,7 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     };
 
     let mut table = FxHashMap::default();

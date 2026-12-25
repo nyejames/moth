@@ -46,6 +46,7 @@ use crate::compiler_frontend::external_packages::test_support::{
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAbiType as RegistryAbiType, ExternalFunctionDef, ExternalFunctionId,
     ExternalFunctionLowerings, ExternalNumericContract, ExternalReturnSlot, ExternalSignatureType,
+    ExternalSuspension,
 };
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::ids::LocalId;
@@ -2152,6 +2153,7 @@ fn multi_return_fallible_external_preserves_ordered_contract() {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("fallible external fixture registration should succeed");

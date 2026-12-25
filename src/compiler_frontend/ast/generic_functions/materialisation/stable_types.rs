@@ -24,7 +24,9 @@ use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, 
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
-use crate::compiler_frontend::execution_constraints::ConstraintObligations;
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintObligations, ConstraintSet, RequiredConstraints,
+};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
@@ -219,8 +221,22 @@ pub(super) struct StableFunctionParameter {
     pub(super) name: String,
     pub(super) value_mode: ValueMode,
     pub(super) folded_default: Option<PublicFoldedValue>,
-    pub(super) parameter_type: MaterialisationTypeBlueprint,
+    pub(super) parameter_type: StableParameterType,
     pub(super) span: Option<SourceSpan>,
+}
+
+/// What one frozen parameter receives.
+///
+/// A callback keeps its whole contract, because its function type alone would lose the slot's
+/// names, access, defaults and guarantees.
+#[derive(Clone)]
+pub(super) enum StableParameterType {
+    Value(MaterialisationTypeBlueprint),
+    Callback {
+        signature: Box<StableFunctionSignature>,
+        constraints: ConstraintSet,
+        constraint_sites: RequiredConstraints,
+    },
 }
 
 #[derive(Clone)]
@@ -471,8 +487,6 @@ impl<N: MaterialisationNominalSource> FoldedValueMaterialiser
 ///       unreviewable argument list as generated value projection grows.
 pub(super) struct GeneratedValueMaterialisationServices<'a> {
     pub(super) external_registry: &'a ExternalPackageRegistry,
-    pub(super) template_ir_store:
-        &'a Rc<RefCell<crate::compiler_frontend::ast::templates::tir::TemplateIrStore>>,
     pub(super) module_resources: Rc<RefCell<ModuleResourceTable>>,
     pub(super) const_values: &'a mut ConstValueStore,
     pub(super) budget_span: Option<SourceSpan>,

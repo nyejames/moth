@@ -182,6 +182,7 @@ fn infer_receiver_method_instance(
 
     let inference = infer_generic_function_call(GenericFunctionInferenceInput {
         template,
+        context: scope_context,
         raw_arguments: authored_arguments,
         expression_builder,
         known_receiver_type_id: Some(receiver_type_id),

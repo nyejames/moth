@@ -1,0 +1,15 @@
+SHOW = {
+    show {This, decorate {value This -> String} -> String}
+}
+
+Kid = (
+    title String,
+)
+
+show {this Kid, decorate {must NOT_FAIL, value Kid -> String} -> String:
+    return "x"
+}
+
+Kid must SHOW
+
+io.line("unreachable")

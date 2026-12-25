@@ -1,0 +1,100 @@
+Kid = (title String, tags [String])
+Pair = (title String, count I32)
+
+run {action {}:
+    action()
+}
+
+edit {target ~Pair, action {target ~Pair}:
+    action(~target)
+}
+
+describe {value I32 -> String:
+    return [:[value]]
+}
+
+rename {kid ~Kid:
+    ~kid.title.push('!')
+    ~kid.tags.push("named")
+}
+
+-- A mutable name for part of a capture edits the capture.
+assigned {-> String:
+    model ~= Kid("a", [])
+    run({:
+        writer ~= ""
+        ~writer = model.title
+        ~writer.push('!')
+        ~writer = "b"
+    })
+    ~model.title.push('?')
+    return model.title
+}
+
+defined {-> String:
+    model ~= Kid("a", [])
+    run({:
+        tags ~= model.tags
+        ~tags.push("x")
+        rename(~model)
+    })
+    return [:[model.title]-[model.tags.length()]]
+}
+
+-- A copy stays separate from the capture.
+copied {-> String:
+    model ~= Kid("a", [])
+    seen ~String = ""
+    run({:
+        kid ~= Kid(copy model.title, [])
+        ~kid.title.push('!')
+        ~seen = [:[kid.title]]
+        ~model.tags.push("x")
+    })
+    return [:[model.title]-[seen]-[model.tags.length()]]
+}
+
+-- Other writes beside a direct edit of a field don't make it look indirect.
+beside {-> String:
+    log ~= ""
+    model ~= Kid("a", [])
+    run({:
+        ~log = "x"
+        ~model.title.push('!')
+    })
+    run({:
+        run({: ~model.title.push('?')})
+        ~model.tags.push("c")
+    })
+    return [:[log]-[model.title]-[model.tags.length()]]
+}
+
+-- Two captures of one type keep their own writes, even when one is copied into the other.
+crossed {-> String:
+    first ~= Pair("a", 1)
+    second ~= Pair("b", 2)
+    run({:
+        ~first.count = 5
+        ~second.title = copy first.title
+    })
+    edit(~second, {target:
+        ~first.count = 6
+        ~target.title = [:[first.title]c]
+        ~target.title.push('!')
+    })
+    return [:[first.count]-[first.title]-[second.title]]
+}
+
+-- A value `if` and a plain scope work inside a closure.
+scoped {many Bool -> String:
+    label ~String = ""
+    run({:
+        {
+            count = if many then 2 else 1
+            ~label = describe(count)
+        }
+    })
+    return label
+}
+
+io.line([: assigned=[assigned()] defined=[defined()] copied=[copied()] beside=[beside()] crossed=[crossed()] scoped=[scoped(true)][scoped(false)]])

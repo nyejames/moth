@@ -1,0 +1,9 @@
+$export
+Model = (
+    items [I32],
+)
+
+$export
+put {model ~Model, items [I32]:
+    ~model.items = items
+}

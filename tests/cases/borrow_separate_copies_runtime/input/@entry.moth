@@ -1,0 +1,58 @@
+Kid = (title String)
+Box = (kid Kid)
+
+split {given Box -> Box, Kid:
+    made = copy given
+    return made, copy made.kid
+}
+
+-- Only the recursive path names a part of its copy.
+pick {given Box, again Bool -> Box:
+    made ~= copy given
+    if again {
+        inner ~= pick(given, false)
+        ~inner.kid = made.kid
+        return inner
+    }
+    return made
+}
+
+-- Taking an element out of each copy doesn't join the copies.
+trim {left_kids [Kid], right_kids [Kid] -> [Kid], [Kid]:
+    left ~= copy left_kids
+    right ~= copy right_kids
+    first = ~left.remove(0) catch then Kid("none")
+    second = ~right.remove(0) catch then Kid("none")
+    io.line([:[first.title] [second.title]])
+    return left, right
+}
+
+Stats = (scores [I32])
+
+first_score {given [I32] -> [I32], I32:
+    stats = Stats(copy given)
+    best = stats.scores.get(0) catch then 0
+    return stats.scores, best
+}
+
+given = Box(Kid("Priya"))
+
+box, kid ~Kid = split(given)
+~kid.title = "Rob"
+io.line([:[box.kid.title] [kid.title]])
+
+picked ~= pick(given, true)
+~picked.kid.title = "Emmy"
+io.line([:[given.kid.title] [picked.kid.title]])
+
+left ~[Kid], right = trim([Kid("a"), Kid("b")], [Kid("c"), Kid("d")])
+taken ~= ~left.remove(0) catch then Kid("none")
+kept = right.get(0) catch then Kid("none")
+~taken.title = "Huw"
+io.line([:[taken.title] [kept.title]])
+
+-- The number is last read before its list changes.
+scores ~[I32], best = first_score([7, 8])
+io.line([:[best]])
+gone = ~scores.remove(0) catch then 0
+io.line([:[gone] [scores.length()]])

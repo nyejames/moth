@@ -37,12 +37,7 @@ pub(in crate::compiler_frontend::ast) use lookups::{
     AstModuleEnvironment, AstModuleLookups, PreparedConstFunctionBodies,
 };
 pub(crate) use resolved_public_trait_roots::{
-    AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, ResolvedTraitRequirementFact,
-    TraitReceiverAccessKind, build_resolved_public_trait_roots,
-};
-#[cfg(test)]
-pub(crate) use resolved_public_trait_roots::{
-    ResolvedTraitParameterFact, ResolvedTraitReceiverFact,
+    AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, build_resolved_public_trait_roots,
 };
 pub(in crate::compiler_frontend::ast) use resolved_public_type_roots::{
     BuildResolvedPublicTypeRootsInput, build_resolved_public_type_roots,

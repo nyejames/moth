@@ -1,0 +1,17 @@
+@kit Box, Kid, choose, edit, nest, tag
+
+named {-> String:
+    kid ~= Kid("Priya")
+    edit(~kid, {target: ~target.title = "Rob"})
+    return copy kid.title
+}
+
+text String = choose({seed: return [:[seed]]})
+nested Kid = nest({seed: return Kid([:n[seed]])})
+io.line([: generic
+    text=[text]
+    nested=[nested.title]
+    tagged=[tag("a", {input, extra: return [:[input][extra]]})]
+    named=[named()]
+    mapped=[Box("b").map({item: return [:[item]!]})]
+])

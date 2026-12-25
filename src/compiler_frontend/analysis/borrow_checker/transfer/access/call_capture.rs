@@ -99,6 +99,8 @@ pub(in crate::compiler_frontend::analysis::borrow_checker) struct EntryCapture {
     /// This identifies the occurrence, not a representative of its family.
     pub scoped_entry_value: Option<typed::PortId>,
     pub allocation_coverage: Option<Coverage>,
+    /// Every value here would sit inside an element of a collection known to be empty.
+    pub is_vacant: bool,
     pub derivation: Option<WrapperId>,
     pub derivation_roots: Option<RootSet>,
     pub origin: Option<Origin>,
@@ -721,8 +723,16 @@ fn capture_entry_edge_in<const QUALIFIED: bool>(
     } else {
         entry.selection_traversal_coverage
     };
+    let is_vacant = entry.is_vacant
+        || address.may_coverage() == Coverage::Complete
+            && !address.cells().is_empty()
+            && address.cells().iter().all(|&cell| {
+                matches!(cell, CellId::Projected(holder, key)
+                    if state.alloc_group_proves_empty(holder, key))
+            });
     Ok(EntryCapture {
         address: Some(address),
+        is_vacant,
         selection_traversal,
         selection_traversal_coverage,
         value,
@@ -756,6 +766,7 @@ impl Default for EntryCapture {
             value: CapturedValue::default(),
             scoped_entry_value: None,
             allocation_coverage: None,
+            is_vacant: false,
             derivation: None,
             derivation_roots: None,
             origin: None,
@@ -1275,7 +1286,9 @@ impl<'a> CallActuals<'a> {
         if entry.value.is_none() {
             let expression = input.context.expressions.expression(argument);
             let heap = heap_type(input.context, expression.ty)?;
-            let value = if !heap && !input.state.has_value_alternatives() {
+            // A closure introduces loans of its own, even when nothing is tracked yet.
+            let forms_loans = matches!(expression.kind, HirExpressionKind::Closure { .. });
+            let value = if !heap && !forms_loans && !input.state.has_value_alternatives() {
                 CapturedValue::default()
             } else if expression.value_kind != ValueKind::Const
                 && !entry.is_copy

@@ -1,0 +1,7 @@
+run {action {-> String} -> String:
+    return action()
+}
+
+text = run({: return "ran"})
+$runtime
+[:[text]]

@@ -1,0 +1,12 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ kept
+    fresh=new
+    from_input=given
+    forwarded=sent
+    beside_read=given
+    inside=inside
+    after=after
+    failing=2,error
+    top=top,5,top"""

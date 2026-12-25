@@ -21,7 +21,7 @@ use crate::compiler_frontend::ast::const_values::resolver::{
 };
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
+use crate::compiler_frontend::ast::expressions::call_argument::{CallAccessMode, CallArgument};
 use crate::compiler_frontend::ast::expressions::call_arguments::{
     CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
@@ -74,6 +74,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Input bundle for `parse_function_call` to avoid long argument lists.
 pub struct FunctionCallParseInput<'a, 'b, 'tokens> {
@@ -295,6 +296,7 @@ pub(crate) fn parse_function_call_expression(
         arguments,
         &parameter_expectations,
         call_span,
+        context,
         string_table,
         type_interner,
         expression_builder,
@@ -681,6 +683,8 @@ pub(crate) fn finish_function_call_expression(
 
 /// Validates a non-generic source call against the expectations used to parse its arguments.
 ///
+/// A call through a callback binding also gains the binding as its leading operand.
+///
 /// WHY: immediate and numeric-retained calls share this one validator so their diagnostics and
 ///      callee-name fallback cannot drift apart.
 #[allow(
@@ -692,6 +696,7 @@ pub(crate) fn resolve_user_function_call_arguments(
     raw_args: Vec<CallArgument<OwnedExpr>>,
     expectations: &[ParameterExpectation],
     span: Option<SourceSpan>,
+    context: &ScopeContext,
     string_table: &mut StringTable,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -700,7 +705,7 @@ pub(crate) fn resolve_user_function_call_arguments(
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
     let callee_name = path_fork.component(*function_name);
     let type_check_context = type_interner.type_check_context();
-    resolve_call_arguments(
+    let mut arguments = resolve_call_arguments(
         CallDiagnosticContext::function(CallDiagnosticName::PathComponent {
             component: callee_name,
             fallback: "<unknown>",
@@ -716,8 +721,20 @@ pub(crate) fn resolve_user_function_call_arguments(
             path_fork,
             compatibility_cache: type_check_context.compatibility_cache,
         },
-    )
-    .map_err(ExpressionParseError::from)
+    )?;
+    if let Some((callee_type, _)) = context.callback(function_name) {
+        // A callback binding can't be reassigned, so reading it first is safe in any written order.
+        let callee = expression_builder.reference_with_type_id(
+            *function_name,
+            callee_type,
+            span,
+            ValueMode::ImmutableReference,
+        )?;
+        let mut callee = CallArgument::positional(callee, CallAccessMode::Shared, span);
+        callee.authored_ordinal = Some(std::num::NonZeroU32::MIN);
+        arguments.insert(0, callee);
+    }
+    Ok(arguments)
 }
 
 /// Enforce compile-time arguments for a required const call made outside a const body.

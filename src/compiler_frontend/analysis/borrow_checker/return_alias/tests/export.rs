@@ -1535,7 +1535,7 @@ fn scalar_append_covers_the_implicit_predecessor() {
 
 #[test]
 fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
-    use super::{BoundaryExport, EntryCapture, EntryValueViews, PayloadKind, ValueAlt};
+    use super::{BoundaryExport, EntryCapture, EntryValueViews, GuardFacts, PayloadKind, ValueAlt};
     use crate::compiler_frontend::analysis::borrow_checker::state::{
         CapturedValue, Coverage,
         allocation_layer::{
@@ -1576,6 +1576,7 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
     .into_iter()
     .collect();
     let views = EntryValueViews::default();
+    let facts = GuardFacts::default();
     let routed = ObjectRef::RoutedFamily(
         ExportPort::Cell(CallParameterPath {
             index: 0,
@@ -1606,11 +1607,13 @@ fn append_exports_the_implicit_member_and_nested_scalar_and_edge_only_edits() {
             state,
             acyclic: true,
             entries: &captures,
+            facts: &facts,
             entry_ports: &ports,
             entry_allocations: &entry_allocations,
             entry_views: &views,
             retained: Default::default(),
             retained_cells: Default::default(),
+            untouched: Vec::new(),
             loans: Vec::new(),
             post: Post::default(),
         };
@@ -2526,8 +2529,9 @@ relay {dest ~I32, source ~I32 :
                 "an existing alias is not exactly retargeted: {post:#?}"
             );
             assert!(bounded_rebind_has_link(post, dest, source), "{post:#?}");
+            // The caller keeps what it already named, with write access that a link would lose.
             assert!(
-                bounded_rebind_has_link(post, dest, coordinate_port(&candidate, preserved)),
+                !bounded_rebind_has_link(post, dest, coordinate_port(&candidate, preserved)),
                 "{post:#?}"
             );
             assert_rebind_terminal(

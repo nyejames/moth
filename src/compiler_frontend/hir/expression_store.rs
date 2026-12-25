@@ -241,6 +241,25 @@ impl HirExpressionStore {
         }
     }
 
+    /// Reopen a lowered store so a test can rewrite its HIR.
+    #[cfg(test)]
+    pub(crate) fn thaw_for_test(&mut self) {
+        let HirExpressionStoreStorage::Frozen(frozen) = &self.storage else {
+            return;
+        };
+        let frozen = frozen.clone();
+        self.storage = HirExpressionStoreStorage::Building(BuildingHirExpressionStore {
+            rows: frozen.rows.into_vec(),
+            values: frozen.values.into_vec(),
+            struct_fields: frozen.struct_fields.into_vec(),
+            variant_fields: frozen.variant_fields.into_vec(),
+            map_entries: frozen.map_entries.into_vec(),
+            string_pieces: frozen.string_pieces.into_vec(),
+            projections: frozen.projections.into_vec(),
+            accounting: frozen.accounting,
+        });
+    }
+
     pub(crate) fn is_frozen(&self) -> bool {
         matches!(self.storage, HirExpressionStoreStorage::Frozen(_))
     }
@@ -425,9 +444,10 @@ impl HirExpressionStore {
             HirExpressionKind::StructConstruct { fields, .. } => {
                 ExpressionChildren::StructFields(self.struct_fields(*fields).iter())
             }
-            HirExpressionKind::Collection(values) => {
-                ExpressionChildren::Values(self.values(*values).iter())
-            }
+            HirExpressionKind::Collection(values)
+            | HirExpressionKind::Closure {
+                captures: values, ..
+            } => ExpressionChildren::Values(self.values(*values).iter()),
             HirExpressionKind::VariantConstruct { fields, .. } => {
                 ExpressionChildren::VariantFields(self.variant_fields(*fields).iter())
             }
@@ -456,9 +476,12 @@ impl HirExpressionStore {
                 source,
                 policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
             } => self.try_visit_retained_places(*source, visit),
-            kind if kind.is_aggregate_construction() => self
-                .child_values(value)
-                .try_for_each(|child| self.try_visit_retained_places(child, visit)),
+            kind if kind.is_aggregate_construction()
+                || matches!(kind, HirExpressionKind::Closure { .. }) =>
+            {
+                self.child_values(value)
+                    .try_for_each(|child| self.try_visit_retained_places(child, visit))
+            }
             _ => Ok(()),
         }
     }

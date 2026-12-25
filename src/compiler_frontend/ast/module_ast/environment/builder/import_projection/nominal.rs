@@ -49,9 +49,9 @@ fn collect_semantic_type_origins(
             collect_folded_type_origins(&constant.folded_value, origins);
         }
         PublicDeclarationSemantics::Trait(semantics) => {
-            for identity in semantics.concrete_type_identities() {
+            semantics.visit_concrete_type_identities(&mut |identity| {
                 collect_canonical_type_origins(identity, origins);
-            }
+            });
         }
     }
 }
@@ -97,10 +97,7 @@ fn collect_parameter_type_origins(
     parameter: &crate::compiler_frontend::public_interface::PublicParameterTypeSlot,
     origins: &mut FxHashSet<OriginTypeId>,
 ) {
-    collect_canonical_type_origins(&parameter.type_identity, origins);
-    if let Some(default) = &parameter.folded_default {
-        collect_folded_type_origins(default, origins);
-    }
+    parameter.visit_type_identities(&mut |visited| insert_nominal_origin(visited, origins));
 }
 
 /// Collect the source nominal origins named by one canonical identity and everything it contains.
@@ -140,6 +137,7 @@ fn insert_nominal_origin(identity: &CanonicalTypeIdentity, origins: &mut FxHashS
         | CanonicalTypeIdentity::GenericParameter(_)
         | CanonicalTypeIdentity::Collection { .. }
         | CanonicalTypeIdentity::OrderedMap { .. }
+        | CanonicalTypeIdentity::Function(_)
         | CanonicalTypeIdentity::Option(_) => {}
     }
 }

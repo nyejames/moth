@@ -32,7 +32,7 @@ use super::trait_projection::DirectTraitProjection;
 use super::type_projection::{
     RootIndex, TransientGenericParameterOriginResolver, TransientNominalOriginResolver,
     project_alias_target, project_constant_type_identity, project_custom_type,
-    project_defaults_provenance, project_free_function_semantics,
+    project_defaults_provenance, project_free_function_semantics, project_signature_provenance,
 };
 use crate::compiler_frontend::ast::AstPublicInterfaceProjectionInput;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -288,7 +288,6 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             type_environment,
             projection_context: &type_projection_context,
             string_table,
-            path_fork,
             folded_value_context: &folded_value_context,
             generic_function_templates,
             root_table: &root_table,
@@ -546,11 +545,8 @@ fn project_declaration_records<'a>(
                     )
                     .into());
                 };
-                let mut provenance = project_defaults_provenance(
-                    signature
-                        .parameters
-                        .iter()
-                        .map(|parameter| parameter.default),
+                let mut provenance = project_signature_provenance(
+                    signature,
                     type_context.folded_value_context.const_values,
                 )?;
                 if (!evaluation.has_runtime_body() || generic_parameter_list_id.is_some())
@@ -570,7 +566,6 @@ fn project_declaration_records<'a>(
                     &root_table.trait_source_facts,
                     type_context.public_source_trait_origins,
                     type_context.string_table,
-                    type_context.path_fork,
                     type_context.folded_value_context,
                     type_context
                         .generic_function_templates

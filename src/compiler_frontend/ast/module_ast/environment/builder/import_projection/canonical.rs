@@ -110,6 +110,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 self.type_environment
                     .intern_generic_instance(nominal_id, interned_arguments.into_boxed_slice())
             }
+            CanonicalTypeIdentity::Function(function) => {
+                let key = function
+                    .intern_key(|nested| self.intern_imported_canonical_type(nested))?;
+                self.type_environment.intern_function(key)
+            }
             CanonicalTypeIdentity::GenericParameter(parameter) => self
                 .imported_generic_parameter_type_ids
                 .get(parameter)

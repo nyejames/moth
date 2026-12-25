@@ -25,7 +25,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, deferred_callback_slots,
+    FunctionSignature, deferred_callback_slots, unsupported_callback_parameters,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     GenericParameterScopeBuildInput, ResolvedFunctionSignature, ResolvedTypeAlias,
@@ -494,10 +494,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         input: AstEnvironmentInput<'_>,
         string_table: &mut StringTable,
     ) -> Result<AstModuleEnvironment, PreparedFailure> {
-        // Callback shells take part in dependency preparation, but no resolved declaration or
-        // public interface can carry one until closure execution owns their semantic lowering.
+        // Callback shells take part in dependency preparation. Only a function or a trait requirement
+        // can receive one.
         let mut callbacks = DiagnosticBag::new();
         for header in sorted_headers {
+            match &header.kind {
+                HeaderKind::Function { signature, .. } => {
+                    unsupported_callback_parameters(&signature.parameters, &mut callbacks);
+                    continue;
+                }
+                HeaderKind::Trait { declaration } => {
+                    for requirement in &declaration.requirements {
+                        unsupported_callback_parameters(
+                            &requirement.signature.parameters,
+                            &mut callbacks,
+                        );
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             header
                 .kind
                 .visit_member_lists(|members| {
@@ -698,6 +714,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &aliases_waiting_for_constants,
             string_table,
         ))?;
+
+        prepare!(self.check_trait_requirement_defaults(sorted_headers, string_table))?;
 
         // --------------------------------------
         //  Resolve nominal generic bound traits

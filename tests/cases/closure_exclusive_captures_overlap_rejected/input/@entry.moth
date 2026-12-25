@@ -1,0 +1,12 @@
+both {first {}, second {}:
+    first()
+    second()
+}
+
+add {-> I32:
+    count ~I32 = 0
+    both({: ~count += 1}, {: ~count += 2})
+    return count
+}
+
+io.line([:[add()]])

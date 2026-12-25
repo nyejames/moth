@@ -17,8 +17,9 @@ use crate::compiler_frontend::ast::module_ast::finalization::{
     AstFinalizer, MaterialisationContextRetention,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionSignature, MaterialisedFunctionSignature,
+    CallbackContract, FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
+use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::builtins::casts::evidence::builtin_cast_proves_core_trait;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
@@ -51,8 +52,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitParameter, ResolvedTraitRequirement,
-    TraitReceiverRequirement,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement,
 };
 use crate::compiler_frontend::traits::environment::trait_this_name;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
@@ -64,6 +64,7 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 impl ModuleMaterialisationCapture {
     pub(crate) fn generic_function_templates(&self) -> &FxHashMap<PathId, GenericFunctionTemplate> {
@@ -260,7 +261,6 @@ where
     }
     let mut value_services = GeneratedValueMaterialisationServices {
         external_registry: phase_context.external_package_registry.as_ref(),
-        template_ir_store: &phase_context.template_ir_store,
         module_resources: Rc::clone(
             &phase_context
                 .file_value_resolution
@@ -1110,6 +1110,7 @@ pub(crate) fn bootstrap_call_summary_from_signature(
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 
@@ -1422,6 +1423,16 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
     let trait_id = environment.lookups.trait_environment.next_trait_id();
     let mut next_requirement_id = environment.lookups.trait_environment.next_requirement_id();
     let mut requirements = Vec::with_capacity(source.requirements.len());
+    let mut bridge = RequesterTraitBridge {
+        requester_this_type: source.this_type,
+        generated_this_type: this_type,
+        requester_context,
+        type_environment: &mut environment.type_environment,
+        external_registry,
+        nominal_source,
+        string_table,
+        path_fork,
+    };
     for requirement in &source.requirements {
         let receiver = match requirement.receiver {
             TraitReceiverRequirement::Immutable { .. } => {
@@ -1431,67 +1442,10 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
                 TraitReceiverRequirement::Mutable { this_type }
             }
         };
-        let parameters = requirement
-            .parameters
-            .iter()
-            .map(|parameter| {
-                Ok(ResolvedTraitParameter {
-                    name: parameter.name,
-                    value_mode: parameter.value_mode,
-                    type_id: intern_generated_trait_requirement_slot(
-                        parameter.type_id,
-                        source.this_type,
-                        this_type,
-                        requester_context,
-                        &mut environment.type_environment,
-                        external_registry,
-                        nominal_source,
-                        string_table,
-                        path_fork,
-                    )?,
-                    span: parameter.span,
-                })
-            })
-            .collect::<Result<Vec<_>, PreparedFailure>>()?;
-        let return_contract = match &requirement.return_contract {
-            FunctionReturnContract::Returns(returns) => {
-                let success = returns
-                    .success()
-                    .iter()
-                    .map(|type_id| {
-                        intern_generated_trait_requirement_slot(
-                            *type_id,
-                            source.this_type,
-                            this_type,
-                            requester_context,
-                            &mut environment.type_environment,
-                            external_registry,
-                            nominal_source,
-                            string_table,
-                            path_fork,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, PreparedFailure>>()?;
-                let error = returns
-                    .error()
-                    .map(|type_id| {
-                        intern_generated_trait_requirement_slot(
-                            type_id,
-                            source.this_type,
-                            this_type,
-                            requester_context,
-                            &mut environment.type_environment,
-                            external_registry,
-                            nominal_source,
-                            string_table,
-                            path_fork,
-                        )
-                    })
-                    .transpose()?;
-                FunctionReturnContract::from_slots(success, error)
-            }
-            FunctionReturnContract::Never => FunctionReturnContract::Never,
-        };
+        let FunctionSignature {
+            parameters,
+            return_contract,
+        } = bridge.signature(&requirement.parameters, &requirement.return_contract)?;
         requirements.push(ResolvedTraitRequirement {
             id: next_requirement_id,
             name: requirement.name,
@@ -1529,41 +1483,94 @@ fn install_generated_requester_bound_trait<N: MaterialisationNominalSource>(
     Ok(trait_id)
 }
 
-/// Re-interns one requester trait requirement slot for a reconstructed bound.
+/// Re-interns a requester trait's requirements for a reconstructed bound.
 ///
 /// WHAT: maps the requester's synthetic `This` handle to the generated domain's own synthetic
-///       parameter and projects every other slot through the shared requester type bridge.
+///       parameter and projects every other type through the shared requester type bridge.
 /// WHY: `This` is a synthetic anonymous parameter with no canonical identity or blueprint, while
 ///      every other requirement slot must cross the module boundary exactly as template signature
-///      slots do.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "requirement slot interning keeps the requester's synthetic This handle, the generated one, and the bridge collaborators as separate borrows"
-)]
-fn intern_generated_trait_requirement_slot<N: MaterialisationNominalSource>(
-    type_id: TypeId,
+///      slots do. A callback can name `This`, so its contract crosses part by part.
+struct RequesterTraitBridge<'a, N> {
     requester_this_type: TypeId,
     generated_this_type: TypeId,
-    requester_context: &ModuleMaterialisationPreparation,
-    type_environment: &mut TypeEnvironment,
-    external_registry: &ExternalPackageRegistry,
-    nominal_source: &N,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<TypeId, PreparedFailure> {
-    if type_id == requester_this_type {
-        return Ok(generated_this_type);
+    requester_context: &'a ModuleMaterialisationPreparation,
+    type_environment: &'a mut TypeEnvironment,
+    external_registry: &'a ExternalPackageRegistry,
+    nominal_source: &'a N,
+    string_table: &'a mut StringTable,
+    path_fork: &'a mut PathInternerFork,
+}
+
+impl<N: MaterialisationNominalSource> RequesterTraitBridge<'_, N> {
+    fn signature(
+        &mut self,
+        parameters: &[FunctionParameter],
+        return_contract: &FunctionReturnContract,
+    ) -> Result<FunctionSignature, PreparedFailure> {
+        let mut bridged = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let (type_id, callback) = match &parameter.callback {
+                None => (self.type_id(parameter.type_id)?, None),
+                Some(contract) => {
+                    let signature = self.signature(
+                        &contract.signature.parameters,
+                        &contract.signature.return_contract,
+                    )?;
+                    (
+                        intern_resolved_function_signature(&signature, self.type_environment),
+                        Some(Arc::new(CallbackContract {
+                            signature,
+                            constraints: contract.constraints,
+                            constraint_sites: RequiredConstraints::default(),
+                        })),
+                    )
+                }
+            };
+            bridged.push(FunctionParameter {
+                id: parameter.id,
+                type_id,
+                value_mode: parameter.value_mode,
+                default: None,
+                binding_span: parameter.binding_span,
+                callback,
+            });
+        }
+        let return_contract = match return_contract {
+            FunctionReturnContract::Returns(returns) => {
+                let success = returns
+                    .success()
+                    .iter()
+                    .map(|type_id| self.type_id(*type_id))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let error = returns
+                    .error()
+                    .map(|type_id| self.type_id(type_id))
+                    .transpose()?;
+                FunctionReturnContract::from_slots(success, error)
+            }
+            FunctionReturnContract::Never => FunctionReturnContract::Never,
+        };
+        Ok(FunctionSignature {
+            parameters: bridged,
+            return_contract,
+        })
     }
 
-    intern_generated_requester_type(
-        type_id,
-        requester_context,
-        type_environment,
-        external_registry,
-        nominal_source,
-        string_table,
-        path_fork,
-    )
+    fn type_id(&mut self, type_id: TypeId) -> Result<TypeId, PreparedFailure> {
+        if type_id == self.requester_this_type {
+            return Ok(self.generated_this_type);
+        }
+
+        intern_generated_requester_type(
+            type_id,
+            self.requester_context,
+            self.type_environment,
+            self.external_registry,
+            self.nominal_source,
+            self.string_table,
+            self.path_fork,
+        )
+    }
 }
 
 #[cfg(test)]

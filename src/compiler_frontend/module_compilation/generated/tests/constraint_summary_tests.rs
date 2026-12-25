@@ -500,7 +500,7 @@ fn a_materialised_generic_sidecar_gets_its_own_final_bits() {
 
 #[test]
 fn final_bits_survive_publication_without_a_later_borrow_rebuild() {
-    // Any later `check_borrows` would re-seed the three bits false. A true bit on the published
+    // Any later `check_borrows` would re-seed the constraint bits false. A true bit on the published
     // report therefore proves phase B is the last summary writer for this module.
     let frontend = compile_success(
         "$fast_math\n\

@@ -1,0 +1,100 @@
+Kid = (title String)
+Model = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+run {action {}:
+    action()
+}
+
+shown {number I32 -> String:
+    return [:[number]]
+}
+
+-- A value formed inside the closure belongs to nobody else.
+fresh {title String -> Kid:
+    return get({: return Kid(title)})
+}
+
+-- Everything the closure can hand back came from the caller.
+from_input {model Model -> Kid:
+    kid = model.kid
+    return get({: return kid})
+}
+
+forwarded {make {-> Kid} -> Kid:
+    return get({: return make()})
+}
+
+-- The closure only reads `own`, so its result can't be part of it.
+beside_read {given Kid -> Kid:
+    own = Kid("own")
+    return get({:
+        if own.title is "none" {
+            return Kid("new")
+        }
+        return given
+    })
+}
+
+copied_inside {model ~Model:
+    kid = Kid("inside")
+    ~model.kid = get({: return copy kid})
+}
+
+copied_after {-> Kid:
+    kid = Kid("after")
+    result = get({: return kid})
+    return copy result
+}
+
+-- An error is copied on its way out.
+failing {-> I32, Kid!:
+    kid = Kid("error")
+    kept = get({: return kid}) catch then Kid("none")
+    return! kept
+}
+
+-- A top-level value may keep a result for as long as its capture lives.
+kid = Kid("top")
+kept = get({: return kid})
+
+total ~= 1
+counted = get({:
+    ~total += 4
+    if total is 5 {
+        return Kid(shown(total))
+    }
+    return Kid("no")
+})
+
+nested = get({:
+    inner = get({:
+        return Kid(kid.title)
+    })
+    return inner
+})
+
+run({:})
+
+model ~= Model(Kid("model"))
+copied_inside(~model)
+
+reason ~= "none"
+number = failing() catch |err| {
+    ~reason = copy err.title
+    then 2
+}
+
+io.line([: kept
+    fresh=[fresh("new").title]
+    from_input=[from_input(Model(Kid("given"))).title]
+    forwarded=[forwarded({: return Kid("sent")}).title]
+    beside_read=[beside_read(Kid("given")).title]
+    inside=[model.kid.title]
+    after=[copied_after().title]
+    failing=[number],[reason]
+    top=[kept.title],[counted.title],[nested.title]
+])

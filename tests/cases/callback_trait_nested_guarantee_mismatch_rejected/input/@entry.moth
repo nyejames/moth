@@ -1,0 +1,15 @@
+READS = {
+    run {This, action {read {must NOT_FAIL, -> String} -> String} -> String}
+}
+
+Kid = (
+    title String,
+)
+
+run {this Kid, action {read {-> String} -> String} -> String:
+    return "x"
+}
+
+Kid must READS
+
+io.line("unreachable")

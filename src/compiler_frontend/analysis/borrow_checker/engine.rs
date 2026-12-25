@@ -16,6 +16,7 @@ use super::state::allocation_layer::identity::{AllocId, CellId, FieldKey};
 use super::state::layout::{FunctionLayout, OrderKey};
 use super::state::store::TypedStore;
 use super::state::{BorrowState, LocalState};
+use super::transfer::access::call_match::permission_may_edit_map_key;
 use super::transfer::access::call_sparse::replay_sparse_call;
 use super::transfer::access::overlap::{AccessFootprint, PlaceUse};
 use super::transfer::call_publication::{
@@ -37,14 +38,18 @@ use super::types::{
 };
 use crate::borrow_log;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTypeIdentity, CanonicalTypeProjectionContext, project_type_id_to_canonical_identity,
+    CanonicalBuiltinType, CanonicalTypeIdentity, CanonicalTypeProjectionContext,
+    project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::blocks::HirBlock;
-use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOrigin};
+use crate::compiler_frontend::hir::hir_datatypes::{
+    HirTypeClass, classify_hir_type, reachable_types,
+};
 use crate::compiler_frontend::hir::hir_side_table::CallOperandSchedule;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId, LocalId, RegionId};
 use crate::compiler_frontend::hir::module::HirModule;
@@ -54,8 +59,13 @@ use crate::compiler_frontend::hir::utils::try_for_each_terminator_target;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::add_frontend_counter_lazy;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
-use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, Role};
+use crate::compiler_frontend::public_call_summary::typed::{
+    EntryPort, EntryStore, PermissionTarget, PortId, TypedCallAllocationFacts,
+};
+use crate::compiler_frontend::public_call_summary::{
+    PublicCallMutationEffect, PublicCallParameterAccess, PublicCallSummary,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -401,6 +411,7 @@ impl<'a> BorrowChecker<'a> {
             external_package_registry: self.external_package_registry,
             public_call_summaries: &self.public_call_summaries,
             imported_call_summaries: &self.module.imported_call_summaries,
+            callback_call_summaries: &self.module.callback_call_summaries,
             module_private_call_summaries: &self.module.module_private_call_summaries,
             generated_call_summaries: &self.module.generated_call_summaries,
             local_types: &self.local_types,
@@ -459,6 +470,8 @@ impl<'a> BorrowChecker<'a> {
         }
 
         self.finalize_public_call_summary_effects_to_fixed_point(&mut report)?;
+        self.check_closure_retention()?;
+        self.check_closure_effects()?;
 
         report.analysis.public_call_summaries = self.public_call_summaries;
 
@@ -473,6 +486,225 @@ impl<'a> BorrowChecker<'a> {
         ));
 
         Ok(report)
+    }
+
+    /// Reject closures that store a value between their captures and their inputs, or keep an
+    /// input that they only read.
+    ///
+    /// WHY: a receiver sees neither the captures nor the body, and the forming call sees none of
+    ///      the values the receiver passes. Only the body knows that such a store joins them.
+    fn check_closure_retention(&self) -> Result<(), BorrowCheckError> {
+        for function in &self.module.functions {
+            let Some(HirFunctionOrigin::Closure { captures }) =
+                self.module.function_origins.get(&function.id)
+            else {
+                continue;
+            };
+            let captures = *captures as usize;
+            let Some(summary) = self.public_call_summaries.get(&function.id) else {
+                return Err(self
+                    .diagnostics
+                    .internal_error("closure body has no call summary"));
+            };
+            let Some(facts) = summary.return_alias.facts() else {
+                return Err(self
+                    .diagnostics
+                    .internal_error("closure body summary is still pending after validation"));
+            };
+            let allocations = function
+                .params
+                .iter()
+                .map(|parameter| self.reachable_allocations(self.local_types[parameter]))
+                .collect::<Result<Vec<_>, _>>()?;
+            for (source, parameter) in function.params.iter().enumerate() {
+                // Only a type that both can contain can end up shared between them. A callback
+                // lends its results, which its own type doesn't list as parts.
+                let is_callback =
+                    classify_hir_type(self.local_types[parameter], self.type_environment)?
+                        == HirTypeClass::Function;
+                let is_shared_input = source >= captures
+                    && summary.parameters[source].access == PublicCallParameterAccess::Shared;
+                let is_stored_across =
+                    summary
+                        .parameters
+                        .iter()
+                        .enumerate()
+                        .any(|(target, effect)| {
+                            let crosses = (target < captures) != (source < captures);
+                            target != source
+                                && (crosses || is_shared_input)
+                                && effect.mutation == PublicCallMutationEffect::Writes
+                                && allocations[target]
+                                    .iter()
+                                    .any(|ty| is_callback || allocations[source].contains(ty))
+                                && facts.may_store_in(source, target)
+                        });
+                if is_stored_across {
+                    return Err(self.diagnostics.invalid_mutable_access(
+                        self.diagnostics.local_place(*parameter),
+                        InvalidMutableAccessReason::RetainedByClosure,
+                        None,
+                        None,
+                        self.diagnostics.function_source_span(function.id),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reject closures that edit a capture in a way that their published effect leaves out.
+    ///
+    /// WHY: HIR derives the effect from how a body names its captures, so an edit through a value
+    ///      that shares part of one is missing there. The settled body summary knows every write.
+    fn check_closure_effects(&self) -> Result<(), BorrowCheckError> {
+        let mut effects: Vec<_> = self.module.closure_effects.iter().collect();
+        if effects.is_empty() {
+            return Ok(());
+        }
+        effects.sort_unstable_by_key(|(contract, _)| **contract);
+        let functions: FxHashMap<_, _> = self
+            .module
+            .functions
+            .iter()
+            .map(|function| (function.id, function))
+            .collect();
+        for (contract, effect) in effects {
+            let published = self.module.callback_call_summaries.get(contract);
+            let body = self.public_call_summaries.get(&effect.body);
+            let (Some(published), Some(body), Some(function)) = (
+                published.and_then(|summary| summary.return_alias.facts()),
+                body.and_then(|summary| summary.return_alias.facts()),
+                functions.get(&effect.body),
+            ) else {
+                return Err(self
+                    .diagnostics
+                    .internal_error("closure effect has no settled summary or no body"));
+            };
+            for (index, capture) in effect.captures.clone().enumerate() {
+                // Nothing can share a part of a plain value, so its name shows every write.
+                let ty = self.local_types[&function.params[capture]];
+                if !classify_hir_type(ty, self.type_environment)?.has_in_place_mutation_surface() {
+                    continue;
+                }
+                let mut written = Vec::new();
+                for requirement in &published.permissions {
+                    if let PermissionTarget::Reach(bound) = &requirement.target
+                        && bound
+                            .roots
+                            .iter()
+                            .any(|root| root.parameter(&published.ports) == index)
+                    {
+                        written.extend(&bound.types);
+                    }
+                }
+                let is_published = self.publishes_every_write(function, body, capture, &written);
+                if !is_published {
+                    return Err(self.diagnostics.invalid_mutable_access(
+                        self.diagnostics.local_place(function.params[capture]),
+                        InvalidMutableAccessReason::EditedIndirectlyByClosure,
+                        None,
+                        None,
+                        self.diagnostics.function_source_span(function.id),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `written`, the types of the cells that a closure's effect writes, covers everything
+    /// that its body writes through one capture.
+    fn publishes_every_write(
+        &self,
+        function: &HirFunction,
+        body: &TypedCallAllocationFacts,
+        capture: usize,
+        written: &[&CanonicalTypeIdentity],
+    ) -> bool {
+        let starts_here = |port: PortId| port.parameter(&body.ports) == capture;
+        let character = CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Char);
+
+        // Shrinking text stores nothing, so only its permission shows that the text changed.
+        let edits_text = body
+            .permissions
+            .iter()
+            .any(|requirement| match &requirement.target {
+                PermissionTarget::Cell(_) => false,
+                PermissionTarget::Referent(port) => {
+                    starts_here(*port)
+                        && self
+                            .port_type(function, &body.ports, *port)
+                            .and_then(|ty| self.type_environment.collection_element_type(ty))
+                            == Some(builtin_type_ids::CHAR)
+                }
+                target @ PermissionTarget::Reach(bound) => {
+                    bound.roots.iter().copied().any(starts_here)
+                        && permission_may_edit_map_key(target)
+                }
+            });
+        let mut is_published = !edits_text || written.contains(&&character);
+        body.visit_entry_stores(&mut |store| {
+            is_published &= match store {
+                EntryStore::Cell(port, field) => {
+                    !starts_here(port)
+                        || self
+                            .port_type(function, &body.ports, port)
+                            .and_then(|ty| match field {
+                                Some(field) => field.type_child(ty, self.type_environment),
+                                None => Some(ty),
+                            })
+                            .and_then(|ty| self.project_type(ty))
+                            .is_some_and(|ty| written.contains(&&ty))
+                }
+                EntryStore::Reach(bound) => {
+                    !bound.roots.iter().copied().any(starts_here)
+                        || bound.types.iter().all(|ty| written.contains(&ty))
+                }
+            };
+        });
+        is_published
+    }
+
+    /// The type of the cell or value that an entry port names.
+    fn port_type(
+        &self,
+        function: &HirFunction,
+        ports: &[EntryPort],
+        port: PortId,
+    ) -> Option<TypeId> {
+        let input = |parameter: usize| self.local_types[&function.params[parameter]];
+        match &ports[port.0 as usize] {
+            EntryPort::Wrapper(parameter)
+            | EntryPort::Immediate(parameter)
+            | EntryPort::Terminal(parameter) => Some(input(*parameter)),
+            EntryPort::Value { parameter, path } => {
+                path.iter().try_fold(input(*parameter), |ty, field| {
+                    field.type_child(ty, self.type_environment)
+                })
+            }
+            EntryPort::Edge(holder, field) => field.type_child(
+                self.port_type(function, ports, *holder)?,
+                self.type_environment,
+            ),
+        }
+    }
+
+    /// Every type inside `ty` whose values can be shared and edited in place.
+    fn reachable_allocations(&self, ty: TypeId) -> Result<Vec<TypeId>, BorrowCheckError> {
+        let mut allocations = reachable_types(ty, self.type_environment);
+        let mut failure = None;
+        allocations.retain(|&ty| match classify_hir_type(ty, self.type_environment) {
+            Ok(class) => class.has_in_place_mutation_surface(),
+            Err(error) => {
+                failure = Some(error);
+                false
+            }
+        });
+        match failure {
+            Some(error) => Err(error.into()),
+            None => Ok(allocations),
+        }
     }
 
     fn validate_function<'index>(

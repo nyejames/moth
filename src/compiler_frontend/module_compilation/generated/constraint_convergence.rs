@@ -1,7 +1,7 @@
 //! Phase B constraint-fact convergence over final HIR.
 //!
 //! WHAT: after private failure lanes have been installed and summaries refreshed, widens the
-//!       three post-lane bits (`uses_fast_semantics`, `may_trap`, `may_fail`) on every base and
+//!       post-lane bits of `ConstraintSummaryBits` on every base and
 //!       live generated-sidecar function, then writes one final value back to the base report,
 //!       sidecar reports, generated transaction summaries and HIR leaf maps.
 //! WHY: trap/fail facts depend on lane delivery: a pre-lane `Trap` and a post-lane recoverable
@@ -86,7 +86,7 @@ impl NodeIndex {
                 sidecar_owned.or_else(|| self.base_private_identities.get(identity).copied())
             }
             CallTarget::Generated(identity) => self.generated_roots.get(identity).copied(),
-            CallTarget::External(_) => None,
+            CallTarget::External(_) | CallTarget::Callback(_) => None,
         }
     }
 }
@@ -236,7 +236,7 @@ fn build_sidecar_nodes(
 ///
 /// WHAT: duplicate-free, ascending caller lists.
 /// WHY: all-call edges are required because a callee `may_fail` widening can make a previously
-///      dead handler reachable and add fast/trap facts in that handler.
+///      dead handler reachable and add trap, escape or suspension facts in that handler.
 fn build_reverse_edges(
     base_hir: &HirModule,
     transaction: &mut GeneratedFunctionTransaction<'_>,
@@ -328,6 +328,13 @@ fn resolve_callee(
                 ConstraintCalleeFacts::from_bits(ConstraintSummaryBits::from_summary(summary))
             })
             .unwrap_or_else(ConstraintCalleeFacts::unknown_external),
+        CallTarget::Callback(contract) => current_hir
+            .callback_call_summaries
+            .get(contract)
+            .map(|summary| {
+                ConstraintCalleeFacts::from_bits(ConstraintSummaryBits::from_summary(summary))
+            })
+            .unwrap_or_else(ConstraintCalleeFacts::unknown_external),
         CallTarget::ModulePrivate(identity) => current_hir
             .module_private_call_summaries
             .get(identity)
@@ -358,9 +365,7 @@ fn external_callee_facts(
     function: crate::compiler_frontend::external_packages::ExternalFunctionId,
 ) -> ConstraintCalleeFacts {
     match external_registry.get_function_by_id(function) {
-        Some(definition) => {
-            ConstraintCalleeFacts::from_external_contract(definition.numeric_contract)
-        }
+        Some(definition) => ConstraintCalleeFacts::from_external(definition),
         // An unregistered callable cannot certify absence, so it is unknown evidence too.
         None => ConstraintCalleeFacts::unknown_external(),
     }

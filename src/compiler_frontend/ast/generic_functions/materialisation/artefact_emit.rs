@@ -13,8 +13,8 @@ use super::sidecar_build::{GeneratedSidecarRequest, emit_materialised_sidecar};
 use super::stable_types::{
     ConstFunctionArtefact, GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
     GenericTemplateArtefact, MaterialisationNominalSource, StableFunctionReturnContract,
-    StableFunctionSignature, StableFunctionTarget, const_store_error_into_prepared_failure,
-    generated_file_value_resolution_services,
+    StableFunctionSignature, StableFunctionTarget, StableParameterType,
+    const_store_error_into_prepared_failure, generated_file_value_resolution_services,
 };
 use super::{GenericMaterialisationPurpose, MaterialisedGenericBody, ModuleMaterialisationInput};
 use crate::builder_surface::PackageOrigin;
@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::module_ast::environment::{
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
+    CallbackContract, FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, intern_resolved_function_signature,
@@ -641,7 +641,6 @@ impl GenericTemplateArtefact {
         )?;
         let mut value_services = GeneratedValueMaterialisationServices {
             external_registry: external_package_registry,
-            template_ir_store: &phase_context.template_ir_store,
             module_resources: Rc::clone(&module_resources),
             const_values: &mut phase_context.const_values,
             budget_span: requester_call_span,
@@ -762,7 +761,6 @@ impl GenericTemplateArtefact {
         mut materialised_self_body: Option<MaterialisedBody>,
     ) -> Result<(), PreparedFailure> {
         let external_package_registry = services.external_registry;
-        let template_ir_store = services.template_ir_store;
         let module_resources = Rc::clone(&services.module_resources);
         for nominal in &self.nominals {
             let type_id = intern_generated_canonical_type(
@@ -875,7 +873,6 @@ impl GenericTemplateArtefact {
             context,
             environment,
             services,
-            template_ir_store,
             string_table,
             path_fork,
         )?;
@@ -1776,15 +1773,6 @@ impl StableFunctionSignature {
     ) -> Result<MaterialisedFunctionSignature, ConstValueStoreError> {
         let mut parameters = Vec::with_capacity(self.parameters.len());
         for parameter in &self.parameters {
-            let type_id = intern_materialisation_type_blueprint(
-                &parameter.parameter_type,
-                context.generic_parameter_type_ids,
-                context.nominal_source,
-                context.type_environment,
-                context.external_package_registry,
-                context.string_table,
-                context.path_fork,
-            )?;
             let name = context.string_table.intern(&parameter.name);
             let parameter_path = context
                 .path_fork
@@ -1795,6 +1783,31 @@ impl StableFunctionSignature {
                         parameter.span,
                     )
                 })?;
+            let mut callback = None;
+            let type_id = match &parameter.parameter_type {
+                StableParameterType::Value(blueprint) => intern_materialisation_type_blueprint(
+                    blueprint,
+                    context.generic_parameter_type_ids,
+                    context.nominal_source,
+                    context.type_environment,
+                    context.external_package_registry,
+                    context.string_table,
+                    context.path_fork,
+                )?,
+                StableParameterType::Callback {
+                    signature,
+                    constraints,
+                    constraint_sites,
+                } => {
+                    let materialised = signature.materialise(&parameter_path, context)?;
+                    callback = Some(Arc::new(CallbackContract {
+                        signature: materialised.signature,
+                        constraints: *constraints,
+                        constraint_sites: *constraint_sites,
+                    }));
+                    materialised.function_type_id
+                }
+            };
             let parameter_span = parameter.span;
             let default = if let Some(default) = parameter.folded_default.as_ref() {
                 let mut materialiser = GeneratedFoldedValueMaterialiser {
@@ -1826,6 +1839,7 @@ impl StableFunctionSignature {
                 value_mode: parameter.value_mode,
                 default,
                 binding_span: parameter_span,
+                callback,
             });
         }
         let return_contract = match &self.return_contract {

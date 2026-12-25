@@ -246,12 +246,14 @@ pub(crate) fn parse_assert_statement(
             expected_type: ExpectedParameterType::Known(bool_type_id),
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
+            callback: None,
         },
         ParameterExpectation {
             name: Some(message_name),
             expected_type: ExpectedParameterType::Known(message_type_id),
             access_mode: ExpectedAccessMode::Shared,
             default_value: Some(ParameterDefault::Folded(default_message)),
+            callback: None,
         },
     ];
 

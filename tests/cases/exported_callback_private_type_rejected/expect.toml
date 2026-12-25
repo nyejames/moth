@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0082"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0082"
+occurrence = 1
+path = "input/kit/@mod.moth"
+line = 6
+column = 7

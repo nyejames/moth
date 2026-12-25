@@ -51,6 +51,8 @@ use std::sync::Arc;
 enum FailureOwner {
     Ordinary(AstFunctionIdentity),
     Generated(Rc<GeneratedFunctionIdentity>),
+    /// A closure in a generated body, named by its path in that body's AST.
+    GeneratedClosure(Rc<GeneratedFunctionIdentity>, PathId),
 }
 
 pub(in crate::compiler_frontend::module_compilation) struct ModuleFailureValidation {
@@ -157,8 +159,11 @@ impl ModuleFailureValidation {
             }
         }
         generated_owners.sort_unstable();
-        for identity in generated_owners {
-            let owner = FailureOwner::Generated(Rc::clone(&identity));
+        for (identity, closure) in generated_owners {
+            let owner = match closure {
+                Some(path) => FailureOwner::GeneratedClosure(Rc::clone(&identity), path),
+                None => FailureOwner::Generated(Rc::clone(&identity)),
+            };
             if let Some(draft) = self.first_diagnostic(owner, &mut input)? {
                 let (sidecar, warnings) = transaction.sidecar_and_warnings_mut(&identity);
                 return Err(capture_failure(
@@ -204,7 +209,9 @@ impl ModuleFailureValidation {
                     canonicalize_failure_requests(rows, capture)
                         .map(|identity| (*path, Rc::new(identity))),
                 ),
-                AuthoredFailureCallee::Bound { .. } | AuthoredFailureCallee::Unavailable => None,
+                AuthoredFailureCallee::Bound { .. }
+                | AuthoredFailureCallee::Callback
+                | AuthoredFailureCallee::Unavailable => None,
             })
             .collect()
     }
@@ -218,6 +225,10 @@ impl ModuleFailureValidation {
             FailureOwner::Generated(identity) => {
                 self.generated.get(identity).map(|facts| &facts.equation)
             }
+            FailureOwner::GeneratedClosure(identity, path) => self
+                .generated
+                .get(identity)
+                .and_then(|facts| facts.closures.get(path)),
         }
         .ok_or_else(|| unavailable_fact("required callable has no detached equation"))
     }
@@ -228,7 +239,7 @@ impl ModuleFailureValidation {
     ) -> Result<&FrozenIdentityHandle, InfrastructureFailure> {
         match owner {
             FailureOwner::Ordinary(_) => Ok(&self.source_owner),
-            FailureOwner::Generated(identity) => self
+            FailureOwner::Generated(identity) | FailureOwner::GeneratedClosure(identity, _) => self
                 .generated
                 .get(identity)
                 .map(|facts| &facts.source_owner)
@@ -313,6 +324,9 @@ impl ModuleFailureValidation {
                 }) => {
                     return self.bind_source_target(caller, target, *imported_escape);
                 }
+                // Only callbacks that may fail are recorded, and their failure always takes the
+                // private lane.
+                Some(AuthoredFailureCallee::Callback) => return Ok(CallBinding::Fixed(true)),
                 Some(AuthoredFailureCallee::Generated(_)) => {
                     let identity = self.base_requests.get(&demand.path).ok_or_else(|| {
                         unavailable_fact("base failure demand has no canonical request")
@@ -323,7 +337,7 @@ impl ModuleFailureValidation {
                     return Err(unavailable_fact("required ordinary call target is missing").into());
                 }
             },
-            FailureOwner::Generated(owner) => {
+            FailureOwner::Generated(owner) | FailureOwner::GeneratedClosure(owner, _) => {
                 let facts = self
                     .generated
                     .get(owner)
@@ -335,6 +349,7 @@ impl ModuleFailureValidation {
                     }) => {
                         return self.bind_source_target(caller, target, *imported_escape);
                     }
+                    Some(GeneratedFailureCallee::Callback) => return Ok(CallBinding::Fixed(true)),
                     Some(GeneratedFailureCallee::Generated { identity, .. }) => {
                         (Rc::new(identity.clone()), facts.requester.as_ref())
                     }
@@ -347,7 +362,7 @@ impl ModuleFailureValidation {
             }
         };
 
-        let closes_cycle = matches!(caller, FailureOwner::Generated(from) if requests.closes_cycle(from, &identity));
+        let closes_cycle = matches!(caller, FailureOwner::Generated(from) | FailureOwner::GeneratedClosure(from, _) if requests.closes_cycle(from, &identity));
         let first_request = requests
             .first_sites
             .entry(Rc::clone(&identity))
@@ -414,7 +429,8 @@ impl ModuleFailureValidation {
                     FailureOwner::Ordinary(_) => {
                         FailureOwner::Ordinary(AstFunctionIdentity::Authored(*path))
                     }
-                    FailureOwner::Generated(identity) => {
+                    FailureOwner::Generated(identity)
+                    | FailureOwner::GeneratedClosure(identity, _) => {
                         let Some(facts) = self.generated.get(identity) else {
                             return Err(unavailable_fact(
                                 "generated local call has no issuing AST owner",
@@ -427,7 +443,7 @@ impl ModuleFailureValidation {
                             )
                             .into());
                         }
-                        caller.clone()
+                        FailureOwner::Generated(Rc::clone(identity))
                     }
                 };
                 self.inferred_binding(target)
@@ -484,6 +500,8 @@ impl ModuleFailureValidation {
                 identity.declaration(),
                 GeneratedDeclarationIdentity::ModulePrivate(_)
             ),
+            // Only a callback invocation reaches a closure, and it relies on the slot's contract.
+            FailureOwner::GeneratedClosure(..) => false,
         };
         if private && target_equation.has_ordinary_no_error_return {
             Ok(CallBinding::Inferred(target))

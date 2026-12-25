@@ -1,0 +1,36 @@
+$export
+Kid = (
+    title String,
+)
+
+$export
+Box type T = (
+    item T,
+)
+
+$export
+choose type T {make {must NOT_FAIL, seed I32 -> T} -> T:
+    return make(3)
+}
+
+$export
+nest type T {make {must NOT_FAIL, seed I32 -> T} -> T:
+    return choose({seed: return make(seed)})
+}
+
+suffix #= "?"
+
+$export
+tag type T {value T, change {must NOT_FAIL, input T, extra String = suffix -> T} -> T:
+    prefix = "in"
+    return change(change(value, extra = prefix))
+}
+
+$export
+edit type T {value ~T, change {must NOT_FAIL, target ~T}:
+    change(~value)
+}
+
+map type T {this Box of T, change {must NOT_FAIL, item T -> T} -> T:
+    return change(this.item)
+}

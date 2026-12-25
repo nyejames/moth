@@ -67,6 +67,7 @@ fn pending_arguments_execute_without_settling_optional_transfer_or_a_lane() {
         external_package_registry: &packages,
         public_call_summaries: &Default::default(),
         imported_call_summaries: &module.imported_call_summaries,
+        callback_call_summaries: &module.callback_call_summaries,
         module_private_call_summaries: &module.module_private_call_summaries,
         generated_call_summaries: &module.generated_call_summaries,
         local_types: &Default::default(),

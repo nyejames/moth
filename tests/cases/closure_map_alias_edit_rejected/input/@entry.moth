@@ -1,0 +1,17 @@
+-- The closure keeps `word` as a key, which the later edit of `word` would change.
+Model = (table [String = I32], count I32)
+Holder = (table [String = I32])
+
+run {action {}:
+    action()
+}
+
+word ~= [:w]
+model ~= Model([=], 0)
+run({:
+    ~model.count += 1
+    holder ~= Holder(model.table)
+    ~holder.table.set(word, 1) catch {}
+})
+~word.push('!')
+io.line([:[model.table.length]])

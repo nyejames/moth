@@ -59,6 +59,37 @@ pub(crate) struct PublicParameterTypeSlot {
     /// into the retained root table and receiver catalog. The receiver parameter itself
     /// normally has no default and remains `None`.
     pub(crate) folded_default: Option<PublicFoldedValue>,
+    /// What the callback parameter asks of the closures it receives.
+    ///
+    /// Present exactly when `type_identity` is a function type.
+    pub(crate) callback: Option<Box<PublicCallbackContract>>,
+}
+
+/// The parts of a callback parameter's contract that its function type doesn't carry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PublicCallbackContract {
+    pub(crate) parameters: Vec<PublicParameterTypeSlot>,
+    pub(crate) constraints: ConstraintSet,
+}
+
+impl PublicParameterTypeSlot {
+    /// Visit this parameter's default and the default of every callback input inside it.
+    pub(crate) fn visit_defaults(&self, visitor: &mut impl FnMut(&PublicFoldedValue)) {
+        if let Some(default) = &self.folded_default {
+            visitor(default);
+        }
+        if let Some(callback) = &self.callback {
+            for input in &callback.parameters {
+                input.visit_defaults(visitor);
+            }
+        }
+    }
+
+    /// Visit every type this parameter names, including the types inside its defaults.
+    pub(crate) fn visit_type_identities(&self, visitor: &mut impl FnMut(&CanonicalTypeIdentity)) {
+        self.type_identity.visit(visitor);
+        self.visit_defaults(&mut |default| default.visit_type_identities(visitor));
+    }
 }
 
 /// One return slot in a public function or receiver-method semantic record.
@@ -134,13 +165,26 @@ pub(crate) struct PublicChoiceVariantSurface {
 /// Trait-local vocabulary for one type identity in a trait requirement signature.
 ///
 /// WHAT: a trait requirement parameter or return type is either the trait self type
-/// (`SelfType`) or an ordinary projected canonical type (`Concrete`). The self marker is
+/// (`SelfType`), an ordinary projected canonical type (`Concrete`) or a callback. The self marker is
 /// trait-local: it never enters the unscoped [`CanonicalTypeIdentity`] vocabulary, so an
 /// unrelated local `TypeId` cannot be misclassified as trait self.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TraitSurfaceTypeIdentity {
     SelfType,
     Concrete(Box<CanonicalTypeIdentity>),
+    /// A callback parameter, whose inputs and results may name the trait self.
+    Callback(Box<PublicTraitCallback>),
+}
+
+/// The contract a trait requirement gives one callback parameter.
+///
+/// WHY: only the selected method invokes the callback, through its own slot, so the defaults of
+///      the callback's inputs aren't part of the requirement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PublicTraitCallback {
+    pub(crate) parameters: Vec<PublicTraitRequirementParameter>,
+    pub(crate) return_contract: PublicTraitReturnContract,
+    pub(crate) constraints: ConstraintSet,
 }
 
 /// Required receiver access for one trait requirement, stored separately from the self type.
@@ -352,35 +396,52 @@ pub(crate) struct PublicTraitSemantics {
 }
 
 impl PublicTraitSemantics {
-    /// Every concrete canonical identity a trait requirement names, in authored order.
+    /// Visit every concrete canonical identity a trait requirement names, in authored order.
     ///
-    /// WHAT: walks each requirement's parameter and return identities, skipping `Self`,
-    ///       which names no nominal.
+    /// WHAT: walks each requirement's parameter and return identities, including those inside a
+    ///       callback, and skips `Self`, which names no nominal.
     /// WHY: the interface closure retains these identities and consumer nominal projection must
     ///      declare the nominals they name, so both read the trait surface through this one walk.
-    pub(crate) fn concrete_type_identities(
+    pub(crate) fn visit_concrete_type_identities(
         &self,
-    ) -> impl Iterator<Item = &CanonicalTypeIdentity> + '_ {
-        self.requirements
-            .iter()
-            .flat_map(|requirement| {
-                let parameter_identities = requirement
-                    .parameters
-                    .iter()
-                    .map(|parameter| &parameter.type_identity);
-                let (return_success, return_error) = match &requirement.return_contract {
-                    PublicTraitReturnContract::Returns { success, error } => {
-                        (success.as_slice(), error.as_ref())
-                    }
-                    PublicTraitReturnContract::Never => (&[][..], None),
-                };
-                let return_identities = return_success.iter().chain(return_error);
-                parameter_identities.chain(return_identities)
-            })
-            .filter_map(|identity| match identity {
-                TraitSurfaceTypeIdentity::Concrete(identity) => Some(identity.as_ref()),
-                TraitSurfaceTypeIdentity::SelfType => None,
-            })
+        visitor: &mut impl FnMut(&CanonicalTypeIdentity),
+    ) {
+        for requirement in &self.requirements {
+            visit_trait_callable_identities(
+                &requirement.parameters,
+                &requirement.return_contract,
+                visitor,
+            );
+        }
+    }
+}
+
+fn visit_trait_callable_identities(
+    parameters: &[PublicTraitRequirementParameter],
+    return_contract: &PublicTraitReturnContract,
+    visitor: &mut impl FnMut(&CanonicalTypeIdentity),
+) {
+    let (success, error) = match return_contract {
+        PublicTraitReturnContract::Returns { success, error } => {
+            (success.as_slice(), error.as_ref())
+        }
+        PublicTraitReturnContract::Never => (&[][..], None),
+    };
+    for identity in parameters
+        .iter()
+        .map(|parameter| &parameter.type_identity)
+        .chain(success)
+        .chain(error)
+    {
+        match identity {
+            TraitSurfaceTypeIdentity::Concrete(identity) => visitor(identity),
+            TraitSurfaceTypeIdentity::Callback(callback) => visit_trait_callable_identities(
+                &callback.parameters,
+                &callback.return_contract,
+                visitor,
+            ),
+            TraitSurfaceTypeIdentity::SelfType => {}
+        }
     }
 }
 

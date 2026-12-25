@@ -66,6 +66,7 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::hir_log;
 
 mod calls;
+pub(super) mod closures;
 mod constraint_evidence;
 mod expression_walk;
 mod fallible;
@@ -468,6 +469,13 @@ impl<'a> HirBuilder<'a> {
             ExpressionOperationView::Reference(name) => {
                 self.lower_reference_expression(&name, expr.value_type_id()?, &expr.span())
             }
+
+            ExpressionOperationView::Closure(path) => self.lower_closure_expression(
+                expr.store(),
+                path,
+                expr.value_type_id()?,
+                &expr.span(),
+            ),
 
             ExpressionOperationView::PendingDefault(_) => {
                 return Err(InfrastructureFailure::hir_transformation(
@@ -1098,6 +1106,8 @@ impl<'a> HirBuilder<'a> {
                 | HirExpressionKind::Char(_)
                 | HirExpressionKind::StringLiteral(_)
                 | HirExpressionKind::Load(_)
+                // Forming a closure only binds its captures, and the call must see them.
+                | HirExpressionKind::Closure { .. }
         )
     }
 
@@ -1934,6 +1944,7 @@ impl<'a> HirBuilder<'a> {
     ) -> Result<(), HirConstructionFailure> {
         let block = self.current_block_id_or_error()?;
         self.note_emitted_call_operand_statement(block, &statement)?;
+        self.note_written_captures(&statement.kind);
         self.block_mut_by_id_or_error(block)?
             .statements
             .push(statement);

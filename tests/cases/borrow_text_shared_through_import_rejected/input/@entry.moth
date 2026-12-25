@@ -1,0 +1,16 @@
+@kit Model, put
+
+Shelf = (title String)
+
+fill {model ~Model, shelf ~Shelf:
+    text ~= [:Priya]
+    put(~model, text)
+    ~shelf.title = text
+}
+
+model ~= Model("a")
+shelf ~= Shelf("b")
+fill(~model, ~shelf)
+held = model.title
+~shelf.title.push('!')
+io.line([:held [held]])

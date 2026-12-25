@@ -10,6 +10,8 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId, is_folded_collection_capacity_erasure,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::datatypes::CallableReturnShape;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_supported;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
@@ -251,6 +253,28 @@ impl<'a> HirValidator<'a> {
         expression_id: HirValueId,
         anchor: Option<HirLocation>,
     ) -> Result<(), InfrastructureFailure> {
+        self.reject_stored_closure(expression_id)?;
+        self.validate_call_operand(expression_id, anchor)
+    }
+
+    /// Only the receiving call holds a closure's captures, so a closure can't be stored first.
+    fn reject_stored_closure(
+        &self,
+        expression_id: HirValueId,
+    ) -> Result<(), InfrastructureFailure> {
+        match self.expression_row(expression_id)?.kind {
+            HirExpressionKind::Closure { .. } => {
+                Err(self.error_with_hir("Closure is not a direct call operand"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn validate_call_operand(
+        &self,
+        expression_id: HirValueId,
+        anchor: Option<HirLocation>,
+    ) -> Result<(), InfrastructureFailure> {
         // Taking the buffer leaves an empty Vec behind. Putting it back keeps its capacity, so
         // leaf and single-child rows allocate nothing after the first walk.
         let mut frames = self.expression_frames.take();
@@ -301,8 +325,12 @@ impl<'a> HirValidator<'a> {
                 "HIR expression graph contains a cycle at {expression_id:?}"
             )));
         }
+        let is_nested = !frames.is_empty();
         // Queued before any fallible check, so an error in this row still clears its mark.
         frames.push(ExpressionFrame::Exit(expression_id));
+        if is_nested {
+            self.reject_stored_closure(expression_id)?;
+        }
         self.validate_expression_contents(expression_id, expression, anchor)?;
 
         match &expression.kind {
@@ -591,6 +619,62 @@ impl<'a> HirValidator<'a> {
                 }
                 // The checked range read reports a malformed range before the listing reads it.
                 self.value_ids(*element_range)?;
+            }
+
+            HirExpressionKind::Closure {
+                body,
+                captures,
+                exclusive,
+                edits_text,
+            } => {
+                let Some(TypeDefinition::Function(slot)) = self.type_environment.get(expression.ty)
+                else {
+                    return Err(self.error_with_hir(
+                        "HirExpressionKind::Closure expression type is not a function type",
+                    ));
+                };
+                let function = self
+                    .module
+                    .functions
+                    .get(body.0 as usize)
+                    .filter(|function| function.id == *body)
+                    .ok_or_else(|| {
+                        self.error_with_hir(format!("Unknown HIR function id {body:?}"))
+                    })?;
+                let captures = self.value_ids(*captures)?;
+                if edits_text > exclusive || *exclusive as usize > captures.len() {
+                    return Err(self.error_with_hir(format!(
+                        "Closure counts {edits_text} text edits, {exclusive} writes and {} captures",
+                        captures.len()
+                    )));
+                }
+                let mut inputs = Vec::with_capacity(function.params.len());
+                for capture in captures {
+                    let capture = self.expression_row(*capture)?;
+                    // The body does its own projecting and copying, once per invocation.
+                    if !matches!(&capture.kind, HirExpressionKind::Load(place) if place.projections.is_empty())
+                    {
+                        return Err(self.error_with_hir("Closure capture is not a whole binding"));
+                    }
+                    inputs.push(capture.ty);
+                }
+                inputs.extend(slot.parameters.iter().map(|parameter| parameter.type_id));
+                // Every closure body gets a private error lane that its slot's type may not
+                // declare, so only the success results are compared.
+                let slot_results = slot.return_contract.ordinary();
+                let body_results = function.return_contract.ordinary();
+                if inputs.len() != function.params.len()
+                    || inputs
+                        .iter()
+                        .zip(&function.params)
+                        .any(|(input, parameter)| Some(input) != self.local_types.get(parameter))
+                    || slot_results.map(CallableReturnShape::success)
+                        != body_results.map(CallableReturnShape::success)
+                {
+                    return Err(self.error_with_hir(
+                        "Closure captures and slot do not match its body's signature",
+                    ));
+                }
             }
 
             // Map literals: validate type is a map and validate key/value sub-expressions.

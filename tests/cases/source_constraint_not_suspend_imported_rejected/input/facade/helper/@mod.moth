@@ -1,0 +1,17 @@
+@untrusted.js add_one
+
+$export
+foreign {value I32 -> I32:
+    return add_one(value)
+}
+
+$export
+proven {value I32 -> I32:
+    return value
+}
+
+$export
+foreign_generic type T {value T -> T:
+    marker = add_one(1)
+    return value
+}

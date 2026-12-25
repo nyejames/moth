@@ -21,8 +21,10 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::access::call_c
 use crate::compiler_frontend::analysis::borrow_checker::{
     BorrowCheckError, BorrowChecker, state, transfer,
 };
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::public_call_summary::typed::guard::{GuardFacts, IdentityKind};
 use crate::compiler_frontend::public_call_summary::typed::{EntryPort, PortId, ReachKind};
 use crate::compiler_frontend::public_call_summary::{
     CallField, CallParameterPath, CallResultPath, typed,
@@ -125,13 +127,25 @@ pub(super) struct BoundaryExport<'a, 'hir> {
     pub(super) state: &'a BorrowState,
     pub(super) acyclic: bool,
     pub(super) entries: &'a [(PortId, EntryCapture)],
+    pub(super) facts: &'a GuardFacts,
     pub(super) entry_ports: &'a [EntryPort],
     pub(super) entry_allocations: &'a FxHashMap<AllocId, PortId>,
     pub(super) entry_views: &'a EntryValueViews,
     pub(super) retained: FxHashMap<AllocId, typed::ObjectRef>,
     pub(super) retained_cells: FxHashMap<CellId, (typed::ObjectRef, CallField)>,
+    pub(super) untouched: Vec<UntouchedPart>,
     pub(super) loans: Vec<(LoanValue, state::DependencySet)>,
     pub(super) post: typed::Post,
+}
+
+/// A field or member of an exported new value that nothing in this function replaced.
+#[derive(Clone)]
+pub(super) struct UntouchedPart {
+    holder: typed::ObjectRef,
+    selector: CallField,
+    cell: CellId,
+    id: AllocId,
+    ty: TypeId,
 }
 
 #[derive(Clone)]
@@ -480,6 +494,17 @@ impl BoundaryExport<'_, '_> {
 
     fn receiver_loans(&self, loans: &state::DependencySet) -> Vec<typed::ReceiverDependency> {
         use typed::ObjectRef;
+        let carries_callback = |port: PortId| {
+            self.entries.iter().any(|(entry, capture)| {
+                *entry == port
+                    && capture.ty.is_some_and(|ty| {
+                        matches!(
+                            self.checker.type_environment.get(ty),
+                            Some(TypeDefinition::Function(_))
+                        )
+                    })
+            })
+        };
         let mut dependencies = Vec::new();
         for dep in loans {
             match dep {
@@ -515,26 +540,54 @@ impl BoundaryExport<'_, '_> {
                     dependencies.push(typed::ReceiverDependency::SelectionUnknown);
                     continue;
                 }
-                state::ReceiverDependency::Lookup { .. } => {}
+                state::ReceiverDependency::Lookup { .. }
+                | state::ReceiverDependency::Graph { .. } => {}
             }
+            let (graph, partial) = match dep {
+                state::ReceiverDependency::Graph { coverage, .. } => {
+                    (true, *coverage == state::Coverage::Partial)
+                }
+                _ => (false, false),
+            };
             let mut receivers = Vec::new();
-            for &id in dep.entries() {
-                if self.state.entry_scalar_source(id).is_some() {
+            // A callee-local capture protects whatever it reaches, which the caller must learn.
+            let reached = if graph {
+                self.state.alloc_readable_closure(dep.entries())
+            } else {
+                Vec::new()
+            };
+            for &id in dep.entries().iter().chain(&reached) {
+                if let Some(port) = self.state.entry_scalar_source(id) {
+                    // Only a callback can lead from a scalar formal to another allocation.
+                    if carries_callback(PortId(port)) {
+                        dependencies.push(typed::ReceiverDependency::Carried(PortId(port)));
+                    }
                     continue;
                 }
+                let shares_view = |entry: &EntryCapture| {
+                    entry.value.values.iter().any(|value| {
+                        self.state
+                            .alloc_paths_share_view(&[value.id], &[], &[id], &[])
+                    })
+                };
                 if let Some(&port) = self.entry_allocations.get(&id) {
                     receivers.push(ObjectRef::Entry(port));
                 } else if let Some(receiver) = self.retained.get(&id) {
                     receivers.push(receiver.clone());
+                } else if graph {
+                    // The whole formal bounds every allocation under it.
+                    let ancestor = self
+                        .state
+                        .permission_entry_ancestor(id, |id| self.entry_allocations.get(&id));
+                    receivers.extend(ancestor.map(|(&port, _)| ObjectRef::Entry(port)));
+                    receivers.extend(
+                        self.entries
+                            .iter()
+                            .filter(|(_, entry)| shares_view(entry))
+                            .map(|(port, _)| ObjectRef::Entry(*port)),
+                    );
                 } else if let Some(bound) = self.entries.iter().find_map(|(port, entry)| {
-                    entry
-                        .value
-                        .values
-                        .iter()
-                        .any(|value| {
-                            self.state
-                                .alloc_paths_share_view(&[value.id], &[], &[id], &[])
-                        })
+                    shares_view(entry)
                         .then(|| {
                             let ty = entry.ty?;
                             self.bound(ReachKind::EntryStructure, [(*port, ty)], ty)
@@ -544,10 +597,22 @@ impl BoundaryExport<'_, '_> {
                     dependencies.push(typed::ReceiverDependency::Unresolved(bound));
                 }
             }
+            if partial {
+                receivers.extend(
+                    self.entries
+                        .iter()
+                        .filter(|(_, entry)| !entry.value.values.is_empty())
+                        .map(|(port, _)| ObjectRef::Entry(*port)),
+                );
+            }
             receivers.sort_unstable();
             receivers.dedup();
             if !receivers.is_empty() {
-                dependencies.push(typed::ReceiverDependency::Known(receivers));
+                dependencies.push(if graph {
+                    typed::ReceiverDependency::Graph(receivers)
+                } else {
+                    typed::ReceiverDependency::Known(receivers)
+                });
             }
         }
         dependencies.sort_unstable();
@@ -598,6 +663,20 @@ impl BoundaryExport<'_, '_> {
             self.retained_cells.insert(cell, (object.clone(), selector));
             let values = state.value_cell(cell);
             let group = state.retained_edge_group(id, key);
+            if group.is_empty() && values.is_empty() && !state.family_was_reset(id, key) {
+                if let Some(id) = state.interned_child(id, key)
+                    && is_heap(self.checker, child).is_ok_and(|heap| heap)
+                {
+                    self.untouched.push(UntouchedPart {
+                        holder: object.clone(),
+                        selector,
+                        cell,
+                        id,
+                        ty: child,
+                    });
+                }
+                continue;
+            }
             if selector.is_collapsed() {
                 let family = FamilyPort {
                     receiver: object.clone(),
@@ -623,28 +702,19 @@ impl BoundaryExport<'_, '_> {
                             .families
                             .push((family, typed::FamilyPost::Extend(members)));
                     }
-                } else if !group.is_empty() || !values.is_empty() || state.family_was_reset(id, key)
-                {
+                } else {
                     self.post
                         .families
                         .push((family, typed::FamilyPost::ReplaceAll(members)));
                 }
             } else {
                 let target = CellPort::Edge(object.clone(), selector);
-                let mut fallback;
+                let fallback;
                 let write_values = if values.is_empty() {
                     fallback = group
                         .iter()
                         .map(|edge| edge.value_alternative())
                         .collect::<Vec<_>>();
-                    if fallback.is_empty()
-                        && is_heap(self.checker, child).is_ok_and(|heap| heap)
-                        && let Some(id) = state.retained_lazy_child(id, key)
-                    {
-                        fallback.push(ValueAlt::plain(PayloadKind::Allocation(
-                            state::StoredValue { id, writable: true },
-                        )));
-                    }
                     fallback.as_slice()
                 } else {
                     values
@@ -666,6 +736,91 @@ impl BoundaryExport<'_, '_> {
             }
         }
         Some(object)
+    }
+
+    /// Name each untouched part of a new value that this exit also reaches or lends another way.
+    ///
+    /// WHY: the caller only learns that a copy and its part are one value when both name it. Only
+    ///      the finished export knows that, because outputs come in any order. A part that merely
+    ///      has an id is left out, since another path may have interned it.
+    fn name_shared_parts(&mut self) {
+        while !self.untouched.is_empty() {
+            let lent = (self.loans.iter().map(|(_, loans)| loans))
+                .chain(self.uncovered.values().map(|export| &export.loans))
+                .flat_map(state::named_allocations)
+                .collect();
+            let (shared, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.untouched)
+                .into_iter()
+                .partition(|part| self.needs_name(part.id, part.ty, &lent));
+            self.untouched = rest;
+            if shared.is_empty() {
+                return;
+            }
+            for part in shared {
+                self.name_part(part);
+            }
+        }
+    }
+
+    fn needs_name(&self, id: AllocId, ty: TypeId, lent: &FxHashSet<AllocId>) -> bool {
+        if self.retained.contains_key(&id)
+            || lent.contains(&id)
+            || self.state.has_retained_facts(id)
+        {
+            return true;
+        }
+        let mut is_needed = false;
+        let _: Result<(), std::convert::Infallible> =
+            CallField::for_each_child(ty, self.checker.type_environment, |selector, child| {
+                is_needed = is_needed
+                    || boundary_child(self.transfer, ty, selector).is_ok_and(|(key, _)| {
+                        self.state
+                            .interned_child(id, key)
+                            .is_some_and(|id| self.needs_name(id, child, lent))
+                    });
+                Ok(())
+            });
+        is_needed
+    }
+
+    fn name_part(&mut self, part: UntouchedPart) {
+        let UntouchedPart {
+            holder,
+            selector,
+            cell,
+            id,
+            ty,
+        } = part;
+        let value = ValueAlt::plain(PayloadKind::Allocation(state::StoredValue {
+            id,
+            writable: true,
+        }));
+        let path = extend_export(&holder, selector);
+        if selector.is_collapsed() {
+            let family = typed::FamilyPort {
+                receiver: holder,
+                selector,
+            };
+            let mut encoded = EncodedFamily::default();
+            self.encode_family_member((ty, &family), path, cell, (&value, false), &mut encoded);
+            let post = if family.receiver.is_family() {
+                typed::FamilyPost::Extend(encoded.members)
+            } else {
+                typed::FamilyPost::ReplaceAll(encoded.members)
+            };
+            self.post.families.push((family, post));
+        } else {
+            let target = typed::CellPort::Edge(holder.clone(), selector);
+            let entry_views = self.entry_views;
+            let captured = self.encode_cell_alternatives(
+                ty,
+                &target,
+                path,
+                entry_views.cell_values(self.state, cell, std::slice::from_ref(&value)),
+            );
+            let post = typed::CellPost::retained_contents(&holder, captured);
+            self.post.cells.push((target, post));
+        }
     }
 
     fn export_entry_family(
@@ -813,6 +968,7 @@ impl BoundaryExport<'_, '_> {
     }
 
     pub(super) fn finish(mut self) -> typed::Post {
+        self.name_shared_parts();
         // A scalar can precede the output that gives its receiver a name.
         // Resolve loans against the complete exported graph before sorting rows.
         for (at, loans) in std::mem::take(&mut self.loans) {
@@ -1355,8 +1511,15 @@ impl SparseFunction {
         if let Some(edit) = edit {
             export.post.bindings.push((owner, edit));
         } else {
+            // An uncertain edit keeps whatever the caller's binding already named, with its own
+            // access, so only new targets are links. Repeating an old one would lose its access.
+            let before = entry.boundary_binding(wrapper).alternatives;
             let mut links = Vec::new();
-            for alternative in after.alternatives {
+            for alternative in after
+                .alternatives
+                .iter()
+                .filter(|alternative| !before.contains(alternative))
+            {
                 let source = match alternative.target {
                     BindingTarget::OwnSlot => continue,
                     BindingTarget::Link(source) => source_wrapper(source),
@@ -1434,6 +1597,7 @@ impl SparseFunction {
             .get(support.support.0 as usize)
             .map_or(&[][..], Vec::as_slice);
         let mut emitted = BTreeSet::new();
+        let may_alias = export.facts.allocation_members().next().is_some();
         for &port in ports {
             let (ty, target, cells, path) = match self.ports[port.0 as usize] {
                 EntryPort::Wrapper(parameter) => {
@@ -1480,6 +1644,19 @@ impl SparseFunction {
                         continue;
                     }
                     let (field, ty) = boundary_child(export.transfer, entry.ty.unwrap(), selector)?;
+                    // Two names for one allocation share the post of its first writable name.
+                    let name = |port| export.facts.representative(IdentityKind::Allocation, port);
+                    let allocation = name(holder);
+                    let holder = if may_alias {
+                        entries
+                            .iter()
+                            .find(|(port, entry)| {
+                                entry.writable != Some(false) && name(*port) == allocation
+                            })
+                            .map_or(holder, |(port, _)| *port)
+                    } else {
+                        holder
+                    };
                     if selector.is_collapsed() {
                         if let [member] = entry.value.values.as_slice()
                             && !emitted.insert(CellId::Projected(member.id, field))

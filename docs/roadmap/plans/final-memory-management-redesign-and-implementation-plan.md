@@ -105,9 +105,34 @@ model. No implementation phase is activated by this documentation change.
   in every profile. Required const execution retains its separate bounded
   dynamic access contract. Do not build a temporary Channels-specific
   checker or treat GC as proof. A missing mandatory fact blocks activation.
+
 - [ ] Run production/Boracle differential, operational and integration
   evidence and the appropriate architecture/correctness/validation gates.
   Approve the delivered foundation before starting Channels implementation.
+
+### Retained callback handlers
+
+Call-bounded callbacks are delivered. This work completes the
+[closure design](../../docs/closures/closures.mtf) once the topology proof exists.
+
+- [ ] Deliver callback fields and `into this`, `into owner` and `into return`.
+  Check every storing and forwarding path against its declared destination,
+  including across modules.
+- [ ] Prove that each shared capture and everything it references outlives the
+  owner. Keep retained exclusive captures rejected.
+- [ ] Replace the conservative rejection of callback results that may outlive a
+  capture with the ordinary outlives check. The current check names a whole
+  capture, so it also rejects a caller's value read back out of a local wrapper.
+  It misses an escaping result hidden by a closure formed inside another
+  closure's body.
+- [ ] Free callback allocations on HTML-Wasm, which currently keeps them all.
+- [ ] Cover the acceptance rows below on every advertised target.
+
+| Contract | Positive and nearest negative witnesses |
+|---|---|
+| Fields and captures | Common, payload and declaration-owned anonymous callback fields work locally/imported. Borrow a named slot capture, invoke/forward it and replace through a mutable capture after guard success. Reject mutation during the guard, independent retained extraction and bare closure inference. An inner callback passed to a retained outer callback remains call-bounded unless its own slot grants retention. |
+| Retained UI and cleanup | Construct a row with `into return`, invoke twice and assert message IDs/text. Lend a mutable model per call. Exercise repeated rows, conditional installation, replacement, teardown and outstanding result borrows. Accept valid named writable/receiver/return destinations and reject retained exclusive captures or a shorter referent. Committed stores survive later failure. |
+| Copy and absence | Reject `copy panel` for `panel.row.on_edit`, name the offending field path and label its declaration when available. Include imported and capture-free handlers and an inactive callback variant. Eligible data projection copy passes. Reject `none` for a required callback, accept an absent/present optional holder and a required `on_edit {-> String?}` returning `none` or `String`. |
 
 ### After Channels
 

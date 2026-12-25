@@ -1,0 +1,30 @@
+read_now {read {must NOT_FAIL, -> String} -> String:
+    return read()
+}
+
+forward {read {must NOT_FAIL, -> String} -> String:
+    return read_now(read)
+}
+
+number_text {number {must NOT_FAIL, -> I32} -> I32:
+    return number()
+}
+
+title = "initial"
+current ~= "before"
+total = 7
+
+read = read_now({: return copy title})
+passed = forward({: return copy title})
+~current = "after"
+later = forward({: return copy current})
+number = number_text({: return total})
+
+letters ~= ""
+loop 0 to 2 |index| {
+    letter = if index is 0 then "a" else "b"
+    ~letters = [:[letters][forward({: return copy letter})]]
+}
+
+$runtime
+[:wire read=[read] forward=[passed] mutable=[later] number=[number] loop=[letters]]

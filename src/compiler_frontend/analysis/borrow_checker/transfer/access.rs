@@ -190,17 +190,21 @@ struct AccessCheckContext<'a, 'module> {
 const BORROW_ACCESS: MutableAccessPolicy = MutableAccessPolicy {
     allow_prior_shared: false,
     strict_move_exclusivity: false,
+    edits_text: true,
 };
 
 const STORE_ACCESS: MutableAccessPolicy = MutableAccessPolicy {
     allow_prior_shared: true,
     strict_move_exclusivity: false,
+    edits_text: true,
 };
 
 #[derive(Clone, Copy)]
 struct MutableAccessPolicy {
     allow_prior_shared: bool,
     strict_move_exclusivity: bool,
+    /// A deep write may change text in place, including text that a map keeps as a key.
+    edits_text: bool,
 }
 
 /// Shared assignment-transfer environment for one statement.

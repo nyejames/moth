@@ -402,11 +402,13 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
                     }
                 }
             };
-            format!(
-                "Function({} -> {})",
-                parameter_parts.join(", "),
-                return_display
-            )
+            // As a parameter declares it, without names, access or guarantees.
+            let inputs = parameter_parts.join(", ");
+            match (inputs.is_empty(), return_display.is_empty()) {
+                (_, true) => format!("{{{inputs}}}"),
+                (true, false) => format!("{{-> {return_display}}}"),
+                (false, false) => format!("{{{inputs} -> {return_display}}}"),
+            }
         }
         TypeDisplayShape::External(external_id) => format!("External({external_id})"),
         TypeDisplayShape::GenericParameter { name } => table.resolve(name).to_owned(),

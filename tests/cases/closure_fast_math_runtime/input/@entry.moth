@@ -1,0 +1,24 @@
+read {source {-> I32, Error!} -> I32, Error!:
+    return source()!
+}
+
+$fast_math
+raised {start I32, step I32 -> String:
+    value = read({: return start + step}) catch {
+        return "failed"
+    }
+    return [:[value]]
+}
+
+inside {start I32, step I32 -> String:
+    value = read({:
+        $fast_math
+        total = start + step
+        return total
+    }) catch {
+        return "failed"
+    }
+    return [:[value]]
+}
+
+io.line([:[raised(1, 2)] [raised(2_147_483_647, 1)] [inside(2_147_483_647, 1)]])

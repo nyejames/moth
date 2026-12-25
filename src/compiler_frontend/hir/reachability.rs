@@ -910,6 +910,8 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                         .push(identity.as_ref().clone());
                 }
             }
+            // The closure expression that formed the callback keeps its body reachable.
+            CallTarget::Callback(_) => {}
             CallTarget::External(function_id) => {
                 self.direct_facts
                     .reachable_external_functions
@@ -1266,6 +1268,12 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
         let expression_span = expression.span.or(entry.fallback_span);
 
         match &expression.kind {
+            // A callback may run wherever it flows, so forming one keeps its body reachable.
+            HirExpressionKind::Closure { body, .. } => {
+                if !direct_facts.direct_user_calls.contains(body) {
+                    direct_facts.direct_user_calls.push(*body);
+                }
+            }
             HirExpressionKind::MapLiteral(_) => {
                 direct_facts.reachable_map_uses.push(ReachableMapUse {
                     kind: ReachableMapUseKind::Literal,

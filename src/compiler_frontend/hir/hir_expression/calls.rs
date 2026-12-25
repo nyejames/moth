@@ -31,6 +31,7 @@ use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
+use crate::compiler_frontend::hir::hir_expression::closures::only_replaces_entries;
 use crate::compiler_frontend::hir::hir_side_table::{
     CallOperandCallee, CallOperandDispatch, CallOperandStage, CallOperandStageKind,
 };
@@ -133,7 +134,8 @@ impl<'a> CallOperand<'a> {
 impl<'a> HirBuilder<'a> {
     pub(crate) fn call_target_requires_result_projection(&self, target: &CallTarget) -> bool {
         match target {
-            CallTarget::Local(_) | CallTarget::External(_) => false,
+            // A callback's receiving slot already published its result contract.
+            CallTarget::Local(_) | CallTarget::External(_) | CallTarget::Callback(_) => false,
             CallTarget::CrossModule(origin) => {
                 !self.module.function_ids_by_origin.contains_key(origin)
             }
@@ -460,6 +462,7 @@ impl<'a> HirBuilder<'a> {
         span: &Option<SourceSpan>,
     ) -> Result<LoweredCallOperands, HirConstructionFailure> {
         let scope_depth = self.call_operand_scope_depth();
+        let outer_effects = self.pending_closure_effects.len();
         let result = (|| {
             let reordered = draft.authored_slots.is_some();
             let mut pending_sources = operands.clone();
@@ -521,11 +524,31 @@ impl<'a> HirBuilder<'a> {
                     pending_start = values.len() + 1;
                     let _ = pending_sources.next();
                 }
+                if mode == CallPassingMode::MutablePlace
+                    && let HirExpressionKind::Load(place) =
+                        self.module.expressions.expression(value).kind
+                {
+                    let root = place.root;
+                    let edits_entries = match &draft.callee {
+                        Some(CallOperandCallee::Map(op)) => op.only_replaces_entries(),
+                        Some(CallOperandCallee::Callable(CallTarget::External(id))) => {
+                            only_replaces_entries(*id)
+                        }
+                        _ => false,
+                    };
+                    if slot == 0 && edits_entries {
+                        self.note_capture_entry_write(root, value);
+                    } else {
+                        self.note_mutable_capture_use(root, value);
+                    }
+                }
                 values.push(value);
             }
             if reordered {
                 draft.insert(self)?;
             }
+            // The receiver may run a closure at any point, so its writes follow every operand.
+            prelude.extend(self.pending_closure_effects.drain(outer_effects..));
             Ok(LoweredCallOperands {
                 prelude,
                 values,

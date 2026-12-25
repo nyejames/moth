@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::compiler_messages::InvalidTraitIncompatibilityReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeConstructor, TypeId};
 use crate::compiler_frontend::headers::binding_environment::SourceDeclarationTarget;
@@ -64,7 +65,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             if !header.kind.is_authored_public_export_declaration() {
                 continue;
             }
-            let public_roots = self.public_export_roots_for_header(header);
+            // A method has no export of its own. It is public wherever its receiver is.
+            let public_roots = match self
+                .resolved_function_signatures_by_path
+                .get(&header.declaration_path)
+                .and_then(|resolved| resolved.receiver.as_ref())
+            {
+                Some(ReceiverKey::Custom(receiver)) => {
+                    self.public_export_roots_for_path(receiver, self.header_source_path(header))
+                }
+                _ => self.public_export_roots_for_header(header),
+            };
             if public_roots.is_empty() {
                 continue;
             }

@@ -1,0 +1,22 @@
+Kid = (title String)
+Graph = (list [Kid], last Kid)
+
+edit {change {target ~Graph}, target ~Graph:
+    change(~target)
+}
+
+-- Every call may rearrange the whole graph, so each one multiplies what the next can find.
+mark {graph ~Graph:
+    edit({target: ~target.last.title.push('a')}, ~graph)
+    edit({target: ~target.list.push(Kid("new"))}, ~graph)
+    edit({target: ~target.last = Kid("b")}, ~graph)
+}
+
+graph ~= Graph([], Kid("start"))
+mark(~graph)
+edit({target: ~target.last.title.push('d')}, ~graph)
+edit({target: ~target.last.title.push('e')}, ~graph)
+io.line([: graph
+    list=[graph.list.length()]
+    last=[graph.last.title]
+])

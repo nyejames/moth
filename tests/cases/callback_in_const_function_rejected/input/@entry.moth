@@ -1,0 +1,6 @@
+get #{make {-> String} -> String:
+    return make()
+}
+
+name #= get({: return "Priya"})
+io.line(name)

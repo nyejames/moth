@@ -721,6 +721,12 @@ fn run_semantic_stages(
         .into_iter()
         .map(|(path, origin)| PrivateFunctionOriginSeed { path, origin })
         .collect::<Vec<_>>();
+    // HIR writes callback contracts with canonical type names, so this module's own nominals need
+    // theirs first.
+    if module_ast.names_callback_types() {
+        materialisation_context_builder
+            .share_nominal_identities(&mut module_ast.type_environment)?;
+    }
 
     // Resolve validation-only descriptors against the original AST type and identity owner.
     // They never enter the executable contract table or the generated transaction.

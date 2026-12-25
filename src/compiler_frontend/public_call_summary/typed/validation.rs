@@ -792,19 +792,26 @@ impl<L: Layout> LayoutCheck<'_, L> {
 
     fn dependencies(&self, dependencies: &[ReceiverDependency], post: &Post) -> bool {
         dependencies.iter().all(|dependency| match dependency {
-            ReceiverDependency::Known(receivers) => receivers.iter().all(|receiver| {
-                self.object(receiver, post)
-                    .is_some_and(|endpoint| endpoint.allocation)
-            }),
+            ReceiverDependency::Known(receivers) | ReceiverDependency::Graph(receivers) => {
+                receivers.iter().all(|receiver| {
+                    self.object(receiver, post)
+                        .is_some_and(|endpoint| endpoint.allocation)
+                })
+            }
             ReceiverDependency::Unresolved(bound) => self.bound(bound, |ty| ty.allocation),
-            ReceiverDependency::Selection(port) => {
+            ReceiverDependency::Selection(port) | ReceiverDependency::Carried(port) => {
                 matches!(
                     self.ports.get(port.0 as usize),
                     Some(EntryPort::Value { .. })
                 ) && self
                     .entries
                     .get(port.0 as usize)
-                    .is_some_and(Option::is_some)
+                    .and_then(Option::as_ref)
+                    // An allocation lends itself, so only a callback can carry loans alone.
+                    .is_some_and(|endpoint| {
+                        !matches!(dependency, ReceiverDependency::Carried(_))
+                            || !endpoint.allocation
+                    })
             }
             ReceiverDependency::SelectionRetained(object, selector) => {
                 self.field(object, *selector, post).is_some()
@@ -974,7 +981,7 @@ impl<L: Layout> LayoutCheck<'_, L> {
                         return Err(allocation_error("incompatible endpoints in typed guard"));
                     }
                 }
-                Ok(())
+                Ok(true)
             },
             |_, _, front| match front {
                 ReturningFactor::Snapshot(product) => product
@@ -1969,7 +1976,7 @@ impl Shape<'_> {
         let dependencies = |dependencies: &[ReceiverDependency]| {
             strictly_sorted(dependencies)
                 && dependencies.iter().all(|dependency| match dependency {
-                    ReceiverDependency::Known(receivers) => {
+                    ReceiverDependency::Known(receivers) | ReceiverDependency::Graph(receivers) => {
                         !receivers.is_empty()
                             && strictly_sorted(receivers)
                             && receivers
@@ -1977,7 +1984,9 @@ impl Shape<'_> {
                                 .all(|reference| object(reference, StorageKind::Allocation))
                     }
                     ReceiverDependency::Unresolved(bound) => reach(bound, false),
-                    ReceiverDependency::Selection(port) => self.entry_value(*port),
+                    ReceiverDependency::Selection(port) | ReceiverDependency::Carried(port) => {
+                        self.entry_value(*port)
+                    }
                     ReceiverDependency::SelectionRetained(receiver, _) => {
                         !matches!(receiver, ObjectRef::Entry(_))
                             && object(receiver, StorageKind::Allocation)

@@ -20,6 +20,8 @@ pub enum HirFunctionOrigin {
     Normal,
     /// Implicit start function for the module entry file.
     EntryStart,
+    /// Body of a closure, reached only through a callback. Its captures come before its inputs.
+    Closure { captures: u32 },
 }
 
 /// Transient exact declaration-path seed for one HIR lowering.

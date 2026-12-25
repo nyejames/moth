@@ -502,6 +502,24 @@ pub(crate) fn parse_function_body_statements(
         DirectiveFrame::BodyCompletion(Box::new(context.suspend()), token_stream.position())
     })?;
 
+    // Parse closures last, because they read the finished types of surrounding bindings. A handler
+    // in a const initializer finishes first, so it leaves its closures to the surrounding body.
+    if !context.in_const_initializer_body() {
+        let closures = context.unparsed_closures.take();
+        for closure in closures {
+            closure.parse(
+                token_stream,
+                &context,
+                type_interner,
+                expression_builder,
+                const_values,
+                warnings,
+                string_table,
+                path_fork,
+            )?;
+        }
+    }
+
     // Only completed callable bodies prove infallibility. Branch/loop bodies and unresolved
     // recursive edges cannot close the callee's failure contract on their own.
     if context

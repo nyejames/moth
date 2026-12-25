@@ -1,0 +1,5 @@
+@kit Kid, edit
+
+kid ~= Kid("Priya")
+edit({target: ~target.title = kid.title}, ~kid)
+io.line(kid.title)

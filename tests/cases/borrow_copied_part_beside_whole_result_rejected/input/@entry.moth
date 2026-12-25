@@ -1,0 +1,11 @@
+Kid = (title String)
+Box = (kid Kid)
+
+split {given Box -> Box, Kid:
+    made = copy given
+    return made, made.kid
+}
+box, kid ~Kid = split(Box(Kid("a")))
+held = box.kid
+~kid.title = "changed"
+io.line(held.title)

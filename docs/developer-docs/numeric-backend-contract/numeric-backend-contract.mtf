@@ -396,9 +396,9 @@ escapes as `Error!` rejects it, because `must NOT_FAIL` forbids escaping
 recoverable errors. Growable collection allocation exhaustion is environmental,
 not a Moth semantic trap, so it does not reject `must NOT_FAIL`. Core
 `@core/collections` callables remain unknown evidence, so a call through them
-rejects both guarantees.
+rejects both numeric guarantees.
 
-The three bits converge in a post-lane monotone worklist that is separate from
+The summary bits converge in a post-lane monotone worklist that is separate from
 the escape fixed point and never calls borrow validation. Verification runs
 immediately after that worklist settles. No later pass may rebuild a call
 summary, because a rebuild would re-seed the bits false. Each materialised

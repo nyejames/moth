@@ -103,7 +103,7 @@ fn snapshot_spelling_matches_live_for_every_shape() {
         (open_collection, "[I32]"),
         (map_type, "[String = I32]"),
         (option_type, "I32?"),
-        (function_type, "Function(I32 -> Bool)"),
+        (function_type, "{I32 -> Bool}"),
         (external_type, "External(7)"),
         (generic_type, "T"),
         (TypeId(9_999), "<unknown type>"),
@@ -156,11 +156,8 @@ fn snapshot_spelling_matches_live_for_nested_combinations() {
     });
 
     let cases: Vec<(TypeId, &str)> = vec![
-        (
-            higher_order,
-            "Function(Function(I32 -> I32), String -> Bool)",
-        ),
-        (fallible, "Function(I32 -> Config, String!)"),
+        (higher_order, "{{I32 -> I32}, String -> Bool}"),
+        (fallible, "{I32 -> Config, String!}"),
         (optional_collection, "[3 I32]?"),
         (map_of_box, "[String = Box of I32]"),
         (box_of_two, "Box of I32, String"),
@@ -168,7 +165,7 @@ fn snapshot_spelling_matches_live_for_nested_combinations() {
         (fixed_collection_of_option, "[3 I32?]"),
         (
             dual_parameter_function,
-            "Function(Box of I32, [String = Box of I32] -> I32, Bool, String!)",
+            "{Box of I32, [String = Box of I32] -> I32, Bool, String!}",
         ),
     ];
     assert_snapshot_spellings(&environment, &strings, paths.paths(), &cases);
@@ -209,14 +206,11 @@ fn snapshot_spelling_matches_live_for_callable_result_arities() {
     });
 
     let cases: Vec<(TypeId, &str)> = vec![
-        (no_results, "Function(I32 -> )"),
-        (several_results, "Function(I32 -> I32, Bool)"),
-        (error_only, "Function(I32 -> String!)"),
-        (
-            several_results_with_error,
-            "Function(I32 -> I32, Bool, String!)",
-        ),
-        (never_returns, "Function(I32 -> !)"),
+        (no_results, "{I32}"),
+        (several_results, "{I32 -> I32, Bool}"),
+        (error_only, "{I32 -> String!}"),
+        (several_results_with_error, "{I32 -> I32, Bool, String!}"),
+        (never_returns, "{I32 -> !}"),
     ];
     assert_snapshot_spellings(&environment, &strings, &paths, &cases);
 }

@@ -33,8 +33,9 @@ use crate::compiler_frontend::ast::AstConstraintBoundary;
 use crate::compiler_frontend::ast::AstDocFragment;
 use crate::compiler_frontend::ast::AstFastOperationWitness;
 use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
-use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, Declaration};
+use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, Declaration};
 use crate::compiler_frontend::ast::const_values::const_execution::ConstFunctionExecutable;
+use crate::compiler_frontend::ast::expressions::closures::UnparsedClosure;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::ExprId;
 use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionContext;
@@ -721,6 +722,13 @@ pub struct ScopeShared {
     pub(crate) resolved_module_constants_override: Option<Rc<ResolvedConstantSet>>,
     pub(crate) file_value_resolution: Option<Rc<FileValueResolutionServices>>,
     pub(crate) emitted_warnings: Rc<RefCell<Vec<DiagnosticDraft>>>,
+    /// Finished closure bodies of the callable being parsed, as function nodes.
+    ///
+    /// WHY: a closure expression only names its body, so every later pass treats that body as an
+    ///      ordinary function. The owner of an executable callable drains this beside its own node.
+    pub(crate) closures: Rc<RefCell<Vec<AstNode>>>,
+    /// Closures this body formed, whose own bodies parse once this one is complete.
+    pub(crate) unparsed_closures: Rc<RefCell<Vec<UnparsedClosure>>>,
 
     pub(crate) generic_function_instantiation_requests: Rc<RefCell<Vec<GenericRequestSlot>>>,
     /// Emission-owned proof that a completed no-slot body has no pending failure contributors.
@@ -1528,6 +1536,8 @@ impl ScopeContext {
             choice_variant_shells_by_path: None,
             resolved_module_constants_override: None,
             emitted_warnings: Rc::new(RefCell::new(Vec::new())),
+            closures: Rc::new(RefCell::new(Vec::new())),
+            unparsed_closures: Rc::new(RefCell::new(Vec::new())),
             source_docs: Rc::new(RefCell::new(Vec::new())),
             publish_source_docs: true,
             constraint_function: None,
@@ -1679,6 +1689,31 @@ impl ScopeContext {
             loop_depth,
             ordered_depth: self.ordered_depth,
         })
+    }
+
+    /// The body scope of a closure formed here.
+    ///
+    /// WHAT: an independent callable that still sees the bindings around it. Its scope path is its
+    ///       function identity.
+    /// WHY: results, numeric inference, loops and value targets belong to the closure, never to
+    ///      the body that forms it.
+    pub(crate) fn new_closure_body(
+        &self,
+        string_table: &mut StringTable,
+        path_fork: &mut PathInternerFork,
+    ) -> Result<ScopeContext, DiagnosticDraft> {
+        let mut context =
+            self.new_child_control_flow(ContextKind::Function, string_table, path_fork)?;
+        context.expected_result_type_ids = Vec::new();
+        context.defer_typed_error_validation = false;
+        context.loop_blocks_value_target = false;
+        context.loop_depth = 0;
+        context.ordered_depth = 0;
+        context.numeric_construction = Rc::new(RefCell::new(NumericConstructionState::new()));
+        context.numeric_body_root = true;
+        context.numeric_policy = Cell::default();
+        context.required_calls = RequiredCalls::default();
+        Ok(context)
     }
 
     pub fn new_child_expression(&self, expected_result_type_ids: Vec<TypeId>) -> ScopeContext {

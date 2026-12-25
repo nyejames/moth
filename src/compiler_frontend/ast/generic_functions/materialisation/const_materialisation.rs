@@ -42,7 +42,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
 };
 use crate::compiler_frontend::ast::receiver_methods::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, FunctionSignature, MaterialisedFunctionSignature,
+    FunctionSignature, MaterialisedFunctionSignature,
 };
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
@@ -657,7 +657,6 @@ pub(super) fn register_materialised_nominals(
         };
         let mut services = GeneratedValueMaterialisationServices {
             external_registry: target.external_package_registry,
-            template_ir_store: target.template_ir_store,
             module_resources: materialisation_module_resources(target.file_value_resolution),
             const_values: target.const_values,
             budget_span: target.budget_span,
@@ -940,13 +939,8 @@ fn materialise_const_executable(
         EnclosingCallableOwner::Function,
     ));
     scope
-        .set_local_declarations(
-            materialised
-                .signature
-                .parameters
-                .iter()
-                .map(FunctionParameter::to_local_declaration)
-                .collect(),
+        .install_parameters(
+            &materialised.signature.parameters,
             &*target.path_fork,
             target.string_table,
         )

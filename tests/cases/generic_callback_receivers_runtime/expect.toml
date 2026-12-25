@@ -1,0 +1,15 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ generic
+    picked=Priya
+    counted=one1
+    relayed=relay nest
+    wrapped=in
+    bumped=5
+    mapped=a! 4
+    converted=2
+    outer=back
+    shown=Priya"""

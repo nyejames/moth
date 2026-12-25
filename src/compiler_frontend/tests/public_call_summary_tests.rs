@@ -464,6 +464,18 @@ fn formerly_coupled_stores_keep_each_guarded_row_on_one_schema() {
             .is_err(),
         "a terminal port is not an entry value path"
     );
+    for (port, admitted) in [(PortId(2), true), (PortId(3), false)] {
+        let mut carried = first.clone();
+        value.dependencies = vec![ReceiverDependency::Carried(port)];
+        carried.cells[1].1 = CellPost::Replace(vec![Some(value.clone())]);
+        assert_eq!(
+            facts(vec![carried])
+                .validate_layout(&shape, &SplitLayout)
+                .is_ok(),
+            admitted,
+            "an allocation lends itself, so it can't carry loans alone"
+        );
+    }
     let old = facts(vec![first.clone()]);
     let dropped_store = facts(vec![binary_effect(0)]);
     let mut changed_route = first.clone();
@@ -577,6 +589,7 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
                     type_identity,
                     access: shared,
                     folded_default: None,
+                    callback: None,
                 })
                 .collect(),
                 return_contract: PublicCallableReturnContract::Never,
@@ -2145,6 +2158,7 @@ fn summary(
         uses_fast_semantics: false,
         may_trap: false,
         may_fail: false,
+        may_suspend: false,
     }
 }
 

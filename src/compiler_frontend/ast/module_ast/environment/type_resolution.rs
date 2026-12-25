@@ -36,7 +36,7 @@ use crate::compiler_frontend::ast::module_ast::scope_context::{
     ContextKind, EnclosingCallableOwner,
 };
 use crate::compiler_frontend::ast::statements::functions::{
-    FunctionParameter, SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
+    SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
     parse_signature_default_expression, signature_member_error_with_span,
     signature_member_to_declaration,
 };
@@ -1259,13 +1259,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         ));
         if !resuming {
             context
-                .set_local_declarations(
-                    resolved_signature
-                        .signature
-                        .parameters
-                        .iter()
-                        .map(FunctionParameter::to_local_declaration)
-                        .collect(),
+                .install_parameters(
+                    &resolved_signature.signature.parameters,
                     &*self.path_fork,
                     string_table,
                 )

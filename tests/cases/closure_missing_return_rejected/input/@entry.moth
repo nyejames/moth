@@ -1,0 +1,4 @@
+apply {action {value I32 -> I32}, value I32 -> I32:
+    return action(value)
+}
+io.line([:[apply({value: other = value + 1}, 1)]])

@@ -1,0 +1,22 @@
+exact {read {must NOT_USE_FAST_MATH, -> F64} -> F64:
+    return read()
+}
+
+imposed {left F64, right F64 -> F64:
+    return exact({:
+        $fast_math
+        product = left * right
+        return product
+    })
+}
+
+$fast_math
+ordinary {left F64, right F64 -> F64:
+    return exact({: return left * right})
+}
+
+weaker {must NOT_USE_FAST_MATH, read {-> F64} -> F64:
+    return read()
+}
+
+io.line([:[imposed(1.0, 2.0)][ordinary(1.0, 2.0)][weaker({: return 1.0})]])

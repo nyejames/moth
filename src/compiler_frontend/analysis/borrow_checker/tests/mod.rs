@@ -6,6 +6,7 @@
 //! makes regressions easier to isolate.
 
 mod borrow_checker_call_summary_tests;
+mod borrow_checker_callback_tests;
 mod borrow_checker_drop_site_tests;
 mod borrow_checker_fact_tests;
 mod borrow_checker_jump_tests;

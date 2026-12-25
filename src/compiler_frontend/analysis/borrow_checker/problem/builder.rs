@@ -1007,7 +1007,8 @@ impl<'a> FunctionProblemBuilder<'a> {
             | HirExpressionKind::Collection(_)
             | HirExpressionKind::Range { .. }
             | HirExpressionKind::VariantConstruct { .. }
-            | HirExpressionKind::MapLiteral(_) => ExpressionPlan::Aggregate,
+            | HirExpressionKind::MapLiteral(_)
+            | HirExpressionKind::Closure { .. } => ExpressionPlan::Aggregate,
             HirExpressionKind::Number(_)
             | HirExpressionKind::FixedScalar(_)
             | HirExpressionKind::Bool(_)
@@ -1033,9 +1034,10 @@ impl<'a> FunctionProblemBuilder<'a> {
                 .struct_fields(*fields)
                 .get(index)
                 .map(|(_, value)| *value),
-            HirExpressionKind::Collection(elements) => {
-                expressions.values(*elements).get(index).copied()
-            }
+            HirExpressionKind::Collection(elements)
+            | HirExpressionKind::Closure {
+                captures: elements, ..
+            } => expressions.values(*elements).get(index).copied(),
             HirExpressionKind::Range { start, end } => [*start, *end].get(index).copied(),
             HirExpressionKind::OptionPayloadGet { source, .. } => (index == 0).then_some(*source),
             HirExpressionKind::VariantConstruct { fields, .. } => expressions
@@ -1075,9 +1077,11 @@ impl<'a> FunctionProblemBuilder<'a> {
                 .struct_fields(*fields)
                 .get(index)
                 .map(|(field, _)| ProjectionElem::Field(field.0)),
-            HirExpressionKind::Collection(elements) => (index
-                < expressions.values(*elements).len())
-            .then_some(ProjectionElem::FixedIndex(index as u32)),
+            HirExpressionKind::Collection(elements)
+            | HirExpressionKind::Closure {
+                captures: elements, ..
+            } => (index < expressions.values(*elements).len())
+                .then_some(ProjectionElem::FixedIndex(index as u32)),
             HirExpressionKind::Range { .. } => {
                 [ProjectionElem::FixedIndex(0), ProjectionElem::FixedIndex(1)]
                     .get(index)

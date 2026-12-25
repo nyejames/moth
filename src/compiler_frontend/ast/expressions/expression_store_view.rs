@@ -209,6 +209,7 @@ impl<'a> PlaceView<'a> {
 pub(crate) enum ExpressionOperationView<'a> {
     Constant(ConstValueId),
     Reference(PathId),
+    Closure(PathId),
     PendingDefault(PathId),
     Copy(PlaceView<'a>),
     FieldAccess {
@@ -393,6 +394,7 @@ impl ExpressionStore {
         match operation {
             ExpressionOp::Constant(id) => V::Constant(id),
             ExpressionOp::Reference(id) => V::Reference(id),
+            ExpressionOp::Closure(id) => V::Closure(id),
             ExpressionOp::PendingDefault(id) => V::PendingDefault(id),
             ExpressionOp::Copy(id) => V::Copy(PlaceView {
                 owner: o,

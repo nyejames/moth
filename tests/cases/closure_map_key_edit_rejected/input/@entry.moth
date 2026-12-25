@@ -1,0 +1,17 @@
+Kid = (title String)
+Graph = (table [String = Kid], last Kid)
+
+run {action {}:
+    action()
+}
+
+graph ~= Graph([=], Kid("start"))
+
+-- A second invocation would change the key that the first one stored.
+run({:
+    ~graph.last.title.push('!')
+    word = [:w]
+    ~graph.table.set(word, Kid("x")) catch {}
+    ~graph.last = Kid(word)
+})
+io.line([:[graph.table.length]])

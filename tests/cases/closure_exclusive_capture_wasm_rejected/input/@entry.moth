@@ -1,0 +1,9 @@
+twice {action {must NOT_FAIL}:
+    action()
+    action()
+}
+
+total ~= "a"
+twice({: ~total = "b"})
+$runtime
+[:[total]]

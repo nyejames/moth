@@ -26,6 +26,9 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallDiagnosticName, ExpectedParameterType, ParameterExpectation,
 };
+use crate::compiler_frontend::ast::expressions::closures::{
+    parse_closure_argument, parse_forwarded_callback,
+};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, OwnedExpr,
@@ -56,16 +59,13 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    CompileTimeEvaluationErrorReason, DeferredFeatureReason, DiagnosticToken,
-    InvalidBuiltinCallReason, InvalidCallShapeReason, InvalidExpressionReason,
-    InvalidGenericInstantiationReason, ValueReceiverContext,
+    CompileTimeEvaluationErrorReason, DiagnosticToken, InvalidBuiltinCallReason,
+    InvalidCallShapeReason, InvalidExpressionReason, InvalidGenericInstantiationReason,
+    ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::declaration_syntax::signature_members::{
-    deferred_suspension_constraint, misplaced_head_constraint, parse_head_constraints,
-};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -77,9 +77,7 @@ use crate::compiler_frontend::type_coercion::parse_context::{
     CastTargetContext, ExpectedType, cast_target_context_for_type_id,
     is_numeric_literal_destination_type_id,
 };
-use crate::compiler_frontend::utilities::token_scan::{
-    NestingDepth, count_remaining_top_level_positional_items,
-};
+use crate::compiler_frontend::utilities::token_scan::count_remaining_top_level_positional_items;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
@@ -460,104 +458,6 @@ fn cast_target_context_for_parameter_expectation(
     }
 }
 
-/// A contextual literal is a call argument, never a general brace expression. Keep its
-/// constraints, parameter punctuation and nested body inside this argument until callbacks are
-/// supported.
-fn parse_closure_argument(
-    cursor: &mut AstCursor,
-    context: &ScopeContext,
-    strings: &mut StringTable,
-) -> Result<ExpressionParseError, InfrastructureFailure> {
-    let opening = cursor.current_span();
-    cursor.advance();
-    let mut head = cursor.declaration_cursor();
-    let constraints = match parse_head_constraints(&mut head, strings) {
-        Ok(constraints) => constraints,
-        Err(failure) => return Ok(failure.into()),
-    };
-    let binders_start = head.position();
-    cursor.set_position(binders_start)?;
-    let mut names = Vec::new();
-    while cursor.current_tag() == TokenTag::SYMBOL {
-        let span = Some(cursor.current_span());
-        let Some(name) = cursor.current_string_id_in(strings)? else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "closure parameter has no symbol",
-            ));
-        };
-        if let Some(previous) = context.get_reference(&name) {
-            return Ok(context
-                .duplicate_declaration(name, span, previous.binding_span())
-                .into());
-        }
-        if let Some((_, earlier)) = names.iter().find(|(id, _)| *id == name) {
-            return Ok(context.duplicate_declaration(name, span, *earlier).into());
-        }
-        if let Some(error) = context.check_body_binding_visibility(name, span, strings) {
-            return Ok(error.into());
-        }
-        names.push((name, span));
-        cursor.advance();
-        cursor.skip_newlines();
-        if cursor.current_tag() != TokenTag::COMMA {
-            break;
-        }
-        cursor.advance();
-        cursor.skip_newlines();
-    }
-    if cursor.current_tag() == TokenTag::MUST {
-        return Ok(misplaced_head_constraint(&mut cursor.declaration_cursor(), strings).into());
-    }
-    if cursor.current_tag() != TokenTag::COLON {
-        return Ok(token_lexical::expected_token_from_projections(
-            DiagnosticToken::from_static_tag(TokenTag::COLON),
-            cursor.current_diagnostic_token(strings).map_err(|error| {
-                InfrastructureFailure::malformed_token_projection(
-                    "closure parameter boundary",
-                    error,
-                )
-            })?,
-            Some(cursor.current_span()),
-        )
-        .into());
-    }
-    cursor.advance();
-    if let Some(diagnostic) = deferred_suspension_constraint(&constraints) {
-        return Ok(diagnostic.into());
-    }
-    let mut depth = NestingDepth::default();
-    while !cursor.is_at_end() && cursor.current_tag() != TokenTag::EOF {
-        let tag = cursor.current_tag();
-        if depth.is_top_level() && tag == TokenTag::CLOSE_CURLY {
-            cursor.advance();
-            return Ok(names_declarations::deferred_feature_reason(
-                DeferredFeatureReason::CallbackSlot,
-                Some(opening),
-            )
-            .into());
-        }
-        if depth.is_top_level()
-            && matches!(tag, TokenTag::CLOSE_PARENTHESIS | TokenTag::TEMPLATE_CLOSE)
-        {
-            break;
-        }
-        if tag == TokenTag::TEMPLATE_HEAD && cursor.skip_current_bracket()? {
-            continue;
-        }
-        depth.step_tag(tag);
-        cursor.advance();
-    }
-    Ok(
-        token_lexical::missing_closing_delimiter(strings.intern("}"), Some(cursor.current_span()))
-            .with_label(
-                Some(opening),
-                Some(LabelDraftMessage::UnclosedDelimiterStartsHere),
-            )
-            .into(),
-    )
-}
-
 #[allow(
     clippy::too_many_arguments,
     reason = "argument parsing keeps the token stream, scope, mutable interner/string/path state, syntax contexts, and optional expectations as separate borrows"
@@ -828,12 +728,43 @@ fn parse_call_arguments_inner(
                 marker_span,
             }
         };
-        if token_stream.current_tag() == TokenTag::OPEN_CURLY && !named_record {
-            return Err(parse_closure_argument(token_stream, context, string_table)?);
-        }
         let position = token_stream.position();
         let parameter_expectation = parameter_slot
             .and_then(|slot| routed_expectations.and_then(|items| items.get(slot.index())));
+
+        let callback_slot = parameter_expectation.and_then(|expectation| {
+            match (&expectation.callback, &expectation.expected_type) {
+                (
+                    Some(contract),
+                    ExpectedParameterType::Known(type_id)
+                    | ExpectedParameterType::GenericParameter(type_id),
+                ) => Some((*type_id, contract)),
+                _ => None,
+            }
+        });
+        let callback_argument =
+            if token_stream.current_tag() == TokenTag::OPEN_CURLY && !named_record {
+                let value = parse_closure_argument(
+                    token_stream,
+                    context,
+                    callback_slot,
+                    expression_builder,
+                    string_table,
+                    path_fork,
+                )?;
+                token_stream.skip_newlines();
+                Some(value)
+            } else if let Some((_, slot)) = callback_slot {
+                parse_forwarded_callback(
+                    token_stream,
+                    context,
+                    slot,
+                    expression_builder,
+                    string_table,
+                )?
+            } else {
+                None
+            };
 
         // A construction-shape slot keeps its literal unresolved until completion, and its ready
         // and retained arguments join the slot's numeric class.
@@ -937,7 +868,10 @@ fn parse_call_arguments_inner(
             input.stop_at_named_entry = true;
         }
 
-        let argument_result = create_expression_with_trailing_newline_policy(input);
+        let argument_result = match callback_argument {
+            Some(value) => Ok(value),
+            None => create_expression_with_trailing_newline_policy(input),
+        };
         let argument = match argument_result {
             Ok(value) => {
                 validate_argument_value(

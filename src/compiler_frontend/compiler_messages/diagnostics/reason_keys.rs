@@ -206,6 +206,8 @@ define_stable_reason_keys! {
     &InvalidMutableAccessReason::OverlappingAccess => "invalid_mutable_access.overlapping_access",
     &InvalidMutableAccessReason::AliasedValueRequiresExclusiveAccess => "invalid_mutable_access.aliased_value_requires_exclusive_access",
     &InvalidMutableAccessReason::RetainedMapKey => "invalid_mutable_access.retained_map_key",
+    &InvalidMutableAccessReason::RetainedByClosure => "invalid_mutable_access.retained_by_closure",
+    &InvalidMutableAccessReason::EditedIndirectlyByClosure => "invalid_mutable_access.edited_indirectly_by_closure",
     },
 
     InvalidConstAccessReason => {
@@ -596,6 +598,12 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
     &InvalidSignatureMemberReason::CallbackNestingLimit => "invalid_signature_member.callback_nesting_limit",
     &InvalidSignatureMemberReason::ExpectedHeadMemberBoundary => "invalid_signature_member.expected_head_member_boundary",
+    &InvalidSignatureMemberReason::ClosureBinderCount => "invalid_signature_member.closure_binder_count",
+    &InvalidSignatureMemberReason::ClosureWithoutCallbackSlot => "invalid_signature_member.closure_without_callback_slot",
+    &InvalidSignatureMemberReason::ForwardedCallbackFailure => "invalid_signature_member.forwarded_callback_failure",
+    &InvalidSignatureMemberReason::ForwardedCallbackFastMath => "invalid_signature_member.forwarded_callback_fast_math",
+    &InvalidSignatureMemberReason::CallbackAsValue => "invalid_signature_member.callback_as_value",
+    &InvalidSignatureMemberReason::ForwardedCallbackAccess => "invalid_signature_member.forwarded_callback_access",
     },
 
     InvalidFunctionSignatureReason => {
@@ -763,6 +771,8 @@ define_stable_reason_keys! {
         &InvalidTraitConformanceCode::ReceiverMutabilityMismatch => "invalid_trait_conformance.receiver_mutability_mismatch",
         &InvalidTraitConformanceCode::ParameterCountMismatch => "invalid_trait_conformance.parameter_count_mismatch",
         &InvalidTraitConformanceCode::ParameterModeMismatch => "invalid_trait_conformance.parameter_mode_mismatch",
+        &InvalidTraitConformanceCode::CallbackAccessMismatch => "invalid_trait_conformance.callback_access_mismatch",
+        &InvalidTraitConformanceCode::CallbackGuaranteeMismatch => "invalid_trait_conformance.callback_guarantee_mismatch",
         &InvalidTraitConformanceCode::ParameterTypeMismatch => "invalid_trait_conformance.parameter_type_mismatch",
         &InvalidTraitConformanceCode::ReturnCountMismatch => "invalid_trait_conformance.return_count_mismatch",
         &InvalidTraitConformanceCode::ReturnTypeMismatch => "invalid_trait_conformance.return_type_mismatch",
@@ -1061,7 +1071,6 @@ define_stable_reason_keys! {
         &DeferredFeatureCode::DeclaredRegion => "deferred_feature.declared_region",
         &DeferredFeatureCode::CallbackSlot => "deferred_feature.callback_slot",
         &DeferredFeatureCode::Channels => "deferred_feature.channels",
-        &DeferredFeatureCode::NotSuspendConstraint => "deferred_feature.not_suspend_constraint",
     },
 
     InvalidHtmlSlotContributionReason => {
@@ -1268,5 +1277,11 @@ define_stable_reason_keys! {
         &InvalidSourceConstraintReason::TrapEvidenceBeyondWitnessBound => "invalid_source_constraint.trap_evidence_beyond_witness_bound",
         &InvalidSourceConstraintReason::TrapEvidenceRecursiveCycle => "invalid_source_constraint.trap_evidence_recursive_cycle",
         &InvalidSourceConstraintReason::EscapingError => "invalid_source_constraint.escaping_error",
+        &InvalidSourceConstraintReason::UnknownSuspension => "invalid_source_constraint.unknown_suspension",
+        &InvalidSourceConstraintReason::SuspendingCallee => "invalid_source_constraint.suspending_callee",
+        &InvalidSourceConstraintReason::SuspensionBeyondWitnessBound => "invalid_source_constraint.suspension_beyond_witness_bound",
+        &InvalidSourceConstraintReason::SuspensionRecursiveCycle => "invalid_source_constraint.suspension_recursive_cycle",
+        &InvalidSourceConstraintReason::CallbackMayFail => "invalid_source_constraint.callback_may_fail",
+        &InvalidSourceConstraintReason::CallbackMayUseFastMath => "invalid_source_constraint.callback_may_use_fast_math",
     },
 }

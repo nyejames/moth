@@ -1,0 +1,15 @@
+Owner = (name String)
+Task = (owner Owner)
+
+assign {action {owner Owner}, owner Owner:
+    action(owner)
+}
+
+name {-> String:
+    priya = Owner("Priya")
+    task ~= Task(Owner("Rob"))
+    assign({owner: ~task.owner = owner}, priya)
+    return task.owner.name
+}
+
+io.line(name())

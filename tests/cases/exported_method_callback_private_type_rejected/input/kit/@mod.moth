@@ -1,0 +1,12 @@
+Hidden = (
+    title String,
+)
+
+$export
+Kid = (
+    title String,
+)
+
+show {this Kid, read {must NOT_FAIL, -> Hidden} -> String:
+    return read().title
+}

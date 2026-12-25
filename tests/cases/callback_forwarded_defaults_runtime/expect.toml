@@ -1,0 +1,9 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """Rob! Emmy? Huw! Priya.
+one
+two
+lonetwo"""

@@ -1478,6 +1478,12 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
             "@renderer rendered\nio.line([:[rendered(1)]])\n",
         ),
         (
+            "generic forming a closure over a runtime helper",
+            "@project name\nvalue {-> String: return name}\n",
+            "@helper value\npick {make {must NOT_FAIL, -> String} -> String: return make()}\n$export\nrendered type T {x T -> String: return pick({: return value()})}\n",
+            "@renderer rendered\nio.line([:[rendered(1)]])\n",
+        ),
+        (
             "ordinary runtime control",
             "@project name\nvalue {-> String: return name}\n",
             "@helper value\n$export\nrendered {-> String: return value()}\n",

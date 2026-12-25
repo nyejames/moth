@@ -46,6 +46,9 @@ use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, FunctionSignatureSyntax, ReturnChannelSyntax, ReturnSlotSyntax,
     SignatureMemberKind, SignatureMemberSyntax,
 };
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintSet, ExecutionConstraint, RequiredConstraints,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -55,6 +58,7 @@ use crate::compiler_frontend::type_coercion::parse_context::{
     cast_target_context_for_type_id, parse_expectation_for_type_id,
 };
 use crate::compiler_frontend::value_mode::ValueMode;
+use std::sync::Arc;
 
 /// Signature parsing shares the AST error lane because default values nest an explicit
 /// cursor over the frozen file-owned source owner.
@@ -76,6 +80,83 @@ pub(crate) struct UnresolvedReturnSlot {
     pub(crate) channel: ReturnChannelSyntax,
 }
 
+/// What a callback slot requires of the closures and callbacks it receives.
+///
+/// WHAT: the slot's own parameter names, access and defaults, its return contract and the
+///       guarantees its head declares.
+/// WHY: the function type carries types only, so two slots of one type can still name or
+///      default their inputs differently.
+#[derive(Clone, Debug)]
+pub struct CallbackContract {
+    pub signature: FunctionSignature,
+    pub(crate) constraints: ConstraintSet,
+    /// The parameter's own `must` spans, empty when another module declares it.
+    pub(crate) constraint_sites: RequiredConstraints,
+}
+
+/// Why a callback can't fill a slot whose function type it shares.
+pub(crate) struct CallbackMismatch {
+    pub(crate) kind: CallbackMismatchKind,
+    /// The slot's own site for the rule, or `None` when another module declares the slot.
+    pub(crate) site: Option<SourceSpan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallbackMismatchKind {
+    Access,
+    Guarantee(ExecutionConstraint),
+}
+
+impl CallbackContract {
+    /// What stops a callback with this contract from filling `slot`, if anything does.
+    ///
+    /// WHY: an implementation must accept every argument its caller was promised it could pass,
+    ///      so the comparison reverses for each callback input. The function type they share says
+    ///      nothing about access, so a slot that lends an input could otherwise reach a callback
+    ///      that edits it.
+    pub(crate) fn mismatch_with(&self, slot: &Self) -> Option<CallbackMismatch> {
+        let inputs = || {
+            self.signature
+                .parameters
+                .iter()
+                .zip(&slot.signature.parameters)
+        };
+        if let Some((_, given)) = inputs()
+            .find(|(input, given)| input.value_mode.is_mutable() != given.value_mode.is_mutable())
+        {
+            return Some(CallbackMismatch {
+                kind: CallbackMismatchKind::Access,
+                site: given.binding_span,
+            });
+        }
+        let missing = slot
+            .constraints
+            .iter()
+            .find(|constraint| {
+                // No callback may suspend, whatever its own head says.
+                *constraint != ExecutionConstraint::NotSuspend
+                    && !self.constraints.contains(*constraint)
+            })
+            .map(|constraint| CallbackMismatch {
+                kind: CallbackMismatchKind::Guarantee(constraint),
+                site: slot.constraint_sites.span(constraint),
+            });
+        missing.or_else(|| {
+            inputs().find_map(|(input, promised)| {
+                promised
+                    .callback
+                    .as_ref()?
+                    .mismatch_with(input.callback.as_ref()?)
+            })
+        })
+    }
+}
+
+pub(crate) struct UnresolvedCallbackContract {
+    pub(crate) signature: UnresolvedFunctionSignature,
+    pub(crate) constraints: RequiredConstraints,
+}
+
 /// Callable parameter facts retained only until its authored annotation is resolved.
 pub(crate) struct UnresolvedFunctionParameter {
     pub(crate) id: PathId,
@@ -85,6 +166,7 @@ pub(crate) struct UnresolvedFunctionParameter {
     pub(crate) value_mode: ValueMode,
     pub(crate) default: Option<ConstValueId>,
     pub(crate) binding_span: Option<SourceSpan>,
+    pub(crate) callback: Option<Box<UnresolvedCallbackContract>>,
 }
 
 /// Canonical callable parameter contract. Defaults retain content, not executable roots.
@@ -95,6 +177,8 @@ pub struct FunctionParameter {
     pub value_mode: ValueMode,
     pub default: Option<ConstValueId>,
     pub binding_span: Option<SourceSpan>,
+    /// Present exactly when this parameter receives a callback.
+    pub callback: Option<Arc<CallbackContract>>,
 }
 
 /// Short-lived return contract shell that owns parsed annotations until type resolution finishes.
@@ -190,8 +274,72 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
     default_mode: SignatureDefaultMode,
     path_fork: &mut PathInternerFork,
 ) -> SignatureResult<UnresolvedFunctionSignature> {
-    let mut parameters = Vec::with_capacity(syntax.parameters.len());
-    for parameter in &syntax.parameters {
+    signature_slots_from_syntax(
+        &syntax.parameters,
+        &syntax.return_contract,
+        syntax.evaluation,
+        source_owner,
+        expression_context,
+        type_interner,
+        expression_builder,
+        const_values,
+        string_table,
+        fallback_policy,
+        default_mode,
+        path_fork,
+    )
+}
+
+/// Build the slots of one callable head, whether a declaration's own or a nested callback's.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "signature lowering keeps the syntax, owner, scope, fallback policy and mutable state separate"
+)]
+fn signature_slots_from_syntax(
+    parameter_syntax: &[SignatureMemberSyntax],
+    return_syntax: &FunctionReturnContractSyntax,
+    evaluation: CallableEvaluation,
+    source_owner: &AstCursor,
+    expression_context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    string_table: &mut StringTable,
+    fallback_policy: SignatureTypeFallbackPolicy,
+    default_mode: SignatureDefaultMode,
+    path_fork: &mut PathInternerFork,
+) -> SignatureResult<UnresolvedFunctionSignature> {
+    let mut parameters = Vec::with_capacity(parameter_syntax.len());
+    for parameter in parameter_syntax {
+        if let SignatureMemberKind::Callback(slot) = &parameter.kind {
+            let signature = signature_slots_from_syntax(
+                &slot.parameters,
+                &slot.return_contract,
+                CallableEvaluation::default(),
+                source_owner,
+                expression_context,
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                fallback_policy,
+                default_mode,
+                path_fork,
+            )?;
+            parameters.push(UnresolvedFunctionParameter {
+                id: parameter.id,
+                type_id: builtin_type_ids::NONE,
+                type_syntax: None,
+                value_mode: parameter.value_mode,
+                default: None,
+                binding_span: parameter.span,
+                callback: Some(Box::new(UnresolvedCallbackContract {
+                    signature,
+                    constraints: slot.constraints,
+                })),
+            });
+            continue;
+        }
         let declaration = signature_member_to_declaration(
             parameter,
             source_owner,
@@ -212,10 +360,11 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
             value_mode: declaration.value_mode,
             default: declaration.value.default(),
             binding_span: declaration.binding_span,
+            callback: None,
         });
     }
 
-    let return_contract = match &syntax.return_contract {
+    let return_contract = match return_syntax {
         FunctionReturnContractSyntax::Returns(return_slots) => {
             let mut returns = Vec::with_capacity(return_slots.len());
             for return_slot in return_slots {
@@ -236,7 +385,7 @@ pub(crate) fn function_signature_from_syntax_with_unresolved_types(
     Ok(UnresolvedFunctionSignature {
         parameters,
         return_contract,
-        evaluation: syntax.evaluation,
+        evaluation,
     })
 }
 
@@ -440,6 +589,26 @@ pub(crate) fn deferred_callback_slots(
                     deferred_callback_slots(&variant.fields, diagnostics);
                 }
             }
+        }
+    }
+}
+
+/// Report callback parameters that a function or trait requirement can't declare.
+///
+/// A retained callback could outlive its captures, and nothing checks that yet.
+pub(crate) fn unsupported_callback_parameters(
+    members: &[SignatureMemberSyntax],
+    diagnostics: &mut crate::compiler_frontend::compiler_messages::DiagnosticBag,
+) {
+    for member in members {
+        let SignatureMemberKind::Callback(slot) = &member.kind else {
+            deferred_callback_slots(std::slice::from_ref(member), diagnostics);
+            continue;
+        };
+        if slot.retention.is_some() {
+            diagnostics.push(deferred_callback_slot(member.span));
+        } else {
+            unsupported_callback_parameters(&slot.parameters, diagnostics);
         }
     }
 }

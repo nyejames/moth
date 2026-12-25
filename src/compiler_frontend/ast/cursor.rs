@@ -626,6 +626,17 @@ impl<'a> AstCursor<'a> {
         Ok(cursor)
     }
 
+    /// Return to a source range that an earlier parse of the same body already bounded.
+    ///
+    /// WHY: `nested_cursor` only reaches the segment this cursor is on, and a body can have
+    ///      moved past the segment that holds the range.
+    pub(crate) fn revisit(&self, range: TokenRange) -> Result<Self, TokenRangeError> {
+        let source = TokenCursor::new(self.source_tokens(), range)?;
+        let mut cursor = Self::new_with_owner(source, self.canonical_owner.clone());
+        cursor.payload_strings = self.payload_strings;
+        Ok(cursor)
+    }
+
     /// Use the declaration parser's whitespace-free head runs without copying their tokens.
     pub(crate) fn signature_default_cursor(
         &self,

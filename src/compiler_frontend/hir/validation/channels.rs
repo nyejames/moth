@@ -13,6 +13,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::expression_store::HirValueRange;
@@ -49,7 +50,43 @@ impl HirValidator<'_> {
             CallTarget::CrossModule(identity) => {
                 self.module.function_ids_by_origin.get(identity).copied()
             }
-            CallTarget::External(_) => None,
+            CallTarget::External(_) | CallTarget::Callback(_) => None,
+        }
+    }
+
+    /// Check a callback call against its first operand, whose type is the callee's signature.
+    ///
+    /// A closure effect has no callee, so only its number of captures is checked.
+    fn validate_callback_operands(
+        &self,
+        target: &CallTarget,
+        args: &[HirValueId],
+    ) -> Result<(), InfrastructureFailure> {
+        let CallTarget::Callback(contract) = target else {
+            return Ok(());
+        };
+        let Some(summary) = self.module.callback_call_summaries.get(contract) else {
+            return Err(self.error_with_hir("Callback call has no published contract"));
+        };
+        if self.module.closure_effects.contains_key(contract) {
+            return if summary.parameters.len() == args.len() {
+                Ok(())
+            } else {
+                Err(self.error_with_hir("Closure effect does not match its captures"))
+            };
+        }
+        let mut operands = Vec::with_capacity(args.len());
+        for arg in args {
+            operands.push(self.expression_row(*arg)?.ty);
+        }
+        let matches_slot = operands.split_first().is_some_and(|(callee, actuals)| {
+            matches!(self.type_environment.get(*callee), Some(TypeDefinition::Function(slot))
+                if slot.parameters.iter().map(|parameter| parameter.type_id).eq(actuals.iter().copied()))
+        });
+        if matches_slot {
+            Ok(())
+        } else {
+            Err(self.error_with_hir("Callback operands do not match the callee's function type"))
         }
     }
 
@@ -71,7 +108,7 @@ impl HirValidator<'_> {
     ) -> Result<Option<TypeId>, InfrastructureFailure> {
         let args = self.value_ids(args)?;
         for arg in args {
-            self.validate_expression(*arg, anchor)?;
+            self.validate_call_operand(*arg, anchor)?;
         }
         if let CallTarget::External(function_id) = target {
             if let Some(op) = CollectionBuiltinOp::from_external_function_id(*function_id) {
@@ -173,6 +210,7 @@ impl HirValidator<'_> {
             }
             return Ok(None);
         }
+        self.validate_callback_operands(target, args)?;
         let local_function_id = self.local_call_target(target);
         let Some(function_id) = local_function_id else {
             let contract = self
@@ -257,9 +295,10 @@ impl HirValidator<'_> {
     ) -> Result<(), InfrastructureFailure> {
         let args = self.value_ids(args)?;
         for arg in args {
-            self.validate_expression(*arg, anchor)?;
+            self.validate_call_operand(*arg, anchor)?;
         }
 
+        self.validate_callback_operands(target, args)?;
         let local_function_id = self.local_call_target(target);
 
         if let Some(function_id) = local_function_id {

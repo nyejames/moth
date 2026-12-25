@@ -1,0 +1,81 @@
+MyError = (detail String)
+read {source {-> I32, MyError!} -> I32, MyError!:
+    return source()!
+}
+read_pair {source {-> I32, String, MyError!} -> I32, String, MyError!:
+    number, text = source()!
+    return number, text
+}
+pair {bad Bool -> String:
+    number, text = read_pair({:
+        if bad {
+            return! MyError("pair")
+        }
+        return 7, "seven"
+    }) catch |err| {
+        return copy err.detail
+    }
+    return [:[number][text]]
+}
+first {source {-> I32, String} -> String:
+    number, text = source()
+    return [:[number][text]]
+}
+check {rule {-> MyError!} -> String:
+    rule() catch |error| {
+        return error.detail
+    }
+    return "fine"
+}
+go {bad Bool -> String:
+    value = read({:
+        if bad {
+            return! MyError("typed")
+        }
+        return 4
+    }) catch then 0
+    return [:[value] [first({: return 3, "x"})] [check({:
+        if bad {
+            return! MyError("d")
+        }
+    })]]
+}
+
+stop {ok Bool, text String, halt {input String -> !} -> String:
+    if ok {
+        return text
+    }
+    halt(text)
+}
+
+fail type T {value T, halt {input T -> !} -> !:
+    halt(value)
+}
+
+finish {ok Bool -> String:
+    if ok {
+        return "kept"
+    }
+    fail("gone", {input: assert(false, input)})
+}
+
+twice {action {}:
+    action()
+    action()
+}
+
+count ~I32 = 0
+twice({:
+    if count > 0 {
+        return
+    }
+    ~count = 5
+})
+
+io.line([: results
+    typed=[go(true)]
+    fine=[go(false)]
+    never=[stop(true, "text", {input: assert(false, input)})] [finish(true)]
+    zero=[count]
+    pairs=[pair(true)] [pair(false)]
+])

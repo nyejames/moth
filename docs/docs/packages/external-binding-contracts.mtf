@@ -2,10 +2,10 @@ External binding packages expose typed functions, constants and opaque types imp
 
 Foreign bindings include native Rust host bindings
 through Lappet, browser-only JavaScript bindings and Wasm bindings. User-owned
-foreign implementations are untrusted for `must NOT_USE_FAST_MATH` and `must NOT_FAIL`
-proofs. Compiler-maintained packages or approved vendored Rust libraries can have
+foreign implementations are untrusted for `must NOT_USE_FAST_MATH`, `must NOT_FAIL` and
+`must NOT_SUSPEND` proofs. Compiler-maintained packages or approved vendored Rust libraries can have
 compiler-authorised, per-callable constraint evidence. A trusted package does
-not make each of its functions infallible or free of fast numeric behaviour.
+not make each of its functions infallible, free of fast numeric behaviour or free of waits.
 See @#package-origins-and-backing (Package origins and backing) and
 @../directives/#constraints (Constraints).
 

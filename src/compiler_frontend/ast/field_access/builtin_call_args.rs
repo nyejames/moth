@@ -121,6 +121,7 @@ pub(super) fn builtin_argument_expectations(
             expected_type,
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
+            callback: None,
         })
         .collect()
 }

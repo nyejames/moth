@@ -39,7 +39,7 @@ use crate::compiler_frontend::compiler_messages::render::terse::format_terse_dia
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalFunctionDef, ExternalFunctionLowerings, ExternalJsLowering,
-    ExternalNumericContract, ExternalReturnSlot, ExternalSignatureType,
+    ExternalNumericContract, ExternalReturnSlot, ExternalSignatureType, ExternalSuspension,
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -97,6 +97,7 @@ impl RawFixedF64Function {
             ),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings {
                 js: Some(ExternalJsLowering::RuntimeFunction(
                     self.js_helper.to_owned(),

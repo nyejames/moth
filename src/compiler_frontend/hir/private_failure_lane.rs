@@ -21,6 +21,7 @@ use crate::compiler_frontend::hir::blocks::{HirBlock, HirLocal};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpression, HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::failure_facts::HirBuiltinFailureBoundary;
+use crate::compiler_frontend::hir::functions::HirFunctionOrigin;
 use crate::compiler_frontend::hir::hir_builder::{
     CatchHandlerRecord, CatchHandlerTarget, CatchProtectedCall,
 };
@@ -324,6 +325,7 @@ impl LaneInstaller<'_> {
                 CallTarget::CrossModule(_)
                     | CallTarget::ModulePrivate(_)
                     | CallTarget::Generated(_)
+                    | CallTarget::Callback(_)
             )
         {
             // These projections were bound before summary convergence. Installing the
@@ -689,7 +691,8 @@ impl LaneInstaller<'_> {
             CallTarget::Local(function_id) => Ok(self.lane_functions.contains(function_id)),
             CallTarget::CrossModule(_)
             | CallTarget::ModulePrivate(_)
-            | CallTarget::Generated(_) => Ok(self.call_summary(target)?.escapes_builtin_failure),
+            | CallTarget::Generated(_)
+            | CallTarget::Callback(_) => Ok(self.call_summary(target)?.escapes_builtin_failure),
             CallTarget::External(_) => Ok(false),
         }
     }
@@ -707,6 +710,7 @@ impl LaneInstaller<'_> {
             CallTarget::Generated(identity) => {
                 self.hir.generated_call_summaries.get(identity.as_ref())
             }
+            CallTarget::Callback(contract) => self.hir.callback_call_summaries.get(contract),
             CallTarget::External(_) => None,
         };
         summary.ok_or_else(|| {
@@ -843,7 +847,13 @@ fn private_lane_functions(
                     ),
                 )
             })?;
-        if summary.escapes_builtin_failure {
+        // Every caller of a closure reads the lane its callback signature promises, whatever this
+        // body proves about itself.
+        let is_closure = matches!(
+            hir.function_origins.get(&function.id),
+            Some(HirFunctionOrigin::Closure { .. })
+        );
+        if summary.escapes_builtin_failure || is_closure {
             lane_functions.insert(function.id);
         }
     }

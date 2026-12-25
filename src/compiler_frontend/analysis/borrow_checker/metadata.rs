@@ -639,6 +639,7 @@ impl<'a> BorrowChecker<'a> {
                     uses_fast_semantics: false,
                     may_trap: false,
                     may_fail: false,
+                    may_suspend: false,
                 },
             );
         }
@@ -992,6 +993,9 @@ impl<'a> BorrowChecker<'a> {
                 CallTarget::Generated(identity) => format!(
                     "Borrow checker is missing the call summary for generated function {identity:?}"
                 ),
+                CallTarget::Callback(contract) => format!(
+                    "Borrow checker is missing the call summary for callback contract {contract:?}"
+                ),
                 CallTarget::External(_) => unreachable!("host mutation is checked separately"),
             })
         })?;
@@ -1003,6 +1007,7 @@ impl<'a> BorrowChecker<'a> {
                 CallTarget::CrossModule(origin) => format!("imported call summary for {origin:?}"),
                 CallTarget::ModulePrivate(identity) => format!("module-private call summary for {identity:?}"),
                 CallTarget::Generated(identity) => format!("generated call summary for {identity:?}"),
+                CallTarget::Callback(contract) => format!("callback call summary for {contract:?}"),
                 CallTarget::External(_) => unreachable!("host mutation is checked separately"),
             };
             self.diagnostics.internal_error(format!(

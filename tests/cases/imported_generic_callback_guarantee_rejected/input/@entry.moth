@@ -1,0 +1,3 @@
+@kit tag
+
+io.line([:[tag(1, {input: return input + 1})]])

@@ -1,0 +1,15 @@
+run {action {}, -> Error!:
+    action()
+}
+
+table ~[String = I32] = [=]
+names ~[String] = []
+word = [:w]
+~names.push(word)
+~table.set(word, 1) catch {}
+run({: ~names.push("b")}) catch {}
+
+io.line([: keys
+    length=[table.length]
+    names=[names.length()]
+])

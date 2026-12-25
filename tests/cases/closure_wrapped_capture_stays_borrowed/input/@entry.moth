@@ -1,0 +1,27 @@
+Owner = (name String)
+Task = (owner Owner)
+
+run {action {}:
+    action()
+}
+
+-- The list holds no `Task` before the call, so the new one is the only link to `owner`.
+collect {owner Owner -> [Task]:
+    tasks ~[Task] = []
+    run({: ~tasks.push(Task(owner))})
+    return tasks
+}
+
+first_name {tasks [Task] -> String:
+    task = tasks.get(0) catch then Task(Owner("none"))
+    return task.owner.name
+}
+
+name {-> String:
+    priya ~= Owner("Priya")
+    tasks = collect(priya)
+    ~priya.name = "Rob"
+    return first_name(tasks)
+}
+
+io.line(name())

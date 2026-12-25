@@ -1,11 +1,37 @@
 //! Per-scope local declaration mutation for AST scope contexts.
 
 use super::*;
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
+use std::sync::Arc;
 
 impl ScopeContext {
     // --------------------------
     //  Local mutation
     // --------------------------
+
+    /// Publish a callable's parameters into its body frame, with the contracts of its callbacks.
+    pub(crate) fn install_parameters(
+        &mut self,
+        parameters: &[FunctionParameter],
+        path_fork: &PathInternerFork,
+        string_table: &StringTable,
+    ) -> Result<(), DiagnosticDraft> {
+        self.set_local_declarations(
+            parameters
+                .iter()
+                .map(FunctionParameter::to_local_declaration)
+                .collect(),
+            path_fork,
+            string_table,
+        )?;
+        let mut arena = self.arena.borrow_mut();
+        for parameter in parameters {
+            if let Some(contract) = &parameter.callback {
+                arena.register_callback(parameter.id, parameter.type_id, Arc::clone(contract));
+            }
+        }
+        Ok(())
+    }
 
     /// Replace the declarations in the current scope frame.
     ///

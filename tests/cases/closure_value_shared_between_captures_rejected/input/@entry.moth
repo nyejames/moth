@@ -1,0 +1,19 @@
+Kid = (title String)
+Model = (kid Kid)
+
+get {make {-> Kid} -> Kid:
+    return make()
+}
+
+run {action {}:
+    action()
+}
+
+first ~[Kid] = []
+second ~[Kid] = []
+run({:
+    kid = Kid("both")
+    ~first.push(kid)
+    ~second.push(kid)
+})
+io.line([:[first.length()][second.length()]])

@@ -24,13 +24,13 @@ use super::test_support::{
     empty_fields, module_origin, nominal_origins_map, path, register_struct, struct_origin,
     this_type, trait_binding, trait_origin, trait_origins_map, trait_root,
 };
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::{
     AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, ResolvedPublicTypeRootTable,
-    ResolvedTraitParameterFact, ResolvedTraitReceiverFact, ResolvedTraitRequirementFact,
-    ResolvedTraitSourceFact, TraitReceiverAccessKind,
+    ResolvedTraitSourceFact,
 };
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
@@ -50,9 +50,12 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::{
+    ResolvedTraitRequirement, TraitReceiverRequirement,
+};
 use crate::compiler_frontend::traits::environment::{CoreTraitKind, TraitEnvironment};
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
-use crate::compiler_frontend::traits::ids::TraitId;
+use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -60,13 +63,16 @@ use rustc_hash::FxHashMap;
 
 fn requirement(
     name: &str,
-    receiver: ResolvedTraitReceiverFact,
-    parameters: Vec<ResolvedTraitParameterFact>,
+    receiver: TraitReceiverRequirement,
+    parameters: Vec<FunctionParameter>,
     return_contract: FunctionReturnContract,
     string_table: &mut StringTable,
-) -> ResolvedTraitRequirementFact {
-    ResolvedTraitRequirementFact {
+) -> ResolvedTraitRequirement {
+    ResolvedTraitRequirement {
+        id: TraitRequirementId(0),
+        span: None,
         constraints: Default::default(),
+        constraint_sites: Default::default(),
         name: string_table.intern(name),
         receiver,
         parameters,
@@ -74,18 +80,12 @@ fn requirement(
     }
 }
 
-fn receiver_immutable(this_type: TypeId) -> ResolvedTraitReceiverFact {
-    ResolvedTraitReceiverFact {
-        access: TraitReceiverAccessKind::Immutable,
-        this_type,
-    }
+fn receiver_immutable(this_type: TypeId) -> TraitReceiverRequirement {
+    TraitReceiverRequirement::Immutable { this_type }
 }
 
-fn receiver_mutable(this_type: TypeId) -> ResolvedTraitReceiverFact {
-    ResolvedTraitReceiverFact {
-        access: TraitReceiverAccessKind::Mutable,
-        this_type,
-    }
+fn receiver_mutable(this_type: TypeId) -> TraitReceiverRequirement {
+    TraitReceiverRequirement::Mutable { this_type }
 }
 
 fn param(
@@ -94,11 +94,14 @@ fn param(
     type_id: TypeId,
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
-) -> ResolvedTraitParameterFact {
-    ResolvedTraitParameterFact {
-        name: path(name, string_table, path_fork),
+) -> FunctionParameter {
+    FunctionParameter {
+        id: path(name, string_table, path_fork),
         value_mode,
         type_id,
+        default: None,
+        binding_span: None,
+        callback: None,
     }
 }
 

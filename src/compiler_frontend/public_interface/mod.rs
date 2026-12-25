@@ -97,8 +97,8 @@ pub(crate) use model::{
     PublicEvidenceRecord, PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
     PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterTypeSlot,
     PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
-    TraitSurfaceTypeIdentity,
+    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
+    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
 #[cfg(test)]
 pub(crate) use model::{LocalPublicInterface, PublicChoiceVariantSurface};

@@ -6,6 +6,8 @@
 //! same final argument policy even though they build different AST nodes afterward. Named and
 //! positional syntax is owned by `call_arguments` and is not reconstructed here.
 
+use std::sync::Arc;
+
 use crate::compiler_frontend::ast::const_values::store::{
     ConstValueId, ConstValueStore, ConstValueStoreError,
 };
@@ -15,15 +17,15 @@ use crate::compiler_frontend::ast::expressions::call_argument::{
 };
 use crate::compiler_frontend::ast::expressions::constructor_views::ConstructorField;
 use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOperationView, ExpressionView,
-    OwnedExpr,
+    AstExpressionBuilder, ExpressionConstructionFailure, ExpressionOp, ExpressionOperationView,
+    ExpressionView, OwnedExpr,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::KnownShapeId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets;
 
-use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
+use crate::compiler_frontend::ast::statements::functions::{CallbackContract, FunctionParameter};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::{
@@ -44,6 +46,7 @@ use crate::compiler_frontend::type_coercion::compatibility::{
     TypeCompatibilityCache, TypeCompatibilityMode,
 };
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_declared_type;
+use crate::compiler_frontend::value_mode::ValueMode;
 
 pub(crate) enum CallValidationError {
     Diagnostic(DiagnosticDraft),
@@ -289,6 +292,8 @@ pub(crate) struct ParameterExpectation {
     pub expected_type: ExpectedParameterType,
     pub access_mode: ExpectedAccessMode,
     pub default_value: Option<ParameterDefault>,
+    /// What the parameter requires of a closure or callback it receives.
+    pub callback: Option<Arc<CallbackContract>>,
 }
 
 enum CallTypeValidation<'a> {
@@ -333,6 +338,7 @@ pub(crate) fn expectations_from_user_parameters(
                 ExpectedAccessMode::Shared
             },
             default_value: parameter.default.map(ParameterDefault::Folded),
+            callback: parameter.callback.clone(),
         })
         .collect()
 }
@@ -382,6 +388,7 @@ fn parameter_expectation_from_external(
             ExternalAccessKind::Mutable => ExpectedAccessMode::Mutable,
         },
         default_value: None,
+        callback: None,
     }
 }
 
@@ -420,6 +427,7 @@ fn parameter_expectation_from_constructor_field(
         expected_type: ExpectedParameterType::Known(type_id),
         access_mode: ExpectedAccessMode::Shared,
         default_value: field.default_value,
+        callback: None,
     }
 }
 
@@ -690,7 +698,7 @@ fn resolve_call_arguments_with_type_policy(
     // ------------------------
     let mut ordered = Vec::with_capacity(expectations.len());
     for (slot, expectation) in expectations.iter().enumerate() {
-        let Some(argument) = resolved[slot].take() else {
+        let Some(mut argument) = resolved[slot].take() else {
             if matches!(
                 expectation.default_value,
                 Some(ParameterDefault::PendingConst)
@@ -707,9 +715,23 @@ fn resolve_call_arguments_with_type_policy(
                 InfrastructureFailure::internal(CompilerStage::AstConstruction, message).into(),
             );
         };
-        let actual_type_id = expression_builder
-            .view_owned(argument.value)?
-            .require_single(call_value_receiver(diagnostics.kind))?;
+        let value = expression_builder.view_owned(argument.value)?;
+        let actual_type_id = value.require_single(call_value_receiver(diagnostics.kind))?;
+        // A generic call reads a closure against the template's slot, whose types it then settles.
+        let actual_type_id = match (value.operation(), &expectation.expected_type) {
+            (ExpressionOperationView::Closure(closure), ExpectedParameterType::Known(slot))
+                if *slot != actual_type_id =>
+            {
+                argument.value = expression_builder.append_expression(
+                    ExpressionOp::Closure(closure),
+                    argument.span,
+                    *slot,
+                    ValueMode::ImmutableOwned,
+                )?;
+                *slot
+            }
+            _ => actual_type_id,
+        };
 
         let passing_mode = classify_call_passing_mode(
             &diagnostics,

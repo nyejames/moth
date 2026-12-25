@@ -1,0 +1,64 @@
+@kit EditMessage, forward_send, send
+
+shown {message EditMessage -> String:
+    if message {
+        case Rename |id, text|: return [:rename [id] [text]]
+        case Close: return "close"
+    }
+}
+
+id = 7
+io.line(shown(send({text: return EditMessage::Rename(id, copy text)}, "Priya")))
+io.line(shown(forward_send(
+    {text:
+        if text is "" { return EditMessage::Close }
+        return EditMessage::Rename(id, copy text)
+    },
+    "",
+)))
+
+prepare {log ~String, name String -> String:
+    ~log = [:[log][name] ]
+    return copy name
+}
+
+repeated {before String, step {-> String}, count I32, after String -> String:
+    result ~= copy before
+    loop 0 to count |index| {
+        ~result = [:[result][step()]]
+    }
+    return [:[result][after]]
+}
+
+-- Work before a closure runs once in written order, however often the closure runs.
+ordered {count I32 -> String:
+    log ~= ""
+    calls ~= 0
+    name = prepare(~log, "name")
+    result = repeated(prepare(~log, "before"), {:
+        ~calls += 1
+        return [:-[name][calls]-]
+    }, count, prepare(~log, "after"))
+    return [:[log][result] [calls]]
+}
+io.line(ordered(0))
+io.line(ordered(1))
+io.line(ordered(2))
+
+found {key String -> String, Error!:
+    if key is "missing" { return! Error("missing key") }
+    return copy key
+}
+
+-- The lookup fails before the closure exists, so nothing is called.
+looked_up {key String, calls ~I32 -> String, Error!:
+    name = found(key)!
+    return repeated("", {:
+        ~calls += 1
+        return copy name
+    }, 1, "")
+}
+calls ~I32 = 0
+passed = looked_up("present", ~calls) catch then "failed"
+failed = looked_up("missing", ~calls) catch then "failed"
+io.line([:[passed] [failed] [calls]])

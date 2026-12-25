@@ -2,7 +2,7 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-DEFERRED-0001"]
-message_contains = ["Callback slots are not supported yet."]
+message_contains = ["Keeping a callback after its call is not supported yet."]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-DEFERRED-0001"

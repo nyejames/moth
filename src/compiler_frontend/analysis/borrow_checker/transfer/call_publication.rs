@@ -677,7 +677,9 @@ impl CorrelatedResultViews {
                         .iter()
                         .any(|&(field, _)| {
                             state.alloc_group_is_explicit(id, field)
-                                || state.retained_lazy_child(id, field).is_some()
+                                || state
+                                    .interned_child(id, field)
+                                    .is_some_and(|child| state.has_retained_facts(child))
                         });
                     if explicit && seen.insert((child, id)) {
                         children.push(StoredValue {

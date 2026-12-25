@@ -1,0 +1,12 @@
+Kid = (
+    title String,
+)
+
+edit {kid ~Kid, change {must NOT_FAIL, target ~Kid, label String}:
+    change(~kid, "Rob")
+}
+
+kid ~= Kid("Priya")
+edit(~kid, {target, label: ~target.title = copy label})
+edit(~kid, {target, label: ~target.title = label})
+io.line(kid.title)

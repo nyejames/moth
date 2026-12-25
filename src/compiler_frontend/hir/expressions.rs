@@ -18,7 +18,7 @@ use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::hir::expression_store::{
     HirMapEntryRange, HirStringPieceRange, HirStructFieldRange, HirValueRange, HirVariantFieldRange,
 };
-use crate::compiler_frontend::hir::ids::{ChoiceId, HirValueId, RegionId, StructId};
+use crate::compiler_frontend::hir::ids::{ChoiceId, FunctionId, HirValueId, RegionId, StructId};
 use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::source::SourceSpan;
@@ -90,6 +90,11 @@ impl HirMapOp {
             HirMapOp::Clear => "clear",
             HirMapOp::Length => "length",
         }
+    }
+
+    /// Whether the operation writes only whole entries and hands none of them back.
+    pub(crate) fn only_replaces_entries(self) -> bool {
+        matches!(self, HirMapOp::Set | HirMapOp::Clear)
     }
 
     /// Whether the operation mutates the receiver map.
@@ -214,6 +219,24 @@ pub enum HirExpressionKind {
     ///       preserved before the literal value is produced.
     /// WHY: map literals are first-class compiler-owned values, not external calls.
     MapLiteral(HirMapEntryRange),
+
+    // -------------------------
+    //  Callbacks
+    // -------------------------
+    /// Form a callback from a private body function and its captured bindings.
+    ///
+    /// WHAT: every capture loads one whole binding. `body` takes the captures as leading
+    ///       parameters, then the invocation arguments. The first `exclusive` captures are
+    ///       bindings the body may write.
+    /// WHY: the captures stay ordinary operands, so formation checks their access like any
+    ///      other read and holds it for the call.
+    Closure {
+        body: FunctionId,
+        captures: HirValueRange,
+        exclusive: u32,
+        /// How many of the exclusive captures, from the first, may have text changed in place.
+        edits_text: u32,
+    },
 }
 
 impl HirExpressionKind {

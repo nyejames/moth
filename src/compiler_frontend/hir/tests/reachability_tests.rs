@@ -13,7 +13,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings,
-    ExternalNumericContract, ExternalPackageRegistry, ExternalSignatureType,
+    ExternalNumericContract, ExternalPackageRegistry, ExternalSignatureType, ExternalSuspension,
 };
 use crate::compiler_frontend::external_packages::{external_never, external_returns};
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -68,6 +68,7 @@ fn direct_external_calls_retains_lowered_call_and_invoke_sites_in_order() {
             return_contract: external_returns(vec![], None),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("infallible external fixture must register");
@@ -78,6 +79,7 @@ fn direct_external_calls_retains_lowered_call_and_invoke_sites_in_order() {
             return_contract: external_returns(vec![], Some(ExternalSignatureType::BuiltinError)),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("fallible external fixture must register");
@@ -1843,6 +1845,7 @@ runner {  -> !:
             return_contract: external_never(),
             const_eval: None,
             numeric_contract: ExternalNumericContract::Unknown,
+            suspension: ExternalSuspension::Unknown,
             lowerings: ExternalFunctionLowerings::default(),
         })
         .expect("synthetic Never binding should register");

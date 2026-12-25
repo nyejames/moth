@@ -5,6 +5,7 @@
 //! WHY: trait declarations and evidence have a focused lookup surface separate from value and
 //!      nominal type declarations.
 
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::execution_constraints::{ConstraintSet, RequiredConstraints};
@@ -12,7 +13,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
-use crate::compiler_frontend::value_mode::ValueMode;
 
 /// Source/visibility ownership for a resolved trait definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +32,9 @@ pub(crate) struct ResolvedTraitRequirement {
     pub(crate) id: TraitRequirementId,
     pub(crate) name: StringId,
     pub(crate) receiver: TraitReceiverRequirement,
-    pub(crate) parameters: Vec<ResolvedTraitParameter>,
+    /// The parameters after the receiver. Defaults on a callback's inputs mean nothing here,
+    /// because only the selected method invokes the callback.
+    pub(crate) parameters: Vec<FunctionParameter>,
     pub(crate) return_contract: FunctionReturnContract,
     /// The guarantees every selected method must prove: the trait's own and this requirement's.
     pub(crate) constraints: ConstraintSet,
@@ -49,16 +51,6 @@ pub(crate) struct ResolvedTraitRequirement {
 pub(crate) enum TraitReceiverRequirement {
     Immutable { this_type: TypeId },
     Mutable { this_type: TypeId },
-}
-
-/// One non-receiver requirement parameter.
-#[derive(Clone, Debug)]
-#[allow(dead_code)] // Parameter names and spans remain available for precise diagnostics.
-pub(crate) struct ResolvedTraitParameter {
-    pub(crate) name: PathId,
-    pub(crate) value_mode: ValueMode,
-    pub(crate) type_id: TypeId,
-    pub(crate) span: Option<SourceSpan>,
 }
 
 /// Complete resolved trait definition.

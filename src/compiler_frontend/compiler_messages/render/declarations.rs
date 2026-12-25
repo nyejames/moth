@@ -76,6 +76,28 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::CallbackNestingLimit => {
             "Callback signatures are nested too deeply.".to_string()
         }
+        InvalidSignatureMemberReason::ClosureBinderCount => {
+            "A closure must name each input its callback parameter declares, in order.".to_string()
+        }
+        InvalidSignatureMemberReason::ClosureWithoutCallbackSlot => {
+            "A closure can only be passed to a parameter that declares a callback signature."
+                .to_string()
+        }
+        InvalidSignatureMemberReason::ForwardedCallbackFailure => {
+            "This callback and its receiving parameter disagree about `must NOT_FAIL`. Declare it in both signatures."
+                .to_string()
+        }
+        InvalidSignatureMemberReason::ForwardedCallbackFastMath => {
+            "This callback and its receiving parameter disagree about `must NOT_USE_FAST_MATH`. Declare it in both signatures."
+                .to_string()
+        }
+        InvalidSignatureMemberReason::CallbackAsValue => {
+            "A callback can only be called or passed to another callback parameter.".to_string()
+        }
+        InvalidSignatureMemberReason::ForwardedCallbackAccess => {
+            "This callback and its receiving parameter disagree about which inputs are `~`. Give each input the same access in both signatures."
+                .to_string()
+        }
         InvalidSignatureMemberReason::ExpectedHeadMemberBoundary => {
             "Expected `,`, `->` or `}` after the parameter or receiver.".to_string()
         }

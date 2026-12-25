@@ -37,6 +37,7 @@ pub(crate) enum LabelDraftMessage {
     EarlierCaptureBinding,
     ConflictingAccess,
     MapKeyUse,
+    CapturedValueDeclared,
     /// The earlier entry whose known key a later entry repeats.
     EarlierMapKey,
     ConstReferenceAcquired,
@@ -91,6 +92,12 @@ pub(crate) enum LabelDraftMessage {
     ConformanceConstraint,
     /// The trait's own `must` for the guarantee a conformance requires.
     TraitConstraint,
+    /// A closure that fails a guarantee it owes.
+    ClosureConstraint,
+    /// The callback parameter's own `must` for a guarantee a callback owes.
+    CallbackConstraint,
+    /// The callback input that a closure leaves out.
+    UnnamedCallbackInput,
     EarlierConstraint,
     EarlierDocumentation,
     ConstraintEvidence,
@@ -111,6 +118,10 @@ impl LabelMessageCode {
     pub(super) const CONFORMANCE_CONSTRAINT: Self = Self(55);
     pub(super) const TRAIT_CONSTRAINT: Self = Self(56);
     pub(super) const EARLIER_DOCUMENTATION: Self = Self(57);
+    pub(super) const CLOSURE_CONSTRAINT: Self = Self(58);
+    pub(super) const CALLBACK_CONSTRAINT: Self = Self(59);
+    pub(super) const CAPTURED_VALUE_DECLARED: Self = Self(60);
+    pub(super) const UNNAMED_CALLBACK_INPUT: Self = Self(61);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -185,6 +196,7 @@ impl LabelMessageCode {
             Self::EARLIER_CAPTURE_BINDING => "EARLIER_CAPTURE_BINDING",
             Self::CONFLICTING_ACCESS => "CONFLICTING_ACCESS",
             Self::MAP_KEY_USE => "MAP_KEY_USE",
+            Self::CAPTURED_VALUE_DECLARED => "CAPTURED_VALUE_DECLARED",
             Self::CONST_REFERENCE_ACQUIRED => "CONST_REFERENCE_ACQUIRED",
             Self::CONST_INVALIDATING_WRITE => "CONST_INVALIDATING_WRITE",
             #[cfg(test)]
@@ -218,6 +230,9 @@ impl LabelMessageCode {
             Self::REQUIRED_CONSTRAINT => "REQUIRED_CONSTRAINT",
             Self::CONFORMANCE_CONSTRAINT => "CONFORMANCE_CONSTRAINT",
             Self::TRAIT_CONSTRAINT => "TRAIT_CONSTRAINT",
+            Self::CLOSURE_CONSTRAINT => "CLOSURE_CONSTRAINT",
+            Self::CALLBACK_CONSTRAINT => "CALLBACK_CONSTRAINT",
+            Self::UNNAMED_CALLBACK_INPUT => "UNNAMED_CALLBACK_INPUT",
             Self::EARLIER_CONSTRAINT => "EARLIER_CONSTRAINT",
             Self::EARLIER_DOCUMENTATION => "EARLIER_DOCUMENTATION",
             Self::CONSTRAINT_EVIDENCE => "CONSTRAINT_EVIDENCE",
@@ -306,6 +321,9 @@ pub(super) fn encode_label(
         }
         LabelDraftMessage::ConflictingAccess => plain(LabelMessageCode::CONFLICTING_ACCESS),
         LabelDraftMessage::MapKeyUse => plain(LabelMessageCode::MAP_KEY_USE),
+        LabelDraftMessage::CapturedValueDeclared => {
+            plain(LabelMessageCode::CAPTURED_VALUE_DECLARED)
+        }
         LabelDraftMessage::EarlierMapKey => plain(LabelMessageCode::EARLIER_MAP_KEY),
         LabelDraftMessage::EarlierSlotValue => plain(LabelMessageCode::EARLIER_SLOT_VALUE),
         LabelDraftMessage::ConstReferenceAcquired => {
@@ -407,6 +425,9 @@ pub(super) fn encode_label(
         LabelDraftMessage::RequiredConstraint => plain(LabelMessageCode::REQUIRED_CONSTRAINT),
         LabelDraftMessage::ConformanceConstraint => plain(LabelMessageCode::CONFORMANCE_CONSTRAINT),
         LabelDraftMessage::TraitConstraint => plain(LabelMessageCode::TRAIT_CONSTRAINT),
+        LabelDraftMessage::ClosureConstraint => plain(LabelMessageCode::CLOSURE_CONSTRAINT),
+        LabelDraftMessage::CallbackConstraint => plain(LabelMessageCode::CALLBACK_CONSTRAINT),
+        LabelDraftMessage::UnnamedCallbackInput => plain(LabelMessageCode::UNNAMED_CALLBACK_INPUT),
         LabelDraftMessage::EarlierConstraint => plain(LabelMessageCode::EARLIER_CONSTRAINT),
         LabelDraftMessage::EarlierDocumentation => plain(LabelMessageCode::EARLIER_DOCUMENTATION),
         LabelDraftMessage::ConstraintEvidence => plain(LabelMessageCode::CONSTRAINT_EVIDENCE),
@@ -502,6 +523,7 @@ impl LabelWord {
             LabelMessageCode::EARLIER_CAPTURE_BINDING => DurableLabelMessage::EarlierCaptureBinding,
             LabelMessageCode::CONFLICTING_ACCESS => DurableLabelMessage::ConflictingAccess,
             LabelMessageCode::MAP_KEY_USE => DurableLabelMessage::MapKeyUse,
+            LabelMessageCode::CAPTURED_VALUE_DECLARED => DurableLabelMessage::CapturedValueDeclared,
             LabelMessageCode::EARLIER_MAP_KEY => DurableLabelMessage::EarlierMapKey,
             LabelMessageCode::EARLIER_SLOT_VALUE => DurableLabelMessage::EarlierSlotValue,
             LabelMessageCode::CONST_REFERENCE_ACQUIRED => {
@@ -591,6 +613,9 @@ impl LabelWord {
             LabelMessageCode::REQUIRED_CONSTRAINT => DurableLabelMessage::RequiredConstraint,
             LabelMessageCode::CONFORMANCE_CONSTRAINT => DurableLabelMessage::ConformanceConstraint,
             LabelMessageCode::TRAIT_CONSTRAINT => DurableLabelMessage::TraitConstraint,
+            LabelMessageCode::CLOSURE_CONSTRAINT => DurableLabelMessage::ClosureConstraint,
+            LabelMessageCode::CALLBACK_CONSTRAINT => DurableLabelMessage::CallbackConstraint,
+            LabelMessageCode::UNNAMED_CALLBACK_INPUT => DurableLabelMessage::UnnamedCallbackInput,
             LabelMessageCode::EARLIER_CONSTRAINT => DurableLabelMessage::EarlierConstraint,
             LabelMessageCode::EARLIER_DOCUMENTATION => DurableLabelMessage::EarlierDocumentation,
             LabelMessageCode::CONSTRAINT_EVIDENCE => DurableLabelMessage::ConstraintEvidence,
@@ -653,6 +678,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     EarlierCaptureBinding,
     ConflictingAccess,
     MapKeyUse,
+    CapturedValueDeclared,
     /// The earlier entry whose known key a later entry repeats.
     EarlierMapKey,
     ConstReferenceAcquired,
@@ -703,6 +729,9 @@ pub(crate) enum DurableLabelMessage<'a> {
     RequiredConstraint,
     ConformanceConstraint,
     TraitConstraint,
+    ClosureConstraint,
+    CallbackConstraint,
+    UnnamedCallbackInput,
     EarlierConstraint,
     EarlierDocumentation,
     ConstraintEvidence,

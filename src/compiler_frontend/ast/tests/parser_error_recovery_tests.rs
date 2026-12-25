@@ -1056,7 +1056,7 @@ second {  -> I32:
 
 #[test]
 fn callback_slot_diagnostic_batches_obey_module_allowance_in_headers_and_bodies() {
-    let function_head = "f {first {nested {}}, second {}, third {}: }\n";
+    let function_head = "f type T {this ~T, first {nested {}} into this, second {} into this, third {} into this -> T: return value}\n";
     let local_record = "\
 Local = (first {nested {x I32 = (cast \"4\") catch |failure| { then 4 }}}, second {}, third {})
 f {:

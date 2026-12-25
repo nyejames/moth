@@ -1,0 +1,22 @@
+apply {action {value I32 -> I32}, value I32 -> I32:
+    return action(value)
+}
+safe {read {must NOT_FAIL, -> I32} -> I32:
+    return read()
+}
+too_few {-> I32:
+    return apply({: return 1}, 1)
+}
+too_many {-> I32:
+    return apply({left, right: return left}, 1)
+}
+no_slot {-> I32:
+    return apply({value: return value}, {other: return other})
+}
+stored {action {value I32 -> I32} -> I32:
+    kept = action
+    return 1
+}
+shadowed {value I32 -> I32:
+    return apply({value: return value}, 1)
+}

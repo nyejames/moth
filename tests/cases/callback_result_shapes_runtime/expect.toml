@@ -1,0 +1,11 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """ results
+    typed=0 3x d
+    fine=4 3x fine
+    never=text kept
+    zero=5
+    pairs=pair 7seven"""

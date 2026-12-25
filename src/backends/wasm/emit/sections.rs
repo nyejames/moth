@@ -1,6 +1,6 @@
 //! Section planning and deterministic index assignment for Wasm emission.
 
-use crate::backends::wasm::lir::instructions::WasmLirStmt;
+use crate::backends::wasm::lir::instructions::{WasmCalleeRef, WasmLirStmt};
 use crate::backends::wasm::lir::linkage::WasmImportKind;
 use crate::backends::wasm::lir::module::WasmLirModule;
 use crate::backends::wasm::lir::types::{
@@ -37,6 +37,10 @@ pub(crate) struct WasmEmitPlan {
     pub defined_function_order: Vec<DefinedFunctionKey>,
     /// Type indices for each defined function, aligned with `defined_function_order`.
     pub defined_function_type_indices: Vec<u32>,
+    /// Bodies that a callback can reach, in table order.
+    pub callback_table: Vec<WasmLirFunctionId>,
+    /// Whether the module calls through the table, even when no body fills it.
+    pub calls_callbacks: bool,
     /// Static-data segment offsets in linear memory.
     pub data_offsets: FxHashMap<WasmStaticDataId, u32>,
     /// Static-data segment lengths cached for literal helper calls.
@@ -97,6 +101,28 @@ pub(crate) fn build_emit_plan(
         defined_function_type_indices.push(type_index);
         next_function_index += 1;
     }
+
+    let mut callback_table = Vec::new();
+    let mut calls_callbacks = false;
+    for statement in lir_functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+    {
+        match statement {
+            WasmLirStmt::ClosureNew { body, .. } => callback_table.push(*body),
+            WasmLirStmt::Call {
+                callee: WasmCalleeRef::Callback(signature),
+                ..
+            } => {
+                intern_signature(signature, &mut type_entries, &mut type_index_by_signature);
+                calls_callbacks = true;
+            }
+            _ => {}
+        }
+    }
+    callback_table.sort_unstable_by_key(|body| body.0);
+    callback_table.dedup();
 
     let helper_requirements =
         runtime_helper_requirements(module, helper_exports_requested(request));
@@ -165,6 +191,8 @@ pub(crate) fn build_emit_plan(
         helper_indices,
         defined_function_order,
         defined_function_type_indices,
+        callback_table,
+        calls_callbacks,
         data_offsets,
         data_lengths,
         float_format_tables_offset,
@@ -392,6 +420,7 @@ fn runtime_helper_requirements(
                     | WasmLirStmt::StringFinish { .. }
                     | WasmLirStmt::StringEq { .. }
                     | WasmLirStmt::StringNe { .. }
+                    | WasmLirStmt::ClosureNew { .. }
                     | WasmLirStmt::VecNew { .. }
                     | WasmLirStmt::VecPushHandle { .. }
                     | WasmLirStmt::DropIfOwned { .. } => requirements.memory = true,

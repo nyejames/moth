@@ -122,7 +122,7 @@ pub(super) fn mutation_checkpoint(
     if state.has_lookup_dependency_carriers() {
         candidates.extend(matching_carriers(state, |_, deps| {
             deps.iter().any(|dependency| {
-                let (entries, coverage) = match dependency {
+                let (entries, coverage, usage) = match dependency {
                     ReceiverDependency::Selection(cell) => {
                         return access.usage.touches_cell()
                             && super::access::overlap::cell_relation(
@@ -134,13 +134,18 @@ pub(super) fn mutation_checkpoint(
                             ) != Overlap::No;
                     }
                     ReceiverDependency::SelectionUnknown => return access.usage.touches_cell(),
-                    ReceiverDependency::Lookup { entries, coverage } => (entries, coverage),
+                    ReceiverDependency::Lookup { entries, coverage } => {
+                        (entries, coverage, PlaceUse::ReadEntries)
+                    }
+                    ReceiverDependency::Graph {
+                        entries, coverage, ..
+                    } => (entries, coverage, PlaceUse::Read),
                 };
                 let receiver = GraphFootprint {
                     ids: entries.as_slice(),
                     views: &[],
                     coverage: *coverage,
-                    usage: PlaceUse::ReadEntries,
+                    usage,
                 };
                 projected_edit_overlaps(state, access, receiver) != Overlap::No
                     || graph

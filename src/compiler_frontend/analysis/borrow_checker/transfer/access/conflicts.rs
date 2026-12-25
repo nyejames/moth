@@ -68,7 +68,7 @@ pub(super) fn check_access(
             check.span,
             check.current_order,
             None,
-            true,
+            policy.edits_text,
         ) {
             check
                 .stats

@@ -23,7 +23,8 @@ use crate::compiler_frontend::analysis::borrow_checker::state::allocation_layer:
 use crate::compiler_frontend::analysis::borrow_checker::state::roots::RootSet;
 use crate::compiler_frontend::analysis::borrow_checker::state::store::TypedStore;
 use crate::compiler_frontend::analysis::borrow_checker::state::{
-    BorrowState, CapturedValue, Coverage, StoredValue, ValueAlt, ValueKind as PayloadKind,
+    BorrowState, CapturedValue, Coverage, DependencySet, ReceiverDependency, StoredValue, ValueAlt,
+    ValueKind as PayloadKind,
 };
 use crate::compiler_frontend::analysis::borrow_checker::transfer::access::{
     AccessCheckContext, BORROW_ACCESS, STORE_ACCESS, read_only_access_error, report_place_cells,
@@ -34,13 +35,16 @@ use crate::compiler_frontend::analysis::borrow_checker::transfer::{
 use crate::compiler_frontend::analysis::borrow_checker::types::LocalMode;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::ReadOnlyAccess;
-use crate::compiler_frontend::hir::expression_store::{HirExpressionStore, HirProjection};
+use crate::compiler_frontend::hir::expression_store::{
+    HirExpressionStore, HirProjection, HirValueRange,
+};
 use crate::compiler_frontend::hir::expressions::{
     HirExpressionKind, HirVariantCarrier, OPTION_SOME_FIELD_INDEX, OPTION_SOME_VARIANT_INDEX,
     ValueKind,
 };
 use crate::compiler_frontend::hir::hir_datatypes::classify_hir_type;
 use crate::compiler_frontend::hir::hir_side_table::HirLocalOriginKind;
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
 use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::places::HirPlace;
@@ -344,6 +348,8 @@ fn needs_allocation_facts(
             source,
             policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
         } => needs_allocation_facts(context, state, *source),
+        // Its environment loans exist nowhere else.
+        HirExpressionKind::Closure { .. } => Ok(true),
         kind if is_option_none(kind) => Ok(true),
         kind if kind.is_aggregate_construction() => {
             visit_construction_children(context, kind, |_, child| {
@@ -381,6 +387,11 @@ pub(super) fn stored_values(
     explicit_fresh: bool,
 ) -> Result<CapturedValue, BorrowCheckError> {
     let context = values.context;
+    if let HirExpressionKind::Closure { body, captures, .. } =
+        context.expressions.expression(expression_id).kind
+    {
+        return closure_value(values, state, body, captures);
+    }
     let heap = is_heap_value(context, expression_id)?;
     if !heap && !state.has_value_alternatives() {
         return Ok(CapturedValue::default());
@@ -447,6 +458,59 @@ pub(super) fn stored_values(
         ))),
         _ => Ok(CapturedValue::default()),
     }
+}
+
+/// The function value of a closure, carrying a loan on everything it captured.
+///
+/// WHY: a function type has no fields, so an opaque invocation can't walk into the environment.
+///      Loans on the value itself reach every result through the ordinary dependency replay.
+fn closure_value(
+    values: &LayerValueContext<'_, '_>,
+    state: &mut BorrowState,
+    body: FunctionId,
+    captures: HirValueRange,
+) -> Result<CapturedValue, BorrowCheckError> {
+    let summary = values.context.public_call_summaries.get(&body);
+    let facts = summary.and_then(|summary| summary.return_alias.facts());
+    let mut deps = DependencySet::new();
+    for (index, &capture) in values
+        .context
+        .expressions
+        .values(captures)
+        .iter()
+        .enumerate()
+    {
+        let captured = stored_values(values, state, capture, true)?;
+        if !captured.values.is_empty() {
+            let expressions = values.context.expressions;
+            let coverage = match &expressions.expression(capture).kind {
+                HirExpressionKind::Load(place) => {
+                    resolve_place_allocs(values.view, state, expressions, place)
+                }
+                _ => None,
+            }
+            .map_or(Coverage::Partial, |place| place.coverage);
+            let returned = facts.is_none_or(|facts| facts.may_return_from(index));
+            if returned {
+                state.note_lent_captures();
+            }
+            deps.push(ReceiverDependency::Graph {
+                entries: captured.values.iter().map(|value| value.id).collect(),
+                coverage,
+                returned,
+            });
+        }
+        // Loans stored anywhere inside the capture outlive it through an opaque result.
+        state.extend_possible_dependencies(&captured, &mut deps);
+    }
+    deps.sort_unstable();
+    deps.dedup();
+    let mut closure = CapturedValue::default();
+    closure.alternatives.push(ValueAlt {
+        kind: PayloadKind::Scalar,
+        deps,
+    });
+    Ok(closure)
 }
 
 pub(super) fn capture_copy(
@@ -802,6 +866,9 @@ pub(super) fn capture_slot_value(
             source,
             policy: BuiltinCastPolicyId::FoldedCollectionCapacityErasure,
         } => return capture_slot_value(values, state, *source, replacing),
+        HirExpressionKind::Closure { .. } => {
+            capture.value = stored_values(values, state, value, false)?;
+        }
         HirExpressionKind::OptionPayloadGet { .. }
             if !state.layer_is_empty()
                 || values.materialise_contents && is_heap_value(values.context, value)? =>

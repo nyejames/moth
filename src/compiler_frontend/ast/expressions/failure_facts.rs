@@ -519,6 +519,7 @@ impl ExpressionFailureFacts {
             // not inherit the eligibility or witnesses of their declaration's initializer.
             V::Constant(_)
             | V::Reference(_)
+            | V::Closure(_)
             | V::PendingDefault(_)
             | V::Copy(_)
             | V::ValueBlock(_)

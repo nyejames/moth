@@ -7,6 +7,8 @@
 //! reconstruction.
 
 use super::*;
+use crate::compiler_frontend::ast::statements::functions::{CallbackContract, FunctionParameter};
+use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTraitIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -15,13 +17,12 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::public_interface::{
-    PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitReturnContract,
-    TraitSurfaceTypeIdentity,
+    PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
+    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
 use crate::compiler_frontend::semantic_identity::{OriginFunctionId, OriginTraitId};
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitParameter, ResolvedTraitRequirement,
-    TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
 };
 use crate::compiler_frontend::traits::evidence::environment::{
     TraitEvidenceDefinition, TraitEvidenceKind, TraitRequirementEvidence,
@@ -174,41 +175,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
             PublicTraitReceiverAccess::Mutable => TraitReceiverRequirement::Mutable { this_type },
         };
-        let mut parameters = Vec::with_capacity(requirement.parameters.len());
-
-        for (index, parameter) in requirement.parameters.iter().enumerate() {
-            let name = parameter
-                .name
-                .as_deref()
-                .map(|name| string_table.intern(name))
-                .unwrap_or_else(|| string_table.get_or_intern(format!("parameter_{index}")));
-            let type_id =
-                self.project_imported_trait_surface_type(&parameter.type_identity, this_type)?;
-            parameters.push(ResolvedTraitParameter {
-                name: self
-                    .path_fork
-                    .try_intern_child(requirement_path, name)
-                    .ok_or_else(token_lexical::logical_path_capacity)?,
-                value_mode: parameter.value_mode,
-                type_id,
-                span: None,
-            });
-        }
-
-        let return_contract = match &requirement.return_contract {
-            PublicTraitReturnContract::Returns { success, error } => {
-                let success = success
-                    .iter()
-                    .map(|identity| self.project_imported_trait_surface_type(identity, this_type))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let error = error
-                    .as_ref()
-                    .map(|identity| self.project_imported_trait_surface_type(identity, this_type))
-                    .transpose()?;
-                FunctionReturnContract::from_slots(success, error)
-            }
-            PublicTraitReturnContract::Never => FunctionReturnContract::Never,
-        };
+        let FunctionSignature {
+            parameters,
+            return_contract,
+        } = self.project_imported_trait_signature(
+            &requirement_path,
+            this_type,
+            &requirement.parameters,
+            &requirement.return_contract,
+            string_table,
+        )?;
 
         Ok(ResolvedTraitRequirement {
             id: requirement_id,
@@ -222,6 +198,76 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         })
     }
 
+    /// Rebuild the inputs and results of a requirement, or of a callback inside one.
+    fn project_imported_trait_signature(
+        &mut self,
+        callable_path: &PathId,
+        this_type: TypeId,
+        parameters: &[PublicTraitRequirementParameter],
+        return_contract: &PublicTraitReturnContract,
+        string_table: &mut StringTable,
+    ) -> Result<FunctionSignature, ExpressionParseError> {
+        let mut projected = Vec::with_capacity(parameters.len());
+        for (index, parameter) in parameters.iter().enumerate() {
+            let name = parameter
+                .name
+                .as_deref()
+                .map(|name| string_table.intern(name))
+                .unwrap_or_else(|| string_table.get_or_intern(format!("parameter_{index}")));
+            let id = self
+                .path_fork
+                .try_intern_child(*callable_path, name)
+                .ok_or_else(token_lexical::logical_path_capacity)?;
+            let mut contract = None;
+            let type_id = match &parameter.type_identity {
+                TraitSurfaceTypeIdentity::Callback(callback) => {
+                    let signature = self.project_imported_trait_signature(
+                        &id,
+                        this_type,
+                        &callback.parameters,
+                        &callback.return_contract,
+                        string_table,
+                    )?;
+                    let type_id =
+                        intern_resolved_function_signature(&signature, &mut self.type_environment);
+                    contract = Some(Arc::new(CallbackContract {
+                        signature,
+                        constraints: callback.constraints,
+                        constraint_sites: RequiredConstraints::default(),
+                    }));
+                    type_id
+                }
+                identity => self.project_imported_trait_surface_type(identity, this_type)?,
+            };
+            projected.push(FunctionParameter {
+                id,
+                type_id,
+                value_mode: parameter.value_mode,
+                default: None,
+                binding_span: None,
+                callback: contract,
+            });
+        }
+        let return_contract = match return_contract {
+            PublicTraitReturnContract::Returns { success, error } => {
+                let success = success
+                    .iter()
+                    .map(|identity| self.project_imported_trait_surface_type(identity, this_type))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let error = error
+                    .as_ref()
+                    .map(|identity| self.project_imported_trait_surface_type(identity, this_type))
+                    .transpose()?;
+                FunctionReturnContract::from_slots(success, error)
+            }
+            PublicTraitReturnContract::Never => FunctionReturnContract::Never,
+        };
+        Ok(FunctionSignature {
+            parameters: projected,
+            return_contract,
+        })
+    }
+
     fn project_imported_trait_surface_type(
         &mut self,
         identity: &TraitSurfaceTypeIdentity,
@@ -232,6 +278,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             TraitSurfaceTypeIdentity::Concrete(identity) => {
                 self.intern_imported_canonical_type(identity)
             }
+            TraitSurfaceTypeIdentity::Callback(_) => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "An imported trait requirement returns a callback.",
+            )),
         }
     }
 

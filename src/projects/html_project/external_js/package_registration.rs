@@ -12,7 +12,8 @@ use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalConstantDef, ExternalConstantValue,
     ExternalFunctionLowerings, ExternalFunctionSpec, ExternalJsLowering, ExternalNumericContract,
     ExternalPackageId, ExternalPackageRegistry, ExternalParameter, ExternalRegistrationError,
-    ExternalReturnSlot, ExternalSignatureType, ExternalTypeSpec, external_never, external_returns,
+    ExternalReturnSlot, ExternalSignatureType, ExternalSuspension, ExternalTypeSpec,
+    external_never, external_returns,
 };
 use crate::projects::html_project::external_js::parser::parsed_js_module::{
     ParsedJsFunction, ParsedJsModule, ParsedReturnClause, ParsedSignature,
@@ -197,6 +198,7 @@ fn convert_parsed_function_to_spec(
         return_contract,
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings {
             js: Some(ExternalJsLowering::ExternalModuleExport {
                 export_name: function.js_name.clone(),

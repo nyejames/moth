@@ -1,0 +1,11 @@
+run {ready Bool, halt {}:
+    if ready {
+        return
+    }
+    halt()
+}
+stop {text String -> !:
+    assert(false, text)
+}
+run(true, {: stop("unused")})
+io.line("kept")

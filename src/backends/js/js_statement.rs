@@ -97,7 +97,9 @@ impl<'hir> JsEmitter<'hir> {
                 args,
                 results,
             } => {
-                self.emit_call_statement(target, *args, results)?;
+                if !self.hir.is_closure_effect(target) {
+                    self.emit_call_statement(target, *args, results)?;
+                }
             }
 
             HirStatementKind::MapOp {

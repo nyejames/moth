@@ -946,6 +946,8 @@ unit_code! {
         ReturnChannelMismatch = 18,
         InferredFailureInInfallibleCast = 19,
         ReturnContractMismatch = 20,
+        CallbackAccessMismatch = 21,
+        CallbackGuaranteeMismatch = 22,
     }
 }
 
@@ -965,6 +967,8 @@ impl InvalidTraitConformanceCode {
             Reason::ReceiverMutabilityMismatch { .. } => Self::ReceiverMutabilityMismatch,
             Reason::ParameterCountMismatch { .. } => Self::ParameterCountMismatch,
             Reason::ParameterModeMismatch { .. } => Self::ParameterModeMismatch,
+            Reason::CallbackAccessMismatch { .. } => Self::CallbackAccessMismatch,
+            Reason::CallbackGuaranteeMismatch { .. } => Self::CallbackGuaranteeMismatch,
             Reason::ParameterTypeMismatch { .. } => Self::ParameterTypeMismatch,
             Reason::ReturnCountMismatch { .. } => Self::ReturnCountMismatch,
             Reason::ReturnTypeMismatch { .. } => Self::ReturnTypeMismatch,
@@ -994,6 +998,12 @@ pub(crate) enum InvalidTraitConformanceShape<Type> {
         found: usize,
     },
     ParameterModeMismatch {
+        parameter_index: usize,
+    },
+    CallbackAccessMismatch {
+        parameter_index: usize,
+    },
+    CallbackGuaranteeMismatch {
         parameter_index: usize,
     },
     ParameterTypeMismatch {
@@ -1043,6 +1053,12 @@ impl<Type> InvalidTraitConformanceShape<Type> {
             Shape::ParameterModeMismatch { .. } => {
                 InvalidTraitConformanceCode::ParameterModeMismatch
             }
+            Shape::CallbackAccessMismatch { .. } => {
+                InvalidTraitConformanceCode::CallbackAccessMismatch
+            }
+            Shape::CallbackGuaranteeMismatch { .. } => {
+                InvalidTraitConformanceCode::CallbackGuaranteeMismatch
+            }
             Shape::ParameterTypeMismatch { .. } => {
                 InvalidTraitConformanceCode::ParameterTypeMismatch
             }
@@ -1085,7 +1101,9 @@ impl FactCodec for InvalidTraitConformanceFact {
                 CountFact::encode(expected, &mut words[1..2])?;
                 CountFact::encode(found, &mut words[2..3])?;
             }
-            InvalidTraitConformanceShape::ParameterModeMismatch { parameter_index } => {
+            InvalidTraitConformanceShape::ParameterModeMismatch { parameter_index }
+            | InvalidTraitConformanceShape::CallbackAccessMismatch { parameter_index }
+            | InvalidTraitConformanceShape::CallbackGuaranteeMismatch { parameter_index } => {
                 CountFact::encode(parameter_index, &mut words[1..2])?;
             }
             InvalidTraitConformanceShape::ParameterTypeMismatch {
@@ -1136,6 +1154,12 @@ impl FactCodec for InvalidTraitConformanceFact {
             Code::ParameterModeMismatch => Shape::ParameterModeMismatch {
                 parameter_index: CountFact::decode(words.get(1..2)?)?,
             },
+            Code::CallbackAccessMismatch => Shape::CallbackAccessMismatch {
+                parameter_index: CountFact::decode(words.get(1..2)?)?,
+            },
+            Code::CallbackGuaranteeMismatch => Shape::CallbackGuaranteeMismatch {
+                parameter_index: CountFact::decode(words.get(1..2)?)?,
+            },
             Code::ParameterTypeMismatch => Shape::ParameterTypeMismatch {
                 parameter_index: CountFact::decode(words.get(1..2)?)?,
                 expected_type: TypeFact::decode(words.get(2..3)?)?,
@@ -1183,6 +1207,8 @@ pub(crate) fn decode_invalid_trait_conformance_names(
             | InvalidTraitConformanceCode::ReceiverMutabilityMismatch
             | InvalidTraitConformanceCode::ParameterCountMismatch
             | InvalidTraitConformanceCode::ParameterModeMismatch
+            | InvalidTraitConformanceCode::CallbackAccessMismatch
+            | InvalidTraitConformanceCode::CallbackGuaranteeMismatch
             | InvalidTraitConformanceCode::ParameterTypeMismatch
             | InvalidTraitConformanceCode::ReturnCountMismatch
             | InvalidTraitConformanceCode::ReturnTypeMismatch
@@ -1257,6 +1283,20 @@ fn split_invalid_trait_conformance(
         } => {
             reason_name = Some(requirement_name);
             Shape::ParameterModeMismatch { parameter_index }
+        }
+        Reason::CallbackAccessMismatch {
+            requirement_name,
+            parameter_index,
+        } => {
+            reason_name = Some(requirement_name);
+            Shape::CallbackAccessMismatch { parameter_index }
+        }
+        Reason::CallbackGuaranteeMismatch {
+            requirement_name,
+            parameter_index,
+        } => {
+            reason_name = Some(requirement_name);
+            Shape::CallbackGuaranteeMismatch { parameter_index }
         }
         Reason::ParameterTypeMismatch {
             requirement_name,

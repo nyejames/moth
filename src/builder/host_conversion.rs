@@ -16,7 +16,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalFunctionLowerings, ExternalFunctionSpec,
     ExternalNumericContract, ExternalParameter, ExternalReturnSlot, ExternalSignatureType,
-    external_returns,
+    ExternalSuspension, external_returns,
 };
 use moth_host::{HostFunction, HostType};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -144,6 +144,7 @@ pub(super) fn external_function_spec(
         ),
         const_eval: None,
         numeric_contract: ExternalNumericContract::Unknown,
+        suspension: ExternalSuspension::Unknown,
         lowerings: ExternalFunctionLowerings::default(),
     })
 }

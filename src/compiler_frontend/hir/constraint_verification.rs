@@ -1,8 +1,9 @@
 //! Source-constraint verification over final HIR.
 //!
-//! WHAT: after phase B has converged the three call-summary bits, checks every
-//!       `must NOT_USE_FAST_MATH` and `must NOT_FAIL` function boundary and statement region, and
-//!       builds one typed diagnostic per failed guarantee.
+//! WHAT: after phase B has converged the call-summary bits, checks every
+//!       `must NOT_USE_FAST_MATH` and `must NOT_FAIL` function boundary and statement region and
+//!       every `must NOT_SUSPEND` function boundary, and builds one typed diagnostic per failed
+//!       guarantee.
 //! WHY: the guarantees are proved from final lane-delivered HIR and the converged summaries, never
 //!       from backend proof tables or AST syntax. A function whose bit is true only through calls
 //!       needs a bounded, deterministic witness path; this module owns that walk and the one
@@ -25,11 +26,11 @@ use crate::compiler_frontend::execution_constraints::{
     ConstraintOrigin, ConstraintSite, ExecutionConstraint,
 };
 use crate::compiler_frontend::external_packages::{
-    CallTarget, ExternalFunctionId, ExternalPackageRegistry,
+    CallTarget, CallbackContractId, ExternalFunctionId, ExternalPackageRegistry, ExternalSuspension,
 };
 use crate::compiler_frontend::hir::constraint_facts::analysis::{
     ConstraintWitness, ConstraintWitnessKind, FunctionConstraintAnalysis, TrapCauseMask,
-    analyze_statement_region, collect_function_call_sites,
+    analyze_statement_region, collect_function_call_sites, collect_live_call_sites,
 };
 use crate::compiler_frontend::hir::constraint_facts::{
     ConstraintCalleeFacts, ConstraintSummaryBits, analyze_function,
@@ -41,6 +42,7 @@ use crate::compiler_frontend::hir::failure_facts::{
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::module_compilation::generated::GeneratedFunctionTransaction;
+use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
 };
@@ -94,18 +96,33 @@ impl ConstraintFunctionFacts<'_> {
 struct LeafFacts {
     bits: ConstraintSummaryBits,
     name: String,
-    unknown: bool,
+    /// Whether an external has no trusted numeric contract.
+    unknown_numeric: bool,
+    /// Whether an external has no registered suspension fact.
+    unknown_suspension: bool,
     external: bool,
+    /// Whether this is a callback parameter, whose own head states what it guarantees.
+    callback: bool,
 }
 
 impl LeafFacts {
+    /// Evidence for a Moth-source callable whose body belongs to another module.
+    fn from_summary(summary: &PublicCallSummary, name: &str) -> Self {
+        Self {
+            bits: ConstraintSummaryBits::from_summary(summary),
+            name: name.to_owned(),
+            unknown_numeric: false,
+            unknown_suspension: false,
+            external: false,
+            callback: false,
+        }
+    }
+
     fn callee_facts(&self) -> ConstraintCalleeFacts {
-        if self.unknown {
-            ConstraintCalleeFacts::unknown_external()
-        } else if self.external {
-            ConstraintCalleeFacts::trusted_external(self.bits)
-        } else {
-            ConstraintCalleeFacts::from_bits(self.bits)
+        ConstraintCalleeFacts {
+            bits: self.bits,
+            unknown_external: self.unknown_numeric,
+            external_contract: self.external,
         }
     }
 }
@@ -124,6 +141,7 @@ struct ConstraintModuleFacts<'hir> {
     imported_leaves: FxHashMap<OriginFunctionId, LeafFacts>,
     private_leaves: FxHashMap<ModulePrivateExecutableIdentity, LeafFacts>,
     generated_leaves: FxHashMap<GeneratedFunctionIdentity, LeafFacts>,
+    callback_leaves: FxHashMap<CallbackContractId, LeafFacts>,
 }
 
 /// A final-HIR, final-summary snapshot used by verification.
@@ -175,10 +193,14 @@ impl<'a> ResolvedTarget<'a> {
         }
     }
 
-    fn unknown(&self) -> bool {
+    /// Whether nothing certifies the fact that `guarantee` depends on.
+    fn unknown(&self, guarantee: TraceGuarantee) -> bool {
         match self {
             Self::Function { .. } => false,
-            Self::Leaf(leaf) => leaf.unknown,
+            Self::Leaf(leaf) => match guarantee {
+                TraceGuarantee::Fast | TraceGuarantee::Trap => leaf.unknown_numeric,
+                TraceGuarantee::Suspend => leaf.unknown_suspension,
+            },
             Self::Missing { .. } => true,
         }
     }
@@ -197,6 +219,7 @@ enum Guarantee {
     Fast,
     Trap,
     Fail,
+    Suspend,
 }
 
 impl Guarantee {
@@ -208,6 +231,7 @@ impl Guarantee {
         match self {
             Self::Fast => Some(TraceGuarantee::Fast),
             Self::Trap => Some(TraceGuarantee::Trap),
+            Self::Suspend => Some(TraceGuarantee::Suspend),
             Self::Fail => None,
         }
     }
@@ -218,6 +242,7 @@ impl Guarantee {
 enum TraceGuarantee {
     Fast,
     Trap,
+    Suspend,
 }
 
 impl TraceGuarantee {
@@ -225,6 +250,7 @@ impl TraceGuarantee {
         match self {
             Self::Fast => InvalidSourceConstraintReason::UnknownFastEvidence,
             Self::Trap => InvalidSourceConstraintReason::UnknownTrapEvidence,
+            Self::Suspend => InvalidSourceConstraintReason::UnknownSuspension,
         }
     }
 
@@ -232,6 +258,15 @@ impl TraceGuarantee {
         match self {
             Self::Fast => InvalidSourceConstraintReason::UnavailableCalleeFastEvidence,
             Self::Trap => InvalidSourceConstraintReason::UnavailableCalleeTrapEvidence,
+            Self::Suspend => InvalidSourceConstraintReason::SuspendingCallee,
+        }
+    }
+
+    fn callback_reason(self) -> InvalidSourceConstraintReason {
+        match self {
+            Self::Fast => InvalidSourceConstraintReason::CallbackMayUseFastMath,
+            Self::Trap => InvalidSourceConstraintReason::CallbackMayFail,
+            Self::Suspend => InvalidSourceConstraintReason::SuspendingCallee,
         }
     }
 
@@ -239,6 +274,7 @@ impl TraceGuarantee {
         match self {
             Self::Fast => InvalidSourceConstraintReason::FastEvidenceBeyondWitnessBound,
             Self::Trap => InvalidSourceConstraintReason::TrapEvidenceBeyondWitnessBound,
+            Self::Suspend => InvalidSourceConstraintReason::SuspensionBeyondWitnessBound,
         }
     }
 
@@ -246,6 +282,7 @@ impl TraceGuarantee {
         match self {
             Self::Fast => InvalidSourceConstraintReason::FastEvidenceRecursiveCycle,
             Self::Trap => InvalidSourceConstraintReason::TrapEvidenceRecursiveCycle,
+            Self::Suspend => InvalidSourceConstraintReason::SuspensionRecursiveCycle,
         }
     }
 
@@ -253,6 +290,7 @@ impl TraceGuarantee {
         match self {
             Self::Fast => bits.uses_fast_semantics,
             Self::Trap => bits.may_trap,
+            Self::Suspend => bits.may_suspend,
         }
     }
 
@@ -260,6 +298,7 @@ impl TraceGuarantee {
         match self {
             Self::Fast => analysis.fast_witness,
             Self::Trap => analysis.trap_witness,
+            Self::Suspend => analysis.suspend_witness,
         }
     }
 }
@@ -479,7 +518,8 @@ impl<'hir> ConstraintUniverse<'hir> {
 
     /// Verify one whole-function boundary.
     ///
-    /// WHAT: returns at most one failure per guarantee, fast use before a possible failure.
+    /// WHAT: returns at most one failure per guarantee: fast use, then a possible failure, then
+    ///       suspension.
     /// WHY: each guarantee labels its violation at the constraint that declared it, and returning
     ///      drafts keeps the diagnostic sink with the caller that owns it.
     fn verify_whole_function_boundary(
@@ -488,9 +528,10 @@ impl<'hir> ConstraintUniverse<'hir> {
         boundary: &HirConstraintBoundary,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
-    ) -> [Option<FailedGuarantee>; 2] {
+    ) -> [Option<FailedGuarantee>; 3] {
         let no_fast_math = boundary.required.site(ExecutionConstraint::NotUseFastMath);
         let no_failure = boundary.required.site(ExecutionConstraint::NotFail);
+        let no_suspension = boundary.required.site(ExecutionConstraint::NotSuspend);
         let fast = if let Some(site) = no_fast_math
             && facts.analysis.bits.uses_fast_semantics
         {
@@ -513,7 +554,15 @@ impl<'hir> ConstraintUniverse<'hir> {
         } else {
             None
         };
-        [fast, failure]
+        let suspension = if let Some(site) = no_suspension
+            && facts.analysis.bits.may_suspend
+        {
+            self.trace_witness(facts, Guarantee::Suspend)
+                .map(|outcome| outcome.into_failure(site, self, facts, string_table, path_fork))
+        } else {
+            None
+        };
+        [fast, failure, suspension]
     }
 
     /// Verify one statement boundary, skipping a boundary whose handler path is dead.
@@ -522,6 +571,7 @@ impl<'hir> ConstraintUniverse<'hir> {
     ///       declares and returns at most one failure per guarantee.
     /// WHY: the region reuses the converged bits and call summaries, and a draft leaves diagnostic
     ///      emission to the caller instead of threading the bag through the region analysis.
+    ///      `NOT_SUSPEND` never prefixes a statement, so the last slot is always empty.
     fn verify_statement_boundary(
         &self,
         module: &ConstraintModuleFacts<'hir>,
@@ -530,10 +580,10 @@ impl<'hir> ConstraintUniverse<'hir> {
         sources: &SpanResolutionSources<'_>,
         string_table: &mut StringTable,
         path_fork: &PathInternerFork,
-    ) -> [Option<FailedGuarantee>; 2] {
+    ) -> [Option<FailedGuarantee>; 3] {
         let Some(statement) = boundary.statement else {
             // Whole-function boundaries are verified by their own path.
-            return [None, None];
+            return [None, None, None];
         };
         let region = analyze_statement_region(
             module.hir,
@@ -544,7 +594,7 @@ impl<'hir> ConstraintUniverse<'hir> {
             &|target| self.resolve_callee_facts(facts.module_index, target),
         );
         if !region.has_live_region_site {
-            return [None, None];
+            return [None, None, None];
         }
         // A guarantee the whole function already requires is checked and reported there, so a
         // statement inside it never repeats the violation.
@@ -584,7 +634,7 @@ impl<'hir> ConstraintUniverse<'hir> {
         } else {
             None
         };
-        [fast, failure]
+        [fast, failure, None]
     }
 
     /// Follow one guarantee's selected local witness through at most three call hops.
@@ -692,8 +742,22 @@ impl<'hir> ConstraintUniverse<'hir> {
         // call site in this function that carries the guarantee bit, so a recursive cycle on one
         // edge cannot hide a leaf reachable from another. Phase B and this walk use the same
         // resolver, so at least one candidate must carry the bit.
+        // Fast use counts in selected dead code, but traps and suspension only where they can run.
+        let live_calls;
+        let calls = match guarantee {
+            TraceGuarantee::Fast => facts.calls.as_slice(),
+            TraceGuarantee::Trap | TraceGuarantee::Suspend => {
+                live_calls = collect_live_call_sites(
+                    self.modules[facts.module_index].hir,
+                    facts.function,
+                    |target| self.resolve_callee_facts(facts.module_index, target),
+                );
+                live_calls.as_slice()
+            }
+        };
         let mut cycle = None;
-        for call in self.ordered_call_candidates(facts, witness.span, guarantee) {
+        for call in self.ordered_call_candidates(facts.module_index, calls, witness.span, guarantee)
+        {
             let resolved = self.resolve_target(facts.module_index, &call.target);
             match resolved {
                 ResolvedTarget::Function { module, index } => {
@@ -752,32 +816,21 @@ impl<'hir> ConstraintUniverse<'hir> {
     /// Call sites to try for one call witness, most specific first.
     ///
     /// WHAT: calls at the selected witness span that carry the guarantee bit, then every other
-    ///       call site in the function that carries it.
+    ///       given call site that carries it.
     /// WHY: the analyzer reports the first local call witness. When that edge closes a recursive
     ///      cycle, a later call site can still reach the evidence that made the bit true.
     fn ordered_call_candidates<'a>(
         &self,
-        facts: &'a ConstraintFunctionFacts,
+        caller_module: usize,
+        calls: &'a [HirSelectedCallSite],
         span: Option<SourceSpan>,
         guarantee: TraceGuarantee,
     ) -> Vec<&'a HirSelectedCallSite> {
-        let mut candidates = Vec::new();
-        if span.is_some() {
-            candidates.extend(
-                facts
-                    .calls
-                    .iter()
-                    .filter(|call| call.span == span)
-                    .filter(|call| self.call_carries(call, facts.module_index, guarantee)),
-            );
-        }
-        candidates.extend(
-            facts
-                .calls
-                .iter()
-                .filter(|call| !(span.is_some() && call.span == span))
-                .filter(|call| self.call_carries(call, facts.module_index, guarantee)),
-        );
+        let (mut candidates, others): (Vec<_>, Vec<_>) = calls
+            .iter()
+            .filter(|call| self.call_carries(call, caller_module, guarantee))
+            .partition(|call| span.is_some() && call.span == span);
+        candidates.extend(others);
         candidates
     }
 
@@ -797,10 +850,10 @@ impl<'hir> ConstraintUniverse<'hir> {
         evidence: Option<WitnessSpan>,
         hops: Vec<Option<WitnessSpan>>,
     ) -> WitnessOutcome {
-        let reason = if resolved.unknown() {
-            guarantee.unknown_reason()
-        } else {
-            guarantee.unavailable_reason()
+        let reason = match &resolved {
+            _ if resolved.unknown(guarantee) => guarantee.unknown_reason(),
+            ResolvedTarget::Leaf(leaf) if leaf.callback => guarantee.callback_reason(),
+            _ => guarantee.unavailable_reason(),
         };
         let name = resolved
             .name()
@@ -929,6 +982,14 @@ impl<'hir> ConstraintUniverse<'hir> {
                     name: identity.declaration().defining_name().to_owned(),
                 }
             }
+            CallTarget::Callback(contract) => {
+                match self.modules[caller_module].callback_leaves.get(contract) {
+                    Some(leaf) => ResolvedTarget::Leaf(leaf),
+                    None => ResolvedTarget::Missing {
+                        name: "<callback>".to_owned(),
+                    },
+                }
+            }
             CallTarget::External(function) => match self.external_leaves.get(function) {
                 Some(leaf) => ResolvedTarget::Leaf(leaf),
                 None => ResolvedTarget::Missing {
@@ -986,7 +1047,8 @@ impl WitnessOutcome {
             evidence_span,
             &hop_spans,
         );
-        // A conformance and its trait are read from the boundary's own module.
+        // The trait of a conformance and the parameter of a closure are both read from the
+        // boundary's own module.
         let boundary_owner = universe.modules[facts.module_index].source_owner.as_ref();
         if let Some(owner) = boundary_owner {
             draft.set_primary_frozen_identity_handle_if_missing(owner.clone());
@@ -1003,14 +1065,20 @@ impl WitnessOutcome {
                 universe.modules[module].source_owner.as_ref()
             });
         }
-        if let ConstraintOrigin::Conformance {
-            trait_span: Some(span),
-        } = site.origin
-        {
-            let trait_label = draft.label_count();
-            draft = draft.with_label(Some(span), Some(LabelDraftMessage::TraitConstraint));
+        let imposed_by = match site.origin {
+            ConstraintOrigin::Authored { .. } => None,
+            ConstraintOrigin::Conformance { trait_span } => {
+                trait_span.map(|span| (span, LabelDraftMessage::TraitConstraint))
+            }
+            ConstraintOrigin::Closure { parameter_span } => {
+                parameter_span.map(|span| (span, LabelDraftMessage::CallbackConstraint))
+            }
+        };
+        if let Some((span, message)) = imposed_by {
+            let label = draft.label_count();
+            draft = draft.with_label(Some(span), Some(message));
             if let Some(owner) = boundary_owner {
-                draft = draft.with_label_frozen_identity_handle(trait_label, owner.clone());
+                draft = draft.with_label_frozen_identity_handle(label, owner.clone());
             }
         }
         FailedGuarantee {
@@ -1108,7 +1176,8 @@ fn direct_reason(
         ConstraintWitnessKind::FastCallee
         | ConstraintWitnessKind::FastUnknownExternal
         | ConstraintWitnessKind::TrapCallee
-        | ConstraintWitnessKind::TrapUnknownExternal => return None,
+        | ConstraintWitnessKind::TrapUnknownExternal
+        | ConstraintWitnessKind::SuspendingCall => return None,
     })
 }
 
@@ -1206,12 +1275,7 @@ fn collect_module<'hir>(
         .map(|(origin, summary)| {
             (
                 origin.clone(),
-                LeafFacts {
-                    bits: ConstraintSummaryBits::from_summary(summary),
-                    name: origin.defining_name().to_owned(),
-                    unknown: false,
-                    external: false,
-                },
+                LeafFacts::from_summary(summary, origin.defining_name()),
             )
         })
         .collect();
@@ -1221,13 +1285,20 @@ fn collect_module<'hir>(
         .map(|(identity, summary)| {
             (
                 identity.clone(),
-                LeafFacts {
-                    bits: ConstraintSummaryBits::from_summary(summary),
-                    name: identity.defining_name().to_owned(),
-                    unknown: false,
-                    external: false,
-                },
+                LeafFacts::from_summary(summary, identity.defining_name()),
             )
+        })
+        .collect();
+    let callback_leaves = hir
+        .callback_call_summaries
+        .iter()
+        .map(|(contract, summary)| {
+            let name = hir.callback_names.get(contract);
+            let leaf = LeafFacts {
+                callback: true,
+                ..LeafFacts::from_summary(summary, name.map_or("<closure effect>", String::as_str))
+            };
+            (*contract, leaf)
         })
         .collect();
     let generated_leaves = hir
@@ -1236,12 +1307,7 @@ fn collect_module<'hir>(
         .map(|(identity, summary)| {
             (
                 identity.clone(),
-                LeafFacts {
-                    bits: ConstraintSummaryBits::from_summary(summary),
-                    name: identity.declaration().defining_name().to_owned(),
-                    unknown: false,
-                    external: false,
-                },
+                LeafFacts::from_summary(summary, identity.declaration().defining_name()),
             )
         })
         .collect();
@@ -1257,6 +1323,7 @@ fn collect_module<'hir>(
         imported_leaves,
         private_leaves,
         generated_leaves,
+        callback_leaves,
     })
 }
 
@@ -1278,7 +1345,7 @@ fn collect_external_leaves(
     registry
         .functions()
         .map(|(id, definition)| {
-            let facts = ConstraintCalleeFacts::from_external_contract(definition.numeric_contract);
+            let facts = ConstraintCalleeFacts::from_external(definition);
             let name = match (
                 registry.resolve_function_package(id),
                 registry.resolve_function_symbol_path(id),
@@ -1291,8 +1358,10 @@ fn collect_external_leaves(
                 LeafFacts {
                     bits: facts.bits,
                     name,
-                    unknown: facts.unknown_external,
+                    unknown_numeric: facts.unknown_external,
+                    unknown_suspension: definition.suspension == ExternalSuspension::Unknown,
                     external: true,
+                    callback: false,
                 },
             )
         })

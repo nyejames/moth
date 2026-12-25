@@ -26,11 +26,9 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitParameter, ResolvedTraitRequirement,
-    TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
 };
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
-use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
 pub(crate) const DISPLAYABLE_TRAIT_NAME: &str = "DISPLAYABLE";
@@ -528,18 +526,4 @@ impl TraitEnvironment {
 
 pub(crate) fn trait_this_name(string_table: &mut StringTable) -> StringId {
     string_table.intern(TRAIT_THIS_NAME)
-}
-
-pub(crate) fn requirement_parameter_from_type(
-    name: PathId,
-    value_mode: ValueMode,
-    type_id: TypeId,
-    span: Option<SourceSpan>,
-) -> ResolvedTraitParameter {
-    ResolvedTraitParameter {
-        name,
-        value_mode,
-        type_id,
-        span,
-    }
 }

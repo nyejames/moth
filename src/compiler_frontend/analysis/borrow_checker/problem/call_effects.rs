@@ -349,6 +349,7 @@ impl<'a> FunctionProblemBuilder<'a> {
             CallTarget::CrossModule(id) => self.module.imported_call_summaries.get(id),
             CallTarget::ModulePrivate(id) => self.module.module_private_call_summaries.get(id),
             CallTarget::Generated(id) => self.module.generated_call_summaries.get(id.as_ref()),
+            CallTarget::Callback(id) => self.module.callback_call_summaries.get(id),
             CallTarget::External(_) => None,
         };
         let Some(summary) = summary else {

@@ -1,0 +1,16 @@
+@facade foreign, foreign_generic, proven
+
+ordinary {must NOT_SUSPEND, value I32 -> I32:
+    return foreign(value)
+}
+
+generic {must NOT_SUSPEND, value I32 -> I32:
+    return foreign_generic(value)
+}
+
+accepted {must NOT_SUSPEND, value I32 -> I32:
+    return proven(value)
+}
+
+$runtime
+[:done]

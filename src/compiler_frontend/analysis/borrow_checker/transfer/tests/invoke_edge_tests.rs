@@ -118,6 +118,39 @@ fn invoke_replay_states_keep_arrival_order_and_reject_exact_duplicates() {
 }
 
 #[test]
+fn replay_joins_the_alternatives_beyond_its_limit() {
+    use crate::compiler_frontend::analysis::borrow_checker::transfer::ReplayStates;
+    use std::rc::Rc;
+
+    const LOCALS: usize = 40;
+    let initialized = |locals: &[usize]| {
+        let mut state = BorrowState::new_uninitialized(LOCALS);
+        for &local in locals {
+            state.initialize_parameter(local);
+        }
+        state
+    };
+    let mut replay = ReplayStates::<()>::default();
+    for local in 0..LOCALS {
+        replay.insert(Rc::new(initialized(&[local])).into(), false, ());
+    }
+    let states: Vec<_> = replay.into_iter().map(|branch| branch.state).collect();
+    assert!(
+        states.len() < LOCALS,
+        "the alternatives must stop multiplying"
+    );
+    let (joined, exact) = states.split_last().unwrap();
+    for (local, state) in exact.iter().enumerate() {
+        assert_eq!(**state, initialized(&[local]));
+    }
+    for local in exact.len()..LOCALS {
+        let mut covering = (**joined).clone();
+        covering.join_in_place(&initialized(&[local]));
+        assert_eq!(covering, **joined, "local {local} was dropped");
+    }
+}
+
+#[test]
 fn invoke_replay_requeues_only_new_presentations_of_the_same_state() {
     use crate::compiler_frontend::analysis::borrow_checker::transfer::{
         ReplayEntry, ReplayReach, ReplayState, ReplayStates,
@@ -179,6 +212,61 @@ fn invoke_replay_requeues_only_new_presentations_of_the_same_state() {
             .map(|branch| branch.reach)
             .eq([ReplayReach::Any])
     );
+
+    // A full queue must still schedule every reach of the state it is about to join.
+    let distinct = |local| {
+        let mut state = BorrowState::new_uninitialized(20);
+        state.initialize_parameter(local);
+        Rc::new(state)
+    };
+    let fill = |count| {
+        let mut full = ReplayStates::default();
+        for local in 0..count {
+            full.insert(
+                ReplayState {
+                    state: distinct(local),
+                    reach: reach(true),
+                },
+                false,
+                &entry,
+            );
+        }
+        full
+    };
+    let last = |reach| ReplayState {
+        state: distinct(15),
+        reach,
+    };
+    let mut full = fill(16);
+    full.insert(last(reach(false)), false, &entry);
+    assert!(
+        full.into_iter()
+            .any(|branch| branch == last(ReplayReach::Any))
+    );
+
+    let mut split = fill(15);
+    split.insert(last(mixed.clone()), false, &entry);
+    let scheduled = split
+        .into_iter()
+        .filter(|branch| branch.state == distinct(15))
+        .map(|branch| branch.reach)
+        .reduce(|left, right| left.union(right));
+    assert_eq!(
+        scheduled,
+        Some(mixed),
+        "neither half of a split reach may be lost"
+    );
+
+    let mut repeated = fill(16);
+    assert!(!repeated.insert(
+        ReplayState {
+            state: distinct(3),
+            reach: reach(true),
+        },
+        false,
+        &entry,
+    ));
+    assert_eq!(repeated.into_iter().count(), 16, "a repeat joins nothing");
 }
 
 #[test]

@@ -1,0 +1,11 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """rename 7 Priya
+close
+name before after beforeafter 0
+name before after before-name1-after 1
+name before after before-name1--name2-after 2
+present failed 1"""

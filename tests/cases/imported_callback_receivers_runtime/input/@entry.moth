@@ -1,0 +1,35 @@
+@more Kid, KitError, each, edit, pick, read, relay, run, twice, pick_twice
+
+counted {-> I32:
+    count ~I32 = 0
+    run({: ~count += 100}) catch {}
+    each({value: ~count += value}) catch {}
+    twice({: ~count += 1000}) catch {}
+    return count
+}
+
+answered {-> I32:
+    return read({: return 5}) catch then 0
+}
+
+refused {-> I32:
+    return read({: return! KitError("no")}) catch then 7
+}
+
+named {-> String:
+    kid ~= Kid("Priya")
+    edit({target: ~target.title = "Rob"}, ~kid)
+    prefix = "Emmy "
+    ~kid.rename({title: return [:[prefix][title]]})
+    return kid.show({title: return [:[title]!]})
+}
+
+io.line([: imported
+    counted=[counted()]
+    named=[named()]
+    picked=[pick({seed: return Kid([:[seed]])}).title]
+    forwarded=[pick_twice({must NOT_FAIL, seed: return Kid([:[seed]])}).title]
+    answered=[answered()]
+    refused=[refused()]
+    relayed=[relay({inner: return inner("Huw")})]
+])

@@ -904,6 +904,7 @@ probe {rows ~[Holder]  -> I32:\n\
         external_package_registry: &fixture.packages,
         public_call_summaries: &checker.public_call_summaries,
         imported_call_summaries: &module.imported_call_summaries,
+        callback_call_summaries: &module.callback_call_summaries,
         module_private_call_summaries: &module.module_private_call_summaries,
         generated_call_summaries: &module.generated_call_summaries,
         local_types: &checker.local_types,

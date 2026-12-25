@@ -1,0 +1,9 @@
+$export
+Model = (
+    title String,
+)
+
+$export
+put {model ~Model, title String:
+    ~model.title = title
+}

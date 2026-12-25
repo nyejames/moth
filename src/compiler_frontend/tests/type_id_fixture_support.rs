@@ -399,6 +399,7 @@ pub(crate) fn build_ast_with_choices(
     Ast {
         synthesizes_entry_start: true,
         nodes,
+        closures: Default::default(),
         const_values,
         expressions,
         doc_fragments: vec![],
