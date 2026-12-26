@@ -13,4 +13,5 @@ looped=3
 nested=big/small
 typed=plain/1/noted/0
 validated=valid/negative count/too large
-doubled=6/2/0"""
+doubled=6/2/0
+bytes=3 bytes/ 3/3|none/none/0"""

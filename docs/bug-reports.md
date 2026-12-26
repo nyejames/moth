@@ -368,13 +368,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: with `B type T = (v T)` and `P = (v I32)`, `y #= B(2).v` reports `MOTH-RULE-0053`, "Constant 'y' is not compile-time resolvable". `y #= P(2).v`, `y #= B("a").v` and `b #= B(2)` with `y #= b.v` all fold. A parameter default such as `x I32 = B(2).v` is refused in the same way. A field default is stricter: `Z = (x I32 = P(k(1)).v)` with a const function `k` is refused, although a constant and a parameter default both fold it.
 - Investigate: fold the field read once the constructor's numbers are settled.
 
-### A constant collection rejects a number mix that a function accepts
-
-- Found: 2026-12 post-closures hardening review. It predates that work.
-- Where: ordered construction in a constant initializer.
-- Observed: with `half #{x I32 -> F64: ...}`, `h #= [1, half(3)]` reports a type mismatch. `[half(3), 1]` folds, and a function body accepts either order.
-- Investigate: let a later member type an earlier untyped number, as body completion does.
-
 ### An untyped const template refuses a loop over untyped numbers
 
 - Found: 2026-12 value slots slice 3, as a stored insert problem. Narrowed in post-closures hardening: no slot or insert is needed.
@@ -417,16 +410,18 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
 - Investigate: which stage repeats work over every other template or instance. The roadmap schedules this after structural matching and reusable generics, so don't optimise the Alpha generic paths for it.
 
-### A runtime body refuses a constant loop whose arithmetic can fail
+### A whole division in a constant collection depends on the position of a typed peer
 
-- Found: 2026-12 file selection prerequisites. It predates that plan.
-- Where: loop folding in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`, admitted by `expression_constness.rs`.
-- Observed: `make {-> [W], Error!: return [loop [1, 2147483647] |n|:[W(v = n + 1)]]}` reports `MOTH-SYNTAX-0022`, though `make() catch` could recover. A fallible cast in the same place keeps its runtime path. In a constant, that cast is refused even when every value converts.
-- Investigate: let a speculative fold that fails keep the runtime loop, and a required one report the failing operation. Fallible casts could then fold too.
+- Confirmed on `64fbe4577` with `moth check --terse`. With `price #Dec2 = 0.50`, `values #= [price, 1 / 3]` passes but `[1 / 3, price]` reports `MOTH-TYPE-0001`: expected `F64`, found `Dec2`. The same split occurs with `F32`.
+- Investigate when a peer supplies a destination for division operands. Without a peer, a whole division must not use its own `F64` result to type its integer operands.
 
-### An inferred binding refuses a text template in an option capture
+### A constant map infers different value types depending on entry order
 
-- Found: 2026-12 file selection. It predates that plan.
-- Where: value-producing `if` arms, `src/compiler_frontend/ast`. Not located further.
-- Observed: `size = if xs is |b| then [: [b.length()]] else "none"` for an optional `[Byte]` reports "expected [I32], found String". `size String = ...` accepts the same source.
-- Investigate: why the first arm of an inferred receiver builds a collection instead of using its marked text body.
+- Confirmed on `64fbe4577` with `moth check --terse`. With a const function `half` taking `I32` and returning `F64`, `values #= ["a" = 1, "b" = half(3)]` reports `MOTH-TYPE-0001`: expected `I32`, found `F64`. Swapping the two entries passes.
+- Investigate numeric evidence between map values independently of key typing and duplicate-key checks. The collection change covers ordered elements only.
+
+### An inferred collection from an `if` loses its `get` method
+
+- Confirmed on `64fbe4577` with `moth check --terse`. In `first {ready Bool -> I32: ...}`, bind `items = if ready then [0] else [1]` and `return items.get(0) catch then -1`. The compiler reports `MOTH-RULE-0048` at `get`: "Property or method 'get' not found for '[I32]'." No template is involved.
+- Both `items [I32] = if ready then [0] else [1]` and `items = [0]` pass with the same return.
+- Investigate whether the inferred binding retains the collection shape of its deferred branches. `retained_known_shape` in `src/compiler_frontend/ast/numeric_construction.rs` returns no shape for a deferred value block.

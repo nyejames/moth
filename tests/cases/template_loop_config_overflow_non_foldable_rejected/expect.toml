@@ -1,12 +1,18 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-SYNTAX-0022"]
+diagnostic_codes = ["MOTH-RULE-0053"]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-SYNTAX-0022"
-reason = "invalid_template_structure.non_foldable_const_template"
+code = "MOTH-RULE-0053"
+reason = "compile_time_evaluation_error.integer_overflow"
 path = "input/@entry.moth"
 line = 5
-column = 10
+column = 12
 count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 1

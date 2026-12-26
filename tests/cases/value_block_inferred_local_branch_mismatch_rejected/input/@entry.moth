@@ -1,7 +1,7 @@
 Summary = ( label String )
 
--- The inferred local takes its expected type from its first produced value,
--- not from the function's Summary result.
+-- Each arm of an inferred local supplies its own type. The function's
+-- result and the other arm do not supply a receiver.
 make_summary {count I32  -> Summary:
     label = if count {
         case < 4: then "small"
@@ -11,3 +11,17 @@ make_summary {count I32  -> Summary:
 }
 
 summary = make_summary(2)
+
+capture_size {
+    xs [Byte]? -> String
+:
+    size = if xs is |b| then [: [b.length()]] else "none"
+    return size
+}
+
+fallback_size {
+    xs [Byte]?, fallback [Byte] -> String
+:
+    size = if xs is |b| then [:[b.length()] bytes] else [: [fallback.length()]]
+    return size
+}

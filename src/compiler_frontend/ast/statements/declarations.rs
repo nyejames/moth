@@ -29,7 +29,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::function_calls::const_argument_kind;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::{
-    ExpressionParseInput, ExpressionParseResources,
+    ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
@@ -211,6 +211,7 @@ pub(crate) struct LocalDeclarationFrame {
     position: usize,
     qualified_name: PathId,
     first_local_definition: usize,
+    constant_scope: Option<ScopeContext<()>>,
 }
 
 /// Parse a new body-local declaration from the token stream.
@@ -264,7 +265,7 @@ pub(crate) fn new_declaration(
         return Err(diagnostic.into());
     }
 
-    let (declaration_syntax, qualified_name, first_local_definition) =
+    let (declaration_syntax, qualified_name, first_local_definition, saved_scope) =
         if let Some(DirectiveFrame::LocalDeclaration(saved)) =
             context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::LocalDeclaration(_)))
         {
@@ -273,6 +274,7 @@ pub(crate) fn new_declaration(
                 saved.syntax,
                 saved.qualified_name,
                 saved.first_local_definition,
+                saved.constant_scope,
             )
         } else {
             token_stream.advance(); // past the name
@@ -287,7 +289,7 @@ pub(crate) fn new_declaration(
             let syntax =
                 parse_declaration_syntax(&mut declaration_cursor, symbol_id, string_table, None)?;
             token_stream.set_position(declaration_cursor.position())?;
-            (syntax, qualified_name, const_values.value_count())
+            (syntax, qualified_name, const_values.value_count(), None)
         };
 
     let is_compile_time_binding = declaration_syntax.binding_mode.is_compile_time();
@@ -297,12 +299,18 @@ pub(crate) fn new_declaration(
         IdentifierNamingKind::ValueLike,
         string_table,
     )?;
+    // Completing a local constant must never consume pending bindings from the
+    // enclosing body. Keep its own numeric domain across declaration waits.
+    let mut constant_scope = is_compile_time_binding.then(|| match saved_scope {
+        Some(saved) => saved.resume(context),
+        None => context.new_independent_operand_context(),
+    });
     let lowered = resolve_declaration_syntax(
         &declaration_syntax,
         qualified_name,
         binding_span,
         Some(token_stream),
-        &mut *context,
+        constant_scope.as_mut().unwrap_or(context),
         type_interner,
         expression_builder,
         const_values,
@@ -319,6 +327,7 @@ pub(crate) fn new_declaration(
                     position: token_stream.position(),
                     qualified_name,
                     first_local_definition,
+                    constant_scope: constant_scope.map(|scope| scope.suspend()),
                 },
             )));
             return Err(ExpressionParseError::DirectiveOperand(wait));
@@ -791,29 +800,24 @@ pub fn resolve_declaration_syntax(
             if declaration_syntax.binding_mode.is_compile_time() && config_contract.is_none() {
                 input.stored_template_use = StoredTemplateUse::CONSTANT_COMPOSITION;
             }
-            if constant_header || declaration_syntax.binding_mode.is_compile_time() {
-                // A required initializer completes its retained arguments at this boundary.
-                input = input.with_numeric_deferral_owner();
-            }
-            if retain_pending_origin {
-                // The initializer is the position's whole authored syntax and it owns its
-                // deferred fragment, so completion may splice it verbatim at the body root.
+            let required_initializer =
+                constant_header || declaration_syntax.binding_mode.is_compile_time();
+            if required_initializer || retain_pending_origin {
                 input = input.with_numeric_deferral_owner();
                 if declared_type_id.is_none() {
-                    // Only an unannotated origin needs literal-only recipes retained: its
-                    // single static type is still being collected, so a later exact receiver
-                    // may still type the raw leaves. An explicit annotation already
-                    // establishes the literal materialisation at this declaration boundary
-                    // through the ordinary destination rules (a whole literal materialises
-                    // directly in F32/Byte/Dec without an integer intermediate), so retaining
-                    // it would only make the body-root pass re-derive the same type.
-                    input = input.with_retained_pending_numeric_fragment();
+                    // A constant finishes here. Only a body binding can receive
+                    // further constraints after this initializer.
+                    input.numeric_retention = if required_initializer {
+                        NumericFragmentRetention::InferredConstant
+                    } else {
+                        NumericFragmentRetention::AllPending
+                    };
                 }
             }
             match create_expression_with_trailing_newline_policy(input) {
                 Ok(expression) => expression,
                 Err(error) => {
-                    if (constant_header || declaration_syntax.binding_mode.is_compile_time())
+                    if required_initializer
                         && matches!(error, ExpressionParseError::NumericDeferral(_))
                     {
                         let deferral = error

@@ -3,6 +3,33 @@ capacity #= 2
 
 Holder = (value U64 = 18_446_744_073_709_551_615)
 
+half #{
+    x I32 -> F64
+:
+    divisor I32 = 2
+    return x / divisor
+}
+
+literal_first #= [1, half(3)]
+call_first #= [half(3), 1]
+annotated #[F64] = [2, half(5)]
+
+read_values {
+    items [F64] -> String
+:
+    return [loop items |item|:([item])]
+}
+
+read_body {
+    -> String
+:
+    forward = [1, half(3)]
+    reverse = [half(3), 1]
+    -- Completing this constant must leave the earlier bindings for body inference.
+    local #= [4_294_967_296, half(7)]
+    return [:body=[read_values(forward)]/[read_values(reverse)] local=[read_values(local)]]
+}
+
 read_default {value I32  -> String:
     return cast value
 }
@@ -15,3 +42,5 @@ holder = Holder()
 values [capacity U64] = [18_446_744_073_709_551_615]
 $runtime
 [:numeric_boundaries default=[read_default(default_count)] field=[holder.value] fixed=[read_fixed(values)]]
+$runtime
+[:const=[read_values(literal_first)]/[read_values(call_first)] annotated=[read_values(annotated)] [read_body()]]

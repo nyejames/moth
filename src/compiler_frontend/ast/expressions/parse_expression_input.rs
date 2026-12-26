@@ -126,6 +126,11 @@ pub(crate) struct ExpressionParseInput<'a, 'env, 'tokens> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumericFragmentRetention {
     UnresolvedOnly,
+    /// An inferred constant can receive numeric evidence from sibling elements,
+    /// but no later use can constrain the initializer itself.
+    InferredConstant,
+    /// The entry itself can contribute a fixed result or wait for its siblings.
+    ConstantElement,
     LiteralRecipe,
     AllPending,
 }

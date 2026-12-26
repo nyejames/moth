@@ -1248,7 +1248,7 @@ impl PreparationWalk<'_> {
             named_operands: ordered || prepared.is_some(),
             required_casts: deferred,
             // An ordinary body keeps casts at runtime, where a failing operand is recoverable.
-            total_casts: self.mode == TemplatePreparationMode::ConstRequired
+            foldable_casts: self.mode == TemplatePreparationMode::ConstRequired
                 || self.source_scope.is_some_and(|scope| {
                     scope.kind.is_constant_context() || scope.in_required_declaration()
                 }),

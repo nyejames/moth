@@ -34,8 +34,8 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
 };
 use crate::compiler_frontend::tests::parse_support::{
     LayoutSite, assert_ast_diagnostic, ast_error_count, ast_error_label_spans,
-    ast_error_primary_span, ast_first_error_rendered_message, first_ast_error_view,
-    parse_single_file_ast, parse_single_file_ast_diagnostic,
+    ast_error_primary_span, ast_first_error_rendered_message, ast_first_error_type_display,
+    first_ast_error_view, parse_single_file_ast, parse_single_file_ast_diagnostic,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -1041,6 +1041,108 @@ fn rejects_mixed_item_types_in_inferred_collection() {
         .family_view::<TypeMismatchView>()
         .expect("the diagnostic is a type mismatch");
     assert_eq!(facts.context, TypeMismatchContext::CollectionElement);
+}
+
+#[test]
+fn inferred_constant_collections_keep_whole_division_operands_in_their_own_domain() {
+    let header = "half #{x I32 -> F64:\n    divisor I32 = 2\n    return x / divisor\n}\n";
+    for (items, expected) in [
+        ("[(1 // 2) / 2]", "[F64]"),
+        ("[1, (1 // 2) / 2]", "[F64]"),
+        ("[(1 // 2) / 2, half(3)]", "[F64]"),
+        ("[half(3), (1 // 2) / 2]", "[F64]"),
+        ("[[(1 // 2) / 2]]", "[[F64]]"),
+        ("[[(1 // 2) / 2], [half(3)]]", "[[F64]]"),
+        ("[[half(3)], [(1 // 2) / 2]]", "[[F64]]"),
+    ] {
+        let source = format!("{header}values #= {items}\nresult = values\n");
+        let (ast, paths, strings) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+            panic!("expected result: {source}");
+        };
+        assert_eq!(
+            display_type_with_resolver(
+                result.type_id,
+                &ast.type_environment,
+                &strings,
+                &paths.snapshot_table(),
+            ),
+            expected,
+            "{source}"
+        );
+    }
+    for items in ["[4_294_967_296 / 2]", "[[4_294_967_296 / 2]]"] {
+        let source = format!("{header}values #= {items}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-SYNTAX-0008",
+            Some("invalid_number_literal.outside_fixed_scalar_range"),
+        );
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first("4_294_967_296").span_in(&source)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constant_collection_division_respects_an_established_element_type() {
+    for (binding, items, expected) in [
+        ("price #Dec2 = 0.50", "[price, 1 / 3]", "[Dec2]"),
+        ("price #F32 = 0.50", "[price, 1 / 3]", "[F32]"),
+        ("seed #[Dec2] = [0.50]", "[seed, [1 / 3]]", "[[Dec2]]"),
+        (
+            "seed #[String = Dec2] = [\"a\" = 0.50]",
+            "[seed, [\"b\" = 1 / 3]]",
+            "[[String = Dec2]]",
+        ),
+    ] {
+        let source = format!("{binding}\nvalues #= {items}\nresult = values\n");
+        let (ast, paths, strings) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+            panic!("expected result: {source}");
+        };
+        assert_eq!(
+            display_type_with_resolver(
+                result.type_id,
+                &ast.type_environment,
+                &strings,
+                &paths.snapshot_table(),
+            ),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn constant_collection_peers_cannot_retype_concrete_numbers() {
+    for (declaration, expected, found) in [
+        ("values #= [count, half(3)]", "I32", "F64"),
+        ("values #= [1, half(3), count]", "F64", "I32"),
+        ("values #[I32] = [1, half(3)]", "I32", "F64"),
+    ] {
+        let source = format!(
+            "half #{{x I32 -> F64:\n    divisor I32 = 2\n    return x / divisor\n}}\ncount #= 1\n{declaration}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        assert_eq!(ast_error_count(&failure), 1, "{declaration}");
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
+        let facts = diagnostic.family_view::<TypeMismatchView>().unwrap();
+        assert_eq!(facts.context, TypeMismatchContext::CollectionElement);
+        assert_eq!(
+            ast_first_error_type_display(&failure, facts.expected),
+            expected,
+            "{declaration}"
+        );
+        assert_eq!(
+            ast_first_error_type_display(&failure, facts.found),
+            found,
+            "{declaration}"
+        );
+    }
 }
 
 #[test]

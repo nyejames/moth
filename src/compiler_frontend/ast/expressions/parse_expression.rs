@@ -270,10 +270,41 @@ fn finish_collected_fragment(
     // exact authored syntax at the resolved destination. An eligible origin boundary additionally
     // retains literal-only recipes, which a later exact receiver may still type.
     use crate::compiler_frontend::ast::numeric_construction::{
-        item_is_literal_recipe_shape, items_contain_pending, items_contain_unresolvable_numeric,
+        NumericFamily, item_is_literal_recipe_shape, items_contain_pending,
+        items_contain_unresolvable_numeric, raw_fragment_result_is_independently_fixed,
     };
     let retained = match input.numeric_retention {
-        NumericFragmentRetention::UnresolvedOnly => items_contain_unresolvable_numeric(&nodes),
+        NumericFragmentRetention::ConstantElement => {
+            // A whole division supplies its result to siblings, not its own
+            // operands. A concrete peer still supplies a destination (e.g. Dec)
+            // unless the expression needs integer operands for `//`.
+            if nodes.iter().all(item_is_literal_recipe_shape)
+                && raw_fragment_result_is_independently_fixed(
+                    &nodes,
+                    NumericFamily::of_items(&nodes),
+                )
+            {
+                if nodes.iter().any(|item| {
+                    matches!(
+                        item,
+                        ExpressionRpnItem::Operator {
+                            operator: super::expression_kind::Operator::IntDivide,
+                            ..
+                        }
+                    )
+                }) {
+                    *input.expected_type = ExpectedType::Infer;
+                }
+                false
+            } else if matches!(input.expected_type, ExpectedType::Infer) {
+                items_contain_pending(&nodes)
+            } else {
+                items_contain_unresolvable_numeric(&nodes)
+            }
+        }
+        NumericFragmentRetention::UnresolvedOnly | NumericFragmentRetention::InferredConstant => {
+            items_contain_unresolvable_numeric(&nodes)
+        }
         NumericFragmentRetention::LiteralRecipe => {
             items_contain_unresolvable_numeric(&nodes)
                 || nodes.iter().all(item_is_literal_recipe_shape) && items_contain_pending(&nodes)

@@ -917,6 +917,21 @@ impl RewriteWalk<'_, '_> {
         if self.mode.folds_auxiliary() && self.enter_live(expression)? {
             return Ok(());
         }
+        // A selected template site may use an enclosing iteration's value.
+        // Substitute only when this operand is visited, just like a module constant.
+        if let RewriteMode::RequiredExpression(captures) = self.mode
+            && !captures.is_empty()
+            && let ExpressionOperationView::Reference(path) =
+                self.interpreter.builder.view(expression)?.operation()
+            && let Some(value) = captures
+                .iter()
+                .rev()
+                .find(|binding| binding.path == path)
+                .and_then(|binding| binding.value.folded())
+        {
+            self.results.push((expression, value));
+            return Ok(());
+        }
         if !self.mode.folds_auxiliary()
             && let Some(projected) = self.root_substitution(expression)?
         {

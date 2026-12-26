@@ -488,13 +488,28 @@ pub(crate) fn resolve_fold_bindings_in_expression(
         });
     }
     let bindings = &fold_context.bindings;
-    let mut resolved = if bindings.is_empty() {
-        BindingFoldResult {
-            expression,
-            refusal: None,
-        }
-    } else {
-        fold_expression_with_bindings(
+    // When calls and captures mix, the required-call walk owns both. Substituting
+    // first would visit skipped operands and can report a later failure first.
+    if let Some(TirCallExecution::Initializer { types, paths, .. }) =
+        &fold_context.required_call_rewriter
+        && let Some(scope) = fold_context.source_scope
+        && !matches!(original.operation(), ExpressionOperationView::Template(_))
+        && has_deferred_required_call(expression, fold_context.expression_builder, scope)?
+    {
+        expression = complete_required_const_calls_in_scope(
+            bindings,
+            scope,
+            fold_context.expression_builder.own(expression),
+            types,
+            fold_context.expression_builder,
+            fold_context.const_values,
+            fold_context.string_table,
+            paths,
+        )
+        .map_err(ExpressionParseError::from)?
+        .id();
+    } else if !bindings.is_empty() {
+        return Ok(fold_expression_with_bindings(
             expression,
             fold_context.expression_builder,
             fold_context.const_values,
@@ -510,34 +525,12 @@ pub(crate) fn resolve_fold_bindings_in_expression(
                     .find(|binding| binding.path == path)
                     .and_then(|binding| binding.value.folded())
             },
-        )?
-    };
-    if let Some(TirCallExecution::Initializer { types, paths, .. }) =
-        &fold_context.required_call_rewriter
-        && let Some(scope) = fold_context.source_scope
-        && !matches!(
-            fold_context
-                .expression_builder
-                .view(resolved.expression)?
-                .operation(),
-            ExpressionOperationView::Template(_)
-        )
-        && has_deferred_required_call(resolved.expression, fold_context.expression_builder, scope)?
-    {
-        resolved.expression = complete_required_const_calls_in_scope(
-            &fold_context.bindings,
-            scope,
-            fold_context.expression_builder.own(resolved.expression),
-            types,
-            fold_context.expression_builder,
-            fold_context.const_values,
-            fold_context.string_table,
-            paths,
-        )
-        .map_err(ExpressionParseError::from)?
-        .id();
+        )?);
     }
-    Ok(resolved)
+    Ok(BindingFoldResult {
+        expression,
+        refusal: None,
+    })
 }
 
 pub(crate) fn selected_pattern_captures_with_provenance(

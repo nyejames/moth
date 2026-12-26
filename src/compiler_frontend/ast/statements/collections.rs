@@ -364,6 +364,10 @@ pub(crate) fn parse_bracket_literal(
     token_stream.advance();
     token_stream.skip_newlines();
     let result = if head.direct_assignment.is_some() {
+        let retain = match retain {
+            NumericFragmentRetention::ConstantElement => NumericFragmentRetention::InferredConstant,
+            other => other,
+        };
         parse_map_literal(&mut resources, map, site, retain)
     } else {
         parse_collection_literal(
@@ -2508,6 +2512,10 @@ fn parse_collection_entries(
     let pending = site
         .pending_member
         .map(|member| OrderedLiteralContext::pending_entry(resources.scope_context, member));
+    let retain = match retain {
+        NumericFragmentRetention::InferredConstant => NumericFragmentRetention::ConstantElement,
+        other => other,
+    };
     let mut awaiting_item = true;
 
     while resources.token_stream.position() < resources.token_stream.length() {

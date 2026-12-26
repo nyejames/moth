@@ -2495,8 +2495,26 @@ fn fold_tir_dynamic_expression(
     let resolved_expression = resolve_fold_bindings_in_expression(expression, fold_context)?;
     // Binding substitution already folded this root speculatively, so its refusal is the one a
     // second fold would report. Reading it here keeps that work from being repeated.
-    let substitution_refusal = resolved_expression.refusal;
-    let resolved = resolved_expression.expression;
+    if let Some(reason) = resolved_expression.refusal {
+        output_state.refusal = Some(reason);
+        return Ok(());
+    }
+    let mut resolved = resolved_expression.expression;
+    // Project selected record literals before consuming the scalar field, just
+    // as a pattern selector does. Publication must still visit every field.
+    if fold_context.eager_ordered_types.is_some()
+        && matches!(
+            fold_context.expression_builder.view(resolved)?.operation(),
+            ExpressionOperationView::FieldAccess { .. }
+        )
+    {
+        let Some(projected) =
+            materialize_selected_subject(resolved, output_state, fold_context, fold_input)?
+        else {
+            return Ok(());
+        };
+        resolved = projected;
+    }
 
     // This is the exact selected dynamic-expression payload. Binding
     // substitution has already happened, so its metadata includes any
@@ -2576,35 +2594,29 @@ fn fold_tir_dynamic_expression(
         output_state.emitted_output = true;
         return Ok(());
     }
-    let folded = if let Some(reason) = substitution_refusal {
-        output_state.refusal = Some(reason);
-        return Ok(());
-    } else {
-        match constant_fold(
-            resolved,
-            fold_context.expression_builder,
-            fold_context.const_values,
-            FoldServices::new(
-                &mut *fold_context.string_table,
-                fold_context.source_scope,
-                fold_context.external_package_registry,
-            ),
-            FoldRequirement::Opportunistic,
-        ) {
-            Ok(
-                ConstantFoldOutcome::Folded(expression)
-                | ConstantFoldOutcome::NotConstant(expression),
-            ) => expression,
-            Ok(ConstantFoldOutcome::Refused { reason, .. }) => {
-                output_state.refusal = Some(reason);
-                return Ok(());
-            }
-            Err(
-                ConstantFoldError::Diagnostic(diagnostic)
-                | ConstantFoldError::NumericFailure(diagnostic),
-            ) if diagnostic.code() != "MOTH-SYNTAX-0037" => resolved,
-            Err(error) => return Err(error.into()),
+    let folded = match constant_fold(
+        resolved,
+        fold_context.expression_builder,
+        fold_context.const_values,
+        FoldServices::new(
+            &mut *fold_context.string_table,
+            fold_context.source_scope,
+            fold_context.external_package_registry,
+        ),
+        FoldRequirement::Opportunistic,
+    ) {
+        Ok(
+            ConstantFoldOutcome::Folded(expression) | ConstantFoldOutcome::NotConstant(expression),
+        ) => expression,
+        Ok(ConstantFoldOutcome::Refused { reason, .. }) => {
+            output_state.refusal = Some(reason);
+            return Ok(());
         }
+        Err(
+            ConstantFoldError::Diagnostic(diagnostic)
+            | ConstantFoldError::NumericFailure(diagnostic),
+        ) if diagnostic.code() != "MOTH-SYNTAX-0037" => resolved,
+        Err(error) => return Err(error.into()),
     };
     if let Some(role) = ordered_role {
         return contribute_ordered_constant(
@@ -2762,7 +2774,7 @@ fn non_foldable_ordered_operand(span: Option<SourceSpan>) -> TemplateError {
 
 /// Materialise the entire selected subject before projecting captures. Reuse ordered
 /// aggregate ingestion so nested template leaves and the work budget have one owner.
-pub(super) fn materialize_pattern_subject(
+pub(super) fn materialize_selected_subject(
     root: ExprId,
     output: &mut FoldOutputState,
     context: &mut TirFoldContext<'_>,

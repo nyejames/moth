@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "numeric_boundaries default=7 field=18446744073709551615 fixed=value=18446744073709551615 length=1"
+rendered_output_exact = "numeric_boundaries default=7 field=18446744073709551615 fixed=value=18446744073709551615 length=1\nconst=(1)(1.5)/(1.5)(1) annotated=(2)(2.5) body=(1)(1.5)/(1.5)(1) local=(4294967296)(3.5)"

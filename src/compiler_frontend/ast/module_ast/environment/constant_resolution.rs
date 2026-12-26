@@ -32,7 +32,9 @@ use crate::compiler_frontend::ast::const_values::const_execution::{
 use crate::compiler_frontend::ast::const_values::required_calls::{
     has_deferred_required_call, required_const_dependencies,
 };
-use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
+use crate::compiler_frontend::ast::const_values::resolver::{
+    ConstTemplateScope, classify_template_from_effective_tir,
+};
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValuePayload, ConstValueStore,
 };
@@ -442,12 +444,14 @@ impl ConstantResolutionSession {
         declaration.value_mode = initializer.value_mode();
         let initializer_is_compile_time_constant = initializer
             .const_value_kind_with_template_classifier(const_values, &mut |template| {
+                // Keep the declaration's fold eligibility until publication selects
+                // the live sites. In particular a narrowing cast may still succeed.
                 classify_template_from_effective_tir(
                     template,
                     &scope_context.template_ir_store,
                     expression_builder,
                     const_values,
-                    Some(scope_context.external_package_registry.as_ref()),
+                    ConstTemplateScope::Required(&scope_context),
                 )
             })
             .map(|kind| kind.is_compile_time_value())

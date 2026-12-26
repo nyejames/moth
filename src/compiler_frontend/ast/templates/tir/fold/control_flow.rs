@@ -533,10 +533,7 @@ pub(super) fn fold_tir_conditional_with_insertion(
             output_state.record_selected_provenance(expression_provenance(
                 fold_context.expression_builder.view(effective_expression)?,
             ))?;
-            let effective_expression = if matches!(
-                pattern.as_ref(),
-                crate::compiler_frontend::ast::statements::match_patterns::MatchPattern::Custom { .. }
-            ) && !matches!(
+            let effective_expression = if !matches!(
                 fold_context.required_call_rewriter.as_ref(),
                 Some(crate::compiler_frontend::ast::templates::template_folding::TirCallExecution::Body(_))
             ) {
@@ -545,7 +542,7 @@ pub(super) fn fold_tir_conditional_with_insertion(
                     output_state.refusal = Some(refusal);
                     return Ok(());
                 }
-                let Some(materialized) = super::reducer::materialize_pattern_subject(
+                let Some(materialized) = super::reducer::materialize_selected_subject(
                     resolved.expression, output_state, fold_context, fold_input,
                 )? else {
                     return Ok(());

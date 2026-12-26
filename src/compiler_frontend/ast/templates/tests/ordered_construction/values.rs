@@ -3,6 +3,104 @@
 use super::*;
 
 #[test]
+fn selected_template_operands_short_circuit_before_checked_failures() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        for condition in [
+            "gate(0) or (1 // n is 1)",
+            "n is 0 or (1 // n is 1)",
+            "not (n is 1 and (1 // n is 1))",
+        ] {
+            let source = format!(
+                "{methods}gate #{{n I32 -> Bool: return n is 0}}\n\
+                 page #String = [:[loop [0] |n|:[if {condition}:ok]]]\nresult = page\n"
+            );
+            assert_folded_text_result(&source, "ok");
+        }
+    }
+}
+
+#[test]
+fn a_zero_trip_loop_does_not_evaluate_checked_spread_operands() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        let source = format!(
+            "{methods}page #String = [..[:unused[loop 1 to 2 |n|:[n + 2147483647]]], loop 0 to 0:x]\nresult = page\n"
+        );
+        assert_folded_text_result(&source, "");
+        let source = source.replace("0 to 0", "0 to 1");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.integer_overflow"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "+", 1);
+    }
+}
+
+#[test]
+fn required_template_calls_and_substitutions_fail_in_authored_order() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        for (fields, reason, marker) in [
+            ("a = n + 2147483647, b = divide(0)", "integer_overflow", "+"),
+            ("b = divide(0), a = n + 2147483647", "divide_by_zero", "//"),
+        ] {
+            let source = format!(
+                "{methods}Pair = (a I32, b I32)\n\
+                 divide #{{n I32 -> I32: return 1 // n}}\n\
+                 page #[Pair] = [loop [1] |n|:[Pair({fields})]]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0053",
+                Some(&format!("compile_time_evaluation_error.{reason}")),
+            );
+            assert_inline_span_at_marker(
+                ast_error_primary_span(diagnostic),
+                &source,
+                marker,
+                marker.len(),
+            );
+        }
+    }
+}
+
+#[test]
+fn checked_template_projections_keep_cast_and_exponent_diagnostics() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        for (field, body) in [
+            ("U8", "[Small(value = cast n).value]"),
+            ("U8?", "[if Small(value = cast n).value is |v|:[v]]"),
+        ] {
+            let source = format!(
+                "{methods}Small = (value {field})\n\
+                 page #String = [:[loop [3] |n|:{body}]]\nresult = page\n"
+            );
+            assert_folded_text_result(&source, "3");
+            let source = source.replace("[3]", "[300]");
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(
+                &failure,
+                "MOTH-RULE-0083",
+                Some("invalid_cast.builtin_cast_failed_in_const"),
+            );
+            assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "cast", 4);
+        }
+        let source = format!(
+            "{methods}base #Dec2 = 1\n\
+             page #String = [:[loop [1] |n|:[base ^ (n + 2147483647)]]]\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(
+            &failure,
+            "MOTH-RULE-0053",
+            Some("compile_time_evaluation_error.dec_exponent_integer_overflow"),
+        );
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &source, "+", 1);
+    }
+}
+
+#[test]
 fn typed_ordered_construction_folds_i32_children() {
     let source = "numbers #[I32] = [:[0][1][2]]\nresult = numbers\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -465,6 +563,48 @@ fn eager_ordered_head_and_body_ingest_record_constructors() {
 fn eager_ordered_loop_ingests_a_custom_type_list() {
     let source = "Item = (value I32)\nitems #[Item] = [loop 0 to 2 |i|:[[Item(i), Item(i + 10)]]]\nresult = items\n";
     assert_folded_record_values(source, &[0, 10, 1, 11]);
+
+    // A checked operation that succeeds on every visit can still fold in a runtime body.
+    let source = "Item = (value I32)\nresult [Item] = [loop [1, 2] |n|:[Item(value = n + 1)]]\n";
+    assert_folded_record_values(source, &[2, 3]);
+}
+
+#[test]
+fn required_loop_reports_the_failing_operation_after_binding_substitution() {
+    for methods in DECLARATION_SCHEDULE_PREFIXES {
+        for (field, values, operand, code, reason, marker) in [
+            (
+                "I32",
+                "[1, 2147483647]",
+                "n + 1",
+                "MOTH-RULE-0053",
+                "compile_time_evaluation_error.integer_overflow",
+                "+",
+            ),
+            (
+                "U8",
+                "[1, 256]",
+                "cast n",
+                "MOTH-RULE-0083",
+                "invalid_cast.builtin_cast_failed_in_const",
+                "cast",
+            ),
+        ] {
+            let source = format!(
+                "{methods}Item = (value {field})\n\
+                 items #[Item] = [loop {values} |n|:[Item(value = {operand})]]\n"
+            );
+            let failure = parse_single_file_ast_diagnostic(&source);
+            let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+            assert_eq!(ast_error_count(&failure), 1);
+            assert_inline_span_at_marker(
+                ast_error_primary_span(diagnostic),
+                &source,
+                marker,
+                marker.len(),
+            );
+        }
+    }
 }
 
 #[track_caller]

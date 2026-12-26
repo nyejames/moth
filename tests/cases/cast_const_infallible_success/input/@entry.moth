@@ -10,12 +10,14 @@ Listing = (
 )
 
 Small = (value U8)
+Count = (value I32)
 
 years #[I32] = [2024, 2025]
 
 label #String = cast 42
 paired #[Year] = [loop years |year|:[Year(path = cast year, label = [: year [year]])]]
 listed #[Listing] = [loop years |year|:[Listing::Page(path = cast year, title = "Archive")]]
+converted #[Small] = [loop [1, 255] |n|:[Small(value = cast n)]]
 
 path_of {listing Listing -> String:
     return if listing {
@@ -27,6 +29,13 @@ path_of {listing Listing -> String:
 -- A cast which can fail stays recoverable in a runtime body.
 recovered {-> [Small], Error!:
     return [loop [1, 300] |n|:[Small(value = cast n)]]
+}
+
+-- The second iteration overflows even without a cast around the operation.
+incremented {
+    -> [Count], Error!
+:
+    return [loop [1, 2147483647] |n|:[Count(value = n + 1)]]
 }
 
 -- The cast is total but its operand is not, so the body keeps both at runtime.
@@ -51,10 +60,23 @@ $runtime
 $runtime
 [:[loop years_only |year|:([year.path])]]
 
-smalls = recovered() catch then [Small(9)]
+cast_code ~U32 = 0
+smalls = recovered() catch |err| {
+    ~cast_code = copy err.code
+    then [Small(9)]
+}
 
 $runtime
-[:[loop smalls |small|:([small.value])]]
+[:[loop converted |item|:([item.value])] cast=[cast_code][loop smalls |small|:([small.value])]]
+
+add_code ~U32 = 0
+counts = incremented() catch |err| {
+    ~add_code = copy err.code
+    then [Count(8)]
+}
+
+$runtime
+[:add=[add_code][loop counts |count|:([count.value])]]
 
 sums = summed() catch then [Year(path = "7", label = "")]
 

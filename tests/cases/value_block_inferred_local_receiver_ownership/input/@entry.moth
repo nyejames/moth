@@ -145,6 +145,22 @@ doubled_or_zero {count I32  -> I32:
     return if doubled_count(count) is |value| then value else 0
 }
 
+-- Literal text establishes String even after the child. A space alone is
+-- layout for ordered output and content for a declared text receiver.
+byte_sizes {
+    xs [Byte]? -> String, String, I32
+:
+    label = if xs is |b| then [:[b.length()] bytes] else "none"
+    size String = if xs is |b| then [: [b.length()]] else "none"
+    fallback [I32] = [0]
+    lengths = if xs is |b| then [: [b.length()]] else fallback
+    first I32 = lengths.get(0) catch then -1
+    return label, size, first
+}
+
+bytes [Byte] = [10, 20, 30]
+present_label, present_size, present_length = byte_sizes(bytes)
+absent_label, absent_size, absent_length = byte_sizes(none)
 low = make_summary(2)
 middle = make_summary(5)
 high = make_summary(8)
@@ -184,4 +200,5 @@ nested=[nested_big.label]/[nested_small.label]
 typed=[typed_plain.label]/[typed_plain.size]/[typed_noted.label]/[typed_noted.size]
 validated=[valid.label]/[negative_error.label]/[too_large.label]
 doubled=[doubled_or_zero(3)]/[doubled_or_zero(7)]/[doubled_or_zero(6)]
+bytes=[present_label]/[present_size]/[present_length]|[absent_label]/[absent_size]/[absent_length]
 ]

@@ -36,7 +36,6 @@ use crate::compiler_frontend::ast::templates::tir::node::{
 use crate::compiler_frontend::ast::templates::tir::refs::TemplateTirReference;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::ast::templates::tir::view::TirView;
-use crate::compiler_frontend::builtins::casts::targets::BuiltinCastFallibility;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -286,8 +285,8 @@ pub(super) struct ConstExpressionLane {
     pub(super) named_operands: bool,
     pub(super) typed_operations: bool,
     pub(super) required_casts: bool,
-    /// The receiver has no runtime path, so a cast that cannot fail may fold speculatively.
-    pub(super) total_casts: bool,
+    /// A required receiver may evaluate a supported cast on each selected binding.
+    pub(super) foldable_casts: bool,
 }
 
 /// Classifies operation views without reconstructing an expression tree. All
@@ -344,8 +343,7 @@ pub(super) fn classify_expression_const_evaluable_with_nested_template(
                 const_cast_policy(facts, expression.span(), FoldRequirement::Required)?;
             }
             V::Cast { facts, .. }
-                if lane.total_casts
-                    && facts.fallibility == BuiltinCastFallibility::Infallible
+                if lane.foldable_casts
                     && const_cast_policy(
                         facts,
                         expression.span(),
