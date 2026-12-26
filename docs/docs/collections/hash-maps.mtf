@@ -3,23 +3,46 @@ Hash maps form insertion-ordered key/value groups.
 ### Types and literals
 
 [codeblock, $code "moth":
-    scores ~= ["Priya" = 10, "Rob" = 12]
-    empty_scores ~[String = I32] = [=]
+    scores ~= ["Priya" -> 10, "Rob" -> 12]
+    empty_scores ~[String -> I32] = [->]
 ]
 
-A map type declares a key and value type, as in `["[String = I32]"]`.
-A direct `key = value` entry establishes the map kind. An equals sign inside
-a call, custom value or nested construction belongs to that inner expression.
-Every map head entry must supply a key and value. Evaluate each key, then its
-value, in written order. A bare key name reads the corresponding binding.
+Read `["[String -> I32]"]` as a map from text keys to integers. In a type,
+the arrow separates the key type from the value type. In a literal, it
+separates each key expression from its value. A bare key name reads a binding.
 
-An empty map uses `["[=]"]` with a known key and value type. Maps accept
+[codeblock, $code "moth":
+    team = "Lions"
+    results [String -> [String -> I32]] = [
+        team -> ["Priya" -> 10, "Rob" -> 12],
+        "Bears" -> ["Emmy" -> 8],
+    ]
+    rounds [[String -> I32]] = [["Priya" -> 10], ["Rob" -> 12]]
+]
+
+The outer arrow in `results` maps each team to its scores. In `rounds`
+both arrows belong to inner maps, so the outer brackets build a sequence.
+An arrow inside a nested signature, quoted text or template body
+cannot select the outer construction. Named arguments, fields and slot
+defaults still use `=`.
+
+Write exactly one `->` per entry at the map's own depth. Keep the two
+characters together and put whitespace immediately before and after
+the arrow, including in types. A comment cannot replace this whitespace.
+A direct `=` cannot separate a map key and value.
+Separate entries with commas. One trailing comma is allowed. An arrow
+has no expression precedence and cannot chain. Evaluate each key, then
+its value, in written order.
+
+An empty map uses `["[->]"]` with a known key and value type. The arrow
+stands alone apart from optional whitespace and comments. An empty
+sequence stays a sequence even when a map is expected. Maps accept
 keyed entries only. Sequence entries, map splices and template bodies are
 invalid. Map values follow the runtime storage rules for collection elements.
 
 ### Map MON data boundary
 
-In MON, `["[]"]` always denotes a collection and `["[=]"]`
+In MON, `["[]"]` always denotes a collection and `["[->]"]`
 denotes a map. MON map keys are literals and must match the schema. The codec
 preserves insertion order and rejects duplicate keys.
 See @../mon/#mon-format (MON format).
@@ -47,8 +70,8 @@ Invalid key families include:
 - generic parameters
 
 A map declares one key type and every entry uses it. A contextual key literal
-materialises in that declared type, so a `["[U8 = I32]"]` map accepts `["[5 = 1]"]` and
-a `["[U32 = I32]"]` map accepts whole-number keys in its exact unsigned width.
+materialises in that declared type, so a `["[U8 -> I32]"]` map accepts `["[5 -> 1]"]` and
+a `["[U32 -> I32]"]` map accepts whole-number keys in its exact unsigned width.
 A typed key never crosses a nominal or width boundary, so an `I32` key is not a
 `U32` key and an `I64` key is not a `U64` key, even when two of those types
 share a physical width.
@@ -66,7 +89,7 @@ are the same key type. A quoted literal, a list of characters and a text
 template can all identify the same entry.
 
 [codeblock, $code "moth":
-    scores [String = I32] = ["Hi" = 10]
+    scores [String -> I32] = ["Hi" -> 10]
     letters [Char] = ['H', 'i']
     label = [:Hi]
 
@@ -91,11 +114,11 @@ type.
 
 [codeblock, $code "moth":
     accept_scores {
-        scores [U64 = U64]
+        scores [U64 -> U64]
     :
     }
 
-    scores = [1 = 2, 3 = 4]
+    scores = [1 -> 2, 3 -> 4]
     accept_scores(scores)
 ]
 
@@ -120,7 +143,7 @@ different hash from the one used at insertion.
 
 [codeblock, $code "moth":
     key ~= "Priya"
-    scores = [key = 10]
+    scores = [key -> 10]
 
     ~key.push('!')                 -- error, scores still uses key
     found = scores.contains("Priya")
@@ -131,7 +154,7 @@ Use `copy` when you want to edit the original independently.
 [codeblock, $code "moth":
     key ~= "Priya"
     stored_key = copy key
-    scores = [stored_key = 10]
+    scores = [stored_key -> 10]
 
     ~key.push('!')
     found = scores.contains("Priya")  -- true
@@ -215,7 +238,7 @@ A key and value can refer to the same text.
 
 [codeblock, $code "moth":
     text = [:large value]
-    values ~[String = String] = [=]
+    values ~[String -> String] = [->]
 
     ~values.set(text, text)! -- final use of text
     removed = ~values.remove("large value")!

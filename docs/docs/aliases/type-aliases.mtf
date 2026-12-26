@@ -41,7 +41,7 @@ An alias target may be:
 - an option such as `String?`
 - a growable collection such as `["[String]"]`
 - a fixed collection such as `["[4 I32]"]`
-- a hashmap such as `["[String = I32]"]`
+- a hashmap such as `["[String -> I32]"]`
 - a fully concrete generic instance such as `Box of String`
 - a dependency-bound type, dependency-bound type alias or external package type
 

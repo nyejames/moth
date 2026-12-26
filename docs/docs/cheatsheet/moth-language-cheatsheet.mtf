@@ -271,7 +271,8 @@ Unicode scalar. Strings compare by content. A fixed buffer such as
 `["[]"]` with a known element type or `""` for empty text.
 
 [codeblock, $code "moth":
-    scores ~[String = I32] = [=]
+    scores ~[String -> I32] = ["Rob" -> 12]
+    empty_scores [String -> I32] = [->]
     ~scores.set("Priya", 10)!
     score = scores.get("Priya") catch then 0
     entries = scores.length()      -- map method

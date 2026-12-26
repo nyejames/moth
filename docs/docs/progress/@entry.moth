@@ -218,7 +218,7 @@ listed = sync_navigation(sidebar_id)!
             [: Hash maps]
             [:[status_partial]]
             [: HTML-JS (Wasm rejected)]
-            [$md: Insertion-ordered maps support fixed integer, `Char`, `Bool`, `Byte` and `String` keys (compared by content on HTML-JS, blocking edits while a lookup can read the retained key), duplicate rejection and folded/exported constants. Const functions can pass existing maps through only. Floating-point and `Dec` keys remain unsupported. See @../collections/#hash-maps (Hash maps).]
+            [$md: Alpha still uses `["[K = V]"]`, `["[key = value]"]` and `["[=]"]`. The arrow syntax in the language guide is pending. Insertion-ordered maps support fixed integer, `Char`, `Bool`, `Byte` and `String` keys (compared by content on HTML-JS, blocking edits while a lookup can read the retained key), duplicate rejection and folded/exported constants. Const functions can pass existing maps through only. Floating-point and `Dec` keys remain unsupported. See @../collections/#hash-maps (Hash maps).]
         ]
 
         [matrix_data:
@@ -288,7 +288,7 @@ listed = sync_navigation(sidebar_id)!
             [: MON standalone Rust codec]
             [:[status_partial]]
             [: Rust crate (moth-mon)]
-            [$md: `moth-mon` and `moth::mon` expose one Rust-only codec with explicit schemas, exact-width values, prepared defaults, strict routing and bounded failures (`String`/`string`/`_string` remain ordinary schema names). MON never expands spreads or evaluates templates. No Moth source/runtime API or `.mon` builder exists yet. See @../mon (MON).]
+            [$md: The Alpha reader and writer still use `=` for map entries and `["[=]"]` for empty maps. The arrow syntax is pending. `moth-mon` and `moth::mon` expose one Rust-only codec with explicit schemas, exact-width values, prepared defaults, strict routing and bounded failures (`String`/`string`/`_string` remain ordinary schema names). MON never expands spreads or evaluates templates. No Moth source/runtime API or `.mon` builder exists yet. See @../mon (MON).]
         ]
 
         [matrix_data:

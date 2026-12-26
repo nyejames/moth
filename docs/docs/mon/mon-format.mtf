@@ -60,7 +60,7 @@ wrapper, directive or head/body form in MON.
 [codeblock, $code "text":
     chapters = ["Introduction", "Installation"],
     rows = [[1, 2], [3, 4]],
-    positions = ["intro" = 1, "install" = 2],
+    positions = ["intro" -> 1, "install" -> 2],
 ]
 
 MON can read heterogeneous literal kinds and record shapes before validation.
@@ -73,11 +73,23 @@ are references, not key shorthand, and are invalid as
 MON map keys. The schema checks the declared key and value types. Map entries
 and collection items cannot be mixed.
 
-Every non-empty map entry requires trivia between its key and `=` and at least
-one whitespace character immediately after `=`. The key-to-`=` gap accepts
-whitespace and comments; comments do not replace the required whitespace
-after `=`. This format tightening rejects non-empty entries missing spacing
-on either side.
+A map entry has one literal key, one `->` and one literal value. Only a
+direct arrow selects a map. Nested arrows belong to their own containers.
+Use whitespace immediately before and after the arrow. A line break
+counts. Comments may occur in the surrounding gaps. Keep `-` and `>`
+together. The empty map contains only the arrow apart from whitespace
+and comments. It needs no spaces. Record fields and named constructor
+arguments keep `=`. The reader rejects `=` as a map separator.
+
+[codeblock, $code "text":
+    results = ["Lions" -> ["Priya" -> 10, "Rob" -> 12]],
+    rounds = [["Priya" -> 10], [->]],
+    labels = [false -> "off", true -> "on"],
+]
+
+The document root remains a record. Put a map in a field even when it
+is the only data in the document.
+
 Duplicate keys are rejected rather than keeping the first or last value. Keys
 compare as decoded values under the receiving key contract, so different escape
 or numeric spellings cannot evade uniqueness. A key of one declared type never
@@ -85,13 +97,13 @@ matches another. A text key and a single `Char` key remain distinct. A `Bool`
 key is never numeric. Record labels are identifiers. A map with text keys
 remains a map.
 
-An empty sequence uses `["[]"]` and an empty map uses `["[=]"]`.
+An empty sequence uses `["[]"]` and an empty map uses `["[->]"]`.
 The schema checks the kind. It cannot reinterpret an empty sequence as text
 or a map. Quote empty text as `""`.
 
 [codeblock, $code "text":
-    scores = ["Priya" = 10, "Rob" = 12],
-    empty_scores = [=],
+    scores = ["Priya" -> 10, "Rob" -> 12],
+    empty_scores = [->],
     empty_items = [],
     empty_record = (),
 ]
@@ -127,7 +139,7 @@ newline or CRLF inside a string stays byte-for-byte content.
     words = ["Hello", "World"],
     no_words = [],
     one_blank = [""],
-    counts = ["Hi" = 2],
+    counts = ["Hi" -> 2],
 ]
 
 In Moth source, `"Hi"`, `["['H', 'i']"]` and `["[:Hi]"]` can all produce
@@ -354,7 +366,9 @@ fields independently of the message.
 ### Deterministic writing
 
 Typed record fields write in schema declaration order. Collection and map
-order is preserved. The encoder writes compact output.
+order is preserved. Both compact and pretty output use a single space on
+each side of `->` in map entries and `=` in record fields. The writer
+emits `["[->]"]` for an empty map.
 Given the same ordered value, schema and encoder version, output is
 deterministic, with no promise that all semantically equivalent documents share
 identical bytes.

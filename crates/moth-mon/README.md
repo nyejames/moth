@@ -14,7 +14,13 @@ The codec depends only on `moth-lexical` within the workspace. Use `moth_mon` fo
 
 Use `SchemaType::Custom` for a named or anonymous receiver. With no variants it accepts record data. Otherwise select a variant, supplying common fields first and then that variant's fields. For example, `event = ::Resized(800)` can supply a required width and inherit a height of 720. Use `name: None` for receivers that allow only contextual constructors. Defaults apply on omission, never over an explicit `none`.
 
-This is a breaking change. Migrate brace-form sequences and maps to brackets once, preserving quoted text. Write `[]` for an empty sequence, `[=]` for an empty map and `""` for empty text. A document can carry an application-defined `format_version` field; the codec neither guesses a version nor accepts both grammars.
+The current Alpha codec reads and writes `scores = ["Priya" = 10]` and
+`scores = [=]`. The accepted format changes these to `scores = ["Priya" -> 10]`
+and `scores = [->]`. Upgrade the reader, writer and stored data together
+when the migration lands. Change only map separators. Preserve quoted text,
+record fields, `[]` for an empty sequence and `""` for empty text. An
+application may own a `format_version` field. The codec accepts one grammar
+per revision and never guesses a version.
 
 The crate-level Rust documentation contains the complete, executable schema and round-trip example. Run it with `cargo test -p moth-mon --doc`.
 

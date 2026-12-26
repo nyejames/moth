@@ -1303,7 +1303,7 @@ lives in `diagnostic_types/type_display_snapshot_builder.rs`. One formatter in
 text stays identical.
 
 Both paths render a growable collection of `Char` as `String`, including
-nested forms such as `[String]` and `[String = I32]`. A fixed collection
+nested forms such as `[String]` and `[String -> I32]`. A fixed collection
 retains its capacity, as in `[64 Char]`. The formatter uses the collection
 shape and its element type. It needs no distinct text tag or alias record.
 

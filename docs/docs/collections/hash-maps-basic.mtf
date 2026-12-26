@@ -1,13 +1,20 @@
-A hash map stores values under keys.
+A hash map stores values under keys. The arrow points from a key to its
+value. Here each name maps to one score.
 
 [codeblock, $code "moth":
     scores ~= [
-        "Priya" = 10,
-        "Rob" = 12,
+        "Priya" -> 10,
+        "Rob" -> 12,
     ]
 ]
 
-Use `get` to read a value:
+To start empty, supply the key and value types.
+
+[codeblock, $code "moth":
+    results ~[String -> I32] = [->]
+]
+
+Use `get` to read a value. A missing key can fail.
 
 [codeblock, $code "moth":
     score = scores.get("Priya") catch {

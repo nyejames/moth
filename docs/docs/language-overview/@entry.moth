@@ -75,7 +75,7 @@ listed = sync_navigation(sidebar_id)!
         second = " Guide"
         parts = [first, second]
         title = [..first, ..second]
-        sizes [String = Size] = ["screen" = screen]
+        sizes [String -> Size] = ["screen" -> screen]
     ]
 
     `String` is a built-in alias for `["[Char]"]`, a collection of

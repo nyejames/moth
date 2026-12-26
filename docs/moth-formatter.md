@@ -103,6 +103,23 @@ Control headers precede their body braces and use ordinary logical-line continua
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
+### Map layout
+
+Use one space on each side of `->` in a map type or entry. Keep an empty
+map compact as `[->]`. A named argument, field or slot default still uses
+`=`. Keep short maps inline. For nested maps, put each outer entry on its
+own line and align the closing bracket with the opening line.
+
+```moth
+results [String -> [String -> I32]] = [
+    "Lions" -> ["Priya" -> 10, "Rob" -> 12],
+    "Bears" -> ["Emmy" -> 8],
+]
+```
+
+Map layout does not change callable signatures or literal text. Formatting
+never converts an assignment into an arrow.
+
 ### Template layout
 
 Keep one or two short contributions inline. When a construction has three
