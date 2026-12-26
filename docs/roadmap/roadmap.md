@@ -25,7 +25,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
-- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED.** The accepted Core HTML/CSS v1 slice separately requires complete HTML escaping and template, name, resource, route and target qualification before activation.
+- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED.** The accepted Core HTML/CSS v1 slice separately requires complete HTML escaping, template and name correctness, resource and route qualification and HTML-JS runtime support before activation.
 
 - [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both optimisation proposals remain uncommissioned. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
 
@@ -53,7 +53,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
 
-- [HTML template prerequisites](./plans/html-template-prerequisites.md) - **Accepted design, queued.** Fully implement `$escape_html` over composed text, preserving deferred resource and route identity until placement. Resolve the relevant template correctness and publication gaps and qualify the accepted Core HTML/CSS surface against delivered generated routes, released `type`, the template prelude and target support. This is a hard prerequisite for that package slice, not package activation. Escaping and isolated bug fixes can be scheduled earlier with their compiler owners.
+- [HTML template prerequisites](./plans/html-template-prerequisites.md) - **Accepted design, queued.** Fully implement `$escape_html` over composed text, preserving deferred resource and route identity until placement. Resolve the relevant template correctness and publication gaps and qualify the accepted Core HTML/CSS surface against delivered generated routes, released `type`, the template prelude, supported static paths and HTML-JS runtime support. This is a hard prerequisite for that package slice, not package activation. Experimental HTML-Wasm runtime gaps limit backend support only. Escaping and isolated bug fixes can be scheduled earlier with their compiler owners.
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 

@@ -19,7 +19,7 @@ plans under this directory.
 ```text
 STATUS: paused under the main roadmap
 CURRENT_SLICE: `@builder/web/graphics` is scaffolded with its README plan. Fixed `U32`/`F32` slots, flat `U32` constants and error-code exports are delivered while the remaining prerequisite binding designs await user review. Delivered Math and Time work remains complete
-BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; Core HTML and CSS v1 requires complete HTML escaping, template correctness, released type and resource/route and target qualification; shared numeric/ABI/expression changes require coordination with their serial compiler owners
+BLOCKERS: result-slot/Core const-eval-dependent slices retain their capability gates; Core HTML and CSS v1 requires complete HTML escaping, template correctness, released type, resource/route qualification and HTML-JS runtime support; shared numeric/ABI/expression changes require coordination with their serial compiler owners
 NEXT_ACTION: when the roadmap resumes the programme, refresh the intended package's living plan and run the package gate for an eligible slice
 ```
 
@@ -581,9 +581,11 @@ programs. WebGL belongs to `@builder/web/graphics`.
 
 Follow [html.md](./html.md) for the accepted v1 inventory. The compiler
 prerequisite gate requires complete `$escape_html`, relevant template and
-publication correctness fixes, the release of `type` and resource, route
-and target qualification. Do not expand either package before that gate
-passes or resume the paused programme implicitly.
+publication correctness fixes, the release of `type`, resource and route
+qualification and HTML-JS runtime support. Experimental HTML-Wasm runtime
+limitations affect backend coverage, not package activation. Do not
+expand either package before the gate passes or resume the paused
+programme implicitly.
 
 #### `@builder/web/graphics`
 

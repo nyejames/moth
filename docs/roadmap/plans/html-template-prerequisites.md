@@ -6,7 +6,7 @@ gaps before the package expansion starts.
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | None | Complete escaping, template correctness, reserved `type`, resource and route placement and required target support | Establish the current qualification baseline |
+| Queued | None | Complete escaping, template correctness, reserved `type`, resource and route placement and HTML-JS support | Establish the current qualification baseline |
 
 This is a compiler and builder prerequisite, not a package implementation
 plan. The [package inventory](packages/html.md) supplies the intended
@@ -21,6 +21,13 @@ package-local escaper or an interim spelling for `type`. Escaping can be
 implemented independently of the later keyword release. Final qualification
 requires the generated-route and reusable-generics capabilities that supply
 the accepted route selectors and release `type`.
+
+HTML-JS is the required runtime target for package activation. HTML-Wasm
+is experimental. Qualify its supported static paths and record its existing
+runtime limitations against the progress matrix. Missing experimental
+runtime support does not block package implementation or completion. It
+blocks claims of full support on that backend and remains owned by the
+shared backend roadmap.
 
 ## Authorities and baseline
 
@@ -114,7 +121,9 @@ owner before continuing.
   implicit Markdown issue in Phase 2 from the escape transformation.
 - [ ] Publish the delivered contract in the formatter reference and report
   exact target support in the compiler progress matrix. The hard gate
-  remains open if any required part is unavailable.
+  remains open if complete escaping is unavailable for static composition
+  or HTML-JS runtime output. Missing experimental runtime lowering is
+  tracked separately, not a reason to weaken the escaping contract.
 
 ## Phase 2 - resolve relevant template correctness and composition gaps
 
@@ -204,10 +213,11 @@ fixed-capacity or memory research work into this plan:
 - [ ] Scan the complete current bug queue and progress matrix at activation
   for additional relevant gaps, including new publication and placement
   findings. Capture any missing repros in the bug queue. All unresolved
-  correctness or diagnostic blockers on the accepted paths stop package
-  activation. No silent workarounds, support claims or blanket waiver.
+  correctness or diagnostic blockers on the required supported paths stop
+  package activation. Known experimental backend limitations are recorded
+  separately. No silent workarounds, support claims or blanket waiver.
 
-## Phase 3 - name, route and target gates
+## Phase 3 - name, route and backend coverage
 
 - [ ] Verify the delivered lexical inventory permits every HTML and CSS
   facade root, group field, bare attribute key and marker in the accepted
@@ -248,24 +258,25 @@ fixed-capacity or memory research work into this plan:
   link text separately. Verify supported file selection and route syntax
   against the delivered route authority, rather than assuming roadmap
   examples have shipped.
-- [ ] Establish exact static output parity on HTML-JS and HTML-Wasm.
-  Execute runtime value slots, predicates, collecting styles and slot
-  loops on HTML-JS. HTML-Wasm currently rejects runtime predicates/value
+- [ ] Establish exact static output parity on the supported paths of
+  HTML-JS and experimental HTML-Wasm. Execute runtime value slots,
+  predicates, collecting styles and slot loops on HTML-JS as a hard
+  prerequisite. HTML-Wasm currently rejects runtime predicates/value
   slots and runtime collections (see the progress matrix and
-  `template_value_predicate_facade_runtime`). Resolve these limitations
-  before claiming the corresponding runtime package surface on Wasm.
-  If the runtime limitation is still present at activation, it is a
-  blocker for the full accepted cross-target surface. The project owner
-  must explicitly approve a narrower static/HTML-JS first activation
-  or wait for the shared backend work. Never use a package workaround
-  or mark unsupported target paths green. Assert the intended target
-  diagnostics wherever a supported scope excludes a runtime shape.
+  `template_value_predicate_facade_runtime`). Assert the intended target
+  diagnostics for unsupported shapes and record coverage accurately.
+  Those runtime limitations do not block the package slice. Resolve them
+  through shared backend work before claiming corresponding runtime
+  support on HTML-Wasm. Do not add a package workaround or mark an
+  unsupported target path green.
 - [ ] Check the combined facade/prelude inventory against real Moth
   documentation and representative sites. Existing names and aliases
   can become no-shadowing conflicts when the new prelude is installed.
-  Complete the planned hard-cutover migration in a scratch qualification
-  tree to expose blockers before editing package sources. Record the
-  consumer migration work for the package slice, not a compatibility layer.
+  Inventory affected consumers and retired names, and qualify representative
+  local and imported wrappers and projected inserts in scratch fixtures.
+  Resolve compiler defects exposed by these probes. Record remaining
+  consumer migration work for the package slice. Do not implement the
+  entire new facade or migrate all consumers before activation.
 
 ## Completion
 
@@ -276,12 +287,13 @@ Add new cases only for distinct contracts. Run the affected backend and
 documentation lanes and integration checkpoints under the validation
 authority, then the full gate before merging.
 
-All required items must pass before the package work begins. If work is
-missing, a known failure is reproducible, a target capability is unavailable
-or a relevant contract remains unsettled, leave the gate blocked and name
-the owning compiler/roadmap work. Report exact evidence and unrun checks.
-Do not close the gate based on documentation examples or successful
-compilation alone.
+All activation-gating items must pass before package work begins. If an
+accepted contract, required static path or HTML-JS runtime capability is
+missing or incorrect, leave the gate blocked and name the owning compiler
+work. Record experimentally unsupported runtime paths as target limitations,
+not activation blockers. Report exact evidence and unrun checks. Do not
+close the gate based on documentation examples or successful compilation
+alone.
 
 On delivery update the canonical language, compiler/build references as
 needed, progress matrices and bug queue. Remove this completed plan and

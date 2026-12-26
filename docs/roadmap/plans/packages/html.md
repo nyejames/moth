@@ -647,12 +647,15 @@ article_card #= [in style:
 ## Delivery
 
 The HTML template prerequisite gate in the
-[roadmap](../../roadmap.md) owns compiler and target qualification before
-any package expansion.
+[roadmap](../../roadmap.md) owns compiler qualification before any package
+expansion. Require complete escaping, template correctness, supported
+static paths and HTML-JS runtime support. Experimental HTML-Wasm runtime
+limitations block full support on that backend only, not package delivery.
 The package remains paused even after those prerequisites pass until the
 programme is explicitly resumed. The examples above use the accepted
-surface, not the existing package exports. Compile them in real fixtures
-when the gate is run.
+surface, not the existing package exports. Qualify equivalent local and
+imported wrappers during the prerequisite gate. Compile the complete
+examples against the real exports during the package slice.
 
 - [ ] Refresh the baseline and inventory all current consumers and prelude
   collisions. Use the delivered lexical policy, including `type`.
@@ -666,13 +669,17 @@ when the gate is run.
   local names that would now collide. No legacy names, aliases or shims.
 - [ ] Publish the accurate `@core/html` and `@core/css` references and
   packages and builders progress rows with the implementation. Include
-  supported target and browser boundaries. Do not claim runtime HTML-Wasm
-  coverage before its compiler gate passes.
+  supported target and browser boundaries. Document experimental
+  HTML-Wasm runtime limitations until the shared backend implements those
+  paths. Do not claim unsupported coverage or wait for it to deliver the
+  package slice.
 - [ ] Extend the existing package/template integration owners and cover
   the inventory through explicit imports, facade re-exports, groups and
   `.mtf` prelude. Assert actual rendered output and resource artifacts,
   not compilation alone. Include empty/absent values, negative diagnostics,
   one style attribute in source order and correct immediate receiver routing.
+  Qualify static paths on supported backends and runtime output on HTML-JS.
+  Assert expected target rejections on unsupported experimental Wasm paths.
 - [ ] Run the package programme's phase gate and the documentation release
   build. Remove superseded planning detail after publication and validation.
 
