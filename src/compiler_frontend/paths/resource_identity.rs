@@ -1,7 +1,7 @@
 //! Stable cross-build identity for one authored or generated resource.
 //!
-//! WHAT: owns the portable owner-relative resource path spelling, the module and provider
-//! resource owners, and the stable resource origin those two facts compose into.
+//! WHAT: owns the portable owner-relative resource path spelling, the distinct filesystem and
+//! provider owners, and the stable resource origin those two facts compose into.
 //! WHY: resource origin is semantic identity. It has to survive checkout roots, traversal
 //! order, the ordinary source file that happens to contain a declaration, consumer aliases and
 //! every later build decision, so it carries no absolute path, output path, route, URL or
@@ -137,6 +137,31 @@ impl StableProviderResourceOwnerId {
 pub(crate) enum StableResourceOwnerId {
     Module(StableModuleOriginIdentity),
     Provider(StableProviderResourceOwnerId),
+    /// A marker without a semantic module owner, identified inside its exact package boundary.
+    ResourceRoot {
+        package: StablePackageIdentity,
+        /// Portable, package-relative directory. Empty for the boundary root itself.
+        directory: String,
+    },
+}
+
+impl StableResourceOwnerId {
+    pub(crate) fn package(&self) -> &StablePackageIdentity {
+        match self {
+            Self::Module(module) => module.package(),
+            Self::ResourceRoot { package, .. } => package,
+            Self::Provider(provider) => provider.package(),
+        }
+    }
+
+    /// Provider output paths are complete, not relative to a source directory.
+    pub(crate) fn directory(&self) -> Option<&str> {
+        match self {
+            Self::Module(module) => Some(module.logical_module_path()),
+            Self::ResourceRoot { directory, .. } => Some(directory),
+            Self::Provider(_) => None,
+        }
+    }
 }
 
 /// Owned, hashable, cross-build semantic identity for one resource.
@@ -163,6 +188,7 @@ impl StableResourceOriginId {
     }
 
     /// Identity for one resource owned by a module's private filesystem ownership.
+    #[cfg(test)]
     pub(crate) fn module_owned(
         module_origin: StableModuleOriginIdentity,
         logical_path: PortableResourcePath,

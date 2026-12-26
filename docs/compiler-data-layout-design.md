@@ -361,6 +361,11 @@ records, and failure payloads to the database-owned cold array.
 The source database takes ownership of source strings already loaded by Stage 0. It must not retain a
 second full copy merely for diagnostics.
 
+A resource marker is a structural input, not a candidate in the module source inventory. Marker
+validation uses a private source context. When a diagnostic points into the marker, its frozen
+context retains the exact snapshot and span. A valid marker contributes ownership facts only.
+Reading a raw file selected through it does not create a source slot, even for a source extension.
+
 ### Source size and complexity limits
 
 Byte offsets are `u32`, so one source snapshot must be shorter than `u32::MAX` bytes. A physical
@@ -567,12 +572,12 @@ whether the path stays inside one build context:
 
 - A build-local resource path is one such wrapper: a `PathId` over the same table, never an owned
   component vector and never a `PathBuf`.
-- A stable cross-boundary resource origin is self-contained instead. `PathId` is a build-lifetime
-  table-local identity, so it cannot carry meaning across an independent compilation context,
-  a persisted artefact or a sidecar boundary. The owner-relative path inside a stable resource
-  origin therefore uses a portable owned spelling, exactly as stable module and package identities
-  already do. This changes only if a frozen cross-boundary path context is designed, at which point
-  the owned spelling becomes an ID into that frozen context rather than into a build-lifetime one.
+- A stable cross-boundary resource origin owns its portable file path. A pure `ResourceRoot` owner
+  also owns its portable boundary-relative directory beside its stable package identity. Neither
+  path uses a `PathId`, because a build-lifetime table cannot carry meaning across an independent
+  compilation context, a persisted artefact or a sidecar boundary. Native paths stay with byte-source
+  and diagnostic owners, not stable origins. The [compiler design](compiler-design-overview.md#resource-origins)
+  owns origin equality.
 
 ### Dense path table
 
@@ -806,14 +811,19 @@ Rules:
   already known
 - path syntax rows stay syntax-only. Semantic resource identity, filesystem resolution, output
   placement and content state belong to their own owners and never widen a `PathSyntax` row
-- a resolved file member owns its portable path, its optional content and resource identities and at
-  most one shared snapshot. A reference holds its members in one sequence in selection order. A
-  `Text` snapshot shares its allocation with the source database. A `Binary` snapshot belongs to the
-  resource registry. No consumer rereads a file
-- structural file references are classified from these dense rows during source preparation. That
-  classification reads the row and its spelling only: it adds no second tokenization, no second
-  expression parse and no arbitrary source-text scan, and it stores its result beside the table
-  rather than inside a row
+- preparation retains structural file references beside the syntax table, keyed by source and path
+  row. The retained class and requested views describe the spelling, not its owner, access or
+  source kind. No second tokenization, expression parse or source-text scan is needed
+- the resolved table retains an ordered member sequence, a typed failure or `NoPhysicalTarget`
+  per occurrence. The last covers site roots, checked links and other extensionless paths. Each
+  member owns its portable owner-relative path and carries any content reference, byte-source handle
+  and shared snapshot its requested views need. A scoped URL also carries the producer's stable
+  owner, shared by members of the selection, so AST need not infer ownership from the consumer
+- generic capture keeps the stable owner of a scoped URL but drops its build-local byte-source
+  handle. The original occurrence retains its own span even when several references share one
+  snapshot or stable origin
+- a text snapshot can share storage with a loaded semantic source. Raw selections need no source
+  record. Consumers of the same canonical input reuse the retained snapshot when one exists
 
 ### Numeric token side store
 

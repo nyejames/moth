@@ -95,6 +95,7 @@ fn invalid_special_moth_names_are_recognized_without_a_role_guess() {
         "@api.moth",
         "@Config.moth",
         "@CONFIG.moth",
+        "@Resources.moth",
         "@anything.moth",
         "@Entry.moth",
         "@MOD.moth",
@@ -111,10 +112,16 @@ fn invalid_special_moth_names_are_recognized_without_a_role_guess() {
         );
     }
 
-    for accepted in ["@mod.moth", "@package.moth", "@entry.moth", "@config.moth"] {
+    for accepted in [
+        "@mod.moth",
+        "@package.moth",
+        "@entry.moth",
+        "@config.moth",
+        "@resources.moth",
+    ] {
         assert!(
             !file_name_is_invalid_module_root_marker(accepted),
-            "{accepted} is an accepted root or reserved config filename"
+            "{accepted} is a reserved filename"
         );
     }
 

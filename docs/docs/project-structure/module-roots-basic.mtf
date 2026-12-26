@@ -16,9 +16,10 @@ Only those three names work as roots. Apart from `@config.moth` and `@resources.
 
 `@config.moth` holds build settings at the selected project root, but it is not a root, it cannot be imported and a nested copy does nothing. A helper named `config.moth` is ordinary source and resolves as `@config`. Case variants such as `@Config.moth` are invalid.
 
-`@resources.moth` marks a @../resources/#file-paths (shared resource
-directory). It creates no module. A document such as `+notes.mtf` follows
-the ordinary rules for file selections.
+Use an empty `@resources.moth` to share a folder's files with eligible
+nearby modules. It doesn't create a module or a page. Beside a module
+root it shares assets without opening up the folder's source files.
+See @../resources/#file-paths (File paths).
 
 ### Roots keep their declarations private
 

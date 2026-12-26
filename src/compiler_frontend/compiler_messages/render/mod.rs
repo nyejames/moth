@@ -1441,7 +1441,7 @@ pub(crate) fn invalid_expression_message(reason: InvalidExpressionReason) -> Str
             "This expression does not resolve to exactly one value.".to_owned()
         }
         InvalidExpressionReason::MothFileHasNoValue => {
-            "A `.moth` file has no file value. Bind its declarations through a dependency clause.".to_owned()
+            "A `.moth` source has no file value. Bind its declarations through a dependency clause. To read an example, place it in a resource-only directory.".to_owned()
         }
         InvalidExpressionReason::ExtensionlessFileValue => {
             "A file value needs an explicit extension. Write the path with a file extension, or use a dependency clause to bind declarations.".to_owned()

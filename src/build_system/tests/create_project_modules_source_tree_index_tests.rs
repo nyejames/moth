@@ -22,8 +22,13 @@ use std::collections::BTreeSet;
 fn single_file_dependency_keys(root: &Path) -> Result<BTreeSet<String>, PreparedFailure> {
     // Keys are independent of module topology; the moduleless scope also exercises the reserved-root
     // path walk that an ordinary selected file uses.
-    super::source_tree_index::SourceTreeIndex::single_file_namespace_inventory(root, false, &[])
-        .map(|inventory| inventory.keys)
+    super::source_tree_index::SourceTreeIndex::single_file_namespace_inventory(
+        root,
+        false,
+        &[],
+        &mut Default::default(),
+    )
+    .map(|inventory| inventory.keys)
 }
 
 fn bounded_roots_for_single_file(
@@ -388,6 +393,18 @@ fn source_tree_index_rejects_exact_nested_package_path_but_allows_ancestor() {
         "BUILDER/web/site",
         "case-variant ancestor path must collide",
     );
+    #[cfg(unix)]
+    {
+        let web = entry.join("BUILDER/web");
+        fs::write(web.join("site.moth"), "").unwrap();
+        std::os::unix::fs::symlink("../site.moth", web.join("site/@config.moth")).unwrap();
+        fs::create_dir(web.join("zz")).unwrap();
+        fs::write(web.join("zz/@Wrong.moth"), "").unwrap();
+        assert_collision(
+            "BUILDER/web/site",
+            "a withdrawn sibling cannot hide the earlier confirmed prefix",
+        );
+    }
 }
 
 #[test]
@@ -512,10 +529,14 @@ fn discover_project_with(files: &[(&str, &str)]) -> Result<(), PreparedFailure> 
         }
         fs::write(&path, contents).expect("should write fixture file");
     }
-    let config = Config::new(root.clone());
+    discover_tree(&entry).map(|_| ())
+}
+
+fn discover_tree(entry: &Path) -> Result<SourceTreeIndex, PreparedFailure> {
+    let config = Config::new(entry.to_owned());
     let packages = crate::builder_surface::BuilderSurface::with_mandatory_core().source_packages;
-    super::source_tree_index::SourceTreeIndex::discover(
-        entry,
+    SourceTreeIndex::discover(
+        entry.to_owned(),
         super::source_tree_index::SourceTreeProjectContext {
             validated_output_settings: None,
             config_source: None,
@@ -526,7 +547,229 @@ fn discover_project_with(files: &[(&str, &str)]) -> Result<(), PreparedFailure> 
         &crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry::default(),
         &mut StringTable::new(),
     )
-    .map(|_| ())
+}
+
+#[test]
+fn resource_root_at_selection_has_no_semantic_jobs_or_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::write(root.join("@resources.moth"), "").unwrap();
+    fs::write(root.join("project.moth"), [0xff]).unwrap();
+    fs::write(root.join("demo.mtf"), "[@missing]").unwrap();
+    fs::write(root.join("demo.md"), "raw").unwrap();
+    fs::write(root.join("demo.js"), "raw").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut providers = ExternalImportProviderRegistry::empty();
+    providers.register(Arc::new(ResolvingCountingProvider::new(Arc::clone(&calls))));
+    let config = Config::new(root);
+    let snapshot = discover_modules_and_graph_for_test_with_check_only_snapshot(
+        &config,
+        &configured_resolver(&config),
+        &test_style_directives(),
+        true,
+        &providers,
+        &SourcePackageRegistry::default(),
+        &[],
+    );
+    assert!(snapshot.source_tree_index.sources().is_empty());
+    assert!(snapshot.graph.nodes().is_empty());
+    assert!(snapshot.graph.entry_modules().is_empty());
+    let (waves, bindings, _, deferred) = snapshot.schedule.into_parts();
+    assert!(waves.is_empty() && deferred.is_empty() && bindings.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn resource_root_stops_at_each_semantic_role_and_resumes_at_nested_markers() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::write(root.join("@entry.moth"), "").unwrap();
+    let raw = root.join("examples");
+    fs::create_dir_all(raw.join("views/demo")).unwrap();
+    fs::write(raw.join("@resources.moth"), " \r\n\t-- [ordinary]\r\n-- ok").unwrap();
+    fs::write(raw.join("@config.moth"), "").unwrap();
+    fs::write(raw.join("views/demo.moth"), "{").unwrap();
+    let roles = ["@mod.moth", "@entry.moth", "@package.moth"];
+    for mask in 1..8 {
+        let child = raw.join(mask.to_string());
+        fs::create_dir_all(child.join("private")).unwrap();
+        for (bit, role) in roles.iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                fs::write(child.join(role), "").unwrap();
+            }
+        }
+        if mask != 1 {
+            fs::write(child.join("@resources.moth"), "-- paired").unwrap();
+        }
+        fs::write(child.join("helper.moth"), "").unwrap();
+        fs::write(child.join("private/@resources.moth"), "\t").unwrap();
+        fs::write(child.join("private/broken.mtf"), "[").unwrap();
+    }
+    let index = discover_tree(&root).unwrap();
+    assert_eq!(index.module_identities().module_ids().count(), 8);
+    assert_eq!(index.sources().len(), 1 + 12 + 7);
+    for mask in 1..8 {
+        let child = raw.join(mask.to_string());
+        let module = index
+            .module_identities()
+            .module_id_for_directory(&child)
+            .unwrap();
+        let helper = index
+            .source_index_for_canonical_path(&child.join("helper.moth"))
+            .unwrap();
+        assert!(index.owned_source_indices(module).contains(&helper));
+    }
+    fs::write(raw.join("@mod.moth"), "").unwrap();
+    assert_source_file_folder_collision(discover_tree(&root).unwrap_err());
+}
+
+#[test]
+fn resource_root_examples_never_claim_synthetic_package_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir_all(root.join("core/examples/deep")).unwrap();
+    fs::write(root.join("main.moth"), "").unwrap();
+    fs::write(root.join("core/examples/@resources.moth"), "").unwrap();
+    fs::write(root.join("core/examples/deep/demo.moth"), "{").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("core/examples/@resources.moth", root.join("builder.moth")).unwrap();
+        symlink("core/examples/deep/demo.moth", root.join("core.moth")).unwrap();
+    }
+    let inventory = SourceTreeIndex::single_file_namespace_inventory(
+        &root,
+        false,
+        &[],
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert!(inventory.reserved_root_claim.is_none());
+    assert_eq!(inventory.keys, BTreeSet::from(["main".to_owned()]));
+}
+
+#[test]
+fn resource_root_diagnoses_the_first_non_comment_at_its_original_site() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir(root.join("raw")).unwrap();
+    let marker = root.join("raw/@resources.moth");
+    for invalid in [
+        "--[doc]",
+        "{",
+        "}",
+        "$export",
+        "[:template]",
+        "value = 1",
+        "-",
+    ] {
+        fs::write(&marker, format!("-- ordinary\r\n  {invalid}")).unwrap();
+        let reports = diagnosed_reports(discover_tree(&root).unwrap_err());
+        fs::remove_file(&marker).unwrap();
+        let (report, diagnostic) = first_invalid_config(&reports);
+        assert_eq!(
+            diagnostic
+                .family_view::<InvalidConfigView>()
+                .unwrap()
+                .reason,
+            InvalidConfigCode::ResourceRootContent
+        );
+        let position = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .unwrap();
+        assert_eq!(position.host_path, Some(marker.as_path()));
+        assert_eq!((position.start.line, position.start.column), (1, 2));
+        assert!(position.line.contains(invalid));
+    }
+    fs::write(&marker, [0xff]).unwrap();
+    let reports = diagnosed_reports(discover_tree(&root).unwrap_err());
+    let (report, diagnostic) = reports.iter().next().unwrap();
+    assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0040");
+    let rendered = terse::format_terse_diagnostic_view(
+        diagnostic,
+        DiagnosticRenderContext::for_report(report),
+    );
+    assert!(rendered.contains("raw/@resources.moth"), "{rendered}");
+}
+
+fn assert_resource_root_error(root: &Path, expected: InvalidConfigCode, name: &str) {
+    let reports = diagnosed_reports(discover_tree(root).unwrap_err());
+    let (report, diagnostic) = first_invalid_config(&reports);
+    assert_eq!(
+        diagnostic
+            .family_view::<InvalidConfigView>()
+            .unwrap()
+            .reason,
+        expected
+    );
+    let rendered = terse::format_terse_diagnostic_view(
+        diagnostic,
+        DiagnosticRenderContext::for_report(report),
+    );
+    assert!(rendered.contains(name), "{rendered}");
+}
+
+#[test]
+fn resource_root_validates_special_names_even_below_raw_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::write(root.join("@resources.moth"), "").unwrap();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    for name in ["@Resources.moth", "@unknown.moth", "+bad.moth", "#bad.moth"] {
+        fs::write(nested.join(name), "").unwrap();
+        assert_resource_root_error(&root, InvalidConfigCode::InvalidModuleRootFileName, name);
+        fs::remove_file(nested.join(name)).unwrap();
+    }
+    fs::create_dir(nested.join("@resources.moth")).unwrap();
+    assert_resource_root_error(
+        &root,
+        InvalidConfigCode::ResourceRootNotRegularFile,
+        "nested/@resources.moth",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_rejects_link_markers_and_never_owns_raw_aliases_as_sources() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    let raw = root.join("raw");
+    fs::create_dir_all(raw.join("deep")).unwrap();
+    fs::write(root.join("@entry.moth"), "").unwrap();
+    fs::write(raw.join("deep/example.moth"), "broken {").unwrap();
+    let marker = raw.join("@resources.moth");
+    for target in ["deep/example.moth", "../@entry.moth", "../../outside"] {
+        symlink(target, &marker).unwrap();
+        assert_resource_root_error(
+            &root,
+            InvalidConfigCode::ResourceRootNotRegularFile,
+            "raw/@resources.moth",
+        );
+        fs::remove_file(&marker).unwrap();
+    }
+    fs::write(&marker, "").unwrap();
+    symlink("raw/deep", root.join("a")).unwrap();
+    // The earlier alias reaches this physical directory before its marked parent.
+    fs::create_dir(raw.join("deep/example")).unwrap();
+    symlink("../..", raw.join("deep/back")).unwrap();
+    symlink("raw/deep/example.moth", root.join("alias.moth")).unwrap();
+    symlink("raw/deep/example.moth", root.join("project.moth")).unwrap();
+    fs::create_dir(root.join("alias")).unwrap();
+    symlink("raw/@resources.moth", root.join("marker.moth")).unwrap();
+    // A later config claim withdraws the apparent helper and its folder collision.
+    fs::write(root.join("settings.moth"), "invalid helper {").unwrap();
+    fs::create_dir(root.join("settings")).unwrap();
+    symlink("../settings.moth", raw.join("@config.moth")).unwrap();
+    assert_eq!(discover_tree(&root).unwrap().sources().len(), 1);
+    symlink("raw/deep/example.moth", root.join("@mod.moth")).unwrap();
+    assert_resource_root_error(
+        &root,
+        InvalidConfigCode::ModuleRootFileOutsideClaimingModule,
+        "raw/deep/example.moth",
+    );
 }
 
 #[test]
@@ -1149,6 +1392,29 @@ fn single_file_dependency_keys_exclude_alias_targets_by_physical_ancestry() {
 
 #[cfg(unix)]
 #[test]
+fn resource_root_late_config_link_withdraws_reserved_subtree_helper_claims() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("builder")).unwrap();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("builder/private.moth"), "").unwrap();
+    fs::write(root.join("nested/helper.moth"), "").unwrap();
+    std::os::unix::fs::symlink("nested/helper.moth", root.join("z.moth")).unwrap();
+    std::os::unix::fs::symlink("../builder/private.moth", root.join("nested/@config.moth"))
+        .unwrap();
+    let inventory = super::source_tree_index::SourceTreeIndex::single_file_namespace_inventory(
+        &root,
+        false,
+        &[],
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert_eq!(inventory.reserved_root_claim, None);
+    assert!(inventory.keys.contains("z"));
+}
+
+#[cfg(unix)]
+#[test]
 fn single_file_inventory_claims_eligible_sources_below_reserved_directory_aliases() {
     use std::os::unix::fs::symlink;
 
@@ -1172,6 +1438,7 @@ fn single_file_inventory_claims_eligible_sources_below_reserved_directory_aliase
         &canonical_root,
         false,
         &[],
+        &mut Default::default(),
     )
     .expect("reserved directory inventory should resolve aliases");
     let (claimed_root, claim_path) = inventory
@@ -1200,6 +1467,7 @@ fn single_file_inventory_claims_eligible_sources_below_reserved_directory_aliase
         &canonical_isolated,
         false,
         &[],
+        &mut Default::default(),
     )
     .expect("external aliases should be skipped");
     assert_eq!(
@@ -1228,6 +1496,7 @@ fn moduleless_single_file_scope_treats_entry_only_reserved_subtree_as_private() 
         &canonical_root,
         false,
         &[],
+        &mut Default::default(),
     )
     .expect("flat inventory should resolve");
     assert_eq!(
@@ -1260,6 +1529,7 @@ fn moduleless_single_file_scope_ignores_root_markers_and_asset_directories() {
         &canonical_root,
         false,
         &[],
+        &mut Default::default(),
     )
     .expect("asset-only reserved directories should resolve");
     assert_eq!(
@@ -1297,6 +1567,7 @@ fn moduleless_single_file_inventory_reports_exact_registered_package_prefix_coll
         &canonical_root,
         false,
         &["core/html", "core/css"],
+        &mut Default::default(),
     )
     .expect("registered prefix inventory should resolve");
     assert_eq!(
@@ -1313,6 +1584,7 @@ fn moduleless_single_file_inventory_reports_exact_registered_package_prefix_coll
         &canonical_root,
         false,
         &["core/html"],
+        &mut Default::default(),
     )
     .expect("unrelated directory inventory should resolve");
     assert_eq!(
@@ -1328,6 +1600,7 @@ fn moduleless_single_file_inventory_reports_exact_registered_package_prefix_coll
         &canonical_root,
         false,
         &["core/html"],
+        &mut Default::default(),
     )
     .expect("case-variant inventory should resolve");
     assert_eq!(
@@ -1360,6 +1633,7 @@ fn moduleless_single_file_inventory_probes_every_case_equivalent_prefix_componen
         &canonical_root,
         false,
         &["core/html/deep"],
+        &mut Default::default(),
     )
     .expect("case-variant prefix inventory should resolve");
     assert_eq!(
@@ -1389,6 +1663,7 @@ fn moduleless_single_file_inventory_uses_canonical_parent_identity_for_prefix_co
         &canonical_root,
         false,
         &["core/html"],
+        &mut Default::default(),
     )
     .expect("aliased prefix inventory should resolve");
     assert_eq!(
@@ -1402,6 +1677,7 @@ fn moduleless_single_file_inventory_uses_canonical_parent_identity_for_prefix_co
         &canonical_root,
         false,
         &["other/html"],
+        &mut Default::default(),
     )
     .expect("canonical prefix inventory should resolve");
     assert_eq!(
@@ -1423,6 +1699,7 @@ fn moduleless_single_file_inventory_matches_leaf_aliases_by_authored_name() {
     fs::write(root.join("@entry.moth"), "").expect("should write entry root");
     symlink(root.join("core/html_target"), root.join("core/html"))
         .expect("should create leaf alias");
+    symlink(root.join("core/html_target"), root.join("core/_hidden")).unwrap();
 
     // The traversal's leaf check reads listed folder names, so the alias claims the prefix even
     // though its destination has a different name.
@@ -1430,9 +1707,10 @@ fn moduleless_single_file_inventory_matches_leaf_aliases_by_authored_name() {
     let inventory = super::source_tree_index::SourceTreeIndex::single_file_namespace_inventory(
         &canonical_root,
         false,
-        &["core/html"],
+        &["core/_hidden", "core/html"],
+        &mut Default::default(),
     )
-    .expect("leaf alias inventory should resolve");
+    .expect("only the visible leaf alias should claim its prefix");
     assert_eq!(
         inventory.registered_prefix_collision,
         Some(("core/html".to_owned(), canonical_root.join("core/html"))),

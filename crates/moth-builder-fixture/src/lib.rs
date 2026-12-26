@@ -70,11 +70,9 @@ fn actor_icon(
     };
     let path = PathBuf::from("icons")
         .join(origin.package_mount())
-        .join(
-            origin
-                .module_path()
-                .ok_or_else(|| Error::build("Expected a module-owned actor icon."))?,
-        )
+        .join(origin.owner_directory().ok_or_else(|| {
+            Error::build("Expected an actor icon owned by a module or resource root.")
+        })?)
         .join(origin.logical_path());
     output.add_resource(&path, origin)?;
     Ok(Some(path))

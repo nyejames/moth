@@ -4,10 +4,12 @@
 //! canonicalizes and prepares reachable sources and follows their retained references.
 //! Indexed project and package discovery reuse the provider decision through
 //! `resolve_structural_provider_reference` and resolve local dependencies through their indexes.
+use super::super::file_reference_resolution::SyntheticBoundaries;
 use super::super::project_structure_diagnostics::reserved_package_namespace_root_claim_diagnostic;
 use super::discovery_finalization::finalize_reachable_files;
 use super::discovery_provider_imports::{
-    ProviderBackedImportRequest, resolve_provider_backed_import, unsupported_builder_package_error,
+    ProviderBackedImportRequest, resolve_provider_backed_import,
+    resolve_provider_target_via_filesystem, unsupported_builder_package_error,
     unsupported_external_extension_error,
 };
 use super::*;
@@ -60,7 +62,7 @@ pub(crate) fn resolve_structural_provider_reference(
             canonical_file,
             project_path_resolver,
             path_fork,
-            directory_dependency_resolution: Some(directory_dependency_resolution),
+            scope: DependencyScope::Directory(directory_dependency_resolution),
             string_table,
         },
         provider_sources,
@@ -82,15 +84,32 @@ enum DependencyPolicyAction {
     QueueLocal,
 }
 
-/// External import state for the synthetic walk's provider decision.
-///
-/// Indexed discovery calls the same decision with its boundary resolution services.
-enum DependencyPolicy<'a, 'b> {
-    /// Uses the build-scoped provider cache and records resolved imports.
-    Capable {
-        external_imports: &'a mut ExternalImportDiscoveryState<'b>,
-    },
+/// Synthetic discovery can encounter a config link in a later source. Keep the
+/// original imports until all probes have settled, without re-resolving paths.
+struct SyntheticImports<'a, 'b> {
+    external_imports: &'a mut ExternalImportDiscoveryState<'b>,
+    helpers: Vec<(PathBuf, PathId, SourceSpan)>,
+    providers: Vec<PendingProvider>,
 }
+
+struct PendingProvider {
+    consumer: PathBuf,
+    target: PathBuf,
+    import_path: PathId,
+    span: Option<SourceSpan>,
+    prefix_path: PathId,
+    raw_prefix: String,
+    provider: std::sync::Arc<dyn ExternalImportProvider>,
+    /// Retain diagnostics in authored order until this provider has had the
+    /// opportunity to supply a virtual package. No later provider can satisfy them.
+    pending_bindings: Vec<(Option<PathId>, DiagnosticDraft)>,
+}
+
+enum DependencyScope<'a> {
+    Directory(DirectoryDependencyResolution<'a>),
+    Synthetic(&'a mut SyntheticBoundaries, &'a mut Vec<PendingProvider>),
+}
+
 struct ProviderCapableDependencyInput<'a> {
     dependency_path: PathId,
     dependency_span: Option<SourceSpan>,
@@ -100,23 +119,8 @@ struct ProviderCapableDependencyInput<'a> {
     canonical_file: &'a Path,
     project_path_resolver: &'a ProjectPathResolver,
     path_fork: &'a mut PathInternerFork,
-    directory_dependency_resolution: Option<DirectoryDependencyResolution<'a>>,
+    scope: DependencyScope<'a>,
     string_table: &'a mut StringTable,
-}
-
-impl<'a, 'b> DependencyPolicy<'a, 'b> {
-    /// Decide how to handle one dependency path.
-    fn handle_dependency(
-        &mut self,
-        input: ProviderCapableDependencyInput<'_>,
-        provider_sources: &mut dyn ProviderSourceRegistrar,
-    ) -> Result<DependencyPolicyAction, SourceDiscoveryError> {
-        match self {
-            DependencyPolicy::Capable { external_imports } => {
-                handle_provider_capable_dependency(input, provider_sources, external_imports)
-            }
-        }
-    }
 }
 
 /// Register, read and prepare one reached source into the traversal cache.
@@ -199,7 +203,7 @@ fn traverse_reachable_source_files(
     namespace_set: &ModuleNamespaceSet,
     project_path_resolver: &ProjectPathResolver,
     style_directives: &StyleDirectiveRegistry,
-    policy: &mut DependencyPolicy<'_, '_>,
+    imports: &mut SyntheticImports<'_, '_>,
     provider_sources: &mut ProviderOwnedSourceStaging,
     source_file_kinds: &SourceFileKindRegistry,
     resource_inputs: &mut ResourceInputRegistry,
@@ -225,6 +229,7 @@ fn traverse_reachable_source_files(
         resource_inputs,
     );
     file_reference_resolver.protect_moth_entry(canonical_entry_path.clone());
+    file_reference_resolver.retain_linked_targets(namespace_set.linked_targets.clone());
     let context = DiscoveryWalkContext {
         canonical_entry_path: &canonical_entry_path,
         project_path_resolver,
@@ -251,14 +256,20 @@ fn traverse_reachable_source_files(
         &mut inventory,
         namespace_set,
         &context,
-        policy,
+        imports,
         provider_sources,
         &mut file_reference_resolver,
         path_fork,
         string_table,
     );
     let failure = match outcome {
-        Ok(DiscoveryWalkOutcome::Complete | DiscoveryWalkOutcome::PreparationFailed) => None,
+        Ok(DiscoveryWalkOutcome::Complete) => {
+            file_reference_resolver
+                .validate_entry(&canonical_entry_path, string_table)
+                .map_err(SourceDiscoveryError::Premerge)?;
+            None
+        }
+        Ok(DiscoveryWalkOutcome::PreparationFailed) => None,
         Err(error) => Some(TraversalFailure { error }),
     };
     let ReachableSourceInventory {
@@ -303,7 +314,7 @@ fn walk_reachable_sources(
     inventory: &mut ReachableSourceInventory,
     namespace_set: &ModuleNamespaceSet,
     context: &DiscoveryWalkContext<'_>,
-    policy: &mut DependencyPolicy<'_, '_>,
+    imports: &mut SyntheticImports<'_, '_>,
     provider_sources: &mut ProviderOwnedSourceStaging,
     file_reference_resolver: &mut SingleFileReferenceResolver<'_>,
     path_fork: &mut PathInternerFork,
@@ -337,9 +348,11 @@ fn walk_reachable_sources(
             path: canonical_file.clone(),
             kind: next_file.kind,
         };
-
         if !reachable.insert(reachable_file.clone()) {
             continue;
+        }
+        if next_file.kind != SourceFileKind::Moth {
+            file_reference_resolver.admit_content(&canonical_file);
         }
 
         scan_and_cache_local_source(
@@ -372,6 +385,17 @@ fn walk_reachable_sources(
             dependency_clauses_scanned += prepared.file_dependency_clauses.len();
         }
 
+        // Resolve the source's retained file paths before provider dispatch: a sibling
+        // path can expose a config link to a would-be provider source. Keep dependency
+        // queue order unchanged.
+        let selected = file_reference_resolver
+            .select_source(
+                prepared.path_syntax.table(),
+                prepared.structural_file_references.references(),
+                string_table,
+                path_fork,
+            )
+            .map_err(SourceDiscoveryError::from)?;
         {
             // Clauses and expression-qualified occurrences share the same synthetic provider
             // closure: a per-file resolution cache keys on the retained path and clause kind so a
@@ -380,14 +404,15 @@ fn walk_reachable_sources(
             let mut reachable_queue = ReachableQueue { reachable, queue };
             let mut resolved_by_path = FxHashMap::default();
             let mut context = ReachableDependencyContext {
-                policy,
+                imports,
+                boundaries: &mut file_reference_resolver.boundaries,
                 provider_sources,
                 namespace_set,
                 canonical_file: &canonical_file,
                 project_path_resolver,
             };
             for (dependency, clause_kind) in prepared.authored_dependencies() {
-                process_reachable_authored_dependency(
+                let result = process_reachable_authored_dependency(
                     &mut context,
                     dependency,
                     clause_kind,
@@ -397,25 +422,43 @@ fn walk_reachable_sources(
                     source_package_dependencies,
                     &mut resolved_by_path,
                 )
-                .map_err(|error| with_provider_dependency_error(error, Some(dependency.span)))?;
+                .map_err(|error| with_provider_dependency_error(error, Some(dependency.span)));
+                match result {
+                    Ok(()) => {}
+                    Err(SourceDiscoveryError::Diagnostic(diagnostic))
+                        if let Some(pending) = context.imports.providers.last_mut() =>
+                    {
+                        // A later diagnostic must not overtake a queued provider. Only
+                        // provisional filesystem failures can be superseded by a package.
+                        pending.pending_bindings.push((None, diagnostic));
+                        resolved_by_path.insert(
+                            (dependency.path, clause_kind),
+                            SyntheticDependencyResolution::Skipped,
+                        );
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
-
-        // Structural file references are already classified by preparation. Resolve every
-        // occurrence through the same physical resolver used by directory modules, then queue
-        // supported content targets so discovery reaches the complete content closure.
-        let prepared_path_syntax = &prepared.path_syntax;
-        let structural_file_references = prepared.structural_file_references.references();
-        for reference in structural_file_references {
-            let resolved = file_reference_resolver
-                .resolve(
-                    &canonical_file,
-                    prepared_path_syntax.table(),
-                    reference,
-                    string_table,
-                    path_fork,
-                )
-                .map_err(SourceDiscoveryError::from)?;
+        if let Some(claims) = file_reference_resolver.new_config_claims() {
+            for (path, import, span) in &imports.helpers {
+                if claims.configs.contains_key(path) {
+                    return Err(
+                        imports::cross_module_import_not_exported(*import, Some(*span)).into(),
+                    );
+                }
+            }
+            for pending in &imports.providers {
+                if claims.configs.contains_key(&pending.target) {
+                    return Err(imports::cross_module_import_not_exported(
+                        pending.import_path,
+                        pending.span,
+                    )
+                    .into());
+                }
+            }
+        }
+        for resolved in file_reference_resolver.load_source(&canonical_file, selected)? {
             for content in resolved.outcome.content() {
                 let content_file = ReachableSourceFile {
                     path: content.path.clone(),
@@ -427,6 +470,50 @@ fn walk_reachable_sources(
             }
             resolved_file_references.push(resolved);
         }
+        let withdrawn = file_reference_resolver.close_selections(resolved_file_references);
+        if !withdrawn.is_empty() {
+            queue.retain(|file| {
+                file.kind == SourceFileKind::Moth || !withdrawn.contains(&file.path)
+            });
+        }
+    }
+
+    // An external provider can read and register the source, so do not call it
+    // until the complete synthetic closure permits that target.
+    for pending in imports.providers.drain(..) {
+        let request = ProviderBackedImportRequest {
+            consumer_canonical_path: &pending.consumer,
+            source_owner: ExternalImportSourceOwner::MainProject,
+            import_path: pending.import_path,
+            source_span: pending.span,
+            prefix_path: pending.prefix_path,
+            raw_prefix: &pending.raw_prefix,
+            provider: &pending.provider,
+            project_path_resolver,
+            package_set_membership: PackageSetMembership::Ordinary,
+            path_fork,
+            provider_sources,
+        };
+        resolve_provider_backed_import(
+            request,
+            pending.target,
+            imports.external_imports,
+            string_table,
+        )
+        .map_err(|error| with_provider_dependency_error(error, pending.span))?;
+        for (path, diagnostic) in pending.pending_bindings {
+            if !path.is_some_and(|path| {
+                imports
+                    .external_imports
+                    .external_packages
+                    .is_virtual_package_dependency(path, path_fork, string_table)
+            }) {
+                return Err(SourceDiscoveryError::Diagnostic(diagnostic));
+            }
+            add_frontend_counter(FrontendCounter::ResolvedSourcePackageClauseCount, 1);
+        }
+        counter_observation!("stage0.reachable_discovery.provider_imports", 1.0);
+        add_frontend_counter(FrontendCounter::ResolvedProviderClauseCount, 1);
     }
 
     // Record concise counters for the completed traversal. Counters are only
@@ -466,14 +553,18 @@ pub(crate) fn discover_reachable_source_files(
     path_fork: &mut PathInternerFork,
     string_table: &mut StringTable,
 ) -> Result<ReachableTraversalOutcome, SourceDiscoveryError> {
-    let mut policy = DependencyPolicy::Capable { external_imports };
+    let mut imports = SyntheticImports {
+        external_imports,
+        providers: Vec::new(),
+        helpers: Vec::new(),
+    };
 
     traverse_reachable_source_files(
         &[entry_point.to_path_buf()],
         namespace_set,
         project_path_resolver,
         style_directives,
-        &mut policy,
+        &mut imports,
         provider_sources,
         source_file_kinds,
         resource_inputs,
@@ -489,7 +580,7 @@ pub(crate) fn discover_reachable_source_files(
 #[derive(Clone)]
 enum SyntheticDependencyResolution {
     Skipped,
-    Queue(ReachableSourceFile),
+    Queued,
     PackageSurface {
         consumer_module_id: ModuleId,
         dependency_prefix: String,
@@ -500,7 +591,8 @@ enum SyntheticDependencyResolution {
 
 /// Borrowed services shared by every authored dependency of one reachable source.
 struct ReachableDependencyContext<'a, 'state, 'external> {
-    policy: &'a mut DependencyPolicy<'state, 'external>,
+    boundaries: &'a mut SyntheticBoundaries,
+    imports: &'a mut SyntheticImports<'state, 'external>,
     provider_sources: &'a mut ProviderOwnedSourceStaging,
     namespace_set: &'a ModuleNamespaceSet,
     canonical_file: &'a Path,
@@ -533,7 +625,7 @@ fn process_reachable_authored_dependency(
     let resolution = match resolved_by_path.get(&resolution_key) {
         Some(resolution) => resolution.clone(),
         None => {
-            let action = context.policy.handle_dependency(
+            let action = handle_provider_capable_dependency(
                 ProviderCapableDependencyInput {
                     dependency_path: provider.path,
                     dependency_span: Some(provider.span),
@@ -543,10 +635,14 @@ fn process_reachable_authored_dependency(
                     canonical_file: context.canonical_file,
                     project_path_resolver: context.project_path_resolver,
                     path_fork,
-                    directory_dependency_resolution: None,
+                    scope: DependencyScope::Synthetic(
+                        context.boundaries,
+                        &mut context.imports.providers,
+                    ),
                     string_table,
                 },
                 context.provider_sources,
+                context.imports.external_imports,
             )?;
 
             // Virtual binding packages also need local collision checks before their policy
@@ -578,13 +674,28 @@ fn process_reachable_authored_dependency(
                 match action {
                     DependencyPolicyAction::Skip => SyntheticDependencyResolution::Skipped,
                     DependencyPolicyAction::QueueLocal => {
-                        let resolved = resolve_via_filesystem(
+                        let resolved = match resolve_via_filesystem(
                             provider,
+                            context.boundaries,
                             context.canonical_file,
                             path_fork,
                             context.project_path_resolver,
                             string_table,
-                        )?;
+                        ) {
+                            Ok(file) => file,
+                            Err(SourceDiscoveryError::Diagnostic(diagnostic))
+                                if let Some(pending) = context.imports.providers.last_mut() =>
+                            {
+                                pending.pending_bindings.push((
+                                    Some(provider.path),
+                                    with_provider_dependency_span(diagnostic, Some(provider.span)),
+                                ));
+                                resolved_by_path
+                                    .insert(resolution_key, SyntheticDependencyResolution::Skipped);
+                                return Ok(());
+                            }
+                            Err(error) => return Err(error),
+                        };
                         // Indexed namespaces reject importable local claims on `@core` and
                         // `@builder`, so synthetic resolution cannot fall back to a local file
                         // below either root. The claim names the resolved source because that
@@ -604,7 +715,15 @@ fn process_reachable_authored_dependency(
                                 ),
                             ));
                         }
-                        SyntheticDependencyResolution::Queue(resolved)
+                        if !reachable_queue.reachable.contains(&resolved) {
+                            context.imports.helpers.push((
+                                resolved.path.clone(),
+                                provider.path,
+                                provider.span,
+                            ));
+                            reachable_queue.queue.push_back(resolved);
+                        }
+                        SyntheticDependencyResolution::Queued
                     }
                 }
             };
@@ -628,11 +747,8 @@ fn process_reachable_authored_dependency(
             });
             add_frontend_counter(FrontendCounter::ResolvedSourcePackageClauseCount, 1);
         }
-        SyntheticDependencyResolution::Queue(resolved_source_file) => {
+        SyntheticDependencyResolution::Queued => {
             add_frontend_counter(FrontendCounter::ResolvedSourcePackageClauseCount, 1);
-            if !reachable_queue.reachable.contains(&resolved_source_file) {
-                reachable_queue.queue.push_back(resolved_source_file);
-            }
         }
     }
 
@@ -664,12 +780,28 @@ fn reserved_dependency_claim_root(
 /// local source targets, the caller checks reserved package claims before queueing the result.
 fn resolve_via_filesystem(
     provider: &RetainedDependencyPath,
+    boundaries: &mut SyntheticBoundaries,
     canonical_file: &Path,
     path_fork: &mut PathInternerFork,
     project_path_resolver: &ProjectPathResolver,
     string_table: &mut StringTable,
 ) -> Result<ReachableSourceFile, SourceDiscoveryError> {
-    let resolved = if is_relative_dependency_path(provider.path, path_fork, string_table) {
+    let relative = is_relative_dependency_path(provider.path, path_fork, string_table);
+    let root = project_path_resolver.entry_root();
+    let resolved = if relative {
+        let authored = join_and_normalize_path(
+            canonical_file.parent().unwrap_or(root),
+            provider.path,
+            path_fork,
+            string_table,
+        );
+        if boundaries.is_raw_source(&authored, root)? {
+            return Err(imports::cross_module_import_not_exported(
+                provider.path,
+                Some(provider.span),
+            )
+            .into());
+        }
         project_path_resolver
             .resolve_dependency_to_source_file(
                 provider.path,
@@ -681,6 +813,7 @@ fn resolve_via_filesystem(
     } else {
         match resolve_module_root_bare_dependency(
             provider.path,
+            boundaries,
             path_fork,
             canonical_file,
             project_path_resolver,
@@ -698,6 +831,11 @@ fn resolve_via_filesystem(
         }
     };
 
+    if boundaries.is_raw_source(&resolved, root)? {
+        return Err(
+            imports::cross_module_import_not_exported(provider.path, Some(provider.span)).into(),
+        );
+    }
     Ok(resolved_source_file(&resolved, SourceFileKind::Moth))
 }
 
@@ -712,6 +850,7 @@ fn resolve_via_filesystem(
 ///      anchor (normal, then support, then entry) carries no import authority.
 fn resolve_module_root_bare_dependency(
     provider: PathId,
+    boundaries: &mut SyntheticBoundaries,
     path_fork: &mut PathInternerFork,
     canonical_file: &Path,
     project_path_resolver: &ProjectPathResolver,
@@ -726,11 +865,10 @@ fn resolve_module_root_bare_dependency(
     }
 
     let module_root = project_path_resolver.module_root_for_file(canonical_file);
-    let Some(module_root) = module_root else {
-        return Ok(None);
-    };
-
-    let root_candidate = join_and_normalize_path(&module_root, provider, &*path_fork, string_table);
+    let module_root = module_root
+        .as_deref()
+        .unwrap_or(project_path_resolver.entry_root());
+    let root_candidate = join_and_normalize_path(module_root, provider, &*path_fork, string_table);
     if let Some(root_file) = project_path_resolver
         .module_root_file_for_directory_surface(&root_candidate, ModuleRootRole::Normal)
     {
@@ -740,12 +878,18 @@ fn resolve_module_root_bare_dependency(
         if dependency_path_references_config_file(provider, path_fork, string_table)
             && project_path_resolver
                 .module_root_for_file(&root_candidate)
-                .as_ref()
-                != Some(&module_root)
+                .as_deref()
+                != Some(module_root)
         {
             return Err(imports::direct_special_file_import(provider, None).into());
         }
         return Ok(Some(root_file));
+    }
+
+    // A normal facade below a raw directory has its own semantic identity. Only an
+    // ordinary helper lookup inherits the parent directory's resource ownership.
+    if boundaries.is_raw_source(&root_candidate, project_path_resolver.entry_root())? {
+        return Err(imports::cross_module_import_not_exported(provider, None).into());
     }
 
     if module_root == project_path_resolver.entry_root() {
@@ -760,7 +904,7 @@ fn resolve_module_root_bare_dependency(
                 crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
                 format!(
                     "Owning module root '{}' is outside entry root '{}'",
-                    portable_path_text(&module_root),
+                    portable_path_text(module_root),
                     portable_path_text(project_path_resolver.entry_root())
                 ),
             ))
@@ -821,9 +965,13 @@ fn handle_provider_capable_dependency(
         canonical_file,
         project_path_resolver,
         path_fork,
-        directory_dependency_resolution,
+        scope,
         string_table,
     } = input;
+    let directory_dependency_resolution = match &scope {
+        DependencyScope::Directory(directory) => Some(*directory),
+        DependencyScope::Synthetic(..) => None,
+    };
 
     // Rebind the directory resolution onto this caller-owned discovery fork so every namespace
     // lookup and provider target resolution sees PathIds from the same domain the provider will
@@ -896,21 +1044,6 @@ fn handle_provider_capable_dependency(
             .map_err(SourceDiscoveryError::from)?
             .to_owned();
         if let Some(provider) = external_imports.providers.find_by_extension(&extension) {
-            // Directory projects resolve provider-owned targets through the same boundary-aware
-            // namespace as compiler-semantic dependencies; the scoped immutable reborrow finishes
-            // before the mutable fork is moved into the provider request.
-            let directory_target = resolution
-                .map(|resolution| {
-                    resolution
-                        .resolve_provider_target(
-                            prefix_path,
-                            canonical_file,
-                            dependency_span,
-                            string_table,
-                        )
-                        .map_err(SourceDiscoveryError::from)
-                })
-                .transpose()?;
             let request = ProviderBackedImportRequest {
                 consumer_canonical_path: canonical_file,
                 source_owner: match directory_dependency_resolution.as_ref() {
@@ -931,15 +1064,33 @@ fn handle_provider_capable_dependency(
                 path_fork,
                 provider_sources,
             };
-            // The single-file traversal has no directory namespace; target resolution falls
-            // through to the filesystem lane inside `resolve_provider_backed_import`.
-            resolve_provider_backed_import(
-                request,
-                directory_target,
-                external_imports,
-                string_table,
-            )
-            .map_err(|error| with_provider_dependency_error(error, dependency_span))?;
+            let target = match scope {
+                DependencyScope::Directory(directory) => directory
+                    .with_path_fork(request.path_fork)
+                    .resolve_provider_target(
+                        prefix_path,
+                        canonical_file,
+                        dependency_span,
+                        string_table,
+                    )?,
+                DependencyScope::Synthetic(boundaries, providers) => {
+                    let target =
+                        resolve_provider_target_via_filesystem(&request, boundaries, string_table)?;
+                    providers.push(PendingProvider {
+                        consumer: canonical_file.to_owned(),
+                        target,
+                        import_path: dependency_path,
+                        span: dependency_span,
+                        prefix_path,
+                        raw_prefix: checked.raw_prefix().to_owned(),
+                        provider: std::sync::Arc::clone(provider),
+                        pending_bindings: Vec::new(),
+                    });
+                    return Ok(DependencyPolicyAction::Skip);
+                }
+            };
+            resolve_provider_backed_import(request, target, external_imports, string_table)
+                .map_err(|error| with_provider_dependency_error(error, dependency_span))?;
             counter_observation!("stage0.reachable_discovery.provider_imports", 1.0);
             // Explicit-extension registered-provider clauses bind through the provider registry.
             add_frontend_counter(FrontendCounter::ResolvedProviderClauseCount, 1);

@@ -33,8 +33,8 @@ use super::project_structure_diagnostics::{
 use super::source_loading::SelectedSourceTextMap;
 use super::source_package_discovery::SourcePackageBoundaryIndexes;
 use super::source_tree_index::{
-    SourceClassification, SourceLogicalIdentity, SourceOwnership, SourceRecordIndex,
-    SourceTreeIndex,
+    LinkedSourceTargets, SourceClassification, SourceLogicalIdentity, SourceOwnership,
+    SourceRecordIndex, SourceTreeIndex,
 };
 
 use crate::build_system::package_selection::{PackageRootBinding, PackageRootBindings};
@@ -57,13 +57,17 @@ use crate::compiler_frontend::paths::path_resolution::{
 };
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, PublicExportRoute};
 use crate::compiler_frontend::source::{SourceDatabase, SourceDatabaseBuilder, SourceSpan};
-use crate::compiler_frontend::source_packages::root_file::dependency_path_references_config_file;
+use crate::compiler_frontend::source_packages::root_file::{
+    RESOURCE_ROOT_FILE_NAME, dependency_path_references_config_file,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::projects::settings::Config;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod route_publication;
 
@@ -76,7 +80,7 @@ use route_publication::{
     ProjectRouteClaimSite, RouteCollisionSite, insert_facade_route_entries,
     route_collision_failure, validate_package_root_bindings, validate_package_route_claims,
     validate_package_route_namespace_collisions, validate_package_route_prefix_collisions,
-    validate_published_package_routes_against_consumers,
+    validate_published_package_routes_against_consumers, validate_resource_root_claims,
 };
 
 #[cfg(test)]
@@ -313,6 +317,8 @@ pub(crate) struct ModuleNamespaceSet {
     unavailable_source_packages: BTreeSet<String>,
     /// Bounded local collision facts for each prepared synthetic owning root, without source IDs.
     single_file_dependency_keys: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// Physical boundary and reverse-link facts reused by the later synthetic walk.
+    pub(super) linked_targets: Option<Arc<LinkedSourceTargets>>,
 }
 
 /// Borrowed directory-project namespace context used by canonical header-owned discovery.
@@ -567,6 +573,7 @@ impl ModuleNamespaceSet {
         };
         validate_package_root_bindings(
             namespaces,
+            package_index,
             package_boundary_indexes.package_bindings(Some(package_prefix)),
             package_boundary_indexes,
             binding_package_paths,
@@ -576,7 +583,7 @@ impl ModuleNamespaceSet {
         .map_err(RoutePublicationFailure::into_single_domain_prepared)?;
         match insert_facade_route_entries(
             namespaces,
-            package_index.module_identities(),
+            package_index,
             routes,
             package_boundary_indexes,
             binding_package_paths,
@@ -800,6 +807,7 @@ impl ModuleNamespaceSet {
         });
         validate_package_root_bindings(
             project_namespaces,
+            source_tree_index,
             package_boundary_indexes.package_bindings(None),
             package_boundary_indexes,
             binding_package_paths,
@@ -808,7 +816,7 @@ impl ModuleNamespaceSet {
         )?;
         if let Some(collision) = insert_facade_route_entries(
             project_namespaces,
-            source_tree_index.module_identities(),
+            source_tree_index,
             facade_routes,
             package_boundary_indexes,
             binding_package_paths,
@@ -843,7 +851,7 @@ impl ModuleNamespaceSet {
         package_boundary_indexes: SourcePackageBoundaryIndexes,
         binding_packages: &ExternalPackageRegistry,
         project_path_resolver: &ProjectPathResolver,
-        bounded_index: Option<&SourceTreeIndex>,
+        bounded_index: Option<SourceTreeIndex>,
         string_table: &mut StringTable,
     ) -> Result<Self, PreparedFailure> {
         let mut namespaces =
@@ -854,12 +862,27 @@ impl ModuleNamespaceSet {
         // reserved-root claims come from module namespaces exactly as directory compilation does.
         // An ordinary selected file owns no module roots; its importable directory names are
         // checked by the inventory below.
-        if let Some(index) = bounded_index {
+        if let Some(index) = bounded_index.as_ref() {
             let project_module_graph = ProjectModuleGraph::from_source_tree_index(index);
             let project_namespaces = build_project_namespaces(index, &project_module_graph);
             validate_reserved_package_namespace_claims(&project_namespaces, index, string_table)?;
+            let routes = FacadeRouteIndex::default();
+            for consumer in index.module_identities().module_ids() {
+                validate_resource_root_claims(
+                    &project_namespaces[consumer.index()],
+                    index,
+                    consumer,
+                    &routes,
+                    &namespaces.package_boundary_indexes,
+                    &namespaces.binding_package_paths,
+                )?;
+            }
         }
 
+        // Immediate keys serve synthetic package collision checks. They are not a boundary
+        // inventory: alias probes here and in later resolution reuse the indexed directory cuts.
+        let mut boundaries = super::file_reference_resolution::SyntheticBoundaries::default();
+        boundaries.linked_targets = bounded_index.and_then(SourceTreeIndex::into_linked_targets);
         let roots = std::iter::once(project_path_resolver.entry_root().to_path_buf())
             .chain(project_path_resolver.module_roots().cloned())
             .collect::<BTreeSet<_>>();
@@ -876,6 +899,7 @@ impl ModuleNamespaceSet {
                 &root,
                 has_module_topology,
                 &registered_package_prefixes,
+                &mut boundaries,
             )?;
             // A moduleless selection owns no Stage 0 index, so the bounded walk owns both authored
             // claims. The collision is reported first, matching directory compilation, which
@@ -902,6 +926,7 @@ impl ModuleNamespaceSet {
                 .single_file_dependency_keys
                 .insert(root, inventory.keys);
         }
+        namespaces.linked_targets = boundaries.linked_targets;
         Ok(namespaces)
     }
 
@@ -928,6 +953,7 @@ impl ModuleNamespaceSet {
             package_public_routes: BTreeMap::new(),
             unavailable_source_packages: BTreeSet::new(),
             single_file_dependency_keys: BTreeMap::new(),
+            linked_targets: None,
         })
     }
 
@@ -1424,15 +1450,23 @@ impl ModuleNamespaceSet {
 /// source that publishes the entry.
 /// WHY: project namespaces and registered source-package boundaries share the importability rule
 /// but select different failure lanes, so one scan owns the fact and each caller owns its failure.
-/// Only namespace entries count: the module's own reserved directory name never appears in its own
-/// namespace, so it stays legal. Entries are the single Stage 0 record of what can be imported, so
-/// this check reuses them instead of re-walking the filesystem or recomputing module ownership.
+/// A private directory claims nothing. Only visible marker names and declaration namespace
+/// entries count, and the former never become declaration targets.
 fn first_reserved_package_namespace_claim<'a>(
     namespaces: &'a [ModuleNamespace],
     source_tree_index: &'a SourceTreeIndex,
-) -> Option<(&'a str, &'a Path)> {
+) -> Option<(&'a str, Cow<'a, Path>)> {
     let identities = source_tree_index.module_identities();
     for module_id in identities.module_ids() {
+        for directory in source_tree_index.visible_resource_roots(module_id) {
+            if let Some(root) = directory
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(reserved_package_namespace_claim_root)
+            {
+                return Some((root, Cow::Owned(directory.join(RESOURCE_ROOT_FILE_NAME))));
+            }
+        }
         let namespace = &namespaces[module_id.index()];
         for (key, entry) in &namespace.entries {
             let Some(root) = reserved_package_namespace_claim_root(key) else {
@@ -1453,7 +1487,7 @@ fn first_reserved_package_namespace_claim<'a>(
                 // claims on the package namespace.
                 NamespaceEntry::SameModuleProvider { .. } => continue,
             };
-            return Some((root, source));
+            return Some((root, Cow::Borrowed(source)));
         }
     }
     None
@@ -1472,7 +1506,7 @@ fn validate_reserved_package_namespace_claims(
     };
     Err(reserved_package_namespace_root_claim_error(
         root,
-        source,
+        &source,
         string_table,
     ))
 }
@@ -1496,7 +1530,7 @@ fn validate_source_package_reserved_namespace_claims(
     if let Some(report) = damaged_package_set_report(source_tree_index.package_set_membership()) {
         return Err(InfrastructureFailure::filesystem(
             CompilerStage::ProjectBuildAssembly,
-            source,
+            source.as_ref(),
             format!(
                 "Source package publishes an importable claim on reserved namespace root \
                  '@{root}'. {report}"
@@ -1506,7 +1540,7 @@ fn validate_source_package_reserved_namespace_claims(
     }
     Err(reserved_package_namespace_root_claim_error(
         root,
-        source,
+        &source,
         string_table,
     ))
 }

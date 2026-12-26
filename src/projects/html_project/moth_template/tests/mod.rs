@@ -1529,6 +1529,374 @@ fn direct_directory_input_compiles_direct_child_moth_template_files_sorted_by_re
 }
 
 #[test]
+fn resource_root_standalone_collection_does_not_compile_raw_examples() {
+    let tree = temp_project(&[
+        ("docs/index.mtf", "home"),
+        ("docs/examples/@resources.moth", "-- raw"),
+        ("docs/examples/views/broken.mtf", "[@missing.svg]"),
+        ("docs/examples/pages/@entry.moth", ""),
+        ("docs/examples/pages/article.mtf", "page"),
+    ]);
+    let root = tree.path().join("docs");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("examples/views/broken.mtf", root.join("link.mtf")).unwrap();
+    let request = MothTemplateInput::Directory {
+        path: root.clone(),
+        recursive: true,
+    };
+    let output = compile_ok(request.clone());
+    let paths: Vec<_> = output
+        .documents
+        .iter()
+        .map(|doc| doc.relative_path.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            Path::new("examples/pages/article.mtf"),
+            Path::new("index.mtf")
+        ]
+    );
+    let marker = root.join("examples/@resources.moth");
+    fs::write(&marker, "not a comment").unwrap();
+    for (input, reason) in [
+        (request, "invalid_config.resource_root_content"),
+        (
+            MothTemplateInput::File(marker),
+            "invalid_config.resource_root_selected_as_entry",
+        ),
+    ] {
+        let reports = expect_diagnosed(
+            compile_moth_template(input, &mut StringTable::new()),
+            "invalid marker selection",
+        );
+        assert!(
+            reports
+                .iter()
+                .any(|(_, diagnostic)| diagnostic.reason_key() == Some(reason))
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_standalone_links_cannot_restore_or_disguise_protected_documents() {
+    use std::os::unix::fs::symlink;
+    let tree = temp_project(&[
+        ("docs/@resources.moth", ""),
+        ("docs/private.mtf", "[@missing.svg]"),
+        ("docs/pages/@entry.moth", ""),
+        ("docs/pages/@resources.moth", ""),
+        ("docs/pages/config.mtf", "[@missing.svg]"),
+        ("docs/pages/article.mtf", "page"),
+        ("outside.moth", ""),
+    ]);
+    let root = tree.path().join("docs");
+    symlink("../private.mtf", root.join("pages/link.mtf")).unwrap();
+    symlink("config.mtf", root.join("pages/@config.moth")).unwrap();
+    let input = MothTemplateInput::Directory {
+        path: root.clone(),
+        recursive: true,
+    };
+    let output = compile_ok(input.clone());
+    assert_eq!(output.documents.len(), 1);
+    assert_eq!(
+        output.documents[0].relative_path.as_deref(),
+        Some(Path::new("pages/article.mtf"))
+    );
+    for target in ["@resources.moth", "../outside.moth"] {
+        let entry = root.join("@entry.moth");
+        symlink(target, &entry).unwrap();
+        let reports = expect_diagnosed(
+            compile_moth_template(input.clone(), &mut StringTable::new()),
+            "bad semantic root",
+        );
+        assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+            == Some("invalid_config.module_root_file_outside_claiming_module")));
+        fs::remove_file(entry).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_standalone_fold_protects_config_targets_before_preparation() {
+    let tree = temp_project(&[
+        ("regular/logo.svg", "logo"),
+        ("draft.mtf", "[\"unterminated"),
+        ("private.txt", "not public"),
+    ]);
+    let root = tree.path();
+    let config = root.join("regular/@config.moth");
+    std::os::unix::fs::symlink("../draft.mtf", &config).unwrap();
+    let entry = root.join("index.mtf");
+    for body in [
+        "[@draft.mtf::Content] [@regular/logo.svg]",
+        "[@regular/logo.svg] [@draft.mtf::Content]",
+    ] {
+        fs::write(&entry, body).unwrap();
+        let reports = expect_diagnosed(
+            compile_moth_template(
+                MothTemplateInput::File(entry.clone()),
+                &mut StringTable::new(),
+            ),
+            "a protected draft must not be prepared",
+        );
+        assert!(
+            reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+                == Some("invalid_compile_time_path.reserved_config_file")),
+            "{reports:?}"
+        );
+    }
+    fs::remove_file(config).unwrap();
+    fs::remove_file(root.join("draft.mtf")).unwrap();
+    std::os::unix::fs::symlink("../private.txt", root.join("regular/@config.moth")).unwrap();
+    fs::write(entry, "[@private.txt::Utf8]").unwrap();
+    let reports = expect_diagnosed(
+        compile_moth_template(
+            MothTemplateInput::Directory {
+                path: root.to_owned(),
+                recursive: true,
+            },
+            &mut StringTable::new(),
+        ),
+        "the harvested config target is private",
+    );
+    assert!(
+        reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+            == Some("invalid_compile_time_path.reserved_config_file")),
+        "{reports:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_template_withdraws_a_queued_collection_as_a_unit() {
+    let tree = temp_project(&[
+        ("regular/logo.svg", "logo"),
+        ("bridge.mtf", "[@regular/logo.svg]"),
+        ("posts/a.mtf", "[from title = \"unterminated]"),
+        ("posts/z.mtf", "config"),
+    ]);
+    let root = tree.path();
+    std::os::unix::fs::symlink("../posts/z.mtf", root.join("regular/@config.moth")).unwrap();
+    let entry = root.join("index.mtf");
+    for independent in [false, true] {
+        let extra = if independent {
+            "[@posts/a.mtf::Content]"
+        } else {
+            ""
+        };
+        fs::write(
+            &entry,
+            format!("[@bridge.mtf::Content]\n[loop @posts/*.mtf::Content |post|: [post]]\n{extra}"),
+        )
+        .unwrap();
+        let reports = expect_diagnosed(
+            compile_moth_template(
+                MothTemplateInput::File(entry.clone()),
+                &mut StringTable::new(),
+            ),
+            "a linked config withdraws the collection",
+        );
+        let (report, view) = reports.iter().next().unwrap();
+        let site = DiagnosticRenderContext::for_report(report)
+            .site_position(view.primary_site())
+            .unwrap();
+        if independent {
+            assert!(site.path.ends_with("posts/a.mtf"), "{reports:?}");
+        } else {
+            assert_eq!(
+                view.reason_key(),
+                Some("invalid_compile_time_path.reserved_config_file"),
+                "{reports:?}"
+            );
+            assert!(site.path.ends_with("index.mtf"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_explicit_template_rejects_a_config_claim_encountered_during_discovery() {
+    let tree = temp_project(&[
+        ("index.mtf", "[@regular/logo.svg]"),
+        ("regular/logo.svg", "logo"),
+    ]);
+    std::os::unix::fs::symlink("../index.mtf", tree.path().join("regular/@config.moth")).unwrap();
+    let input = MothTemplateInput::File(tree.path().join("index.mtf"));
+    let reports = expect_diagnosed(
+        compile_moth_template(input, &mut StringTable::new()),
+        "encountered config claims entry",
+    );
+    assert!(
+        reports
+            .iter()
+            .any(|(_, view)| view.reason_key()
+                == Some("invalid_config.config_file_selected_as_entry")),
+        "{reports:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_explicit_template_rejects_linked_entry_targets_before_reading() {
+    for (link, reason) in [
+        (
+            "@config.moth",
+            "invalid_config.config_file_selected_as_entry",
+        ),
+        ("@mod.moth", "invalid_expression.moth_file_has_no_value"),
+    ] {
+        let tree = tempfile::tempdir().unwrap();
+        let target = tree.path().join("private.mtf");
+        fs::write(&target, [0xff]).unwrap();
+        std::os::unix::fs::symlink("private.mtf", tree.path().join(link)).unwrap();
+        for input in [
+            MothTemplateInput::File(target.clone()),
+            MothTemplateInput::Files(vec![target.clone()]),
+        ] {
+            let reports = expect_diagnosed(
+                compile_moth_template(input, &mut StringTable::new()),
+                "reserved direct input",
+            );
+            assert!(
+                reports
+                    .iter()
+                    .any(|(_, view)| view.reason_key() == Some(reason)),
+                "{reports:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_keeps_semantic_alias_targets_private_during_folding() {
+    let tree = temp_project(&[
+        ("private.mtf", "secret"),
+        ("index.mtf", "[@private.mtf::Utf8]"),
+    ]);
+    std::os::unix::fs::symlink("private.mtf", tree.path().join("@mod.moth")).unwrap();
+    for input in [
+        MothTemplateInput::Directory {
+            path: tree.path().to_owned(),
+            recursive: true,
+        },
+        MothTemplateInput::File(tree.path().join("index.mtf")),
+        MothTemplateInput::Files(vec![tree.path().join("index.mtf")]),
+    ] {
+        let reports = expect_diagnosed(
+            compile_moth_template(input, &mut StringTable::new()),
+            "a root link owns its target",
+        );
+        assert!(
+            reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+                == Some("invalid_expression.moth_file_has_no_value")),
+            "{reports:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_shallow_collection_rejects_a_semantic_link_into_raw_examples() {
+    let tree = temp_project(&[
+        ("@resources.moth", ""),
+        ("index.mtf", "page"),
+        ("nested/@resources.moth", ""),
+        ("nested/entry.moth", ""),
+    ]);
+    std::os::unix::fs::symlink("nested/entry.moth", tree.path().join("@entry.moth")).unwrap();
+    let reports = expect_diagnosed(
+        compile_moth_template(
+            MothTemplateInput::Directory {
+                path: tree.path().to_owned(),
+                recursive: false,
+            },
+            &mut StringTable::new(),
+        ),
+        "a nested raw example cannot restore ownership",
+    );
+    assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+        == Some("invalid_config.module_root_file_outside_claiming_module")));
+
+    let root = tree.path();
+    fs::remove_file(root.join("nested/@resources.moth")).unwrap();
+    fs::write(root.join("private.txt"), "private").unwrap();
+    fs::write(root.join("index.mtf"), "[@private.txt::Utf8]").unwrap();
+    std::os::unix::fs::symlink("../private.txt", root.join("nested/@config.moth")).unwrap();
+    let shallow = MothTemplateInput::Directory {
+        path: root.to_owned(),
+        recursive: false,
+    };
+    let reports = expect_diagnosed(
+        compile_moth_template(shallow.clone(), &mut StringTable::new()),
+        "a probed config is still private",
+    );
+    assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+        == Some("invalid_compile_time_path.reserved_config_file")));
+    std::os::unix::fs::symlink("nested/entry.moth", root.join("@config.moth")).unwrap();
+    let reports = expect_diagnosed(
+        compile_moth_template(shallow, &mut StringTable::new()),
+        "a config target cannot restore ownership",
+    );
+    assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+        == Some("invalid_config.module_root_file_outside_claiming_module")));
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn directory_harvest_does_not_intern_unrelated_directory_names() {
+    let tree = temp_project(&[("index.mtf", "ordinary page")]);
+    fs::create_dir(tree.path().join(non_utf8_file_name(b"empty\xFF"))).unwrap();
+    let output = compile_ok(MothTemplateInput::Directory {
+        path: tree.path().to_owned(),
+        recursive: true,
+    });
+    assert_eq!(
+        output.documents[0].relative_path.as_deref(),
+        Some(Path::new("index.mtf"))
+    );
+}
+
+#[test]
+fn resource_root_standalone_harvest_rejects_malformed_names_even_in_raw_directories() {
+    for marker in ["@Resources.moth", "examples/@unknown.moth"] {
+        let tree = temp_project(&[
+            ("examples/@resources.moth", ""),
+            (marker, ""),
+            ("index.mtf", "ok"),
+        ]);
+        let input = MothTemplateInput::Directory {
+            path: tree.path().to_owned(),
+            recursive: true,
+        };
+        let reports = expect_diagnosed(
+            compile_moth_template(input, &mut StringTable::new()),
+            "invalid special name",
+        );
+        assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+            == Some("invalid_config.invalid_module_root_file_name")));
+    }
+}
+
+#[test]
+fn resource_root_standalone_document_has_no_scoped_namespace() {
+    let tree = temp_project(&[
+        ("page.mtf", "[@examples/picture.png]"),
+        ("examples/@resources.moth", ""),
+        ("examples/picture.png", "art"),
+    ]);
+    let input = MothTemplateInput::File(tree.path().join("page.mtf"));
+    let reports = expect_diagnosed(
+        compile_moth_template(input, &mut StringTable::new()),
+        "standalone file has no published claims",
+    );
+    assert!(reports.iter().any(|(_, diagnostic)| diagnostic.reason_key()
+        == Some("invalid_compile_time_path.escapes_module_boundary")));
+}
+
+#[test]
 fn recursive_directory_input_compiles_descendant_moth_template_files() {
     let temp_dir = temp_project(&[
         ("docs/index.mtf", "index"),

@@ -28,7 +28,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, PreparedFailure};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::paths::resource_identity::StableResourceOwnerId;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathTable;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -50,7 +49,7 @@ use crate::projects::html_project::external_js::runtime_glue::{
 use crate::projects::html_project::html_slot_plan::ROUTES_ROOT_SLOT;
 use crate::projects::html_project::js_path::{HtmlJsCompileInput, compile_html_module_js};
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, OutputProducer, ResourceDiagnosticSite,
+    HtmlResourceOutputPlan, OutputProducer, ResourceDiagnosticSite, display_origin,
 };
 use crate::projects::html_project::site_plan::{HtmlSitePlan, plan_html_site};
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
@@ -631,17 +630,11 @@ fn attach_planned_resource_sources(
             let source_id = resource_inputs
                 .source_for_origin(&record.origin)
                 .ok_or_else(|| {
-                    let owner_kind =
-                        if matches!(record.origin.owner(), StableResourceOwnerId::Provider(_)) {
-                            "provider-owned"
-                        } else {
-                            "module-owned"
-                        };
                     InfrastructureFailure::internal(
                         CompilerStage::ProjectBuildAssembly,
                         format!(
-                            "planned {owner_kind} resource origin {:?} has no registered source attachment",
-                            record.origin
+                            "planned resource origin '{}' has no registered source attachment",
+                            display_origin(&record.origin)
                         ),
                     )
                 })?;

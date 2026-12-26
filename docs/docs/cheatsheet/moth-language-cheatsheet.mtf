@@ -461,12 +461,18 @@ Use `$runtime` on the preceding line for a fragment that runs at startup.
     [:Welcome, [visitor]!]
 ]
 
-A bare file path gives a URL. Use `@intro.mtf::Content` for rendered text,
-`::Utf8` or `::Bytes` for source data and `@posts/*.mtf::File(Content)`
-for files with metadata. Use `in routes` for static children and `@::hello`
-to link to one. MON stores literal data against a schema. Quote empty text. See @../project-structure (Project structure), @../packages
-(Packages), @../resources (Resources), @../moth-templates (Template files)
-and @../mon (MON).
+A bare file path gives a URL. Use `@intro.mtf::Content` for a local rendered
+document, `::Utf8` or `::Bytes` for original data and
+`@posts/*.mtf::File(Content)` to render a collection with metadata.
+To share `@examples/hello.moth::Utf8` with eligible nearby modules, use an
+empty or comment-only `examples/@resources.moth` without a module root or
+`@config.moth` beside it. Shared names never grant `Content` access or
+import declarations.
+
+Use `in routes` for static children and `@::hello` to link to one.
+MON stores literal data against a schema. Quote empty text. See
+@../project-structure (Project structure), @../packages (Packages),
+@../resources (Resources), @../moth-templates (Template files) and @../mon (MON).
 
 [codeblock, $code "bash":
     moth new html my-site

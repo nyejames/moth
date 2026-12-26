@@ -541,13 +541,21 @@ pub enum InvalidConfigReason {
     },
     /// An authored `.moth` filename uses a special marker outside the accepted root vocabulary.
     ///
-    /// The closed vocabulary is `@mod.moth`, `@package.moth` and `@entry.moth`; `@config.moth`
-    /// is the separate build-only reserved source name without a root role. Every other `@*.moth`,
-    /// `+*.moth` and `#*.moth` marker is a structure error that names the file and lists the three
-    /// accepted root files. The renderer never infers a replacement role from the filename.
+    /// The accepted names include the non-semantic config and resource markers.
     InvalidModuleRootFileName {
         file_name: StringId,
         directory: StringId,
+    },
+    ResourceRootContent,
+    ResourceRootCollision {
+        marker: StringId,
+        other: StringId,
+    },
+    ResourceRootNotRegularFile {
+        path: StringId,
+    },
+    ResourceRootSelectedAsEntry {
+        path: StringId,
     },
     /// The build-only `@config.moth` file was selected as a single-file compilation entry.
     ///
@@ -802,6 +810,9 @@ pub enum InvalidCompileTimePathReason {
     /// The target is the exact reserved `@config.moth` file, reached either directly or through a
     /// physical alias such as a symlink.
     ReservedConfigFile,
+    SharedResourceContent,
+    ProtectedResourceSource,
+    ReservedResourceMarker,
     /// The path names one content kind and its physical target has another.
     ContentKindMismatch,
     /// A pattern's parent names a file.

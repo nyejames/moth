@@ -194,7 +194,7 @@ The entry owns dormant runtime work and produces strings only for direct body fr
 
 Frontend semantics gives every entry root, including a synthetic single-file root, built-in `Error!` alongside the existing fragment-collection success slots. Implicit checked failure materialises as `Error`. Typed `Error!` propagates with `!`; custom errors require explicit recovery.
 
-A command that explicitly selects an ordinary `.moth` file or `@entry.moth` compiles a synthetic entry. A selected `@mod.moth` or `@package.moth` keeps its facade role and never becomes an executable synthetic entry. A selected `@config.moth` is rejected because the build-only config never compiles as a module. A declaration-only synthetic check stays valid without manufacturing an application artefact.
+A command that explicitly selects an ordinary `.moth` file or `@entry.moth` compiles a synthetic entry. A selected `@mod.moth` or `@package.moth` keeps its facade role and never becomes an executable synthetic entry. Neither build-only `@config.moth` nor the structural `@resources.moth` marker can be selected for semantic compilation. A declaration-only synthetic check stays valid without manufacturing an application artefact.
 
 After failure-summary convergence and private-lane installation, HIR drops the entry's error channel
 when no reachable `ReturnError` remains. This narrows only the executable contract. Its ordered
@@ -280,6 +280,12 @@ A public origin derives from stable project/package identity, canonical module p
 An external source package's stable identity includes its canonical package name and complete typed ObVer build, including any label. A physical library path, numeric precedence and a boundary-local root alias do not substitute for exact build identity.
 
 Moving an exported declaration between ordinary files in one module preserves identity. Renaming it or moving it to another module changes identity.
+
+### Resource origins
+
+A stable resource origin combines the producer's stable owner with a portable owner-relative file path. A module asset keeps its module owner even when a paired resource marker lets another module select it. A pure `ResourceRoot` instead identifies the owner by stable package identity and the marked directory's portable path relative to that boundary. The origin's file path is then relative to the marked directory. This owner is neither a module nor a provider. A provider-generated resource has a distinct provider owner, while reuse of an unchanged module asset may keep that asset's module origin.
+
+Import and package aliases, ordinary value export and re-export preserve the origin. Distinct authorised filesystem names can share a byte source without sharing an origin. Origins carry no consumer identity, source span, physical path, route, output path, rendered URL or content hash. The compiler publishes authored uses separately. The build system joins the origin to byte sources and placement without making those facts part of the value's identity.
 
 ### Type identity
 
@@ -524,6 +530,8 @@ Keep these facts distinct:
 
 A dependency clause may produce a provider edge and later a symbol binding. Its consumed path row is never also published as a structural file reference. A dependency-bound declaration is never a node in the consumer's local declaration graph.
 
+A structural file reference retains its source-owned path handle, span and requested views. For physical requests, preparation distinguishes exact files from direct collections without deciding ownership or source eligibility. In particular, `.moth` can name protected source or an eligible raw example. Stage 0 settles that distinction under the declaring role's access rules.
+
 A qualified expression occurrence contributes a structural provider reference and a per-occurrence selected-symbol fact. It creates no dependency symbol binding and no file-local name. When it appears in a constant initializer or a synthetic `.mtf` content body, its resolved local declaration participates in ordering through that containing declaration's existing local edge. It never becomes a standalone ordering node.
 
 At top level, an unassigned `@module symbol, other` remains an ordinary dependency clause rather than a qualified expression primary. The qualified expression form applies in value positions, including template heads.
@@ -536,7 +544,7 @@ An `.mtf` source contributes one private synthetic `content #String` declaration
 
 Qualified occurrences inside `.mtf` template heads are dependencies of that generated `content` declaration. A selected same-module constant must order before `content`, and a selected cross-module or package provider must be a Stage 0 graph dependency in canonical discovery. A check-only unit records that provider dependency as a job-local binding instead, and nested content reached from a file value takes the same authored walk at every level. Every `@intro.mtf::Content` selection resolves to the same synthetic declaration identity. Both cycle directions are diagnosed by the existing owners. Stage 0 catches cross-module and provider cycles, and Stage 3 catches cycles inside one module. No template-only ordering pass, constant registry or second fold exists.
 
-A content file is prepared only when an occurrence requests its content. The generated name is private: no dependency clause, namespace or export can reach it. No other view of the same file adds a declaration or ordering edge.
+Only an authorised `Content` occurrence admits a document through a file expression. Direct template requests supply their own inputs. The generated name is private: no dependency clause, namespace or export can reach it. A raw view contributes no synthetic declaration, ordering edge, nested references or prelude demand, regardless of the extension.
 
 Plain `.md` renders raw Markdown to HTML and contributes the same declaration shape with a synthetic string-literal initialiser. Ordering and AST folding then treat both as ordinary constants. Neither creates a separate AST, HIR, borrow or backend pipeline.
 
@@ -1092,37 +1100,25 @@ Unmarked headings have no `id`. IDs add no TIR node, anchor kind or metadata, an
 
 #### File values and resources
 
-A dependency clause binds declarations or a namespace and produces no value. An explicit-extension path in expression position is a file value. It names a URL `String` unless an attached selector asks for another view. The [file value reference](docs/resources/file-values.mtf) owns the views and their types. Each path occurrence has one of these owners.
+A dependency clause binds declarations or a namespace and produces no value. An explicit-extension expression path defaults to a tracked URL `String`. The [file value reference](docs/resources/file-values.mtf) owns the selectors and their types.
 
-Tokenization retains dense path rows. A selector stays on its path row as a direct view or a set of record views, and the few rows with one keep their selector spans in a sparse side table. Header preparation classifies rows outside dependency-clause ranges without parsing surrounding expressions:
+Stage 0 authorises and resolves each retained file request, then hands over an ordered selection of complete members or a typed failure at the authored occurrence. The [data-layout authority](compiler-data-layout-design.md#path-syntax-table) owns the retained member facts. Bare `@/` and checked links need no file resolution. AST diagnoses other extensionless non-dependency paths.
 
-| Spelling | Retained meaning |
-|---|---|
-| Bare `@/` | Site-root string piece, with no file edge. |
-| Explicit `.moth` | Diagnostic-only `SourceKindNoFileValue`, with no physical target. |
-| Final `*.ext` pattern | Direct children of the parent directory, each with the requested views. |
-| Extensionless family with `::key` | Checked link to a generated output, with no file edge. |
-| Another explicit extension | File reference with its requested views. |
-| Extensionless non-dependency path | Left for AST's semantic diagnostic, with no physical target. |
-
-Stage 0 resolves each physical-target-bearing reference once and publishes its outcome. The outcome owns one complete member for each selected file: its portable path, content source, resource source and read snapshot, each present only when a requested view needs it. All retained occurrences are classified even when the containing expression later fails syntax validation. That later error does not retract graph/input facts. Diagnostic ordering keeps a speculative missing-file error from displacing the primary syntax error.
-
-`SourceKindNoFileValue` never causes target resolution, semantic-source membership, a byte-source record or a watch interest. AST reports `MothFileHasNoValue` regardless of whether a matching file exists. The same rule applies to another recognised source kind with no file-value semantics.
+All retained occurrences are classified even when the containing expression later fails syntax validation. That error does not retract valid graph or input facts. A retained file failure does not displace the primary syntax error. Stage 0 denies a local semantic `.moth` request without probing the target. AST reports the no-file-value diagnostic from that outcome, not by inspecting the extension.
 
 Ordinary static `if` keeps both branches structurally selected. A physical reference remains graph-active even when AST later removes its executable use. Referenced content is prepared and validated regardless of the consuming expression's eventual liveness. The canonical file-path reference owns the complete list of authored positions. The build document owns the discovery worklist and physical containment policy.
 
 AST's file-value resolver receives the source-owned path identity and its resolved entry, never a filesystem resolver. It interprets:
 
 - rendered content as the existing synthetic `content` constant, with no second parser or renderer
-- a URL as a stable semantic origin plus an authored use location and one structural Resource piece
-- original text and bytes as ordinary `String` and `[Byte]` constants of the retained snapshot
-- metadata from the authorised logical path, without a read
+- a URL as a structural Resource piece with the [stable producer origin](#resource-origins) and an authored use site
+- original text and bytes as ordinary `String` and `[Byte]` constants of the retained snapshot, never as source to prepare
+- metadata from the authorised owner-relative logical path, without a payload read
 - a `File(...)` record as ordinary fields holding those same values, with `none` for each unrequested view
 - `@/` as one SiteRoot piece, with no resource identity
-- `@family::key` as one GeneratedLink piece, with its family bound to the declaring module
-- `.moth` as the typed no-file-value diagnostic
+- `@family::key` as one GeneratedLink piece, with its family bound to the declaring module and no filesystem access
 
-`File` and its declaration-owned `metadata` type are predefined compiler declarations beside `Error`. Each file value is staged against the ordinary constant budgets, so a refused value publishes nothing.
+`File` and its declaration-owned `metadata` type are predefined compiler declarations beside `Error`. The selection alone fixes the value type, with one collection layer for a pattern. Each selection is subject to the ordinary constant budgets. A failed selection publishes no partial value or semantic resource association.
 
 Direct content constants use retained local ordering edges. Actual content-dependency cycles are diagnosed by declaration/source ordering, not an AST recursion guard.
 

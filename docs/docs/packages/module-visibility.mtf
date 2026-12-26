@@ -89,9 +89,26 @@ See @../generics/#generic-declarations (Generic declarations).
 
 `@mod.moth` publishes the normal module API. `@package.moth` publishes a scoped support package API or the external project package API at the project root. `@entry.moth` has no importable public surface and only its selected entry executes.
 
-A dependency selects the surface appropriate to its consumer. It cannot fall back to the other facade. A child with only `@entry.moth` has no normal public API. Support packages have additional scoped consumer restrictions, described in @#project-local-packages (Project-local packages).
+A dependency selects the surface appropriate to its consumer. When both
+facades are present, a normal-position parent selects the normal facade
+and eligible normal sibling branches select the support facade. A lookup
+never falls back to the other facade. A child with only `@entry.moth` has
+no normal public API. See @#project-local-packages (Project-local packages)
+for the support rules.
 
 A facade with no `$export` declarations or clauses has an empty public API. Routes are part of that API, not a separate facade. A cross-module import of a private name is rejected regardless of the path used.
+
+### File names and declaration names
+
+A scoped resource name grants file access, not declaration visibility.
+It can share a claim with the semantic surfaces of the same directory.
+It can't overlap a distinct visible claim from another resource root,
+a source namespace, facade, public route, package prefix or alias.
+Case-only matches count, but disjoint scopes can reuse the same name.
+A normal module nested under `forms/@resources.moth` can still publish a
+route such as `@forms/nested/detail`. A file path through `@forms` can't
+enter that module. A miss never falls back to another directory.
+See @../resources/#file-paths (File paths).
 
 ### Methods and public contracts
 

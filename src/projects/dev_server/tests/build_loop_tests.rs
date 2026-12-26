@@ -2,10 +2,12 @@
 
 use super::{
     DevBuildCompilation, DevBuildExecutor, DevBuildRequest, DevBuildWorker, ProjectBuildExecutor,
-    run_builds_until_stable, run_single_build_cycle,
+    capture_served_artifacts, run_builds_until_stable, run_single_build_cycle,
 };
 use crate::build_system::BuildProfile;
-use crate::build_system::build::{BuildResult, BuilderSelection, FileKind, OutputFile, Project};
+use crate::build_system::build::{
+    BuildResult, BuilderSelection, FileKind, OutputFile, Project, build_project,
+};
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
 use crate::build_system::output::{
     BuilderIdentity, CleanupPolicy, OutputOwner, OutputPlan, OutputWriteSummary,
@@ -36,14 +38,19 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::projects::dev_server::dev_client::tests::run_client_test;
 use crate::projects::dev_server::sse::tests::{close_sse, connect_sse, read_generations};
-use crate::projects::dev_server::state::{DevServerState, OutputCapturePoint};
+use crate::projects::dev_server::state::{
+    DevServerState, OutputCapturePoint, ServedArtifactSnapshot,
+};
 use crate::projects::dev_server::watch;
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use crate::projects::settings::Config;
+use notify::event::{CreateKind, ModifyKind, RemoveKind};
+use notify::{Event, EventKind, RecommendedWatcher, Watcher, WatcherKind};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn invalid_css_property_warning(name: StringId) -> DiagnosticDraft {
     templates::malformed_template(
@@ -2239,6 +2246,7 @@ fn compiler_bug_rebuild_keeps_last_good_artifacts_and_runs_the_queued_rebuild() 
 struct RecordingProjectExecutor {
     inner: ProjectBuildExecutor,
     last_write: Arc<Mutex<Option<OutputWriteSummary>>>,
+    check_diagnosed: Option<fn(&DiagnosticReportSet)>,
 }
 
 impl RecordingProjectExecutor {
@@ -2266,6 +2274,7 @@ impl DevBuildExecutor for RecordingProjectExecutor {
         Box::new(RecordingProjectWorker {
             inner: self.inner.create_worker(request),
             last_write: Arc::clone(&self.last_write),
+            check_diagnosed: self.check_diagnosed,
         })
     }
 }
@@ -2273,6 +2282,7 @@ impl DevBuildExecutor for RecordingProjectExecutor {
 struct RecordingProjectWorker {
     inner: Box<dyn DevBuildWorker>,
     last_write: Arc<Mutex<Option<OutputWriteSummary>>>,
+    check_diagnosed: Option<fn(&DiagnosticReportSet)>,
 }
 
 impl DevBuildWorker for RecordingProjectWorker {
@@ -2282,35 +2292,10 @@ impl DevBuildWorker for RecordingProjectWorker {
 
     fn build(&mut self) -> DevBuildCompilation {
         let compilation = self.inner.build();
-        if let Ok(CompilationOutcome::Diagnosed(messages)) = &compilation.compiled {
-            let mut diagnostics = messages.iter_severity(DiagnosticSeverity::Error);
-            let (report, diagnostic) = diagnostics
-                .next()
-                .expect("one invalid export should have an error report");
-            assert!(
-                diagnostics.next().is_none(),
-                "one invalid export should produce exactly one diagnostic"
-            );
-            assert_eq!(
-                diagnostic.reason_key(),
-                Some("invalid_fallible_handling.unhandled_builtin_failure_in_exported_function"),
-            );
-            let mut origin_labels = diagnostic
-                .durable_labels()
-                .filter(|label| matches!(label.message, DurableLabelMessage::BuiltinFailureOrigin));
-            let origin = origin_labels
-                .next()
-                .expect("invalid export should retain its builtin failure origin label");
-            assert!(
-                origin_labels.next().is_none(),
-                "invalid export should have exactly one builtin failure origin label"
-            );
-            assert!(
-                DiagnosticRenderContext::for_report(report)
-                    .site_position(origin.site)
-                    .is_some(),
-                "the builtin failure origin label should retain a resolvable source site"
-            );
+        if let (Some(check), Ok(CompilationOutcome::Diagnosed(messages))) =
+            (self.check_diagnosed, &compilation.compiled)
+        {
+            check(messages);
         }
         compilation
     }
@@ -2326,6 +2311,37 @@ impl DevBuildWorker for RecordingProjectWorker {
             .expect("recorded output summary lock should not be poisoned") = Some(summary.clone());
         Ok(summary)
     }
+}
+
+fn assert_invalid_export_diagnostic(messages: &DiagnosticReportSet) {
+    let mut diagnostics = messages.iter_severity(DiagnosticSeverity::Error);
+    let (report, diagnostic) = diagnostics
+        .next()
+        .expect("one invalid export should have an error report");
+    assert!(
+        diagnostics.next().is_none(),
+        "one invalid export should produce exactly one diagnostic"
+    );
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_fallible_handling.unhandled_builtin_failure_in_exported_function"),
+    );
+    let mut origin_labels = diagnostic
+        .durable_labels()
+        .filter(|label| matches!(label.message, DurableLabelMessage::BuiltinFailureOrigin));
+    let origin = origin_labels
+        .next()
+        .expect("invalid export should retain its builtin failure origin label");
+    assert!(
+        origin_labels.next().is_none(),
+        "invalid export should have exactly one builtin failure origin label"
+    );
+    assert!(
+        DiagnosticRenderContext::for_report(report)
+            .site_position(origin.site)
+            .is_some(),
+        "the builtin failure origin label should retain a resolvable source site"
+    );
 }
 
 fn assert_served_entry_outcome(
@@ -2440,6 +2456,7 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
             BuildConfigInputSet::new(),
         ),
         last_write: Arc::new(Mutex::new(None)),
+        check_diagnosed: Some(assert_invalid_export_diagnostic),
     };
 
     let first = run_single_build_cycle(&state, &executor, root, &[]);
@@ -2552,6 +2569,315 @@ fn m02_real_rebuild_write_serve_tracks_private_body_entry_outcomes_and_invalid_e
     );
     assert_eq!(get_bytes(&state, "/site.css"), supporting_asset);
     assert!(post_entry_error(&state, rejected.version).starts_with("HTTP/1.1 409 "));
+}
+
+fn clean_resource_root_artifacts(root: &Path) -> ServedArtifactSnapshot {
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let compilation = build_project(
+        &HtmlProjectBuilder::new(),
+        root.to_str().expect("UTF-8 project path"),
+        &[],
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .expect("HTML builder has no separate error result")
+    .expect("clean compilation has no operational failure");
+    let CompilationOutcome::Success {
+        value: mut build, ..
+    } = compilation
+    else {
+        panic!("clean compilation should succeed after the same edit");
+    };
+
+    // Exercise the real writer from a cold directory, including deferred resource copies
+    // and the manifest, without changing the source tree or the development output.
+    let clean_root = root.join("_clean");
+    let mut plan = build
+        .directory_output_plan
+        .take()
+        .expect("directory output plan");
+    plan.output_root.clone_from(&clean_root);
+    let write = write_project_outputs(
+        &mut build.project,
+        &WriteOptions {
+            output_plan: OutputPlan::Directory(plan),
+            write_mode: WriteMode::AlwaysWrite,
+        },
+        &mut DiagnosticStringBuilder::new(build.warning_accumulator.string_table_mut()),
+    );
+    assert!(matches!(
+        build
+            .finish_output(write.map(drop))
+            .expect("write clean output"),
+        CompilationOutcome::Success { .. }
+    ));
+    let artifacts = capture_served_artifacts(&clean_root).expect("capture clean output");
+    fs::remove_dir_all(clean_root).expect("discard clean output before the next edit");
+    artifacts
+}
+
+#[test]
+fn resource_root_rebuild_recovers_missing_targets_and_recomputes_access() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    assert_resource_root_rebuild("polling", watch::WatchSession::start_polling_for_test);
+    if RecommendedWatcher::kind() != WatcherKind::PollWatcher {
+        assert_resource_root_rebuild("native notify", watch::WatchSession::start_native_for_test);
+    }
+}
+
+fn assert_resource_root_rebuild(
+    backend: &str,
+    start: fn(watch::WatchScope, Duration) -> watch::WatchSession,
+) {
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp.path().canonicalize().expect("canonical dev project");
+    let output = root.join("_dev");
+    let selected = root.join("examples/snippets");
+    let sample = selected.join("guide.mtf");
+    let download = root.join("examples/guide.txt");
+    let marker = root.join("examples/@resources.moth");
+    let module = root.join("examples/@mod.moth");
+    fs::create_dir_all(&selected).expect("create shared directory");
+    fs::create_dir(root.join("blog")).expect("create sibling consumer");
+    fs::write(
+        root.join("@config.moth"),
+        "[in project_name:dev_examples]\n",
+    )
+    .expect("write project settings");
+    fs::write(root.join("@entry.moth"), "[: Homepage]\n").expect("write the owner entry");
+    fs::write(
+        root.join("blog/@entry.moth"),
+        "samples #= @examples/snippets/*.mtf::Utf8\n\
+         download #= @examples/guide.txt\n\n\
+         count #{values [String]  -> I32: return values.length() }\n\
+         [$html:<a href=\"[download]\">Download</a><p>samples=[count(samples)]</p>]\n\
+         [loop samples |sample|: [:<code>[sample]</code>]]\n",
+    )
+    .expect("write the sibling consumer");
+    fs::write(&marker, "").expect("open shared raw access");
+    fs::write(&sample, "# Original sample").expect("write a raw document");
+    fs::write(&download, "original download\n").expect("write a live download");
+
+    let state = Arc::new(DevServerState::new(output.clone()));
+    let executor = RecordingProjectExecutor {
+        inner: ProjectBuildExecutor::new(
+            || BuilderSelection::new(HtmlProjectBuilder::new()),
+            BuildConfigInputSet::new(),
+        ),
+        last_write: Arc::new(Mutex::new(None)),
+        check_diagnosed: None,
+    };
+    let initial = run_single_build_cycle(&state, &executor, &root, &[]);
+    let (session, trigger) =
+        watch::WatchSession::manual(initial.watch_scope.expect("initial watch scope"));
+    let rebuild = |session: &mut watch::WatchSession| {
+        executor.clear_last_write();
+        run_builds_until_stable(&state, &executor, &root, &[], session)
+    };
+    let dispatch_edit = |session: &watch::WatchSession,
+                         trigger: &watch::WatchTrigger,
+                         kind,
+                         path: &Path,
+                         edit: &dyn Fn()| {
+        let scope = session.scope();
+        let mut config = scope.config_fingerprint().expect("notify baseline");
+        let mut before = watch::collect_fingerprints(scope).expect("polling baseline");
+        let revision = session.current_revision();
+        edit();
+        let event = Event::new(kind).add_path(path.to_path_buf());
+        trigger.dispatch_event(scope, &event, &mut config);
+        assert_eq!(
+            session.current_revision(),
+            revision + 1,
+            "notify: {event:?}"
+        );
+        let after = watch::collect_fingerprints(scope).expect("poll after edit");
+        trigger.dispatch_poll(&mut before, after);
+        assert_eq!(
+            session.current_revision(),
+            revision + 2,
+            "polling: {event:?}"
+        );
+    };
+    let edit_and_rebuild = |session: &mut watch::WatchSession,
+                            trigger: &watch::WatchTrigger,
+                            kind,
+                            path: &Path,
+                            edit: &dyn Fn()| {
+        dispatch_edit(session, trigger, kind, path, edit);
+        rebuild(session);
+    };
+
+    let assert_success = |sample_text: Option<&str>, download_bytes: &[u8]| {
+        let (version, published) = {
+            let build = state.build_state.lock().expect("build state");
+            assert!(build.last_build_ok, "{}", build.last_build_messages_summary);
+            assert!(build.last_error_html.is_none());
+            assert_eq!(build.served_artifacts_version, build.last_build_version);
+            (
+                build.last_build_version,
+                Arc::clone(&build.served_artifacts),
+            )
+        };
+        assert_eq!(published, clean_resource_root_artifacts(&root));
+        let page = String::from_utf8(get_bytes(&state, "/blog/")).expect("serve blog page");
+        assert!(page.contains(&format!("const build = \"{version}\";")));
+        let count = usize::from(sample_text.is_some());
+        assert!(page.contains(&format!("<p>samples={count}</p>")), "{page}");
+        assert!(page.contains("href=\"../examples/guide.txt\""), "{page}");
+        if let Some(sample_text) = sample_text {
+            assert!(
+                page.contains(&format!("<code>{sample_text}</code>")),
+                "{page}"
+            );
+        } else {
+            assert!(!page.contains("<code>"), "{page}");
+        }
+        assert!(!published.contains_key(Path::new("examples/snippets/guide.mtf")));
+        assert!(!published.contains_key(Path::new("examples/@resources.moth")));
+        assert_eq!(get_bytes(&state, "/examples/guide.txt"), download_bytes);
+        (version, published)
+    };
+
+    let assert_failure =
+        |expected: &[(&str, &str, &str)],
+         (last_good_version, last_good): &(u64, ServedArtifactSnapshot)| {
+            {
+                let build = state.build_state.lock().expect("build state");
+                assert!(!build.last_build_ok, "the edit should diagnose");
+                assert!(build.last_build_version > *last_good_version);
+                assert_eq!(build.served_artifacts_version, *last_good_version);
+                assert_eq!(&build.served_artifacts, last_good);
+            }
+            assert!(
+                executor.last_write().is_none(),
+                "a diagnosed build must not write"
+            );
+            assert_eq!(
+                &capture_served_artifacts(&output).expect("unchanged disk output"),
+                last_good
+            );
+            let page = String::from_utf8(get_bytes(&state, "/blog/")).expect("serve build error");
+            let cards: Vec<_> = page.split("data-diagnostic-code=\"").skip(1).collect();
+            assert_eq!(cards.len(), expected.len(), "{page}");
+            for &(code, site, reason) in expected {
+                assert_eq!(
+                    cards
+                        .iter()
+                        .filter(|card| {
+                            card.split_once('"').is_some_and(|(actual, body)| {
+                                actual == code && body.contains(site) && body.contains(reason)
+                            })
+                        })
+                        .count(),
+                    1,
+                    "expected {code} at {site}: {reason}\n{page}"
+                );
+            }
+            assert_eq!(
+                get_bytes(&state, "/examples/guide.txt").as_slice(),
+                last_good[Path::new("examples/guide.txt")].as_slice(),
+            );
+        };
+
+    let restore =
+        |path: &Path, expected, last_good: &(u64, ServedArtifactSnapshot), edit: &dyn Fn()| {
+            // Start with narrower coverage after removal. Only the diagnosed build can install a
+            // watcher that reaches the missing target, with no earlier removal left to wake it.
+            let narrow_scope = watch::WatchScope::derive(&root.join("blog"), None, &output);
+            assert!(!narrow_scope.watches_path(path));
+            let mut watcher = start(narrow_scope, Duration::from_millis(10));
+            let consumed = rebuild(&mut watcher);
+            assert_failure(&[expected], last_good);
+            let after = watcher
+                .wait_for_stable_change_after_edit(consumed, edit)
+                .unwrap_or_else(|error| {
+                    panic!("{backend}: no stable wake after restoring {path:?}: {error}")
+                });
+            assert!(
+                after > consumed,
+                "{backend}: restoring {path:?} must advance the revision"
+            );
+            rebuild(&mut watcher);
+            watch::WatchSession::manual(watcher.scope().clone())
+        };
+
+    const CREATE_FILE: EventKind = EventKind::Create(CreateKind::File);
+    const REMOVE_FILE: EventKind = EventKind::Remove(RemoveKind::File);
+    const MODIFY: EventKind = EventKind::Modify(ModifyKind::Any);
+    let missing_directory = ("MOTH-RULE-0063", "blog/@entry.moth:1:", "does not exist");
+    let missing_download = ("MOTH-RULE-0063", "blog/@entry.moth:2:", "does not exist");
+    let original = b"original download\n";
+    let restored = b"replacement download\n";
+
+    let last_good = assert_success(Some("# Original sample"), original);
+    dispatch_edit(
+        &session,
+        &trigger,
+        EventKind::Remove(RemoveKind::Folder),
+        &selected,
+        &|| {
+            fs::remove_dir_all(&selected).expect("remove the selected directory");
+        },
+    );
+    let (mut session, trigger) = restore(&selected, missing_directory, &last_good, &|| {
+        fs::create_dir(&selected).expect("restore the selected directory without members");
+    });
+    assert_success(None, original);
+    edit_and_rebuild(&mut session, &trigger, CREATE_FILE, &sample, &|| {
+        fs::write(&sample, "# New sample").expect("repopulate the selection");
+    });
+    let last_good = assert_success(Some("# New sample"), original);
+
+    dispatch_edit(&session, &trigger, REMOVE_FILE, &download, &|| {
+        fs::remove_file(&download).expect("remove the exact selection");
+    });
+    let (mut session, trigger) = restore(&download, missing_download, &last_good, &|| {
+        fs::write(&download, restored).expect("restore the exact selection");
+    });
+    let last_good = assert_success(Some("# New sample"), restored);
+
+    edit_and_rebuild(&mut session, &trigger, MODIFY, &marker, &|| {
+        fs::write(&marker, "value = 1\n").expect("invalidate the resource marker");
+    });
+    assert_failure(
+        &[(
+            "MOTH-CONFIG-0001",
+            "examples/@resources.moth:1:",
+            "accepts only whitespace",
+        )],
+        &last_good,
+    );
+    edit_and_rebuild(&mut session, &trigger, MODIFY, &marker, &|| {
+        fs::write(&marker, "-- Share raw documents\n").expect("repair the resource marker");
+    });
+    let last_good = assert_success(Some("# New sample"), restored);
+
+    edit_and_rebuild(&mut session, &trigger, CREATE_FILE, &module, &|| {
+        fs::write(&module, "").expect("pair the resource root with a semantic root");
+    });
+    assert_failure(
+        &[(
+            "MOTH-RULE-0063",
+            "blog/@entry.moth:1:",
+            "names protected source",
+        )],
+        &last_good,
+    );
+    edit_and_rebuild(&mut session, &trigger, REMOVE_FILE, &module, &|| {
+        fs::remove_file(&module).expect("restore resource-only ownership");
+    });
+    let last_good = assert_success(Some("# New sample"), restored);
+
+    // The raw files stay present. Removing only the marker revokes the sibling's lookup.
+    edit_and_rebuild(&mut session, &trigger, REMOVE_FILE, &marker, &|| {
+        fs::remove_file(&marker).expect("revoke shared access");
+    });
+    assert_failure(&[missing_directory], &last_good);
+    edit_and_rebuild(&mut session, &trigger, CREATE_FILE, &marker, &|| {
+        fs::write(&marker, "").expect("restore shared access");
+    });
+    assert_success(Some("# New sample"), restored);
 }
 
 /// Dev project config that retains one module error before discovery stops.

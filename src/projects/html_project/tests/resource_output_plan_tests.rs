@@ -34,6 +34,7 @@ use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId, SourceSpan,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -157,6 +158,20 @@ fn module_resource_origin_with_identity(
     )
 }
 
+fn resource_root_origin(
+    package: StablePackageIdentity,
+    directory: &str,
+    resource_path: &str,
+) -> StableResourceOriginId {
+    StableResourceOriginId::new(
+        StableResourceOwnerId::ResourceRoot {
+            package,
+            directory: directory.to_owned(),
+        },
+        PortableResourcePath::from_relative_logical_path(Path::new(resource_path)).unwrap(),
+    )
+}
+
 fn provider_resource_origin(
     provider_kind: &str,
     package_name: &str,
@@ -266,6 +281,51 @@ fn shared_origin_across_entries_emits_one_planned_record() {
         plan.records[0].output_path,
         PathBuf::from("docs/assets/logo.svg")
     );
+}
+
+#[test]
+fn resource_root_and_provider_claiming_the_same_output_report_distinct_origins() {
+    let mut strings = StringTable::new();
+    let mut plan = HtmlResourceOutputPlan::new("app");
+    let package = StablePackageIdentity::external_package(
+        "examples".to_owned(),
+        ExactPackageBuild::parse("2027.2-debug").unwrap(),
+    );
+    let output = package_output_prefix(&package).join("docs/examples/raw.moth");
+    let root = resource_root_origin(package, "docs/examples", "raw.moth");
+    let provider = provider_resource_origin("download", "examples", output.to_str().unwrap());
+
+    plan.plan_origin(
+        root,
+        Some(authored_site(0)),
+        &mut DiagnosticStringBuilder::new(&mut strings),
+        ResourceUseKind::Executable,
+    )
+    .unwrap();
+    let failure = plan
+        .plan_origin(
+            provider,
+            Some(authored_site(2)),
+            &mut DiagnosticStringBuilder::new(&mut strings),
+            ResourceUseKind::Executable,
+        )
+        .unwrap_err();
+
+    let InvalidConfigReason::OutputPathConflict {
+        existing_producer,
+        producer,
+        output_path,
+        ..
+    } = invalid_config_reason(failure, &strings)
+    else {
+        panic!("different owners must conflict rather than deduplicate");
+    };
+    assert_eq!(strings.resolve(output_path), portable_path_text(&output));
+    let root_description = strings.resolve(existing_producer);
+    assert!(root_description.contains("resource root package origin 'dependency'"));
+    assert!(root_description.contains("name '#examples::2027.2-debug'"));
+    assert!(root_description.contains("at 'docs/examples'/raw.moth"));
+    assert!(strings.resolve(producer).contains("provider 'download'"));
 }
 
 #[test]
@@ -1071,61 +1131,96 @@ fn record_for_origin_resolves_planned_records_directly() {
 }
 
 #[test]
-fn project_local_origin_preserves_entry_root_relative_path() {
-    // WHAT: project-local module resources retain their module-relative output spelling.
-    // WHY: adding an artificial package prefix would break authored page-relative URLs.
-    let mut string_table = StringTable::new();
-    let origin = module_resource_origin("app", "docs/getting-started", "assets/logo.svg");
+fn project_module_and_resource_root_preserve_project_relative_paths() {
+    let mut strings = StringTable::new();
     let mut plan = HtmlResourceOutputPlan::new("app");
+    for (origin, expected_path) in [
+        (
+            module_resource_origin("app", "docs/getting-started", "assets/logo.svg"),
+            "docs/getting-started/assets/logo.svg",
+        ),
+        (
+            resource_root_origin(
+                StablePackageIdentity::project_local("app"),
+                "docs/examples",
+                "views/card.mtf",
+            ),
+            "docs/examples/views/card.mtf",
+        ),
+        (
+            resource_root_origin(StablePackageIdentity::project_local("app"), "", "raw.moth"),
+            "raw.moth",
+        ),
+    ] {
+        plan.plan_origin(
+            origin.clone(),
+            None,
+            &mut DiagnosticStringBuilder::new(&mut strings),
+            ResourceUseKind::Executable,
+        )
+        .unwrap();
 
-    plan.plan_origin(
-        origin,
-        None,
-        &mut DiagnosticStringBuilder::new(&mut string_table),
-        ResourceUseKind::Executable,
-    )
-    .unwrap();
-
-    assert_eq!(
-        plan.records[0].output_path,
-        PathBuf::from("docs/getting-started/assets/logo.svg")
-    );
+        assert_eq!(
+            plan.record_for_origin(&origin).unwrap().output_path,
+            Path::new(expected_path)
+        );
+    }
 }
 
 #[test]
-fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() {
-    let mut string_table = StringTable::new();
+fn package_module_and_resource_root_outputs_preserve_exact_package_mounts() {
+    let mut strings = StringTable::new();
     let mut plan = HtmlResourceOutputPlan::new("app");
     let mut outputs = HashSet::new();
 
     let long_label = format!("2027.2-{}", "a".repeat(120));
-    for build in ["2027.2", "2027.2-debug", "2027.3", &long_label] {
+    for (name, build) in [
+        ("app", "2027.2"),
+        ("app", "2027.2-debug"),
+        ("app", "2027.3"),
+        ("app", &long_label),
+        ("another_package", "2027.2"),
+    ] {
         let package = StablePackageIdentity::external_package(
-            "renderer".to_owned(),
+            name.to_owned(),
             ExactPackageBuild::parse(build).unwrap(),
         );
-        let origin = module_resource_origin_with_identity(
-            package,
-            "widgets",
-            ModuleRootRole::Support,
-            "assets/logo.svg",
-        );
-        plan.plan_origin(
-            origin.clone(),
-            None,
-            &mut DiagnosticStringBuilder::new(&mut string_table),
-            ResourceUseKind::Executable,
-        )
-        .expect("same-path resources from independent builds must not collide");
-        let output = &plan.record_for_origin(&origin).unwrap().output_path;
-        assert!(output.starts_with("_moth/packages"));
-        assert!(
-            output
-                .components()
-                .all(|component| component.as_os_str().len() <= 255)
-        );
-        assert!(output.ends_with("widgets/assets/logo.svg"));
-        assert!(outputs.insert(output.clone()), "{build} reused {output:?}");
+        let prefix = package_output_prefix(&package);
+        for (origin, relative) in [
+            (
+                module_resource_origin_with_identity(
+                    package.clone(),
+                    "widgets",
+                    ModuleRootRole::Support,
+                    "assets/logo.svg",
+                ),
+                "widgets/assets/logo.svg",
+            ),
+            (
+                resource_root_origin(package, "docs/examples", "views/card.mtf"),
+                "docs/examples/views/card.mtf",
+            ),
+        ] {
+            plan.plan_origin(
+                origin.clone(),
+                None,
+                &mut DiagnosticStringBuilder::new(&mut strings),
+                ResourceUseKind::Executable,
+            )
+            .expect("same-path resources from independent builds must not collide");
+            let output = &plan.record_for_origin(&origin).unwrap().output_path;
+            assert!(output.starts_with("_moth/packages"));
+            assert!(
+                output
+                    .components()
+                    .all(|component| component.as_os_str().len() <= 255)
+            );
+            assert_eq!(*output, prefix.join(relative));
+            assert!(
+                outputs.insert(output.clone()),
+                "{name} {build} reused {output:?}"
+            );
+        }
     }
 }
 
@@ -1184,46 +1279,54 @@ fn literal_backslash_resource_component_is_rejected_before_collision() {
     //       would either collide with a distinct resource or emit it somewhere else. The
     //       diagnostic must name that exact filename rather than show the portable `a/b.png`
     //       alias beside the invalid-component reason.
-    let mut string_table = StringTable::new();
+    let mut strings = StringTable::new();
     let mut plan = HtmlResourceOutputPlan::new("app");
     let nested = module_resource_origin("app", "", "a/b.png");
     plan.plan_origin(
         nested,
         Some(authored_site(0)),
-        &mut DiagnosticStringBuilder::new(&mut string_table),
+        &mut DiagnosticStringBuilder::new(&mut strings),
         ResourceUseKind::Executable,
     )
     .unwrap();
 
-    let literal = module_resource_origin("app", "", "a\\b.png");
-    let error = plan
-        .plan_origin(
-            literal,
-            Some(authored_site(2)),
-            &mut DiagnosticStringBuilder::new(&mut string_table),
-            ResourceUseKind::Executable,
-        )
-        .unwrap_err();
+    for (literal, native_path) in [
+        (
+            module_resource_origin("app", "", "a\\b.png"),
+            Path::new("a\\b.png"),
+        ),
+        (
+            resource_root_origin(
+                StablePackageIdentity::project_local("app"),
+                "examples\\raw",
+                "sample.moth",
+            ),
+            Path::new("examples\\raw/sample.moth"),
+        ),
+    ] {
+        let error = plan
+            .plan_origin(
+                literal,
+                Some(authored_site(2)),
+                &mut DiagnosticStringBuilder::new(&mut strings),
+                ResourceUseKind::Executable,
+            )
+            .unwrap_err();
 
-    let (reason, path_fact) = invalid_config_reason_and_output_path_fact(error, &string_table);
-    let InvalidConfigReason::InvalidArtefactOutputPath {
-        reason: InvalidOutputFolderReason::InvalidPathComponent,
-        ..
-    } = reason
-    else {
-        panic!("a literal backslash must reject the authored artefact output path");
-    };
-
-    let native_path = Path::new("a\\b.png");
-    assert_eq!(
-        path_fact,
-        format!("{native_path:?}"),
-        "the diagnostic must name the rejected native component unambiguously"
-    );
-    assert_ne!(
-        path_fact, "a/b.png",
-        "the portable alias names a different, valid resource path"
-    );
+        let (reason, path_fact) = invalid_config_reason_and_output_path_fact(error, &strings);
+        assert!(matches!(
+            reason,
+            InvalidConfigReason::InvalidArtefactOutputPath {
+                reason: InvalidOutputFolderReason::InvalidPathComponent,
+                ..
+            }
+        ));
+        assert_eq!(
+            path_fact,
+            format!("{native_path:?}"),
+            "the diagnostic must name the rejected native component unambiguously"
+        );
+    }
 }
 
 #[cfg(unix)]

@@ -70,7 +70,7 @@ use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
+    PortableResourcePath, StableResourceOriginId, StableResourceOwnerId,
 };
 use crate::compiler_frontend::public_interface::PublicSemanticInterface;
 use crate::compiler_frontend::semantic_identity::{
@@ -923,7 +923,7 @@ fn source_body_captures_share_donor_strings_after_construction_owners_drop() {
 
 #[test]
 fn preparation_clones_share_one_frozen_donor_allocation() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let cloned = fixture.preparation.clone();
     let donor_strings = fixture.preparation.stable_context.artefacts[0]
         .body
@@ -1542,7 +1542,7 @@ fn generated_identity(name: &str) -> GeneratedFunctionIdentity {
 
 #[test]
 fn generated_materialisation_requires_live_table_to_extend_requester_prefix() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let mut boundary_strings = fixture.preparation.string_table.clone();
     boundary_strings.intern("provider-only/generated");
 
@@ -1554,7 +1554,7 @@ fn generated_materialisation_requires_live_table_to_extend_requester_prefix() {
 
 #[test]
 fn generated_materialisation_rejects_an_incompatible_string_prefix() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let rows = fixture
         .preparation
         .string_table
@@ -1844,7 +1844,7 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
 
 #[test]
 fn published_siblings_materialise_independently_and_leave_the_retained_context_frozen() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let declaration_identity = fixture
         .context
         .artefacts
@@ -2105,7 +2105,9 @@ struct ResourceBodyMaterialisationFixture {
     resource_origin: StableResourceOriginId,
 }
 
-fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture {
+fn resource_body_materialisation_fixture(
+    scoped_owner: Option<StableResourceOwnerId>,
+) -> ResourceBodyMaterialisationFixture {
     let source = "draw type T {name T  -> String:\n    return \"placeholder\"\n}\n";
     let (mut build_result, mut path_fork, string_table) =
         parse_single_file_ast_build_result(source).expect("generic source should build");
@@ -2115,9 +2117,16 @@ fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture
         "main".to_owned(),
         ModuleRootRole::Normal,
     );
-    let resource_origin = StableResourceOriginId::module_owned(
-        module_origin.clone(),
-        PortableResourcePath::from_relative_logical_path(Path::new("assets/logo.svg"))
+    let logical_path = if scoped_owner.is_some() {
+        "logo.svg"
+    } else {
+        "assets/logo.svg"
+    };
+    let resource_origin = StableResourceOriginId::new(
+        scoped_owner
+            .clone()
+            .unwrap_or_else(|| StableResourceOwnerId::Module(module_origin.clone())),
+        PortableResourcePath::from_relative_logical_path(Path::new(logical_path))
             .expect("resource path should be portable"),
     );
     let declaration_identity =
@@ -2282,7 +2291,13 @@ fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture
             source_file: body_source_file,
             path_syntax: body_path_syntax,
             class: URL_FILE,
-            outcome: url_outcome("assets/logo.svg", Some(ResourceSourceId::from_index(0))),
+            outcome: ResolvedFileReferenceOutcome::Files(vec![ResolvedFileMember {
+                owner_relative_path: resource_origin.logical_path().clone(),
+                scoped_owner: scoped_owner.map(Arc::new),
+                content: None,
+                resource: Some(ResourceSourceId::from_index(0)),
+                snapshot: None,
+            }]),
         })
         .expect("test body path rows should be unique");
     build_result
@@ -2748,7 +2763,7 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
 
 #[test]
 fn frozen_resource_body_materialises_into_a_sidecar_local_table() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let mut path_fork = fixture.owner_path_fork.fork_source().fork_for_module();
     let mut live_strings = fixture
         .preparation
@@ -2800,7 +2815,7 @@ fn frozen_resource_body_materialises_into_a_sidecar_local_table() {
 
 #[test]
 fn frozen_resource_body_captures_resolved_subset_before_materialisation() {
-    let fixture = resource_body_materialisation_fixture();
+    let fixture = resource_body_materialisation_fixture(None);
     let artefact = fixture
         .context
         .artefacts
@@ -2834,8 +2849,21 @@ fn frozen_resource_body_captures_resolved_subset_before_materialisation() {
 }
 
 #[test]
-fn repeated_frozen_resource_body_materialisations_preserve_stable_origin() {
-    let fixture = resource_body_materialisation_fixture();
+fn resource_root_repeated_frozen_body_materialisations_preserve_the_producer() {
+    let fixture =
+        resource_body_materialisation_fixture(Some(StableResourceOwnerId::ResourceRoot {
+            package: StablePackageIdentity::project_local("resource-body-tests"),
+            directory: "shared/assets".to_owned(),
+        }));
+    let facts = &fixture.context.artefacts[0].body.resolution_facts;
+    let [reference] = frozen_rows(facts)[..] else {
+        panic!("the generic should capture just its URL reference");
+    };
+    let member = frozen_member(facts, reference.source_file, reference.path_syntax);
+    assert_eq!(
+        member.scoped_owner.as_deref(),
+        Some(fixture.resource_origin.owner())
+    );
     let materialise = || {
         let mut path_fork = fixture.owner_path_fork.fork_source().fork_for_module();
         let mut live_strings = fixture

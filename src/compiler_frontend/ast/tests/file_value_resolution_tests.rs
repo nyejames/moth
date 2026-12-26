@@ -241,8 +241,12 @@ fn extensionless_file_value_reports_typed_diagnostic() {
 fn moth_file_value_reports_typed_no_value_diagnostic() {
     let result = resolve_file_value_fixture(
         "@helpers.moth",
-        PreparedFileReferenceClass::SourceKindNoFileValue,
-        ResolvedFileReferenceOutcome::NoPhysicalTarget,
+        URL_FILE,
+        ResolvedFileReferenceOutcome::Diagnostic(
+            ResolvedFileReferenceFailure::MothTargetHasNoValue {
+                span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
+            },
+        ),
     );
 
     assert_invalid_expression_reason(result, InvalidExpressionReason::MothFileHasNoValue);
@@ -592,8 +596,7 @@ fn compile_fixture(
                 | PreparedFileReferenceClass::GeneratedLink => {
                     ResolvedFileReferenceOutcome::NoPhysicalTarget
                 }
-                PreparedFileReferenceClass::SourceKindNoFileValue
-                | PreparedFileReferenceClass::Extensionless
+                PreparedFileReferenceClass::Extensionless
                 | PreparedFileReferenceClass::File(_)
                 | PreparedFileReferenceClass::Files(_) => continue,
             };

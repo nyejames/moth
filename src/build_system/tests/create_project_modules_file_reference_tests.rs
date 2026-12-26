@@ -1,5 +1,6 @@
 use super::super::file_reference_resolution::{
-    FileReferenceResolver, SingleFileReferenceResolver, stable_case_mismatch,
+    FileReferenceResolver, SingleFileReferenceResolver, SingleFileResolvedReference,
+    stable_case_mismatch,
 };
 use super::super::resource_inputs::ResourceInputRegistry;
 use super::super::source_loading::SelectedSourceTextMap;
@@ -17,9 +18,10 @@ use crate::compiler_frontend::paths::file_references::{
     PreparedFileReference, PreparedFileReferenceClass, ResolvedFileReferenceFailure,
     ResolvedFileReferenceOutcome,
 };
-use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView};
+use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView, FileViewSet};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
-use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::paths::resource_identity::StableResourceOwnerId;
+use crate::compiler_frontend::semantic_identity::{ModuleRootRole, StablePackageIdentity};
 use crate::compiler_frontend::source::{LocalSpan, SourceDatabase, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -27,6 +29,28 @@ use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, URL_FILE, url
 use crate::projects::settings::Config;
 
 use std::fs;
+
+impl SingleFileReferenceResolver<'_> {
+    fn resolve_one(
+        &mut self,
+        source: &std::path::Path,
+        syntax: &PathSyntaxTable,
+        reference: &PreparedFileReference,
+        strings: &mut StringTable,
+        paths: &mut PathInternerFork,
+    ) -> Result<
+        SingleFileResolvedReference,
+        crate::compiler_frontend::compiler_errors::InfrastructureFailure,
+    > {
+        let selected =
+            self.select_source(syntax, std::slice::from_ref(reference), strings, paths)?;
+        let [resolved] = self
+            .load_source(source, selected)?
+            .try_into()
+            .expect("one outcome per occurrence");
+        Ok(resolved)
+    }
+}
 
 fn invalid_path_reason(
     failure: ResolvedFileReferenceFailure,
@@ -53,7 +77,7 @@ fn has_invalid_path_reason<Content>(
 
 #[cfg(unix)]
 #[test]
-fn directory_file_values_respect_registered_package_and_library_boundaries() {
+fn directory_file_values_respect_registered_package_and_library_boundaries_and_resource_roots() {
     use super::super::source_tree_index::ProjectSourcePackageFacts;
     use crate::build_system::package_libraries::validate_package_libraries;
     use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
@@ -67,6 +91,11 @@ fn directory_file_values_respect_registered_package_and_library_boundaries() {
     fs::write(package.join("@package.moth"), "").expect("package facade should be created");
     fs::write(package.join("notes.mtf"), "package content").expect("content should be created");
     symlink("vendor/sdk_ui", project.join("alias")).expect("package directory alias");
+    fs::create_dir(project.join("raw")).unwrap();
+    fs::write(project.join("raw/@resources.moth"), "").unwrap();
+    fs::write(project.join("raw/example.mtf"), "[").unwrap();
+    symlink("raw", project.join("raw-alias")).unwrap();
+    symlink("raw/example.mtf", project.join("alias.mtf")).unwrap();
     fs::create_dir_all(project.join("physical/installed")).expect("library directory");
     fs::write(
         project.join("physical/installed/notes.mtf"),
@@ -128,6 +157,14 @@ fn directory_file_values_respect_registered_package_and_library_boundaries() {
     let library_boundary = InvalidCompileTimePathCode::PackageLibraryPath;
     for (path, class, expected) in [
         ("vendor/sdk_ui/notes.mtf", CONTENT_FILE, module_boundary),
+        (
+            "raw/example.mtf",
+            CONTENT_FILE,
+            InvalidCompileTimePathCode::SharedResourceContent,
+        ),
+        ("raw-alias/example.mtf", URL_FILE, module_boundary),
+        ("raw-alias/EXAMPLE.mtf", CONTENT_FILE, module_boundary),
+        ("alias.mtf", CONTENT_FILE, module_boundary),
         ("alias/notes.mtf", CONTENT_FILE, module_boundary),
         ("alias/missing.svg", URL_FILE, module_boundary),
         ("local_library/notes.mtf", CONTENT_FILE, library_boundary),
@@ -159,6 +196,7 @@ fn directory_file_values_respect_registered_package_and_library_boundaries() {
         let resolved = resolver
             .resolve(
                 consumer_module,
+                ModuleRootRole::Entry,
                 &path_syntax,
                 &reference,
                 &source_files,
@@ -176,6 +214,613 @@ fn directory_file_values_respect_registered_package_and_library_boundaries() {
     assert!(discovered_content_sources.is_empty());
     assert!(resources.records().is_empty());
     assert!(resources.missing_watch_interests().is_empty());
+}
+
+#[test]
+fn resource_root_scope_precedes_local_lookup_in_both_role_orders() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("blog/Δata")).unwrap();
+    fs::create_dir(root.join("Δata")).unwrap();
+    for file in [
+        "@entry.moth",
+        "Δata/@resources.moth",
+        "Δata/logo.svg",
+        "blog/@mod.moth",
+        "blog/@package.moth",
+        "blog/Δata/logo.svg",
+        "blog/Δata/missing.svg",
+    ] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    let mut strings = StringTable::new();
+    let index = SourceTreeIndex::discover(
+        root.clone(),
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        &Config::new(root.clone()),
+        &SourcePackageRegistry::default(),
+        &SourceFileKindRegistry::default(),
+        &ExternalImportProviderRegistry::default(),
+        &mut strings,
+    )
+    .unwrap();
+    let consumer = index
+        .module_identities()
+        .module_id_for_directory(&root.join("blog"))
+        .unwrap();
+    let mut paths = PathInternerFork::empty();
+    let mut syntax = PathSyntaxTable::new();
+    let files = SourceDatabase::empty();
+    let mut texts = SelectedSourceTextMap::default();
+    for roles in [
+        [
+            ModuleRootRole::Support,
+            ModuleRootRole::Normal,
+            ModuleRootRole::Shared,
+        ],
+        [
+            ModuleRootRole::Normal,
+            ModuleRootRole::Shared,
+            ModuleRootRole::Support,
+        ],
+    ] {
+        let mut resources = ResourceInputRegistry::new();
+        let mut resolver = FileReferenceResolver::new(&index, &mut resources);
+        for role in roles {
+            for (authored, expected) in [
+                ("Δata/logo.svg", None),
+                (
+                    "Δata/missing.svg",
+                    Some(InvalidCompileTimePathCode::MissingTarget),
+                ),
+                (
+                    "δata/logo.svg",
+                    Some(InvalidCompileTimePathCode::CaseMismatch),
+                ),
+            ] {
+                let reference =
+                    prepared_reference(authored, URL_FILE, &mut syntax, &mut strings, &mut paths);
+                let outcome = resolver
+                    .resolve(
+                        consumer,
+                        role,
+                        &syntax,
+                        &reference,
+                        &files,
+                        &mut texts,
+                        &mut strings,
+                        &mut paths,
+                        &mut Vec::new(),
+                    )
+                    .unwrap()
+                    .outcome;
+                if role != ModuleRootRole::Normal {
+                    assert!(
+                        has_invalid_path_reason(
+                            outcome,
+                            InvalidCompileTimePathCode::EscapesModuleBoundary
+                        ),
+                        "{role:?}: {authored}"
+                    );
+                } else if let Some(expected) = expected {
+                    assert!(has_invalid_path_reason(outcome, expected), "{authored}");
+                } else {
+                    assert!(matches!(
+                        outcome,
+                        ResolvedFileReferenceOutcome::Files(members)
+                            if members[0].owner_relative_path.as_str() == "logo.svg"
+                                && members[0].scoped_owner.is_some()
+                    ));
+                }
+            }
+        }
+        assert_eq!(resources.records().len(), 1);
+        assert_eq!(resources.missing_watch_interests().len(), 1);
+        assert_eq!(
+            resources.missing_watch_interests()[0].canonical_path(),
+            root.join("Δata/missing.svg")
+        );
+    }
+}
+
+#[test]
+fn resource_root_access_table_applies_before_patterns_and_preserves_local_content() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for directory in [
+        "examples/views",
+        "paired",
+        "entry_only",
+        "support_only",
+        "configured",
+        "empty",
+    ] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    for path in [
+        "@entry.moth",
+        "examples/@resources.moth",
+        "empty/@resources.moth",
+        "paired/@resources.moth",
+        "paired/@mod.moth",
+        "entry_only/@resources.moth",
+        "entry_only/@entry.moth",
+        "support_only/@resources.moth",
+        "support_only/@package.moth",
+        "configured/@resources.moth",
+        "configured/@config.moth",
+    ] {
+        fs::write(root.join(path), "").unwrap();
+    }
+    const CARD: &str = "[$html:[@missing symbol]]";
+    fs::write(root.join("examples/views/card.mtf"), CARD).unwrap();
+    fs::write(root.join("examples/broken.moth"), "{").unwrap();
+    fs::write(root.join("examples/views/readme.md"), "# Example").unwrap();
+    fs::write(root.join("examples/image.bin"), [0xff, 0x02]).unwrap();
+    fs::write(root.join("examples/header.bin"), b"valid bytes").unwrap();
+    fs::write(root.join("paired/card.mtf"), CARD).unwrap();
+    fs::write(root.join("paired/logo.svg"), "logo").unwrap();
+    fs::write(root.join("configured/logo.svg"), "logo").unwrap();
+
+    let mut strings = StringTable::new();
+    let index = SourceTreeIndex::discover(
+        root.clone(),
+        SourceTreeProjectContext {
+            validated_output_settings: None,
+            config_source: None,
+        },
+        &Config::new(root.clone()),
+        &SourcePackageRegistry::default(),
+        &SourceFileKindRegistry::default(),
+        &ExternalImportProviderRegistry::default(),
+        &mut strings,
+    )
+    .unwrap();
+    let module_for = |directory| {
+        index
+            .module_identities()
+            .module_id_for_directory(&root.join(directory))
+            .unwrap()
+    };
+    let parent = module_for("");
+    let paired = module_for("paired");
+    let paired_owner = StableResourceOwnerId::Module(
+        index
+            .module_identities()
+            .record(paired)
+            .stable_origin()
+            .clone(),
+    );
+    let files = SourceDatabase::from_ordered_registration_index(
+        &index.source_registration_index(),
+        &root.join("@entry.moth"),
+        None,
+        &mut strings,
+    )
+    .unwrap();
+    let mut resources = ResourceInputRegistry::new();
+    let mut paths = PathInternerFork::empty();
+    let mut syntax = PathSyntaxTable::new();
+    let mut texts = SelectedSourceTextMap::default();
+    let mut content_sources = Vec::new();
+    let mut resolver = FileReferenceResolver::new(&index, &mut resources);
+    let mut resolve = |consumer, authored: &str, class| {
+        let reference = prepared_reference(authored, class, &mut syntax, &mut strings, &mut paths);
+        resolver
+            .resolve(
+                consumer,
+                ModuleRootRole::Normal,
+                &syntax,
+                &reference,
+                &files,
+                &mut texts,
+                &mut strings,
+                &mut paths,
+                &mut content_sources,
+            )
+            .unwrap()
+            .outcome
+    };
+    let metadata = FileSelection::Record(FileViewSet::default());
+    let utf8 = FileSelection::Direct(FileView::Utf8);
+    let mut mixed = FileViewSet::single(FileView::Url);
+    mixed.insert(FileView::Content);
+
+    for directory in ["paired", "entry_only", "support_only", "configured"] {
+        for extension in ["moth", "mtf", "md"] {
+            let pattern = format!("{directory}/*.{extension}");
+            assert!(
+                has_invalid_path_reason(
+                    resolve(
+                        parent,
+                        &pattern,
+                        PreparedFileReferenceClass::Files(metadata)
+                    ),
+                    InvalidCompileTimePathCode::ProtectedResourceSource,
+                ),
+                "{pattern}"
+            );
+        }
+    }
+    for (authored, class, reason) in [
+        (
+            "paired/card.mtf",
+            PreparedFileReferenceClass::File(metadata),
+            InvalidCompileTimePathCode::ProtectedResourceSource,
+        ),
+        (
+            "configured/@config.moth",
+            URL_FILE,
+            InvalidCompileTimePathCode::ReservedConfigFile,
+        ),
+        (
+            "examples/@resources.moth",
+            URL_FILE,
+            InvalidCompileTimePathCode::ReservedResourceMarker,
+        ),
+        (
+            "examples/views/card.mtf",
+            PreparedFileReferenceClass::File(FileSelection::Record(mixed)),
+            InvalidCompileTimePathCode::SharedResourceContent,
+        ),
+        (
+            "examples/missing/*.svg",
+            PreparedFileReferenceClass::Files(FileSelection::Record(mixed)),
+            InvalidCompileTimePathCode::SharedResourceContent,
+        ),
+        (
+            "examples/missing/one.svg",
+            URL_FILE,
+            InvalidCompileTimePathCode::MissingTarget,
+        ),
+    ] {
+        assert!(
+            has_invalid_path_reason(resolve(parent, authored, class), reason),
+            "{authored}"
+        );
+    }
+
+    let ResolvedFileReferenceOutcome::Files(samples) = resolve(
+        parent,
+        "examples/*.moth",
+        PreparedFileReferenceClass::Files(utf8),
+    ) else {
+        panic!("raw pattern should select its sample, not the marker")
+    };
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].owner_relative_path.as_str(), "broken.moth");
+    assert_eq!(samples[0].snapshot.as_ref().unwrap().as_bytes(), b"{");
+    assert!(matches!(
+        resolve(parent, "empty/*.moth", PreparedFileReferenceClass::Files(utf8)),
+        ResolvedFileReferenceOutcome::Files(members) if members.is_empty()
+    ));
+    for (path, relative, bytes) in [
+        ("examples/views/card.mtf", "views/card.mtf", CARD.as_bytes()),
+        ("examples/views/readme.md", "views/readme.md", b"# Example"),
+    ] {
+        let ResolvedFileReferenceOutcome::Files(members) =
+            resolve(parent, path, PreparedFileReferenceClass::File(utf8))
+        else {
+            panic!("raw text should resolve: {path}")
+        };
+        assert_eq!(members[0].owner_relative_path.as_str(), relative);
+        assert_eq!(members[0].snapshot.as_ref().unwrap().as_bytes(), bytes);
+        assert!(members[0].content.is_none());
+        assert!(members[0].scoped_owner.is_none());
+    }
+
+    // A scoped URL retains the selected owner, not the consumer's module identity.
+    for (path, expected_directory) in [
+        ("examples/views/card.mtf", "examples"),
+        ("configured/logo.svg", "configured"),
+    ] {
+        let ResolvedFileReferenceOutcome::Files(members) = resolve(parent, path, URL_FILE) else {
+            panic!("shared download should resolve: {path}")
+        };
+        assert!(matches!(
+            members[0].scoped_owner.as_deref(),
+            Some(StableResourceOwnerId::ResourceRoot { package, directory })
+                if package == index.stable_package_identity() && directory == expected_directory
+        ));
+    }
+    let ResolvedFileReferenceOutcome::Files(members) = resolve(parent, "paired/logo.svg", URL_FILE)
+    else {
+        panic!("paired asset download should resolve")
+    };
+    assert_eq!(members[0].scoped_owner.as_deref(), Some(&paired_owner));
+
+    let ResolvedFileReferenceOutcome::Files(members) = resolve(paired, "card.mtf", CONTENT_FILE)
+    else {
+        panic!("local paired content must retain semantic admission")
+    };
+    assert_eq!(
+        members[0].content,
+        files
+            .get_by_canonical_path(&root.join("paired/card.mtf"))
+            .map(|source| source.id)
+    );
+    assert!(matches!(
+        resolve(
+            paired,
+            "missing/*.moth",
+            PreparedFileReferenceClass::Files(metadata)
+        ),
+        ResolvedFileReferenceOutcome::Diagnostic(
+            ResolvedFileReferenceFailure::MothTargetHasNoValue { .. }
+        )
+    ));
+
+    let ResolvedFileReferenceOutcome::Files(members) = resolve(
+        parent,
+        "examples/image.bin",
+        PreparedFileReferenceClass::File(metadata),
+    ) else {
+        panic!("binary metadata does not require decoding")
+    };
+    assert_eq!(members[0].owner_relative_path.as_str(), "image.bin");
+    assert!(members[0].snapshot.is_none());
+    let ResolvedFileReferenceOutcome::Files(members) = resolve(
+        parent,
+        "examples/image.bin",
+        PreparedFileReferenceClass::File(FileSelection::Direct(FileView::Bytes)),
+    ) else {
+        panic!("binary bytes should resolve")
+    };
+    assert_eq!(
+        members[0].snapshot.as_ref().unwrap().as_bytes(),
+        &[0xff, 0x02]
+    );
+    let mut mixed = FileViewSet::single(FileView::Bytes);
+    mixed.insert(FileView::Utf8);
+    assert!(has_invalid_path_reason(
+        resolve(
+            parent,
+            "examples/*.bin",
+            PreparedFileReferenceClass::Files(FileSelection::Record(mixed))
+        ),
+        InvalidCompileTimePathCode::InvalidUtf8,
+    ));
+
+    assert_eq!(content_sources.len(), 1);
+    assert_eq!(resources.missing_watch_interests().len(), 1);
+    assert_eq!(
+        resources.missing_watch_interests()[0].canonical_path(),
+        root.join("examples/missing")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_checks_canonical_aliases_and_boundaries_without_publishing_denied_inputs() {
+    use std::os::unix::fs::symlink;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for directory in [
+        "raw/raw_child",
+        "raw/bridges",
+        "raw/_generated",
+        "raw/semantic_child",
+        "raw/_hidden",
+        "raw/target",
+        "raw/assets",
+        "paired",
+        "configured",
+    ] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    for file in [
+        "@entry.moth",
+        "raw/@resources.moth",
+        "raw/raw_child/@resources.moth",
+        "raw/raw_child/picture.svg",
+        "raw/semantic_child/@entry.moth",
+        "raw/_hidden/picture.svg",
+        "raw/target/picture.svg",
+        "raw/assets/picture.svg",
+        "raw/_generated/picture.svg",
+        "paired/@resources.moth",
+        "paired/facade.txt",
+        "paired/notes.md",
+        "configured/@resources.moth",
+        "configured/bootstrap.txt",
+        "parent.svg",
+    ] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    fs::write(outside.path().join("picture.svg"), "").unwrap();
+    for (target, alias) in [
+        ("@resources.moth", "raw/marker.svg"),
+        ("picture.svg", "raw/assets/second.svg"),
+        ("_hidden", "raw/hidden-alias"),
+        ("target", "raw/tool-alias"),
+        ("raw_child", "raw/child-alias"),
+        ("../raw_child/bounce.svg", "raw/bridges/bridge.svg"),
+        ("_hidden/../assets/picture.svg", "raw/hidden-hop.svg"),
+        ("_hidden/../assets/missing.svg", "raw/missing-hop.svg"),
+        ("_generated", "raw/output-alias"),
+        ("raw_child/missing.svg", "raw/dangling-child.svg"),
+        ("missing/nested/@resources.moth", "raw/dangling-marker.svg"),
+        ("../parent.svg", "raw/escape.svg"),
+        ("facade.txt", "paired/@mod.moth"),
+        ("notes.md", "paired/notes.svg"),
+        ("not_here/private.mtf", "paired/dangling.svg"),
+        ("bootstrap.txt", "configured/@config.moth"),
+        ("bootstrap.txt", "configured/config.svg"),
+    ] {
+        symlink(target, root.join(alias)).unwrap();
+    }
+    symlink(outside.path(), root.join("raw/external")).unwrap();
+    // This alias first crosses another owner, then links back to the shared root.
+    symlink(
+        "../assets/picture.svg",
+        root.join("raw/raw_child/bounce.svg"),
+    )
+    .unwrap();
+
+    use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+    let mut strings = StringTable::new();
+    let mut config = Config::new(root.clone());
+    config.output_roots.dev_output = Some("raw/_generated".to_owned());
+    let settings = crate::build_system::project_config::validate_directory_output_settings(
+        &config,
+        &mut DiagnosticStringBuilder::new(&mut strings),
+    )
+    .unwrap();
+    let index = SourceTreeIndex::discover(
+        root.clone(),
+        SourceTreeProjectContext {
+            validated_output_settings: Some(&settings),
+            config_source: None,
+        },
+        &config,
+        &SourcePackageRegistry::default(),
+        &SourceFileKindRegistry::default(),
+        &ExternalImportProviderRegistry::default(),
+        &mut strings,
+    )
+    .unwrap();
+    let parent = index
+        .module_identities()
+        .module_id_for_directory(&root)
+        .unwrap();
+    let paired = index
+        .module_identities()
+        .module_id_for_directory(&root.join("paired"))
+        .unwrap();
+    let mut paths = PathInternerFork::empty();
+    let mut syntax = PathSyntaxTable::new();
+    let mut texts = SelectedSourceTextMap::default();
+    let files = SourceDatabase::empty();
+
+    // Same physical cache key, different permissions. Neither ordering may share a verdict.
+    for consumers in [[paired, parent], [parent, paired]] {
+        let mut resources = ResourceInputRegistry::new();
+        let mut resolver = FileReferenceResolver::new(&index, &mut resources);
+        let mut resolve = |consumer, authored, class| {
+            let reference =
+                prepared_reference(authored, class, &mut syntax, &mut strings, &mut paths);
+            resolver
+                .resolve(
+                    consumer,
+                    ModuleRootRole::Entry,
+                    &syntax,
+                    &reference,
+                    &files,
+                    &mut texts,
+                    &mut strings,
+                    &mut paths,
+                    &mut Vec::new(),
+                )
+                .unwrap()
+                .outcome
+        };
+        for consumer in consumers {
+            if consumer == paired {
+                assert!(matches!(
+                    resolve(consumer, "notes.svg", URL_FILE),
+                    ResolvedFileReferenceOutcome::Files(members) if members[0].scoped_owner.is_none()
+                ));
+            } else {
+                assert!(has_invalid_path_reason(
+                    resolve(consumer, "paired/notes.svg", URL_FILE),
+                    InvalidCompileTimePathCode::ProtectedResourceSource,
+                ));
+            }
+        }
+
+        use InvalidCompileTimePathCode as Code;
+        for (path, reason) in [
+            ("raw/_hidden/picture.svg", Code::HiddenPath),
+            ("raw/hidden-alias/PICTURE.svg", Code::HiddenPath),
+            ("raw/tool-alias/PICTURE.svg", Code::ExcludedDirectory),
+            ("raw/raw_child/picture.svg", Code::EscapesModuleBoundary),
+            (
+                "raw/semantic_child/missing.svg",
+                Code::EscapesModuleBoundary,
+            ),
+            ("raw/child-alias/bounce.svg", Code::EscapesModuleBoundary),
+            ("raw/bridges/bridge.svg", Code::EscapesModuleBoundary),
+            ("raw/hidden-hop.svg", Code::HiddenPath),
+            ("raw/missing-hop.svg", Code::HiddenPath),
+            ("raw/_generated/picture.svg", Code::HiddenPath),
+            ("raw/_generated/missing.svg", Code::HiddenPath),
+            ("raw/output-alias/picture.svg", Code::HiddenPath),
+            ("raw/output-alias/missing.svg", Code::HiddenPath),
+            ("raw/dangling-child.svg", Code::EscapesModuleBoundary),
+            ("raw/marker.svg", Code::ReservedResourceMarker),
+            ("raw/dangling-marker.svg", Code::ReservedResourceMarker),
+            ("raw/escape.svg", Code::EscapesModuleBoundary),
+            ("raw/external/PICTURE.svg", Code::EscapesSymlink),
+            ("configured/config.svg", Code::ReservedConfigFile),
+            ("paired/facade.txt", Code::ProtectedResourceSource),
+            ("paired/dangling.svg", Code::ProtectedResourceSource),
+        ] {
+            assert!(
+                has_invalid_path_reason(resolve(parent, path, URL_FILE), reason),
+                "{path}"
+            );
+        }
+        assert!(has_invalid_path_reason(
+            resolve(
+                parent,
+                "raw/*.svg",
+                PreparedFileReferenceClass::Files(FileSelection::Direct(FileView::Url))
+            ),
+            Code::EscapesModuleBoundary,
+        ));
+
+        assert!(has_invalid_path_reason(
+            resolve(
+                parent,
+                "raw/bridges/*.svg",
+                PreparedFileReferenceClass::Files(FileSelection::Direct(FileView::Url))
+            ),
+            Code::EscapesModuleBoundary,
+        ));
+        let ResolvedFileReferenceOutcome::Files(members) = resolve(
+            parent,
+            "raw/assets/*.svg",
+            PreparedFileReferenceClass::Files(FileSelection::Direct(FileView::Url)),
+        ) else {
+            panic!("an ordinary in-owner alias should remain selectable")
+        };
+        let [picture, alias] = members.as_slice() else {
+            panic!("picture and alias must both be selected")
+        };
+        assert_eq!(picture.owner_relative_path.as_str(), "assets/picture.svg");
+        assert_eq!(alias.owner_relative_path.as_str(), "assets/second.svg");
+        assert_eq!(picture.resource, alias.resource);
+        assert!(Arc::ptr_eq(
+            picture.scoped_owner.as_ref().unwrap(),
+            alias.scoped_owner.as_ref().unwrap()
+        ));
+        assert_eq!(resources.records().len(), 2);
+        assert!(resources.missing_watch_interests().is_empty());
+    }
+}
+
+fn prepared_reference(
+    authored: &str,
+    class: PreparedFileReferenceClass,
+    syntax: &mut PathSyntaxTable,
+    strings: &mut StringTable,
+    paths: &mut PathInternerFork,
+) -> PreparedFileReference {
+    let source = SourceId::COMPILATION_ROOT;
+    let span = LocalSpan::source_start();
+    let path = paths.try_intern_portable_path(authored, strings).unwrap();
+    PreparedFileReference {
+        source_file: source,
+        span: SourceSpan::new(source, span),
+        path_syntax: syntax.try_push_for_source(path, source, span).unwrap(),
+        class,
+    }
 }
 
 #[test]
@@ -227,7 +872,7 @@ fn synthetic_physical_resolution_cache_reuses_settled_outcome() {
 
     let owner = canonical_root.join("main.moth");
     let first = resolver
-        .resolve(
+        .resolve_one(
             &owner,
             &path_syntax,
             &reference,
@@ -236,7 +881,7 @@ fn synthetic_physical_resolution_cache_reuses_settled_outcome() {
         )
         .expect("first resource reference should resolve");
     let second = resolver
-        .resolve(
+        .resolve_one(
             &owner,
             &path_syntax,
             &reference,
@@ -292,7 +937,7 @@ fn synthetic_lexical_root_uses_physical_root_for_targets_and_boundaries() {
             class: URL_FILE,
         };
         resolver
-            .resolve(&owner, &syntax, &reference, &mut strings, &mut paths)
+            .resolve_one(&owner, &syntax, &reference, &mut strings, &mut paths)
             .unwrap()
             .outcome
     };
@@ -322,10 +967,8 @@ fn synthetic_lexical_root_uses_physical_root_for_targets_and_boundaries() {
 
 #[test]
 fn synthetic_moth_value_skips_physical_resolution() {
-    // `@"@config.moth"` is classified `SourceKindNoFileValue` from its `.moth` suffix like any
-    // other source value. AST owns that class and rejects it with `MothFileHasNoValue`
-    // (`MOTH-SYNTAX-0023`), so Stage 0 must not create a resource record or a watch interest
-    // for the config-file spelling.
+    // Synthetic consumers have no shared root claim. Even a nonexistent .moth target
+    // must produce a typed denial without probing the synthetic root.
     let temp = tempfile::tempdir().expect("test root should be created");
     let root = fs::canonicalize(temp.path()).expect("test root should canonicalize");
     let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
@@ -348,28 +991,31 @@ fn synthetic_moth_value_skips_physical_resolution() {
             span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
             source_file: SourceId::COMPILATION_ROOT,
             path_syntax: path_syntax_id,
-            class: PreparedFileReferenceClass::SourceKindNoFileValue,
+            class: URL_FILE,
         };
 
         let resolved = resolver
-            .resolve(
+            .resolve_one(
                 &owner,
                 &path_syntax,
                 &reference,
                 &mut strings,
                 &mut path_fork,
             )
-            .expect("a .moth value should be identified without a physical target");
+            .expect("a .moth value should be denied without a physical target");
 
         assert!(
             matches!(
                 resolved.outcome,
-                ResolvedFileReferenceOutcome::IdentifiedSourceKind
+                ResolvedFileReferenceOutcome::Diagnostic(
+                    ResolvedFileReferenceFailure::MothTargetHasNoValue { .. }
+                )
             ),
             "{authored} outcome: {:?}",
             resolved.outcome
         );
     }
+    assert!(resolver.physical_root().is_none());
     assert!(resource_inputs.records().is_empty());
     assert!(resource_inputs.missing_watch_interests().is_empty());
 }
@@ -408,7 +1054,7 @@ fn synthetic_config_named_directory_resolves_resources_and_content() {
             class,
         };
         resolver
-            .resolve(
+            .resolve_one(
                 &owner,
                 &path_syntax,
                 &reference,
@@ -499,6 +1145,7 @@ fn directory_resolution_accepts_targets_inside_a_config_named_directory() {
         FileReferenceResolver::new(&index, &mut resource_inputs)
             .resolve(
                 consumer_module,
+                ModuleRootRole::Entry,
                 &path_syntax,
                 &reference,
                 &source_files,
@@ -596,6 +1243,7 @@ fn directory_physical_aliases_to_config_file_are_rejected_before_dispatch() {
         FileReferenceResolver::new(&index, &mut resource_inputs)
             .resolve(
                 consumer_module,
+                ModuleRootRole::Entry,
                 &path_syntax,
                 &reference,
                 &source_files,
@@ -686,6 +1334,7 @@ fn directory_content_aliases_to_moth_sources_are_rejected_before_admission() {
     let resolved = FileReferenceResolver::new(&index, &mut resource_inputs)
         .resolve(
             consumer_module,
+            ModuleRootRole::Entry,
             &path_syntax,
             &reference,
             &source_files,
@@ -806,6 +1455,7 @@ fn conflicting_content_aliases_follow_the_physical_source_kind() {
     let resolved = FileReferenceResolver::new(&index, &mut resource_inputs)
         .resolve(
             consumer_module,
+            ModuleRootRole::Entry,
             &path_syntax,
             &reference,
             &source_files,
@@ -915,6 +1565,7 @@ fn physical_root_surfaces_keep_their_authored_moth_kind() {
     let resolved = FileReferenceResolver::new(&index, &mut resource_inputs)
         .resolve(
             consumer_module,
+            ModuleRootRole::Entry,
             &path_syntax,
             &reference,
             &source_files,
@@ -1021,6 +1672,7 @@ fn directory_rejects_content_aliases_to_provider_owned_files() {
     let resolved = FileReferenceResolver::new(&index, &mut resource_inputs)
         .resolve(
             consumer_module,
+            ModuleRootRole::Entry,
             &path_syntax,
             &reference,
             &source_files,
@@ -1084,7 +1736,7 @@ fn synthetic_content_alias_to_a_moth_helper_is_rejected() {
     };
 
     let resolved = resolver
-        .resolve(
+        .resolve_one(
             &owner,
             &path_syntax,
             &reference,
@@ -1148,7 +1800,7 @@ fn synthetic_content_alias_to_a_provider_owned_file_stays_typed() {
     };
 
     let resolved = resolver
-        .resolve(
+        .resolve_one(
             &owner,
             &path_syntax,
             &reference,
@@ -1171,14 +1823,22 @@ fn synthetic_physical_aliases_to_config_file_are_rejected_before_dispatch() {
 
     let temp = tempfile::tempdir().expect("test root should be created");
     let root = fs::canonicalize(temp.path()).expect("test root should canonicalize");
-    fs::write(root.join("@config.moth"), "value #= 1").expect("config should be created");
-    symlink("@config.moth", root.join("alias.md")).expect("content alias should be created");
-    symlink("@config.moth", root.join("alias.svg")).expect("resource alias should be created");
-    // A dangling alias whose terminal physical spelling is the config file must not publish a
-    // missing-target watch either.
-    fs::create_dir_all(root.join("other")).expect("other directory should be created");
-    symlink("other/@config.moth", root.join("alias-missing.md"))
-        .expect("dangling content alias should be created");
+    fs::write(root.join("bootstrap.txt"), "value #= 1").unwrap();
+    symlink("bootstrap.txt", root.join("@config.moth")).unwrap();
+    symlink("bootstrap.txt", root.join("alias.svg")).unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("other/child.txt"), "value #= 1").unwrap();
+    symlink("child.txt", root.join("other/@config.moth")).unwrap();
+    symlink("other/child.txt", root.join("child.svg")).unwrap();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::write(root.join("regular/@config.moth"), "").unwrap();
+    symlink("regular/@config.moth", root.join("alias.md")).unwrap();
+    fs::create_dir(root.join("linked")).unwrap();
+    fs::write(root.join("other-config.txt"), "not public").unwrap();
+    symlink("../other-config.txt", root.join("linked/@config.moth")).unwrap();
+    symlink("linked/@config.moth", root.join("chained.svg")).unwrap();
+    // A dangling alias to a reserved file must not record an interest in its missing parent.
+    symlink("other/missing/@config.moth", root.join("alias-missing.md")).unwrap();
 
     let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
     let mut resource_inputs = ResourceInputRegistry::new();
@@ -1203,7 +1863,7 @@ fn synthetic_physical_aliases_to_config_file_are_rejected_before_dispatch() {
             class,
         };
         resolver
-            .resolve(
+            .resolve_one(
                 &owner,
                 &path_syntax,
                 &reference,
@@ -1214,8 +1874,12 @@ fn synthetic_physical_aliases_to_config_file_are_rejected_before_dispatch() {
     };
 
     for (authored, class) in [
+        ("chained.svg", URL_FILE),
+        ("bootstrap.txt", URL_FILE),
         ("alias.md", CONTENT_FILE),
         ("alias.svg", URL_FILE),
+        ("other/child.txt", URL_FILE),
+        ("child.svg", URL_FILE),
         ("alias-missing.md", CONTENT_FILE),
     ] {
         assert!(
@@ -1229,6 +1893,61 @@ fn synthetic_physical_aliases_to_config_file_are_rejected_before_dispatch() {
 
     assert!(resource_inputs.records().is_empty());
     assert!(resource_inputs.missing_watch_interests().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_synthetic_closure_protects_encountered_configs_in_either_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::write(root.join("regular/logo.svg"), "asset").unwrap();
+    fs::write(root.join("bootstrap.txt"), [0xff]).unwrap();
+    std::os::unix::fs::symlink("../bootstrap.txt", root.join("regular/@config.moth")).unwrap();
+    let kinds = SourceFileKindRegistry::new();
+    for config_first in [true, false] {
+        let mut resources = ResourceInputRegistry::new();
+        let mut resolver = SingleFileReferenceResolver::new(root.clone(), &kinds, &mut resources);
+        let mut syntax = PathSyntaxTable::new();
+        let mut strings = StringTable::new();
+        let mut paths = PathInternerFork::empty();
+        let mut names = ["bootstrap.txt", "regular/logo.svg"];
+        if !config_first {
+            names.reverse();
+        }
+        let references = names.map(|name| {
+            let class = if name == "bootstrap.txt" {
+                PreparedFileReferenceClass::File(FileSelection::Direct(FileView::Utf8))
+            } else {
+                URL_FILE
+            };
+            prepared_reference(name, class, &mut syntax, &mut strings, &mut paths)
+        });
+        let selected = resolver
+            .select_source(&syntax, &references, &mut strings, &mut paths)
+            .unwrap();
+        let mut resolved = resolver
+            .load_source(&root.join("main.moth"), selected)
+            .unwrap();
+        resolver.close_selections(&mut resolved);
+        assert!(
+            resources
+                .snapshot_for_path(&root.join("bootstrap.txt"))
+                .is_none()
+        );
+        if !config_first {
+            resolved.reverse();
+        }
+        let [config, logo] = resolved.try_into().unwrap();
+        assert!(has_invalid_path_reason(
+            config.outcome,
+            InvalidCompileTimePathCode::ReservedConfigFile
+        ));
+        assert!(matches!(
+            logo.outcome,
+            ResolvedFileReferenceOutcome::Files(_)
+        ));
+    }
 }
 
 #[test]
@@ -1296,6 +2015,7 @@ fn package_boundary_resources_inherit_registration_provenance() {
         let resolved = FileReferenceResolver::new(&index, &mut resource_inputs)
             .resolve(
                 consumer_module,
+                ModuleRootRole::Support,
                 &path_syntax,
                 &reference,
                 &source_files,
@@ -1355,7 +2075,7 @@ fn synthetic_not_a_directory_is_a_typed_path_failure() {
         class: CONTENT_FILE,
     };
     let resolved = resolver
-        .resolve(
+        .resolve_one(
             &temp.path().join("main.moth"),
             &path_syntax,
             &reference,
@@ -1423,7 +2143,7 @@ fn synthetic_in_owner_dangling_alias_watches_resolved_physical_prefix() {
     let owner = root.join("main.moth");
     for _ in 0..2 {
         let resolved = resolver
-            .resolve(
+            .resolve_one(
                 &owner,
                 &path_syntax,
                 &reference,
@@ -1481,7 +2201,7 @@ fn synthetic_dangling_alias_resolves_nested_symlink_targets_before_parent_segmen
     };
 
     let resolved = resolver
-        .resolve(
+        .resolve_one(
             &root.join("main.moth"),
             &path_syntax,
             &reference,
@@ -1545,7 +2265,7 @@ fn synthetic_dangling_symlink_cycles_and_excessive_depth_are_infrastructure_erro
             path_syntax: path_syntax_id,
             class: URL_FILE,
         };
-        resolver.resolve(
+        resolver.resolve_one(
             &root.join("main.moth"),
             path_syntax,
             &reference,
@@ -1577,7 +2297,7 @@ fn synthetic_dangling_symlink_cycles_and_excessive_depth_are_infrastructure_erro
 
 #[cfg(unix)]
 #[test]
-fn synthetic_rejects_support_and_missing_symlink_boundaries_without_watches() {
+fn synthetic_rejects_resource_root_support_and_missing_symlink_boundaries_without_watches() {
     use std::os::unix::fs::symlink;
 
     let temp = tempfile::tempdir().expect("test root should be created");
@@ -1598,6 +2318,14 @@ fn synthetic_rejects_support_and_missing_symlink_boundaries_without_watches() {
     fs::write(support_root.join("existing.svg"), "resource")
         .expect("support resource should be created");
     symlink(&support_root, root.join("support-alias")).expect("support alias should be created");
+    fs::create_dir(root.join("raw")).unwrap();
+    fs::write(root.join("raw/@resources.moth"), "").unwrap();
+    fs::write(root.join("raw/example.mtf"), "[").unwrap();
+    fs::create_dir(root.join("target")).unwrap();
+    fs::write(root.join("target/logo.svg"), "generated").unwrap();
+    symlink("target/logo.svg", root.join("tool.svg")).unwrap();
+    symlink("missing/../child/private.svg", root.join("return.svg")).unwrap();
+    symlink("raw", root.join("raw-alias")).unwrap();
     symlink(&child_root, root.join("child-alias")).expect("child alias should be created");
     symlink(&outside_root, root.join("outside-alias")).expect("outside alias should be created");
     symlink(
@@ -1646,7 +2374,7 @@ fn synthetic_rejects_support_and_missing_symlink_boundaries_without_watches() {
             class,
         };
         resolver
-            .resolve(
+            .resolve_one(
                 &root.join("main.moth"),
                 path_syntax,
                 &reference,
@@ -1657,6 +2385,9 @@ fn synthetic_rejects_support_and_missing_symlink_boundaries_without_watches() {
     };
 
     for (path, class) in [
+        ("raw/example.mtf", CONTENT_FILE),
+        ("raw-alias/missing.svg", URL_FILE),
+        ("return.svg", URL_FILE),
         ("support/existing.mtf", CONTENT_FILE),
         ("support/existing.svg", URL_FILE),
         ("support/missing.mtf", CONTENT_FILE),
@@ -1675,6 +2406,31 @@ fn synthetic_rejects_support_and_missing_symlink_boundaries_without_watches() {
             "expected module-boundary rejection for {path}"
         );
     }
+    for path in ["target/logo.svg", "target/missing.svg", "tool.svg"] {
+        assert!(has_invalid_path_reason(
+            resolve(
+                &mut resolver,
+                path,
+                URL_FILE,
+                &mut strings,
+                &mut path_syntax
+            )
+            .outcome,
+            InvalidCompileTimePathCode::ExcludedDirectory
+        ));
+    }
+
+    let marker = resolve(
+        &mut resolver,
+        "raw/@resources.moth",
+        URL_FILE,
+        &mut strings,
+        &mut path_syntax,
+    );
+    assert!(has_invalid_path_reason(
+        marker.outcome,
+        InvalidCompileTimePathCode::ReservedResourceMarker,
+    ));
 
     for path in [
         "outside-alias/missing.mtf",
@@ -1736,7 +2492,7 @@ fn underscore_files_resolve_but_hidden_directories_and_aliases_do_not() {
             class: URL_FILE,
         };
         resolver
-            .resolve(
+            .resolve_one(
                 &owner,
                 &path_syntax,
                 &reference,
@@ -1818,7 +2574,7 @@ fn directory_pattern_keeps_logical_names_of_one_file() {
             class: PreparedFileReferenceClass::Files(FileSelection::Direct(view)),
         };
         let outcome = resolver
-            .resolve(&owner, &syntax, &reference, &mut strings, &mut paths)
+            .resolve_one(&owner, &syntax, &reference, &mut strings, &mut paths)
             .expect("pattern should settle")
             .outcome;
         let ResolvedFileReferenceOutcome::Files(members) = outcome else {

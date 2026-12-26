@@ -1,0 +1,23 @@
+@builder/web/site Route
+@core/text
+
+measure #{value String  -> I32:
+    return text.length(value)
+}
+
+samples #= @examples/*.moth::File(Utf8)
+posts #= @posts/*.mtf::File(Content)
+
+[$md:# Example blog]
+
+[$html, loop samples |example|:
+    [if example.utf8 is |source|:
+        <p>[example.metadata.path]: [measure(source)] characters</p>
+    ]
+]
+
+[in routes, loop posts |post|:
+    [if post.content is |body|:
+        [Route::Page(path = post.metadata.stem, body = body)]
+    ]
+]

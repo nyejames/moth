@@ -30,7 +30,7 @@ use crate::compiler_frontend::module_compilation::artefact::{
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
+    PortableResourcePath, StableResourceOriginId, StableResourceOwnerId,
 };
 use crate::compiler_frontend::public_interface::{
     PublicChoiceVariantSurface, PublicConstantSemantics, PublicCustomSemantics,
@@ -222,14 +222,32 @@ fn typed_const_fragment_elements_keep_one_occurrence_per_use_and_site() {
 }
 
 #[test]
-fn repeated_reachable_origin_is_one_union_member_in_first_seen_order() {
-    let first = origin("assets/first.svg");
-    let second = origin("assets/second.svg");
+fn resource_root_reachable_origins_deduplicate_across_consumer_tables_not_directories() {
+    let [first, second] = ["examples", "art"].map(|directory| {
+        StableResourceOriginId::new(
+            StableResourceOwnerId::ResourceRoot {
+                package: StablePackageIdentity::project_local("site"),
+                directory: directory.to_owned(),
+            },
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new("logo.svg"))
+                .unwrap(),
+        )
+    });
     let mut union = ResourceOriginUnion::new();
-    union.insert(first.clone());
-    union.insert(second.clone());
-    union.insert(first.clone());
-
+    for live in [&first, &second, &first] {
+        let mut resources = ModuleResourceTable::new();
+        let resource_id = resources.intern_origin(live.clone(), None);
+        let module = module_with_resource_table(resources);
+        let mut reachability = HirReachability::default();
+        reachability
+            .reachable_resource_uses
+            .push(ReachableResourceUse {
+                resource_id,
+                owner: crate::compiler_frontend::hir::ids::FunctionId(0),
+                span: None,
+            });
+        append_reachable_resource_uses(&mut union, &module, &reachability, None).unwrap();
+    }
     assert_eq!(union.origins(), &[first, second]);
 }
 

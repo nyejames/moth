@@ -34,10 +34,7 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::SourceDatabase;
-use crate::compiler_frontend::source_packages::root_file::{
-    file_name_is_config_file, file_name_is_invalid_module_root_marker,
-    module_root_role_for_file_name,
-};
+use crate::compiler_frontend::source_packages::root_file::module_root_role_for_file_name;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathInternError, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -66,8 +63,7 @@ use super::super::module_preparation::{
 use super::super::prepared_module::PreparedModule;
 use super::super::project_module_graph::ProjectModuleGraph;
 use super::super::project_structure_diagnostics::{
-    config_file_selected_as_entry_error, invalid_module_root_file_name_error,
-    non_utf8_filesystem_name_error,
+    non_utf8_filesystem_name_error, validate_selected_source,
 };
 use super::super::resource_inputs::ResourceInputRegistry;
 use super::super::source_discovery;
@@ -335,35 +331,9 @@ fn compile_single_file_frontend_with_target(
     let prepared_source_package_roots = source_package_indexes.prepared_source_package_roots();
     let entry_file_name = utf8_entry_file_name(&entry_path)?;
 
-    let authored_entry_file_name = utf8_entry_file_name(&config.entry_dir)?;
-
-    // The selected file shares the closed root vocabulary with directory discovery. An invalid
-    // `@*.moth`, `+*.moth` or `#*.moth` spelling is rejected here rather than routed to a page
-    // output or treated as an ordinary source file. The build-only config source is rejected too:
-    // single-file selection has no config consumer, so it must never become a synthetic entry.
-    // Check the authored selection first, then the canonical target, so a symlink cannot hide a
-    // reserved source behind an ordinary name.
-    let selected_directory = entry_path.parent().unwrap_or_else(|| Path::new("."));
-    for selected_file_name in [authored_entry_file_name, entry_file_name] {
-        if file_name_is_invalid_module_root_marker(selected_file_name) {
-            return Err(BoundaryPremergeFailure::from(
-                invalid_module_root_file_name_error(
-                    selected_directory,
-                    selected_file_name,
-                    string_table,
-                ),
-            ));
-        }
-        if file_name_is_config_file(selected_file_name) {
-            return Err(BoundaryPremergeFailure::from(
-                config_file_selected_as_entry_error(
-                    selected_directory,
-                    selected_file_name,
-                    string_table,
-                ),
-            ));
-        }
-    }
+    utf8_entry_file_name(&config.entry_dir)?;
+    validate_selected_source(&config.entry_dir, string_table)?;
+    validate_selected_source(&entry_path, string_table)?;
 
     let bounded_index = SourceTreeIndex::bounded_single_file_index(
         &entry_path,
@@ -393,9 +363,12 @@ fn compile_single_file_frontend_with_target(
         source_package_indexes,
         &builder_surface.binding_packages,
         &project_path_resolver,
-        bounded_index.as_ref(),
+        bounded_index,
         string_table,
     )?;
+    if let Some(targets) = &namespace_set.linked_targets {
+        targets.validate_config_target(&entry_path, string_table)?;
+    }
     // 4. Discover all transitively reachable files.
     // Register the synthetic main-project boundary before its inventory so the human summary can
     // attribute reachable discovery and module compilation as accumulated boundary work.

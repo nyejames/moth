@@ -287,9 +287,25 @@ pub(crate) fn invalid_config_message(
             file_name,
             directory,
         } => format!(
-            "Invalid module root filename '{}' in '{}'. A `.moth` filename that starts with '@', '+' or '#' must be one of the three accepted root files: '@mod.moth', '@package.moth' or '@entry.moth'. Root filenames are case-sensitive. '@config.moth' is the separate build-only config file, not a root.",
+            "Invalid module root filename '{}' in '{}'. The reserved names are case-sensitive: '@mod.moth', '@package.moth' and '@entry.moth' are module roots, '@config.moth' configures a build and '@resources.moth' marks a resource directory.",
             string_table.resolve(*file_name),
             string_table.resolve(*directory),
+        ),
+        InvalidConfigReason::ResourceRootContent => {
+            "'@resources.moth' accepts only whitespace and ordinary '--' line comments. '--[' starts documentation.".to_owned()
+        }
+        InvalidConfigReason::ResourceRootCollision { marker, other } => format!(
+            "Resource marker '{}' competes with '{}' for the same visible name. Only roots in the same directory can share that name.",
+            string_table.resolve(*marker),
+            string_table.resolve(*other),
+        ),
+        InvalidConfigReason::ResourceRootNotRegularFile { path } => format!(
+            "Resource marker '{}' must be a regular file, not a link, directory or other filesystem entry.",
+            string_table.resolve(*path),
+        ),
+        InvalidConfigReason::ResourceRootSelectedAsEntry { path } => format!(
+            "Resource marker '{}' cannot be selected as a single-file entry.",
+            string_table.resolve(*path),
         ),
         InvalidConfigReason::ConfigFileSelectedAsEntry {
             file_name,
@@ -580,6 +596,15 @@ pub(crate) fn invalid_compile_time_path_message(
         ),
         InvalidCompileTimePathReason::ReservedConfigFile => format!(
             "Compile-time path '{path_text}' resolves to the reserved '@config.moth' file. That file is a build-owned configuration source, not a module helper, so it cannot be imported or used as a resource or content value."
+        ),
+        InvalidCompileTimePathReason::SharedResourceContent => format!(
+            "Shared resource '{path_text}' cannot supply Content. Read it as Utf8 or Bytes, or prepare the document inside its own module."
+        ),
+        InvalidCompileTimePathReason::ProtectedResourceSource => format!(
+            "Shared resource '{path_text}' names protected source. A directory with a module root or '@config.moth' shares only ordinary assets, not .moth, .mtf or .md files."
+        ),
+        InvalidCompileTimePathReason::ReservedResourceMarker => format!(
+            "Compile-time path '{path_text}' names the reserved '@resources.moth' marker. Select a file inside the shared directory instead."
         ),
         InvalidCompileTimePathReason::ContentKindMismatch => format!(
             "Compile-time path '{path_text}' links to a file of another kind, so its content cannot be prepared. Use a link whose extension matches the file it points to."

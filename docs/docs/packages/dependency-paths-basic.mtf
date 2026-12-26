@@ -2,7 +2,7 @@ Dependencies make names visible. A source dependency path resolves from the bind
 
 - `@card render_card` at the start of a statement is a dependency clause. It binds `render_card`.
 - `@settings site_name` inside an expression reads one value without binding it.
-- `@docs/intro.mtf::Content` renders a file and gives you a `String`.
+- `@docs/intro.mtf::Content` renders a local template and gives you a `String`.
 
 ### Module-root-relative paths
 
@@ -17,6 +17,11 @@ Dependencies make names visible. A source dependency path resolves from the bind
 `@card` resolves under the owning module root. `@markdown` can name an accessible scoped support package. A `.moth` helper supplies declarations.
 
 Root filenames such as `@mod.moth` and `@entry.moth` cannot be dependency targets. Cross-module imports see only names marked by `$export` in the applicable facade.
+
+`@examples/hello.moth::Utf8` can read an example shared through
+`examples/@resources.moth`. This is a file value, not a dependency clause.
+The marker doesn't let you import anything from the example.
+See @../resources/#file-paths (File paths).
 
 An exact declaration such as `@renderer::2027.2-debug as graphics` goes in
 `@config.moth`. It makes the installed build available as `@graphics` in

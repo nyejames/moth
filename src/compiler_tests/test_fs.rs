@@ -10,7 +10,38 @@
 //! error in failure output so the caller location and the filesystem state are
 //! both visible in a panic message.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Capture the complete on-disk file inventory, not only the writer's changed paths.
+#[track_caller]
+pub fn directory_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("cannot list {directory:?}: {error}"))
+        {
+            let entry = entry
+                .unwrap_or_else(|error| panic!("cannot inspect entry in {directory:?}: {error}"));
+            let path = entry.path();
+            if entry
+                .file_type()
+                .unwrap_or_else(|error| panic!("cannot inspect {path:?}: {error}"))
+                .is_dir()
+            {
+                pending.push(path);
+            } else {
+                assert_regular_file(&path);
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    read_bytes(&path),
+                );
+            }
+        }
+    }
+    files
+}
 
 /// Assert that no filesystem node exists at `path`.
 ///

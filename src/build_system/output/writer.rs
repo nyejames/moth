@@ -736,6 +736,20 @@ impl OutputWriteSummary {
     }
 }
 
+/// Read the live sources before creating, renaming or writing any destination.
+pub(super) fn read_prepared_resources(
+    project: &mut Project,
+    prepared_write: &PreparedOutputWrite,
+) -> Result<(), InfrastructureFailure> {
+    for destination in &prepared_write.destinations {
+        if let PreparedDestinationKind::DeferredResource(index) = &destination.kind {
+            let source_id = project.deferred_resources[*index].source_id;
+            project.resource_inputs.read_source(source_id)?;
+        }
+    }
+    Ok(())
+}
+
 /// Emit only the destinations prepared by [`prepare_output_write`].
 pub(crate) fn emit_prepared_output_files(
     project: &mut Project,

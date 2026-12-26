@@ -1,0 +1,4 @@
+-- The pattern has no matches, but source selection is still forbidden.
+posts #= @examples/*.mtf::File()
+
+[:[posts.length()]]

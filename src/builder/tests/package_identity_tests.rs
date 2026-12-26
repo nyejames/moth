@@ -266,6 +266,8 @@ fn sdk_registered_source_package_alias_preserves_first_project_error() {
         fs::write(directory.join(name), "").expect("should create an invalid root marker");
     }
 
+    std::os::unix::fs::symlink("zzz/one/late", project.path().join("_early"))
+        .expect("an excluded alias must not influence first-error order");
     let builder = IdentityRecordingBuilder::new(&package);
     let failure = build_project(&builder, BuildRequest::new(project.path()))
         .expect_err("the shallower directory should be visited first");

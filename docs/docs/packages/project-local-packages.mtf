@@ -41,13 +41,29 @@ example `@markdown/forms`, and is visible exactly where the support package is
 visible. Internal implementation files remain private unless the facade
 re-exports selected declarations.
 
-Shared helpers in a paired directory must obey the intersection of imports legal to every root that can consume them.
+A shared helper in a paired directory must obey the dependency and file
+access rules of every root that can use it.
 
 ### Private subtrees
 
 The support facade may depend on ordinary files it owns, any descendant module in its private subtree, support packages from a strictly outer scope and registered packages. It may not depend on its parent, normal sibling consumers or same-scope support siblings.
 
 Consumers see only the support facade's `$export` surface. They cannot address `@markdown/parser` or another implementation path. A public route such as `@markdown/forms` is not a filesystem path, so it exposes only names the facade published there.
+
+### Shared files and package boundaries
+
+`@resources.moth` checks each consuming role against the support rules
+above, starting at the marker's nearest `@mod.moth` or `@entry.moth`
+ancestor. It supplies no facade. A parent can use a child's shared asset
+even when its declaration lookup selects the child's normal facade.
+A normal root beside `@package.moth` doesn't give the support facade
+access to shared files in the same owner scope.
+
+That scope stays inside one project or package build. Neither a registered
+package path nor an exact dependency alias opens the package's resource
+directories. An eligible source inside the package can select a file value
+and expose it through the public facade without letting consumers look up
+files in the package. See @../resources/#file-paths (File paths).
 
 ### Depended-on package roots do not produce pages
 
@@ -57,7 +73,7 @@ Support packages may hold reusable ordinary `#` constants and expose them throug
 
 ### Namespace limits and copied packages
 
-Local support packages stay outside the reserved Core and Builder namespaces. An importable local facade, helper or dependency alias cannot claim `core` or `builder`, compared case-insensitively. A directory name alone never triggers that rejection: entry-only modules, their private helpers, directories containing only entry modules and plain asset directories remain legal. Unrelated `html/`, `css/`, `styles/` and `web/` folders also stay legal.
+Local support packages stay outside the reserved Core and Builder namespaces. An importable local facade, helper, dependency alias or scoped resource name cannot claim `core` or `builder`, compared case-insensitively. A directory name alone never triggers that rejection: entry-only modules, their private helpers, directories containing only entry modules and plain asset directories remain legal. Unrelated `html/`, `css/`, `styles/` and `web/` folders also stay legal.
 
 A project folder whose full path matches a registered source package path, such as `core/html/` or `builder/web/site/`, collides whichever module owns it, even when it holds no importable surface. An ancestor folder such as `core/` alone stays legal. A binding-backed package has no source module, so an asset folder at a registered binding path such as `builder/web/canvas/` stays legal.
 

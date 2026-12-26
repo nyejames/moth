@@ -1,0 +1,73 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "blog/posts/first.mtf",
+    "examples/@resources.moth",
+    "examples/hello.moth",
+    "examples/views/card.mtf",
+    "examples/index.html",
+    "examples/views/index.html",
+    "blog/examples/picture.png",
+    "blog/first/examples/picture.png",
+]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = ['<h1>Shared examples</h1>', '<img src="./examples/picture.png" alt="Picture">']
+
+[[backends.html.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = ['<h1>Example blog</h1>']
+must_contain_exactly_once = ['<p>hello.moth: 17 characters</p>']
+must_not_contain = ['examples/hello.moth', '@resources.moth', 'café', '<h1>First post</h1>']
+
+[[backends.html.artifact_assertions]]
+path = "blog/first/index.html"
+kind = "html"
+must_contain = ['<h1>First post</h1>', '<img src="../../examples/picture.png" alt="Picture">']
+must_not_contain = ['<script']
+
+[[backends.html.artifact_assertions]]
+path = "examples/picture.png"
+kind = "binary"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "blog/posts/first.mtf",
+    "examples/@resources.moth",
+    "examples/hello.moth",
+    "examples/views/card.mtf",
+    "examples/index.html",
+    "examples/views/index.html",
+    "blog/examples/picture.png",
+    "blog/first/examples/picture.png",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = ['<h1>Shared examples</h1>', '<img src="./examples/picture.png" alt="Picture">']
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = ['<h1>Example blog</h1>']
+must_contain_exactly_once = ['<p>hello.moth: 17 characters</p>']
+must_not_contain = ['examples/hello.moth', '@resources.moth', 'café', '<h1>First post</h1>']
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/first/index.html"
+kind = "html"
+must_contain = ['<h1>First post</h1>', '<img src="../../examples/picture.png" alt="Picture">']
+must_not_contain = ['<script']
+
+[[backends.html_wasm.artifact_assertions]]
+path = "examples/picture.png"
+kind = "binary"

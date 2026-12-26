@@ -154,6 +154,7 @@ pub(super) fn prepare_file_value_bundle(
     let mut discovery_files = SourceDatabase::empty();
     let mut resolver =
         SingleFileReferenceResolver::new(module_root.clone(), &source_file_kinds, resource_inputs);
+    resolver.retain_linked_targets(unit.linked_targets.take());
     let mut path_fork = PathInternerFork::empty();
 
     // The entry is registered before the walk so header preparation can name the entry file by
@@ -208,6 +209,9 @@ pub(super) fn prepare_file_value_bundle(
         };
         if !visited.insert(path.clone()) {
             continue;
+        }
+        if path != unit.source_path {
+            resolver.admit_content(&path);
         }
 
         // Register immediately before preparation so every token stream receives a
@@ -323,40 +327,14 @@ pub(super) fn prepare_file_value_bundle(
                 ));
             }
         };
-        let resolved_references = {
-            let path_syntax_table = prepared.path_syntax.table();
-            let structural_references = prepared.structural_file_references.references();
-            let mut resolved_references = Vec::with_capacity(structural_references.len());
-            let mut failure = None;
-
-            for reference in structural_references {
-                let resolved = match resolver.resolve(
-                    &path,
-                    path_syntax_table,
-                    reference,
-                    string_table,
-                    &mut path_fork,
-                ) {
-                    Ok(resolved) => resolved,
-                    Err(error) => {
-                        failure = Some(error);
-                        break;
-                    }
-                };
-                for content in resolved.outcome.content() {
-                    sources
-                        .candidates
-                        .insert(content.path.clone(), content.kind);
-                    queue.push_back(QueuedSource::Content(content.clone()));
-                }
-                resolved_references.push(resolved);
-            }
-
-            match failure {
-                Some(error) => Err(error),
-                None => Ok(resolved_references),
-            }
-        };
+        let resolved_references = resolver
+            .select_source(
+                prepared.path_syntax.table(),
+                prepared.structural_file_references.references(),
+                string_table,
+                &mut path_fork,
+            )
+            .and_then(|selected| resolver.load_source(&path, selected));
         // The entry retains its lexical display path. Disk content uses the physical root
         // already established by the file-reference resolver, including native Windows spelling.
         // Both discovery and final source registration need these same two identity bases.
@@ -396,9 +374,34 @@ pub(super) fn prepare_file_value_bundle(
                 ));
             }
         };
+        for content in resolved_references
+            .iter()
+            .flat_map(|reference| reference.outcome.content())
+        {
+            sources
+                .candidates
+                .insert(content.path.clone(), content.kind);
+            queue.push_back(QueuedSource::Content(content.clone()));
+        }
         pending_references.extend(resolved_references);
+        let withdrawn = resolver.close_selections(&mut pending_references);
+        if !withdrawn.is_empty() {
+            queue.retain(|pending| {
+                if let QueuedSource::Content(input) = pending
+                    && withdrawn.contains(&input.path)
+                {
+                    if !visited.contains(&input.path) {
+                        sources.candidates.remove(&input.path);
+                    }
+                    return false;
+                }
+                true
+            });
+        }
         sources.prepared.push((path, prepared, Some(span_builder)));
     }
+
+    resolver.validate_entry(&unit.source_path, string_table)?;
 
     // The exclusive source owner holds the final canonical identities and every retained
     // original span builder. Prepared outputs travel builder-free; the compiler service installs

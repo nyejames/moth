@@ -590,7 +590,9 @@ fn directory_stage0_identifies_moth_value_without_preparing_it() {
     assert_eq!(references.len(), 1);
     assert!(matches!(
         references[0].outcome,
-        ResolvedFileReferenceOutcome::IdentifiedSourceKind
+        ResolvedFileReferenceOutcome::Diagnostic(
+            ResolvedFileReferenceFailure::MothTargetHasNoValue { .. }
+        )
     ));
 }
 
@@ -1028,10 +1030,12 @@ fn synthetic_stage0_resolves_content_and_resource_references() {
             && matches!(reference.outcome, ResolvedFileReferenceOutcome::Files(_))
     }));
     assert!(references.iter().any(|reference| {
-        reference.class == PreparedFileReferenceClass::SourceKindNoFileValue
+        reference.class == URL_FILE
             && matches!(
                 reference.outcome,
-                ResolvedFileReferenceOutcome::IdentifiedSourceKind
+                ResolvedFileReferenceOutcome::Diagnostic(
+                    ResolvedFileReferenceFailure::MothTargetHasNoValue { .. }
+                )
             )
     }));
     assert_eq!(resource_inputs.records().len(), 1);

@@ -8,7 +8,7 @@ use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tests::parse_support::URL_FILE;
+use crate::compiler_frontend::tests::parse_support::{URL_FILE, url_outcome};
 
 fn classify_one(spelling: &str) -> PreparedFileReferenceClass {
     let mut strings = StringTable::new();
@@ -49,11 +49,12 @@ fn paths_to_content_files_select_their_url_by_default() {
 }
 
 #[test]
-fn moth_is_retained_for_the_no_file_value_diagnostic() {
-    assert_eq!(
-        classify_one("helpers.moth"),
-        PreparedFileReferenceClass::SourceKindNoFileValue
-    );
+fn resource_root_moth_requests_retain_their_selection_until_ownership_is_known() {
+    assert_eq!(classify_one("helpers.moth"), URL_FILE);
+    assert!(matches!(
+        classify_one("samples/*.moth"),
+        PreparedFileReferenceClass::Files(_)
+    ));
 }
 
 #[test]
@@ -140,8 +141,8 @@ fn resolved_references_are_lookupable_by_file_and_path_handle() {
     let reference = ResolvedFileReference {
         source_file: SourceId::from_index(7),
         path_syntax,
-        class: PreparedFileReferenceClass::SourceKindNoFileValue,
-        outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
+        class: URL_FILE,
+        outcome: url_outcome("assets/logo.svg", None),
     };
 
     table
@@ -171,8 +172,8 @@ fn resolved_reference_duplicate_composite_keys_are_rejected() {
     let make_reference = || ResolvedFileReference {
         source_file: SourceId::from_index(7),
         path_syntax,
-        class: PreparedFileReferenceClass::SourceKindNoFileValue,
-        outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
+        class: URL_FILE,
+        outcome: url_outcome("assets/logo.svg", None),
     };
 
     table
@@ -201,7 +202,7 @@ fn resolved_reference_validation_rejects_class_outcome_mismatch() {
             source_file: SourceId::from_index(7),
             path_syntax,
             class: URL_FILE,
-            outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
+            outcome: ResolvedFileReferenceOutcome::NoPhysicalTarget,
         })
         .expect("first composite key should be unique");
 

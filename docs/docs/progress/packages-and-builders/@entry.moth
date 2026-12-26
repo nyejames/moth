@@ -42,13 +42,18 @@ listed = sync_navigation(sidebar_id)!
       damaged shipped sets reported as infrastructure failures), project-local
       `@package.moth` support roots and optional root facade (project-local
       `core`/`builder` claims rejected, legacy `package_folders` and default
-      `lib/` removed), builder-owned runtime packages sharing the HTML JS
-      asset/glue pipeline and the `first-party-deps` validation guard in
-      `xtask`. See @../../packages/ (Packages and dependencies) and
+      `lib/` removed). Resource-only directories follow support-package scope
+      within one project or package build. A facade can export a selected value
+      but a dependency alias grants no file access. Builder-owned runtime packages share the HTML JS
+      asset/glue pipeline. `xtask` runs the `first-party-deps` validation guard.
+      See @../../packages/ (Packages and dependencies) and
       @../../packages/core/prelude (Prelude policy).
     - **Common builder surfaces:** fixed `.moth` and `.mtf` source file kinds
       under every builder (with optional builder-registered kinds such as `.md`
-      on HTML), compile-time `@core/html` markup helpers (including `canvas`,
+      on HTML). A resource marker leaves a module in the same directory intact.
+      Without that module, examples stay raw until a nested semantic root
+      restores source ownership. Builders also support
+      compile-time `@core/html` markup helpers (including `canvas`,
       runtime drawing belongs in `@builder/web/canvas`) and `@core/css`
       (`center`, `right`, `left`, `smaller`, `medium`, `larger` fragments). See
       @../../packages/core/ (Core packages), @../../packages/core/html/
@@ -60,7 +65,12 @@ listed = sync_navigation(sidebar_id)!
       one entry and no homepage, `check` accepts zero), `moth dev` entry-error
       reporting (page-local view, hot reload, once-only terminal notice,
       structural assertion detection, completed-generation barriers, no dev
-      dependency in release), plain Markdown `.md` assets rendered by
+      dependency in release). HTML-JS and static HTML-Wasm place shared assets
+      once. URLs use each page's public address and the configured site origin
+      where a single relative base won't work. In HTML-JS dev builds both
+      notify and polling recover after missing files, directories or invalid
+      markers without replacing the last good output on failure. HTML supports
+      plain Markdown `.md` assets rendered by
       `::Content` (no Moth syntax, templates or frontmatter)
       and compile-time `@builder/web/site` URL helpers (`root` and `url`
       compose strings only, route validation, encoding and matching are outside

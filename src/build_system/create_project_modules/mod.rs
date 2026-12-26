@@ -82,7 +82,11 @@ pub(super) use module_inventory::{
     ModuleCompilationSchedule, discover_all_modules_in_project_with_check_only,
 };
 
+#[cfg(test)]
+pub(crate) use project_structure_diagnostics::validate_selected_source;
 pub(crate) use source_loading::extract_source_code;
+#[cfg(test)]
+pub(crate) use source_tree_index::{LinkedSourceTargets, collect_template_paths};
 
 #[cfg(test)]
 pub(crate) use crate::projects::settings;

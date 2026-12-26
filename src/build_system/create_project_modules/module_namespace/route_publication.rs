@@ -7,21 +7,30 @@
 //! ambiguity tables without exposing a second route registry.
 
 use super::super::facade_route_prepass::FacadeRouteIndex;
-use super::super::module_identity::{ModuleId, ModuleIdentityTable};
+use super::super::module_identity::ModuleId;
+use super::super::project_structure_diagnostics::{
+    capture_structure_diagnostic, non_utf8_filesystem_name_error,
+};
 use super::super::source_loading::SelectedSourceTextMap;
 use super::super::source_package_discovery::SourcePackageBoundaryIndexes;
-use super::super::source_tree_index::SourceTreeIndex;
+use super::super::source_tree_index::{SourceTreeIndex, fold_resource_name};
 use super::{ModuleNamespace, ModuleNamespaceSet, NamespaceEntry};
 
 use crate::build_system::package_selection::PackageRootBindings;
 use crate::builder_surface::package_metadata::package_paths_overlap;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, token_lexical};
+use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    imports, project_config, token_lexical,
+};
 use crate::compiler_frontend::compiler_messages::{
-    CompilerStage, DiagnosticBag, PreparedFailure, SourceSpanCapacityResource,
+    CompilerStage, DiagnosticBag, InvalidConfigReason, PreparedFailure, SourceSpanCapacityResource,
 };
 use crate::compiler_frontend::headers::public_export_route_conflicts::{
     fold_route_spelling, try_intern_route_spelling,
+};
+use crate::compiler_frontend::project_globals::{
+    PROJECT_GLOBALS_DEPENDENCY_NAME, claims_project_globals_name,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, PublicExportRoute, StablePackageIdentity,
@@ -29,6 +38,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::source::{
     FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceSpan,
 };
+use crate::compiler_frontend::source_packages::root_file::RESOURCE_ROOT_FILE_NAME;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -275,6 +285,7 @@ pub(in crate::build_system::create_project_modules) type PackageRouteSources<'a>
 /// registered prefix. Transitive packages contribute no claim here.
 pub(super) fn validate_package_root_bindings(
     namespaces: &[ModuleNamespace],
+    source_tree_index: &SourceTreeIndex,
     bindings: Option<&PackageRootBindings>,
     package_boundary_indexes: &SourcePackageBoundaryIndexes,
     binding_package_paths: &BTreeSet<String>,
@@ -294,17 +305,27 @@ pub(super) fn validate_package_root_bindings(
                     .iter()
                     .find(|(key, _)| package_paths_overlap(key, root))
             });
-            let overlaps = local_claim.is_some()
+            let marker =
+                source_tree_index.first_visible_resource_root_named(first_path_component(root));
+            let overlaps = marker.is_some()
+                || local_claim.is_some()
                 || package_boundary_indexes
                     .shared_prefixes()
                     .chain(binding_package_paths.iter().map(String::as_str))
                     .any(|prefix| package_paths_overlap(prefix, root));
-            overlaps.then_some((root, binding, local_claim))
+            overlaps.then_some((root, binding, local_claim, marker))
         })
-        .min_by_key(|(_, binding, _)| binding.declaration_index);
-    let Some((root, binding, local_claim)) = first_collision else {
+        .min_by_key(|(_, binding, _, _)| binding.declaration_index);
+    let Some((root, binding, local_claim, marker)) = first_collision else {
         return Ok(());
     };
+    // A co-located facade already gives the alias diagnostic a related source label.
+    // Prefer that authored site to a marker's path-only claim.
+    if let (None, Some(directory)) = (local_claim, marker) {
+        return Err(RoutePublicationFailure::single_domain(
+            resource_root_collision(directory, Path::new(root), Some(binding.span)),
+        ));
+    }
 
     // The binding span comes from the consumer's config, and any local competitor also
     // belongs to the consumer's database.
@@ -329,6 +350,132 @@ pub(super) fn validate_package_root_bindings(
     }))
 }
 
+fn first_path_component(path: &str) -> &str {
+    path.split_once('/').map_or(path, |(first, _)| first)
+}
+
+/// A marker has no source slot. Keep its physical path alongside the competing claim,
+/// and retain any authored operand in the publishing boundary's source domain.
+fn resource_root_collision(
+    directory: &Path,
+    other: &Path,
+    span: Option<SourceSpan>,
+) -> PreparedFailure {
+    let mut strings = StringTable::new();
+    let mut builder = DiagnosticStringBuilder::new(&mut strings);
+    let reason = InvalidConfigReason::ResourceRootCollision {
+        marker: builder.intern_path(&directory.join(RESOURCE_ROOT_FILE_NAME)),
+        other: builder.intern_path(other),
+    };
+    capture_structure_diagnostic(
+        project_config::invalid_config_reason(None, reason, span),
+        &mut strings,
+    )
+}
+
+/// Compare only the roots visible to this consumer. The temporary folded keys detect
+/// marker/marker overlap without adding any file access or declaration lookup target.
+pub(super) fn validate_resource_root_claims(
+    namespace: &ModuleNamespace,
+    index: &SourceTreeIndex,
+    consumer: ModuleId,
+    routes: &FacadeRouteIndex,
+    packages: &SourcePackageBoundaryIndexes,
+    binding_paths: &BTreeSet<String>,
+) -> Result<(), PreparedFailure> {
+    let mut roots = BTreeMap::new();
+    for directory in index.visible_resource_roots(consumer) {
+        let key = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| non_utf8_filesystem_name_error(directory, "resource root name"))?;
+        let folded = fold_resource_name(key);
+        if let Some(&first) = roots.get(folded.as_ref()) {
+            return Err(resource_root_collision(
+                first,
+                &directory.join(RESOURCE_ROOT_FILE_NAME),
+                None,
+            ));
+        }
+        if claims_project_globals_name(key) {
+            return Err(resource_root_collision(
+                directory,
+                Path::new(PROJECT_GLOBALS_DEPENDENCY_NAME),
+                None,
+            ));
+        }
+        // A registered root covers all its public routes. Exact packages participate
+        // only under direct bindings, validated in config declaration order above.
+        if let Some(prefix) = packages
+            .shared_prefixes()
+            .find(|prefix| fold_resource_name(first_path_component(prefix)) == folded)
+        {
+            let facade = packages
+                .get(prefix)
+                .and_then(SourceTreeIndex::package_public_root_file)
+                .expect("each indexed source package has a root support facade");
+            return Err(resource_root_collision(directory, facade, None));
+        }
+        if let Some(prefix) = binding_paths
+            .iter()
+            .find(|prefix| fold_resource_name(first_path_component(prefix)) == folded)
+        {
+            return Err(resource_root_collision(directory, Path::new(prefix), None));
+        }
+        roots.insert(folded, directory);
+    }
+    if roots.is_empty() {
+        return Ok(());
+    }
+
+    let matching_root = |key: &str| {
+        let component = fold_resource_name(first_path_component(key));
+        roots.get(component.as_ref()).copied()
+    };
+    for (key, entry) in &namespace.entries {
+        if let NamespaceEntry::SameModuleSource { source_index }
+        | NamespaceEntry::SameModuleProvider { source_index } = entry
+            && let Some(directory) = matching_root(key)
+        {
+            return Err(resource_root_collision(
+                directory,
+                index.source(*source_index).canonical_path(),
+                None,
+            ));
+        }
+    }
+
+    // The retained lookup entry alone would hide other facades behind an ambiguous base.
+    // Every concrete route has its facade's first component, so checking each claimant
+    // also catches nested routes without planning or parsing them a second time.
+    for (key, claimants) in &namespace.facade_claimants {
+        let Some(directory) = matching_root(key) else {
+            continue;
+        };
+        for &(target, surface) in claimants {
+            let module = index.module_identities().record(target);
+            if module.root_directory() == directory
+                || (surface == ModuleRootRole::Normal
+                    && key.contains('/')
+                    && module.root_directory().starts_with(directory))
+            {
+                // A semantic cut beneath a raw directory keeps its physical module path.
+                continue;
+            }
+            let facade = module
+                .root_file(surface)
+                .expect("only present surfaces publish facade claims");
+            let operand = routes
+                .routes(target, surface)
+                .iter()
+                .find(|claim| !claim.route.is_root())
+                .map(|claim| claim.span);
+            return Err(resource_root_collision(directory, facade, operand));
+        }
+    }
+    Ok(())
+}
+
 /// Insert every declared route of every visible facade into one boundary's module namespaces.
 ///
 /// WHAT: for each consumer namespace, plans `<facade-key>/<route>` entries only for facades whose
@@ -344,7 +491,7 @@ pub(super) fn validate_package_root_bindings(
 /// defer a registered-package overlap until later packages publish their root facades.
 pub(super) fn insert_facade_route_entries(
     namespaces: &mut [ModuleNamespace],
-    identities: &ModuleIdentityTable,
+    index: &SourceTreeIndex,
     routes: &FacadeRouteIndex,
     package_boundary_indexes: &SourcePackageBoundaryIndexes,
     binding_package_paths: &BTreeSet<String>,
@@ -355,8 +502,17 @@ pub(super) fn insert_facade_route_entries(
         .shared_prefixes()
         .collect::<Vec<_>>();
 
-    for module_id in identities.module_ids() {
+    for module_id in index.module_identities().module_ids() {
         let namespace = &mut namespaces[module_id.index()];
+        validate_resource_root_claims(
+            namespace,
+            index,
+            module_id,
+            routes,
+            package_boundary_indexes,
+            binding_package_paths,
+        )
+        .map_err(RoutePublicationFailure::single_domain)?;
         let (planned, ambiguous_plans) = planned_route_entries(namespace, routes);
         // Validation covers ambiguous-base claims too: a route that a healthy child facade or a
         // registered package already owns cannot stay latent behind the base ambiguity.

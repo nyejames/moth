@@ -21,4 +21,8 @@ Declarations authored in `@mod.moth`, `@package.moth` or `@entry.moth` remain lo
 
 `@mod.moth` publishes the normal API and `@package.moth` publishes the support API. `@entry.moth` publishes none. Resolution never falls back from one facade to another.
 
+A folder can also have an `@resources.moth` marker. This shares files
+separately from the API, so it doesn't make any declarations public.
+See @../resources/#file-paths (File paths).
+
 See @#module-visibility (Module visibility) and @#project-local-packages (Project-local packages).

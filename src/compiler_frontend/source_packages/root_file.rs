@@ -63,6 +63,8 @@ pub(crate) const NORMAL_ROOT_FILE_NAME: &str = "@mod.moth";
 pub(crate) const SUPPORT_ROOT_FILE_NAME: &str = "@package.moth";
 /// The one executable entry root filename.
 pub(crate) const ENTRY_ROOT_FILE_NAME: &str = "@entry.moth";
+/// A resource boundary, never a semantic module role.
+pub(crate) const RESOURCE_ROOT_FILE_NAME: &str = "@resources.moth";
 
 /// The fixed root role of one authored root filename, or `None` for every other file.
 ///
@@ -89,17 +91,12 @@ pub(crate) fn file_name_is_config_file(file_name: &str) -> bool {
     file_name == CONFIG_FILE_NAME
 }
 
-/// Whether a `.moth` filename uses a special marker outside the accepted root/config vocabulary.
-///
-/// WHAT: recognizes a case-sensitive `.moth` stem that starts with `@`, `+` or `#` but is not
-///       exactly `@mod.moth`, `@package.moth`, `@entry.moth` or the build-only `@config.moth`.
-/// WHY: Stage 0 discovery, synthetic single-file selection and helper-name inventory must agree
-///      that these spellings are invalid authored root markers, never ordinary helpers. The
-///      recognition is exact: case variants such as `@Entry.moth` and `@Config.moth` are invalid.
-///      `@config.moth` is reserved as the build-only config source, so it must be recognized here
-///      before the generic `@` marker rejection even though it carries no module-root role.
+/// Reject unknown special names without assigning a semantic role to config or resource markers.
 pub(crate) fn file_name_is_invalid_module_root_marker(file_name: &str) -> bool {
-    if module_root_role_for_file_name(file_name).is_some() || file_name_is_config_file(file_name) {
+    if file_name_is_module_root_file(file_name)
+        || file_name_is_config_file(file_name)
+        || file_name == RESOURCE_ROOT_FILE_NAME
+    {
         return false;
     }
 

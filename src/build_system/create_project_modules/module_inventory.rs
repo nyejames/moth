@@ -1207,6 +1207,7 @@ fn prepare_check_only_module(
             let resolved = syntax.resolve_file_reference(
                 &mut file_reference_resolver,
                 owner_module_id,
+                consumer_role,
                 prepared_output.path_syntax.table(),
                 file_reference,
                 &mut discovered_sources,
@@ -1678,6 +1679,7 @@ fn discover_modules_serial_provider_capable(
                 let resolved = syntax.resolve_file_reference(
                     &mut file_reference_resolver,
                     seed.module_id,
+                    consumer_role,
                     prepared_output.path_syntax.table(),
                     file_reference,
                     &mut discovered_content_sources,

@@ -6,6 +6,10 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### Benchmark launcher ignores Cargo's target directory
+
+- Confirmed: with `CARGO_TARGET_DIR` pointing to a shared target, `just validate-full` builds the release compiler there but `xtask/src/compiler_binary.rs` looks for `target/release/moth` under the worktree and reports a missing binary. Use Cargo's resolved executable path for launch and check the profiling path too.
+
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.

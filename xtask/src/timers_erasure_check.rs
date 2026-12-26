@@ -315,6 +315,7 @@ fn is_allowed_wall_clock_source(relative: &str) -> bool {
             | "src/projects/dev_server/build_loop.rs"
             | "src/projects/dev_server/tests/http_tests.rs"
             | "src/projects/dev_server/tests/sse_tests.rs"
+            | "src/projects/dev_server/tests/watch_tests.rs"
             | "xtask/src/process_runner.rs"
             | "xtask/src/profile/runner.rs"
     )

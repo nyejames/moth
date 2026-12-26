@@ -4,8 +4,8 @@
 //! [`SourceTreeIndex`]. Each canonical module becomes one node carrying its `ModuleId`,
 //! stable origin, root role, root files, nearest structural parent and structural dependency
 //! edges. The graph classifies `@entry.moth` entry candidates and the project package support
-//! surface, encodes strict scoped-support visibility as a query, and exposes deterministic dependency-edge
-//! insertion, an explicit construction-to-completion phase transition that freezes
+//! surface and shares consumer-position checks for support and resource roots. It exposes
+//! deterministic dependency-edge insertion, a construction-to-completion transition that freezes
 //! provider/consumer adjacency into sorted `Vec<ModuleId>` storage, and topological compile waves
 //! over those frozen provider-before-consumer edges. Source records and ownership remain in
 //! `SourceTreeIndex`.
@@ -944,45 +944,87 @@ fn support_is_visible_for_role(
     consumer_id: ModuleId,
     consumer_role: ModuleRootRole,
 ) -> bool {
-    if !topology.has_support_surface(support_id) {
+    if !topology.has_support_surface(support_id) || consumer_id == support_id {
         return false;
     }
 
-    let Some(owner) = nearest_normal_ancestor(topology, support_id) else {
+    let Some(owner) = nearest_normal_module(topology, topology.nearest_parent(support_id)) else {
+        return false;
+    };
+    consumer_position_is_visible(topology, owner, consumer_id, consumer_role)
+        && !is_ancestor_of(topology, support_id, consumer_id)
+}
+
+/// Namespace collision checks need the widest position available to any root of the module.
+pub(super) fn resource_root_is_visible(
+    identities: &ModuleIdentityTable,
+    directory: &Path,
+    consumer_id: ModuleId,
+) -> bool {
+    resource_root_is_visible_for_role(
+        identities,
+        directory,
+        consumer_id,
+        module_consumer_role(identities, consumer_id),
+    )
+}
+
+/// The directory is a canonical marker directory from this boundary's index. It need not
+/// have a module, so exclude its entire private subtree by path before consulting ancestry.
+pub(super) fn resource_root_is_visible_for_role(
+    identities: &ModuleIdentityTable,
+    directory: &Path,
+    consumer_id: ModuleId,
+    role: ModuleRootRole,
+) -> bool {
+    let consumer = identities.record(consumer_id);
+    if consumer.root_directory().starts_with(directory) {
+        return false;
+    }
+
+    // Start strictly above the marker even if it shares a directory with a normal root.
+    let parent = directory
+        .parent()
+        .and_then(|path| identities.nearest_module_for_directory(path));
+    let Some(owner) = nearest_normal_module(identities, parent) else {
         return false;
     };
 
+    let visible = |role| consumer_position_is_visible(identities, owner, consumer_id, role);
+    if role == ModuleRootRole::Shared {
+        consumer
+            .root_files()
+            .present()
+            .all(|(role, _)| visible(role))
+    } else {
+        visible(role)
+    }
+}
+
+/// Callers exclude the claim's private subtree. A support consumer also needs a normal
+/// owner strictly below the claim's owner.
+fn consumer_position_is_visible(
+    topology: &impl SupportVisibilityTopology,
+    owner: ModuleId,
+    consumer_id: ModuleId,
+    consumer_role: ModuleRootRole,
+) -> bool {
     match consumer_role {
-        // An entry root publishes no normal surface but is a normal-position consumer: it sees
-        // the support packages its normal position can reach.
         ModuleRootRole::Normal | ModuleRootRole::Entry => {
-            consumer_id != support_id
-                && (consumer_id == owner
-                    || (is_ancestor_of(topology, owner, consumer_id)
-                        && !is_ancestor_of(topology, support_id, consumer_id)))
+            consumer_id == owner || is_ancestor_of(topology, owner, consumer_id)
         }
-
         ModuleRootRole::Support => {
-            let Some(consumer_owner) = nearest_normal_ancestor(topology, consumer_id) else {
-                return false;
-            };
-
-            consumer_id != support_id
-                && consumer_owner != owner
-                && is_ancestor_of(topology, owner, consumer_owner)
-                && !is_ancestor_of(topology, support_id, consumer_id)
+            nearest_normal_module(topology, topology.nearest_parent(consumer_id))
+                .is_some_and(|consumer_owner| is_ancestor_of(topology, owner, consumer_owner))
         }
-
         ModuleRootRole::Shared | ModuleRootRole::SyntheticProjectContext => false,
     }
 }
 
-fn nearest_normal_ancestor(
+fn nearest_normal_module(
     topology: &impl SupportVisibilityTopology,
-    module_id: ModuleId,
+    mut current: Option<ModuleId>,
 ) -> Option<ModuleId> {
-    let mut current = topology.nearest_parent(module_id);
-
     while let Some(parent) = current {
         if topology.occupies_normal_position(parent) {
             return Some(parent);

@@ -1,14 +1,14 @@
 //! Invariants for the build-owned, byte-free resource input registry.
 
 use crate::build_system::create_project_modules::resource_inputs::{
-    ResourceContentState, ResourceInputRegistry,
+    ResourceContentState, ResourceInputRegistry, ScopedResourceGrant,
 };
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::paths::file_references::{FileSnapshot, ResourceSourceId};
 use crate::compiler_frontend::paths::module_resources::ResourceSourceAssociation;
 use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
+    PortableResourcePath, StableResourceOriginId, StableResourceOwnerId,
 };
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
@@ -120,15 +120,32 @@ fn live_source_hash_and_read_reuse_one_cached_filesystem_read() {
 #[test]
 fn a_compile_time_read_fixes_the_published_version() {
     let directory = tempfile::tempdir().expect("should create resource input directory");
-    let path = directory.path().join("guide.md");
+    let normal_ancestor = directory.path().canonicalize().unwrap();
+    let root = normal_ancestor.join("examples");
+    fs::create_dir(&root).unwrap();
+    fs::write(normal_ancestor.join("@entry.moth"), "").unwrap();
+    let path = root.join("guide.md");
+    fs::write(root.join("@resources.moth"), "").expect("should write the resource marker");
     fs::write(&path, "first").expect("should write resource");
 
     let mut registry = ResourceInputRegistry::new();
     let source = registry.register_source(path.clone());
+    registry.retain_scoped_read(
+        source,
+        ScopedResourceGrant {
+            root: &root,
+            build_root: &normal_ancestor,
+            normal_ancestor: &normal_ancestor,
+            normal_roots: [None, None],
+        },
+        Path::new("guide.md"),
+    );
     let snapshot = registry
         .read_snapshot(source)
         .expect("selected bytes should load");
-    fs::write(&path, "second").expect("should edit resource");
+    fs::write(root.join("@resources.moth"), "invalid").expect("should invalidate the marker");
+    fs::write(root.join("@mod.moth"), "").expect("should change the owner to a semantic root");
+    fs::write(&path, "private replacement").expect("should edit resource");
 
     assert_eq!(snapshot.as_bytes(), b"first");
     assert_eq!(
@@ -140,6 +157,89 @@ fn a_compile_time_read_fixes_the_published_version() {
         registry.read_source(source).expect("resource should emit"),
         b"first"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_a_shared_physical_read_keeps_the_source_kind_of_its_alias() {
+    let directory = tempfile::tempdir().unwrap();
+    let normal_ancestor = directory.path().canonicalize().unwrap();
+    let root = normal_ancestor.join("examples");
+    fs::write(normal_ancestor.join("@entry.moth"), "").unwrap();
+    let target = root.join("sample.txt");
+    let aliases = root.join("aliases");
+    let staging = root.join("staging");
+    fs::create_dir_all(&aliases).unwrap();
+    fs::create_dir_all(staging.join("deep")).unwrap();
+    fs::write(&target, b"example").unwrap();
+    fs::write(root.join("@resources.moth"), "").unwrap();
+    let hop = staging.join("deep/hop");
+    std::os::unix::fs::symlink(&target, &hop).unwrap();
+    std::os::unix::fs::symlink(&hop, aliases.join("sample.moth")).unwrap();
+
+    let mut registry = ResourceInputRegistry::new();
+    let ordinary_name = registry.register_source(target.clone());
+    registry.retain_scoped_read(
+        ordinary_name,
+        ScopedResourceGrant {
+            root: &root,
+            build_root: &normal_ancestor,
+            normal_ancestor: &normal_ancestor,
+            normal_roots: [None, None],
+        },
+        Path::new("sample.txt"),
+    );
+    let source_name = registry.register_source(target.clone());
+    registry.retain_scoped_read(
+        source_name,
+        ScopedResourceGrant {
+            root: &root,
+            build_root: &normal_ancestor,
+            normal_ancestor: &normal_ancestor,
+            normal_roots: [None, None],
+        },
+        Path::new("aliases/sample.moth"),
+    );
+
+    fs::write(root.join("@entry.moth"), "").unwrap();
+    fs::write(&target, b"protected new bytes").unwrap();
+    let failure = registry.read_source(ordinary_name).unwrap_err();
+    assert_eq!(failure.host_path.as_deref(), Some(target.as_path()));
+    assert!(failure.message.contains("@entry.moth"), "{failure:?}");
+
+    fs::remove_file(root.join("@entry.moth")).unwrap();
+    let nested_marker = aliases.join("@resources.moth");
+    fs::write(&nested_marker, "").unwrap();
+    let failure = registry.read_source(ordinary_name).unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains(&portable_path_text(&nested_marker)),
+        "{failure:?}"
+    );
+
+    fs::remove_file(nested_marker).unwrap();
+    for name in ["@resources.moth", "@package.moth"] {
+        let cut = staging.join(name);
+        fs::write(&cut, "").unwrap();
+        let failure = registry.read_source(source_name).unwrap_err();
+        assert!(
+            failure.message.contains(&portable_path_text(&cut)),
+            "{failure:?}"
+        );
+        fs::remove_file(cut).unwrap();
+    }
+    let hidden = root.join("_private");
+    fs::create_dir(&hidden).unwrap();
+    std::os::unix::fs::symlink(&target, hidden.join("hop")).unwrap();
+    fs::remove_file(&hop).unwrap();
+    std::os::unix::fs::symlink(hidden.join("hop"), &hop).unwrap();
+    let failure = registry.read_source(source_name).unwrap_err();
+    assert_eq!(failure.host_path.as_deref(), Some(target.as_path()));
+    fs::remove_file(&hop).unwrap();
+    std::os::unix::fs::symlink(&target, &hop).unwrap();
+    fs::write(&target, b"fresh example").unwrap();
+    assert_eq!(registry.read_source(source_name).unwrap(), b"fresh example");
 }
 
 /// A version another owner read reaches the download, and never replaces an earlier read.
@@ -393,16 +493,24 @@ fn association_batch_preflight_failure_leaves_registry_unchanged() {
 }
 
 #[test]
-fn equal_origins_cannot_attach_to_different_sources() {
+fn resource_root_equal_origins_cannot_attach_to_different_sources() {
     let mut registry = ResourceInputRegistry::new();
-    let first = registry.register_source(Path::new("/project/assets/first.svg").to_path_buf());
+    let first = registry.register_source(Path::new("/project/assets/logo.svg").to_path_buf());
     let second = registry.register_source(Path::new("/project/assets/second.svg").to_path_buf());
-    let resource_origin = origin("assets/logo.svg");
+    let resource_origin = StableResourceOriginId::new(
+        StableResourceOwnerId::ResourceRoot {
+            package: StablePackageIdentity::project_local("site"),
+            directory: "assets".to_owned(),
+        },
+        PortableResourcePath::from_relative_logical_path(Path::new("logo.svg")).unwrap(),
+    );
 
     attach_origin(&mut registry, resource_origin.clone(), first)
         .expect("the first source attachment should succeed");
-    let error = attach_origin(&mut registry, resource_origin, second)
+    attach_origin(&mut registry, resource_origin.clone(), first).unwrap();
+    let error = attach_origin(&mut registry, resource_origin.clone(), second)
         .expect_err("one stable origin must not point at two physical sources");
+    assert_eq!(registry.source_for_origin(&resource_origin), Some(first));
     assert!(
         error.message.contains("attached to source ID"),
         "disagreement must be a compiler error with source ownership context: {}",

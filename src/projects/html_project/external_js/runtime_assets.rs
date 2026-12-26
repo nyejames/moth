@@ -105,7 +105,7 @@ fn uses_deferred_installed_alias(asset: &RuntimeAssetIdentity) -> bool {
         StableResourceOwnerId::Provider(owner) => {
             owner.package().origin() == PackageOrigin::Builder
         }
-        StableResourceOwnerId::Module(_) => false,
+        StableResourceOwnerId::Module(_) | StableResourceOwnerId::ResourceRoot { .. } => false,
     }
 }
 

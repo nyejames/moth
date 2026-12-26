@@ -132,6 +132,7 @@ pub(crate) fn content_outcome<Content>(
 ) -> ResolvedFileReferenceOutcome<Content> {
     ResolvedFileReferenceOutcome::Files(vec![ResolvedFileMember {
         owner_relative_path: portable_resource_path(path),
+        scoped_owner: None,
         content: Some(content),
         resource: None,
         snapshot: None,
@@ -145,6 +146,7 @@ pub(crate) fn url_outcome<Content>(
 ) -> ResolvedFileReferenceOutcome<Content> {
     ResolvedFileReferenceOutcome::Files(vec![ResolvedFileMember {
         owner_relative_path: portable_resource_path(path),
+        scoped_owner: None,
         content: None,
         resource,
         snapshot: None,
@@ -179,9 +181,6 @@ fn test_file_value_resolution_services(
             | PreparedFileReferenceClass::GeneratedLink
             | PreparedFileReferenceClass::Extensionless => {
                 ResolvedFileReferenceOutcome::NoPhysicalTarget
-            }
-            PreparedFileReferenceClass::SourceKindNoFileValue => {
-                ResolvedFileReferenceOutcome::IdentifiedSourceKind
             }
             PreparedFileReferenceClass::File(_) | PreparedFileReferenceClass::Files(_) => {
                 ResolvedFileReferenceOutcome::Diagnostic(

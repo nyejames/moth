@@ -2573,9 +2573,202 @@ fn logo_origins(project: &CompiledProject) -> impl Iterator<Item = ResourceOrigi
 }
 
 #[test]
+fn resource_root_sdk_preserves_owner_directories_without_fabricating_modules() {
+    let project = tempfile::tempdir().unwrap();
+    write_logo_project(project.path());
+    for name in ["assets", "other"] {
+        fs::write(project.path().join(name).join("@resources.moth"), "").unwrap();
+    }
+    let builder = ContentBuilder(|project: &CompiledProject| {
+        let mut origins = logo_origins(project);
+        let first = origins.next().unwrap();
+        assert!(first == origins.next().unwrap());
+        let second = origins.next().unwrap();
+        assert!(first != second);
+        for (origin, directory) in [(first, "assets"), (second, "other")] {
+            assert_eq!(origin.package_name(), "docs");
+            assert_eq!(origin.owner_directory(), Some(directory));
+            assert_eq!(origin.logical_path(), "logo.svg");
+            assert_eq!(origin.module_path(), None);
+            assert_eq!(origin.provider_kind(), None);
+        }
+        let mut outputs = BuildArtifacts::new();
+        outputs.add_resource("logo.svg", first).unwrap();
+        let error = outputs.add_resource("logo.svg", second).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Build);
+        let [related] = error.related_sites() else {
+            panic!("{error}");
+        };
+        let primary = error.primary_site().unwrap();
+        assert_eq!(primary.path(), related.path());
+        let entry = primary.path().unwrap();
+        assert!(entry.ends_with("@entry.moth"));
+        let source = fs::read_to_string(entry).unwrap();
+        let line = "[:[@assets/logo.svg]]\n".len();
+        assert!(related.byte_range().start < line);
+        assert!((2 * line..source.len()).contains(&primary.byte_range().start));
+        for path in ["assets/logo.svg", "other/logo.svg"] {
+            assert!(error.to_string().contains(path), "{error}");
+        }
+        outputs.add_resource("second.svg", second).unwrap();
+        outputs
+    });
+    let built = build_project(&builder, BuildRequest::new(project.path())).unwrap();
+    fs::write(
+        project.path().join("other/@resources.moth"),
+        "-- valid edit",
+    )
+    .unwrap();
+    fs::write(project.path().join("other/logo.svg"), b"updated").unwrap();
+    let output = built.write_outputs().unwrap();
+    assert_eq!(
+        fs::read(output.output_root().join("second.svg")).unwrap(),
+        b"updated"
+    );
+    assert_eq!(
+        fs::read(output.output_root().join("logo.svg")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn resource_root_sdk_rejects_changed_authority_before_writing_outputs() {
+    for change in [
+        "root module",
+        "root config",
+        "nested module",
+        "nested resource marker",
+        "new normal ancestor",
+        "new entry ancestor",
+        "removed granting entry",
+        #[cfg(unix)]
+        "redirected granting entry",
+        #[cfg(unix)]
+        "linked ancestor config",
+        #[cfg(unix)]
+        "linked config above grant",
+        "invalid marker",
+        "removed marker",
+        "non-regular marker",
+        "non-regular target",
+        #[cfg(unix)]
+        "substituted target",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let mut owner = project.path().to_path_buf();
+        if change == "linked config above grant" {
+            owner.push("site");
+            fs::create_dir(&owner).unwrap();
+        }
+        write_config(project.path());
+        fs::write(
+            owner.join("@entry.moth"),
+            "[:[@examples/nested/hello.moth]]\n",
+        )
+        .unwrap();
+        let group = owner.join("group");
+        let examples = group.join("examples");
+        let nested = examples.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let marker = examples.join("@resources.moth");
+        let target = nested.join("hello.moth");
+        fs::write(&marker, "-- note").unwrap();
+        fs::write(&target, b"original example").unwrap();
+
+        let page_bytes = Cell::new(&b"last page"[..]);
+        let builder = ContentBuilder(|project: &CompiledProject| {
+            let example = logo_origins(project).next().unwrap();
+            let mut outputs = BuildArtifacts::new();
+            outputs.add("index.html", page_bytes.get()).unwrap();
+            outputs.add_resource("example.moth", example).unwrap();
+            outputs
+        });
+        let request = BuildRequest::new(project.path());
+        let built = build_project(&builder, request.clone()).unwrap();
+        fs::write(&target, b"public example").unwrap();
+        let published = built.write_outputs().unwrap();
+        let output_root = published.output_root();
+        let manifest = read_manifest(output_root);
+        assert_eq!(
+            fs::read(output_root.join("example.moth")).unwrap(),
+            b"public example"
+        );
+
+        page_bytes.set(b"new page");
+        let built = build_project(&builder, request).unwrap();
+        fs::write(&target, b"private replacement").unwrap();
+        match change {
+            "root module" => fs::write(examples.join("@mod.moth"), "").unwrap(),
+            "root config" => fs::write(examples.join("@config.moth"), "").unwrap(),
+            "nested module" => fs::write(nested.join("@package.moth"), "").unwrap(),
+            "nested resource marker" => fs::write(nested.join("@resources.moth"), "").unwrap(),
+            "new normal ancestor" => fs::write(group.join("@mod.moth"), "").unwrap(),
+            "new entry ancestor" => fs::write(group.join("@entry.moth"), "").unwrap(),
+            "removed granting entry" => {
+                fs::remove_file(project.path().join("@entry.moth")).unwrap()
+            }
+            #[cfg(unix)]
+            "redirected granting entry" => {
+                let entry = project.path().join("@entry.moth");
+                fs::remove_file(&entry).unwrap();
+                std::os::unix::fs::symlink(std::env::current_exe().unwrap(), entry).unwrap();
+            }
+            #[cfg(unix)]
+            "linked ancestor config" => {
+                std::os::unix::fs::symlink(&target, group.join("@config.moth")).unwrap();
+            }
+            #[cfg(unix)]
+            "linked config above grant" => {
+                let config = project.path().join("@config.moth");
+                fs::remove_file(&config).unwrap();
+                std::os::unix::fs::symlink(&target, config).unwrap();
+            }
+            "invalid marker" => fs::write(&marker, "invalid").unwrap(),
+            "removed marker" => fs::remove_file(&marker).unwrap(),
+            "non-regular marker" => {
+                fs::remove_file(&marker).unwrap();
+                fs::create_dir(&marker).unwrap();
+            }
+            "non-regular target" => {
+                fs::remove_file(&target).unwrap();
+                fs::create_dir(&target).unwrap();
+            }
+            #[cfg(unix)]
+            "substituted target" => {
+                fs::remove_file(&target).unwrap();
+                std::os::unix::fs::symlink(project.path().join("@entry.moth"), &target).unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        let error = built
+            .write_outputs()
+            .expect_err("a stale build must not write any output");
+        assert_eq!(error.kind(), ErrorKind::Infrastructure, "{change}: {error}");
+        assert!(
+            error.to_string().contains("hello.moth"),
+            "{change}: {error}"
+        );
+        assert_eq!(
+            fs::read(output_root.join("index.html")).unwrap(),
+            b"last page",
+            "{change}"
+        );
+        assert_eq!(
+            fs::read(output_root.join("example.moth")).unwrap(),
+            b"public example",
+            "{change}"
+        );
+        assert_eq!(read_manifest(output_root), manifest, "{change}");
+    }
+}
+
+#[test]
 fn resource_reservations_share_artefact_path_checks_and_defer_reads_until_publication() {
     let directory = tempfile::tempdir().unwrap();
     write_logo_project(directory.path());
+    let marker = directory.path().join("assets/@resources.moth");
+    fs::write(&marker, "").unwrap();
     let request = BuildRequest::new(directory.path());
     let builder = ContentBuilder(|project: &CompiledProject| {
         let mut origins = logo_origins(project);
@@ -2651,10 +2844,10 @@ fn resource_reservations_share_artefact_path_checks_and_defer_reads_until_public
     assert_eq!(fs::read(&published).unwrap(), b"updated");
 
     let empty = ContentBuilder(|_: &CompiledProject| BuildArtifacts::new());
-    build_project(&empty, request)
-        .unwrap()
-        .write_outputs()
-        .unwrap();
+    let built = build_project(&empty, request).unwrap();
+    fs::write(&marker, "invalid").unwrap();
+    fs::remove_file(directory.path().join("assets/logo.svg")).unwrap();
+    built.write_outputs().unwrap();
     assert_path_missing(&published);
     assert!(!read_manifest(outputs.output_root()).contains("logo.svg"));
 }

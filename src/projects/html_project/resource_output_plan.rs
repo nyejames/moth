@@ -433,28 +433,22 @@ impl HtmlResourceOutputPlan {
     }
 
     fn output_path_for_origin(&self, origin: &StableResourceOriginId) -> PathBuf {
-        match origin.owner() {
-            StableResourceOwnerId::Module(module_origin) => {
-                let package = module_origin.package();
-                let package_relative_path = package_relative_path(
-                    module_origin.logical_module_path(),
-                    origin.logical_path().as_str(),
-                );
-
-                if package.origin() == PackageOrigin::ProjectLocal
-                    && package.name() == self.project_name
-                {
-                    package_relative_path
-                } else {
-                    package_output_prefix(package).join(package_relative_path)
-                }
-            }
-            StableResourceOwnerId::Provider(_) => {
-                // A provider's logical path is its declared stable output path. Provider metadata
-                // is deliberately not converted into a guessed package-relative filesystem path.
-                PathBuf::from(origin.logical_path().as_str())
-            }
+        let Some(owner_directory) = origin.owner().directory() else {
+            return PathBuf::from(origin.logical_path().as_str());
+        };
+        let package = origin.owner().package();
+        let mut output = if package.origin() == PackageOrigin::ProjectLocal
+            && package.name() == self.project_name
+        {
+            PathBuf::new()
+        } else {
+            package_output_prefix(package)
+        };
+        if !owner_directory.is_empty() {
+            output.push(owner_directory);
         }
+        output.push(origin.logical_path().as_str());
+        output
     }
 }
 
@@ -500,30 +494,19 @@ fn first_authored_spans(
     spans
 }
 
-fn package_relative_path(module_path: &str, resource_path: &str) -> PathBuf {
-    let mut relative = PathBuf::new();
-    if !module_path.is_empty() {
-        relative.push(module_path);
-    }
-    relative.push(resource_path);
-    relative
-}
-
 /// The builder adds its output mount to the compiler's portable package path.
 pub(crate) fn package_output_prefix(package: &StablePackageIdentity) -> PathBuf {
     PathBuf::from("_moth/packages").join(package.portable_mount_path())
 }
 
-/// Only authored module resources carry user-chosen path components. Provider-declared paths and
-/// builder or core package paths are contract breaches, so they stay infrastructure failures.
+/// Invalid filesystem-owned paths in project and dependency packages are authored errors.
+/// Invalid provider-declared, builder and core package paths are infrastructure failures.
 fn output_path_is_authored(origin: &StableResourceOriginId) -> bool {
-    match origin.owner() {
-        StableResourceOwnerId::Module(module_origin) => matches!(
-            module_origin.package().origin(),
+    origin.owner().directory().is_some()
+        && matches!(
+            origin.owner().package().origin(),
             PackageOrigin::ProjectLocal | PackageOrigin::Dependency
-        ),
-        StableResourceOwnerId::Provider(_) => false,
-    }
+        )
 }
 
 fn invalid_artefact_output_path(
@@ -572,6 +555,11 @@ pub(crate) fn display_origin(origin: &StableResourceOriginId) -> String {
             module.package().source_package_key(),
             module_root_role_tag(module.role()),
             module.logical_module_path()
+        ),
+        StableResourceOwnerId::ResourceRoot { package, directory } => format!(
+            "resource root package origin '{}' name '{}' at '{directory}'",
+            package.origin_tag(),
+            package.source_package_key()
         ),
         StableResourceOwnerId::Provider(provider) => format!(
             "provider '{}' package origin '{}' name '{}'",

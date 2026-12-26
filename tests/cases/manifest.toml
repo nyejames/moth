@@ -4591,6 +4591,41 @@ contract = "backend.html.generated_static_blog"
 role = "primary"
 
 [[case]]
+id = "resource_root_shared_files"
+path = "resource_root_shared_files"
+tags = ["integration", "html", "html-wasm", "resources", "resource-roots"]
+contract = "backend.html.resource_root_shared_files"
+role = "primary"
+
+[[case]]
+id = "resource_root_marker_content_rejected"
+path = "resource_root_marker_content_rejected"
+tags = ["integration", "resources", "resource-roots", "diagnostics"]
+contract = "language.resources.resource_root_marker_rejects_structured_content"
+role = "primary"
+
+[[case]]
+id = "resource_root_paired_source_rejected"
+path = "resource_root_paired_source_rejected"
+tags = ["integration", "resources", "resource-roots", "diagnostics"]
+contract = "language.resources.resource_root_paired_source_protection_precedes_enumeration"
+role = "primary"
+
+[[case]]
+id = "resource_root_private_traversal_rejected"
+path = "resource_root_private_traversal_rejected"
+tags = ["integration", "resources", "resource-roots", "diagnostics"]
+contract = "language.resources.resource_root_cannot_traverse_nested_module"
+role = "primary"
+
+[[case]]
+id = "resource_root_raw_content_rejected"
+path = "resource_root_raw_content_rejected"
+tags = ["integration", "resources", "resource-roots", "diagnostics"]
+contract = "language.resources.resource_root_cannot_request_content"
+role = "primary"
+
+[[case]]
 id = "html_generated_route_authored_page_conflict_rejected"
 path = "html_generated_route_authored_page_conflict_rejected"
 tags = ["integration", "html", "html-wasm", "html-builder", "slots", "diagnostics"]

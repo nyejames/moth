@@ -1227,7 +1227,7 @@ fn invalid_expression_renderers_keep_structured_reason_prose() {
         ),
         (
             InvalidExpressionReason::MothFileHasNoValue,
-            "A `.moth` file has no file value. Bind its declarations through a dependency clause.",
+            "A `.moth` source has no file value. Bind its declarations through a dependency clause. To read an example, place it in a resource-only directory.",
             "MothFileHasNoValue",
         ),
         (

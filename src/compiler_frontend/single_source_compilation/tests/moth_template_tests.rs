@@ -391,8 +391,7 @@ fn bundle_request_folds_resource_site_root_and_nested_content_structurally() {
             PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::GeneratedLink => {
                 ResolvedFileReferenceOutcome::NoPhysicalTarget
             }
-            PreparedFileReferenceClass::SourceKindNoFileValue
-            | PreparedFileReferenceClass::Extensionless
+            PreparedFileReferenceClass::Extensionless
             | PreparedFileReferenceClass::File(_)
             | PreparedFileReferenceClass::Files(_) => continue,
         };

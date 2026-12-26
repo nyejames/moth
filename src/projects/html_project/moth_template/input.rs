@@ -5,13 +5,14 @@
 //! owning filesystem traversal policy.
 
 use super::render::document_url_context;
-use crate::builder_surface::SourceFileKind;
+use crate::build_system::create_project_modules::{
+    LinkedSourceTargets, collect_template_paths, validate_selected_source,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{imports, token_lexical};
 use crate::compiler_frontend::compiler_messages::{PreparedFailure, SourceSpanCapacityResource};
-use crate::compiler_frontend::paths::path_normalization::path_has_hidden_component_below;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternError, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
@@ -54,6 +55,7 @@ pub(super) struct MothTemplateSourceUnit {
     pub(super) source_path: PathBuf,
     pub(super) relative_path: Option<PathBuf>,
     pub(super) source_text: String,
+    pub(super) linked_targets: Option<Arc<LinkedSourceTargets>>,
 }
 
 impl MothTemplateInput {
@@ -63,16 +65,16 @@ impl MothTemplateInput {
         path_fork: &mut PathInternerFork,
     ) -> Result<Vec<MothTemplateSourceUnit>, PreparedFailure> {
         let units = match self {
-            MothTemplateInput::File(path) => vec![read_file_unit(path, None)?],
+            MothTemplateInput::File(path) => vec![read_file_unit(path, None, string_table)?],
 
             MothTemplateInput::Directory { path, recursive } => {
-                collect_directory_units(path, recursive)?
+                collect_directory_units(path, recursive, string_table)?
             }
 
             MothTemplateInput::Files(paths) => {
                 let mut units = Vec::with_capacity(paths.len());
                 for path in paths {
-                    units.push(read_file_unit(path, None)?);
+                    units.push(read_file_unit(path, None, string_table)?);
                 }
                 assign_common_ancestor_relative_paths(&mut units, string_table, path_fork)?;
                 units
@@ -85,6 +87,7 @@ impl MothTemplateInput {
                         source_path: source.display_path,
                         relative_path: None,
                         source_text: source.source_text,
+                        linked_targets: None,
                     });
                 }
 
@@ -103,10 +106,10 @@ impl MothTemplateInput {
 fn collect_directory_units(
     directory: PathBuf,
     recursive: bool,
-) -> Result<Vec<MothTemplateSourceUnit>, InfrastructureFailure> {
+    strings: &mut StringTable,
+) -> Result<Vec<MothTemplateSourceUnit>, PreparedFailure> {
     let root = canonicalize_path(&directory)?;
-    let mut paths = Vec::new();
-    collect_moth_template_paths_in_directory(&root, recursive, &mut paths)?;
+    let (paths, linked_targets) = collect_template_paths(&root, recursive, strings)?;
 
     // Derive each normalized relative path once; sorting these pairs avoids recomputing it in the
     // comparator.
@@ -118,7 +121,9 @@ fn collect_directory_units(
 
     let mut units = Vec::with_capacity(sorted_paths.len());
     for (relative_path, path) in sorted_paths {
-        units.push(read_file_unit(path, Some(relative_path))?);
+        let mut unit = read_file_unit(path, Some(relative_path), strings)?;
+        unit.linked_targets = linked_targets.clone();
+        units.push(unit);
     }
 
     Ok(units)
@@ -537,69 +542,21 @@ fn path_identity_failure(
     }
 }
 
-fn collect_moth_template_paths_in_directory(
-    directory: &Path,
-    recursive: bool,
-    paths: &mut Vec<PathBuf>,
-) -> Result<(), InfrastructureFailure> {
-    let entries = read_directory_paths(directory)?;
-
-    for path in entries {
-        if path.is_dir() {
-            // `_` directories are excluded from the project source tree, so recursive template
-            // collection must not reintroduce their files.
-            if recursive && !path_has_hidden_component_below(&path, directory) {
-                collect_moth_template_paths_in_directory(&path, recursive, paths)?;
-            }
-        } else if path.is_file() && has_moth_template_extension(&path) {
-            paths.push(canonicalize_path(&path)?);
-        }
-    }
-
-    Ok(())
-}
-
-/// Read a directory's entries as native paths, ordered per directory.
-///
-/// Native per-directory sorting fixes recursive traversal and operational failure order because
-/// `read_dir` order is host-dependent. Compiled-output ordering is still owned once by the final
-/// relative-path sort in `collect_directory_units`.
-fn read_directory_paths(directory: &Path) -> Result<Vec<PathBuf>, InfrastructureFailure> {
-    let read_dir = fs::read_dir(directory).map_err(|error| {
-        InfrastructureFailure::filesystem(
-            CompilerStage::SourceLoading,
-            directory,
-            format!(
-                "Failed to read Moth template directory '{}': {error}",
-                portable_path_text(directory)
-            ),
-        )
-    })?;
-
-    let mut paths = Vec::new();
-    for entry in read_dir {
-        let entry = entry.map_err(|error| {
-            InfrastructureFailure::filesystem(
-                CompilerStage::SourceLoading,
-                directory,
-                format!(
-                    "Failed to inspect Moth template directory entry in '{}': {error}",
-                    portable_path_text(directory)
-                ),
-            )
-        })?;
-        paths.push(entry.path());
-    }
-
-    paths.sort();
-    Ok(paths)
-}
-
 fn read_file_unit(
     path: PathBuf,
     relative_path: Option<PathBuf>,
-) -> Result<MothTemplateSourceUnit, InfrastructureFailure> {
-    let source_path = canonicalize_path(&path)?;
+    strings: &mut StringTable,
+) -> Result<MothTemplateSourceUnit, PreparedFailure> {
+    validate_selected_source(&path, strings)?;
+    // Directory collection already returns canonical targets. Explicit files can be links.
+    let (source_path, linked_targets) = if relative_path.is_some() {
+        (path, None)
+    } else {
+        let canonical = canonicalize_path(&path)?;
+        validate_selected_source(&canonical, strings)?;
+        let targets = LinkedSourceTargets::for_template_entry(&canonical, strings)?;
+        (canonical, targets)
+    };
     let source_text = fs::read_to_string(&source_path).map_err(|error| {
         InfrastructureFailure::filesystem(
             CompilerStage::SourceLoading,
@@ -615,6 +572,7 @@ fn read_file_unit(
         source_path,
         relative_path,
         source_text,
+        linked_targets,
     })
 }
 
@@ -727,11 +685,4 @@ fn relative_path_under(root: &Path, path: &Path) -> PathBuf {
     };
 
     suffix.components().collect()
-}
-
-fn has_moth_template_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(SourceFileKind::from_extension)
-        == Some(SourceFileKind::MothTemplate)
 }

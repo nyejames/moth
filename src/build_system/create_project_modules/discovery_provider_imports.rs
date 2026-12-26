@@ -7,6 +7,7 @@
 //!       shared with compiler-semantic dependencies. Single-file synthetic compilation keeps its
 //!       separate filesystem-backed resolver. Both lanes finish before the mutable fork
 //!       is moved into the provider context.
+use super::super::file_reference_resolution::SyntheticBoundaries;
 use super::*;
 use crate::builder_surface::external_import_providers::provider::ResolvedExternalImport;
 use crate::builder_surface::external_import_providers::provider_sources::ProviderSourceRegistrar;
@@ -46,19 +47,13 @@ pub(super) struct ProviderBackedImportRequest<'a> {
     pub(super) provider_sources: &'a mut dyn ProviderSourceRegistrar,
 }
 
-/// Resolves a provider-backed import prefix to a canonical filesystem path, checks the build cache,
-/// calls the provider if needed, and records the result in the resolution table and package registry.
+/// Admit a boundary-checked provider target, reusing the build cache before invoking the provider.
 pub(super) fn resolve_provider_backed_import(
     request: ProviderBackedImportRequest<'_>,
-    directory_target: Option<PathBuf>,
+    canonical_source_path: PathBuf,
     external_imports: &mut ExternalImportDiscoveryState<'_>,
     string_table: &mut StringTable,
 ) -> Result<(), SourceDiscoveryError> {
-    let canonical_source_path = match directory_target {
-        Some(canonical_source_path) => canonical_source_path,
-        None => resolve_provider_target_via_filesystem(&request, string_table)?,
-    };
-
     let ProviderBackedImportRequest {
         consumer_canonical_path,
         source_owner,
@@ -167,18 +162,13 @@ pub(super) fn provider_logical_source_path(
 /// WHAT: the single-file synthetic-module mode retains its filesystem-backed provider
 /// resolution, canonicalizing the normalized candidate and checking the module boundary from
 /// the resolver's root tables. This is deliberately separate from the directory index path.
-fn resolve_provider_target_via_filesystem(
+pub(super) fn resolve_provider_target_via_filesystem(
     request: &ProviderBackedImportRequest<'_>,
+    boundaries: &mut SyntheticBoundaries,
     string_table: &StringTable,
 ) -> Result<PathBuf, SourceDiscoveryError> {
-    let canonical_source_path = resolve_provider_prefix_to_canonical_path(
-        request.prefix_path,
-        request.source_span,
-        request.path_fork,
-        request.consumer_canonical_path,
-        request.project_path_resolver,
-        string_table,
-    )?;
+    let canonical_source_path =
+        resolve_provider_prefix_to_canonical_path(request, boundaries, string_table)?;
 
     // Enforce module/package boundaries for provider-backed imports.
     check_provider_dependency_module_boundary(
@@ -220,13 +210,15 @@ fn merge_runtime_asset_membership(
 /// WHAT: reuses the normal base/boundary/case rules from `ProjectPathResolver` but skips the
 /// extension candidate selection used by isolated compiler-source resolution.
 fn resolve_provider_prefix_to_canonical_path(
-    prefix_path: PathId,
-    source_span: Option<SourceSpan>,
-    path_fork: &PathInternerFork,
-    declaring_file: &Path,
-    project_path_resolver: &ProjectPathResolver,
+    request: &ProviderBackedImportRequest<'_>,
+    boundaries: &mut SyntheticBoundaries,
     string_table: &StringTable,
 ) -> Result<PathBuf, SourceDiscoveryError> {
+    let prefix_path = request.prefix_path;
+    let source_span = request.source_span;
+    let path_fork = &*request.path_fork;
+    let declaring_file = request.consumer_canonical_path;
+    let project_path_resolver = request.project_path_resolver;
     let mut components = Vec::new();
     let components = path_fork.resolve_components(prefix_path, &mut components);
     let base =
@@ -254,6 +246,12 @@ fn resolve_provider_prefix_to_canonical_path(
         string_table,
     );
 
+    let root = project_path_resolver.entry_root();
+    if boundaries.is_raw_source(&normalized, root)? {
+        return Err(
+            imports::cross_module_import_not_exported(request.import_path, source_span).into(),
+        );
+    }
     let canonical = fs::canonicalize(&normalized).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             SourceDiscoveryError::from(imports::missing_import_target(prefix_path, source_span))
@@ -271,6 +269,11 @@ fn resolve_provider_prefix_to_canonical_path(
 
     validate_dependency_boundary(&canonical, &base, prefix_path, path_fork)
         .map_err(SourceDiscoveryError::from)?;
+    if boundaries.is_raw_source(&canonical, root)? {
+        return Err(
+            imports::cross_module_import_not_exported(request.import_path, source_span).into(),
+        );
+    }
 
     Ok(canonical)
 }

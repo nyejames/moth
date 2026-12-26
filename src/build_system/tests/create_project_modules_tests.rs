@@ -59,9 +59,7 @@ use crate::compiler_frontend::module_compilation::artefact::{
     ModuleCompilerMetadata, ModuleExecutable, ModuleLinkFacts,
 };
 use crate::compiler_frontend::module_compilation::{CompiledModuleArtifact, Module};
-use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReferenceOutcome,
-};
+use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceOutcome;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
@@ -1645,8 +1643,12 @@ impl ExternalImportProvider for RecordingExternalImportProvider {
     fn resolve_external_import(
         &self,
         request: ExternalImportRequest,
-        _context: &mut ExternalImportProviderContext,
+        context: &mut ExternalImportProviderContext,
     ) -> Result<Option<ResolvedExternalImport>, PreparedFailure> {
+        context
+            .package_registry
+            .register_package("@builder/test/drawing_api", PackageOrigin::Builder)
+            .expect("the provider should register its binding package");
         self.canonical_paths
             .lock()
             .expect("recorded provider paths lock poisoned")

@@ -1300,6 +1300,7 @@ impl ModuleSyntaxDiscovery<'_, '_> {
         &mut self,
         resolver: &mut crate::build_system::create_project_modules::file_reference_resolution::FileReferenceResolver<'_>,
         consumer_module_id: crate::build_system::create_project_modules::module_identity::ModuleId,
+        consumer_role: ModuleRootRole,
         path_syntax: &PathSyntaxTable,
         reference: &PreparedFileReference,
         discovered_content_sources: &mut Vec<
@@ -1311,6 +1312,7 @@ impl ModuleSyntaxDiscovery<'_, '_> {
     > {
         resolver.resolve(
             consumer_module_id,
+            consumer_role,
             path_syntax,
             reference,
             self.context.source_files,

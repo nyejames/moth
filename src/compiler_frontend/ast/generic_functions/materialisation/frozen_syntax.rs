@@ -145,8 +145,7 @@ fn capture_file_reference(
             )
             .into());
         }
-        ResolvedFileReferenceOutcome::NoPhysicalTarget
-        | ResolvedFileReferenceOutcome::IdentifiedSourceKind => {}
+        ResolvedFileReferenceOutcome::NoPhysicalTarget => {}
     }
     Ok(ResolvedFileReference {
         source_file: reference.source_file,

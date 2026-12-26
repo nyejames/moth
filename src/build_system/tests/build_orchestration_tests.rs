@@ -5,10 +5,9 @@
 use super::*;
 use crate::build_system::BuildProfile;
 use crate::build_system::build::{
-    DeferredResourceOutput, FileKind, OutputFile, Project, build_project,
+    BuildResult, DeferredResourceOutput, FileKind, OutputFile, Project, PublishedBuildOutput,
+    WrittenBuildOutputs, build_project, publish_build_outputs,
 };
-#[cfg(unix)]
-use crate::build_system::build::{PublishedBuildOutput, publish_build_outputs};
 use crate::build_system::create_project_modules::resource_inputs::ResourceContentState;
 #[cfg(unix)]
 use crate::build_system::output::ValidatedOutputPlan;
@@ -1583,6 +1582,157 @@ fn build_project_preserves_frontend_signature_diagnostic_source_position() {
 }
 
 #[test]
+fn resource_root_exact_package_exports_preserve_placement_without_granting_file_access() {
+    let directory = tempfile::tempdir().expect("project directory");
+    let root = directory.path().canonicalize().expect("project root");
+    let packages = [
+        (
+            "renderer",
+            r#"<svg xmlns="http://www.w3.org/2000/svg" id="render"/>"#,
+        ),
+        (
+            "designer",
+            r#"<svg xmlns="http://www.w3.org/2000/svg" id="design"/>"#,
+        ),
+    ];
+    let resource_path = "examples/icons/badge.svg";
+    for (name, svg) in packages {
+        let package = root.join("packages").join(name).join("2027.2");
+        fs::create_dir_all(package.join("examples/icons")).expect("installed resource root");
+        fs::create_dir_all(package.join("downloads/icons")).expect("private route namesake");
+        fs::write(package.join("downloads/icons/badge.svg"), "private").unwrap();
+        fs::create_dir_all(package.join("preview")).expect("installed normal module");
+        fs::write(
+            package.join("@config.moth"),
+            format!("[in project_name:{name}]\n[in version:2027.2]\n"),
+        )
+        .expect("package config");
+        fs::write(package.join("@mod.moth"), "").expect("normal scope owner");
+        fs::write(package.join("examples/@resources.moth"), "").expect("resource marker");
+        fs::write(package.join(resource_path), svg).expect("package SVG");
+        // The normal child has scoped access. The support facade re-exports its result,
+        // rather than trying to read the file in the same scope as the resource root.
+        fs::write(
+            package.join("preview/@mod.moth"),
+            "$export\nbadge #= @examples/icons/badge.svg::File(Url)\n",
+        )
+        .expect("normal facade");
+        fs::write(
+            package.join("@package.moth"),
+            "$export @downloads\n@preview badge as icon\n",
+        )
+        .expect("routed package re-export");
+    }
+    let output_paths = packages.map(|(name, _)| {
+        let identity = StablePackageIdentity::external_package(
+            name.to_owned(),
+            ExactPackageBuild::parse("2027.2").expect("valid ObVer build"),
+        );
+        Path::new("_moth/packages")
+            .join(identity.portable_mount_path())
+            .join(resource_path)
+    });
+
+    let entry = root.join("@entry.moth");
+    let builder = HtmlProjectBuilder::new();
+    let build = || {
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        build_project(
+            &builder,
+            root.to_str().expect("UTF-8 project path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .unwrap_or_else(|never| match never {})
+    };
+    for (renderer_alias, designer_alias) in [("drawing", "graphics"), ("graphics", "drawing")] {
+        fs::write(
+            root.join("@config.moth"),
+            format!(
+                "@renderer::2027.2 as {renderer_alias}\n@designer::2027.2 as {designer_alias}\n\n[in project_name:game]\n",
+            ),
+        )
+        .expect("consumer config");
+        fs::write(
+            &entry,
+            format!(
+                "@{renderer_alias}/downloads icon as renderer_icon\n\
+                 @{designer_alias}/downloads icon as designer_icon\n\n\
+                 [if renderer_icon.url is |url|:<a id=\"renderer\" href=\"[url]\">[renderer_icon.metadata.path]</a>]\n\
+                 [if designer_icon.url is |url|:<a id=\"designer\" href=\"[url]\">[designer_icon.metadata.path]</a>]\n",
+            ),
+        )
+        .expect("app entry");
+        let outputs = publish_directory_build(successful_compilation_value(build()));
+        let html =
+            fs::read_to_string(outputs.output_root.join("index.html")).expect("emitted HTML");
+        let mut inventory = crate::compiler_tests::test_fs::directory_files(&outputs.output_root);
+        inventory.remove(Path::new(BUILD_MANIFEST_FILENAME));
+        assert_eq!(
+            inventory.remove(Path::new("index.html")).unwrap(),
+            html.as_bytes()
+        );
+        for ((name, svg), output_path) in packages.iter().zip(&output_paths) {
+            assert_eq!(
+                inventory.remove(output_path).expect("emitted package SVG"),
+                svg.as_bytes(),
+                "wrong bytes for {name}",
+            );
+            let url = portable_path_text(output_path);
+            assert!(
+                html.contains(&format!(
+                    r#"<a id="{name}" href="./{url}">icons/badge.svg</a>"#
+                )),
+                "{name} must link to its package mount but display the producer's owner-relative path: {html}",
+            );
+        }
+        assert!(
+            inventory.is_empty(),
+            "unexpected package copies: {:?}",
+            inventory.keys()
+        );
+    }
+
+    for (path, reason) in [
+        (
+            "graphics/examples/icons/badge.svg",
+            "invalid_compile_time_path.missing_target",
+        ),
+        (
+            "graphics/downloads/icons/badge.svg",
+            "invalid_compile_time_path.missing_target",
+        ),
+        (
+            "examples/icons/badge.svg",
+            "invalid_compile_time_path.missing_target",
+        ),
+        (
+            "packages/renderer/2027.2/examples/icons/badge.svg",
+            "invalid_compile_time_path.package_library_path",
+        ),
+    ] {
+        fs::write(
+            &entry,
+            format!("@graphics/downloads icon\nasset #= @{path}\n[:[icon.metadata.path]]\n"),
+        )
+        .expect("prohibited file lookup in consumer entry");
+        let result = build();
+        let reports = diagnosed_reports(&result);
+        let (report, diagnostic) = reports
+            .iter()
+            .find(|(_, view)| view.reason_key() == Some(reason))
+            .unwrap_or_else(|| panic!("expected {reason} for {path}: {reports:?}"));
+        assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0063");
+        let position = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .expect("file reference");
+        assert_eq!(position.host_path, Some(entry.as_path()));
+        assert_eq!(position.line, format!("asset #= @{path}"));
+    }
+}
+
+#[test]
 fn selected_package_facade_escape_retains_the_installed_source_excerpt() {
     let directory = tempfile::tempdir().expect("project directory");
     let root = directory
@@ -1739,22 +1889,7 @@ fn assert_max_size_exact_package_outputs(name: String) {
         )
         .unwrap_or_else(|never| match never {}),
     );
-    let publication = publish_build_outputs(build, |build| {
-        Ok(OutputPlan::Directory(
-            build
-                .directory_output_plan
-                .take()
-                .expect("directory build plan"),
-        ))
-    })
-    .expect("publication must not encounter infrastructure errors");
-    let outputs = match publication {
-        PublishedBuildOutput::Written { outputs, .. } => outputs,
-        PublishedBuildOutput::Failed { reports, .. }
-        | PublishedBuildOutput::FinalisationFailed { reports } => {
-            panic!("max-component package outputs should be written: {reports:?}")
-        }
-    };
+    let outputs = publish_directory_build(build);
     assert_eq!(outputs.output_root, root.join(output_name));
     let mount = StablePackageIdentity::external_package(
         name,
@@ -1799,6 +1934,25 @@ fn assert_max_size_exact_package_outputs(name: String) {
         glue_source.contains(&format!(r#"from "../{}""#, script_from_glue.display())),
         "glue should import the emitted package JavaScript"
     );
+}
+
+fn publish_directory_build(build: BuildResult) -> WrittenBuildOutputs {
+    let publication = publish_build_outputs(build, |build| {
+        Ok(OutputPlan::Directory(
+            build
+                .directory_output_plan
+                .take()
+                .expect("directory build plan"),
+        ))
+    })
+    .expect("publication must not encounter infrastructure errors");
+    match publication {
+        PublishedBuildOutput::Written { outputs, .. } => outputs,
+        PublishedBuildOutput::Failed { reports, .. }
+        | PublishedBuildOutput::FinalisationFailed { reports } => {
+            panic!("directory build outputs should be written: {reports:?}")
+        }
+    }
 }
 
 #[cfg(unix)]

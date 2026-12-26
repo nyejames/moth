@@ -1,5 +1,10 @@
+use super::super::project_module_graph::{
+    is_support_visible_in_identity_table, resource_root_is_visible,
+    resource_root_is_visible_for_role,
+};
 use super::create_project_modules_tests::successful_compilation_value;
 use super::*;
+use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
 
@@ -10,6 +15,211 @@ fn assert_compiler_bug(payload: Box<dyn std::any::Any + Send>, expected_message:
     assert_eq!(report.stage, CompilerStage::ProjectBuildAssembly);
     assert_eq!(report.message.as_ref(), expected_message);
 }
+
+#[test]
+fn resource_root_visibility_uses_the_nearest_normal_owner_in_a_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    for file in [
+        "@package.moth",
+        "unowned/@resources.moth",
+        "site/@entry.moth",
+        "site/tools/@package.moth",
+        "site/tools/data/Δata/@resources.moth",
+        "site/tools/data/Δata/private/@mod.moth",
+        "site/tools/data/Δata/private/inner/@package.moth",
+        "site/pages/@entry.moth",
+        "site/pages/@package.moth",
+        "site/pages/helper.moth",
+        "site/pages/deep/@mod.moth",
+        "site/pages/deep/@package.moth",
+        "site/pages/deep/images/@package.moth",
+        "site/pages/deep/images/@resources.moth",
+        "other/@entry.moth",
+        "other/δata/@resources.moth",
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    let index = SourceTreeIndex::discover_package(
+        root.clone(),
+        StablePackageIdentity::source_package(PackageOrigin::ProjectLocal, "fixture"),
+        "fixture",
+        PackageSetMembership::Ordinary,
+        None,
+        &SourceFileKindRegistry::new(),
+        &ExternalImportProviderRegistry::default(),
+        &mut StringTable::new(),
+    )
+    .unwrap();
+    let identities = index.module_identities();
+    let module = |path: &str| {
+        identities
+            .module_id_for_directory(&root.join(path))
+            .unwrap()
+    };
+    let examples = root.join("site/tools/data/Δata");
+    let other_examples = root.join("other/δata");
+    assert!(identities.module_id_for_directory(&examples).is_none());
+    assert!(
+        index
+            .visible_resource_roots(module("site"))
+            .eq([examples.as_path()])
+    );
+    assert!(
+        index
+            .visible_resource_roots(module("site/tools"))
+            .next()
+            .is_none()
+    );
+    // The first directory in canonical order belongs to another scope, despite the same key.
+    assert!(
+        index
+            .visible_resource_roots_named("δata", module("site"))
+            .map(|root| root.directory.as_path())
+            .eq([examples.as_path()])
+    );
+    assert!(
+        index
+            .visible_resource_roots_named("ΔATA", module("other"))
+            .map(|root| root.directory.as_path())
+            .eq([other_examples.as_path()])
+    );
+    assert!(
+        index
+            .visible_resource_roots_named("δata", module("site/tools"))
+            .next()
+            .is_none()
+    );
+    let visible = |path: &str, role| {
+        resource_root_is_visible_for_role(identities, &examples, module(path), role)
+    };
+    assert!(visible("site", ModuleRootRole::Entry));
+    assert!(visible("site", ModuleRootRole::Shared));
+    assert!(!visible("site", ModuleRootRole::SyntheticProjectContext));
+    assert!(!visible("site/tools", ModuleRootRole::Support));
+    assert!(!resource_root_is_visible(
+        identities,
+        &examples,
+        module("site/tools")
+    ));
+    assert!(!visible(
+        "site/tools/data/Δata/private",
+        ModuleRootRole::Normal
+    ));
+    assert!(!visible(
+        "site/tools/data/Δata/private/inner",
+        ModuleRootRole::Support
+    ));
+
+    // The namespace includes the entry's claim, but the paired facade and shared helper
+    // cannot take its privileges. A deeper support owner changes that intersection.
+    assert!(resource_root_is_visible(
+        identities,
+        &examples,
+        module("site/pages")
+    ));
+    assert!(visible("site/pages", ModuleRootRole::Entry));
+    assert!(!visible("site/pages", ModuleRootRole::Support));
+    assert!(!visible("site/pages", ModuleRootRole::Shared));
+    assert!(visible("site/pages/deep", ModuleRootRole::Support));
+    assert!(visible("site/pages/deep", ModuleRootRole::Shared));
+    assert!(visible("site/pages/deep/images", ModuleRootRole::Support));
+
+    let images = root.join("site/pages/deep/images");
+    assert!(resource_root_is_visible(
+        identities,
+        &images,
+        module("site/pages/deep")
+    ));
+    assert!(!resource_root_is_visible(
+        identities,
+        &images,
+        module("site/pages")
+    ));
+    assert!(!resource_root_is_visible(
+        identities,
+        &images,
+        module("site/pages/deep/images")
+    ));
+    assert!(!visible("other", ModuleRootRole::Entry));
+    assert!(resource_root_is_visible(
+        identities,
+        &other_examples,
+        module("other")
+    ));
+    assert!(!resource_root_is_visible(
+        identities,
+        &other_examples,
+        module("site")
+    ));
+    assert!(!resource_root_is_visible(
+        identities,
+        &root.join("unowned"),
+        module("site")
+    ));
+}
+
+#[test]
+fn resource_root_claims_leave_project_jobs_edges_and_facades_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir_all(root.join("examples")).unwrap();
+    fs::create_dir_all(root.join("blog")).unwrap();
+    fs::write(root.join("@entry.moth"), "").unwrap();
+    fs::write(root.join("blog/@mod.moth"), "").unwrap();
+    let config = Config::new(root.clone());
+    let discover = || {
+        discover_modules_and_graph_for_test(
+            &config,
+            &configured_resolver(&config),
+            &test_style_directives(),
+        )
+    };
+    let (control, original, ..) = discover();
+    fs::write(root.join("examples/@resources.moth"), "").unwrap();
+    fs::write(root.join("blog/@resources.moth"), "").unwrap();
+    let (schedule, graph, index, ..) = discover();
+    let identities = index.module_identities();
+    let site = identities.module_id_for_directory(&root).unwrap();
+    let blog = identities
+        .module_id_for_directory(&root.join("blog"))
+        .unwrap();
+    assert!(resource_root_is_visible(
+        identities,
+        &root.join("examples"),
+        blog
+    ));
+    assert!(resource_root_is_visible(
+        identities,
+        &root.join("blog"),
+        site
+    ));
+    assert!(!resource_root_is_visible(
+        identities,
+        &root.join("blog"),
+        blog
+    ));
+    assert!(!is_support_visible_in_identity_table(
+        identities, blog, site
+    ));
+    assert_eq!(graph.nodes(), original.nodes());
+    assert_eq!(graph.entry_modules(), original.entry_modules());
+    for id in identities.module_ids() {
+        assert!(graph.dependency_providers(id).unwrap().is_empty());
+    }
+    let jobs = |schedule: &ModuleCompilationSchedule| {
+        schedule
+            .waves()
+            .iter()
+            .flatten()
+            .map(|job| job.module_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(jobs(&schedule), jobs(&control));
+}
+
 // -------------------------
 //  Graph-resolved local provider edges
 // -------------------------

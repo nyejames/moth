@@ -10,9 +10,10 @@
 
 - A bare path gives a tracked URL (`String`) for the original file.
   This works for downloads of Markdown even without a renderer.
-- `::Content` gives rendered HTML (`String`). Every builder can render
-  `.mtf`. Plain `.md` needs a Markdown adapter. The actual file and its
-  logical extension must agree. Other extensions are invalid.
+- `::Content` gives rendered HTML (`String`) from an eligible local `.mtf`
+  or `.md` file. Every builder can render `.mtf`. Plain `.md` needs a
+  Markdown adapter. The actual file and its logical extension must agree.
+  See @#file-paths (File paths) for access rules.
 - `::Utf8` gives a `String` decoded strictly from the original bytes.
   It preserves line endings and an initial U+FEFF. Invalid UTF-8 fails.
 - `::Bytes` gives `["[Byte]"]` and preserves every byte in order.
@@ -78,17 +79,79 @@ The HTML builder accepts this value for `favicon`, while `stylesheets` requires
 exactly one tracked CSS resource. Other scalar slots accept ordinary string
 content. Names such as `page_title` have no implicit metadata effect.
 
-### Rendering a document
+### Reading a raw example beside a rendered article
 
-`::Content` renders one file at compile time. A rendered article may
-keep its images in the output without publishing the article's source.
-Plain Markdown links and images remain literal. A file named `intro.md`
-can sit beside `intro.mtf` and a helper named `intro.moth`. Each selection
-identifies exactly one of them.
+Keep examples out of compilation with a resource-only directory. Leave
+`blog/posts/` unmarked so the blog can render its articles.
+
+[codeblock, $code "text":
+    site/
+    ├── @entry.moth
+    ├── examples/
+    │   ├── @resources.moth
+    │   ├── hello.moth
+    │   ├── picture.png
+    │   └── views/card.mtf
+    └── blog/
+        ├── @entry.moth
+        └── posts/first.mtf
+]
+
+Put this in `blog/@entry.moth`. The first loop reports on the raw `.moth`
+examples. The second publishes the rendered `.mtf` articles as child pages.
+
+[codeblock, $code "moth":
+    @builder/web/site Route
+    @core/text
+
+    measure #{
+        value String -> I32
+    :
+        return text.length(value)
+    }
+
+    samples #= @examples/*.moth::File(Utf8)
+    posts #= @posts/*.mtf::File(Content)
+
+    [$html, loop samples |example|:
+        [if example.utf8 is |source|:
+            <p>[example.metadata.path]: [measure(source)] characters</p>
+        ]
+    ]
+
+    [in routes, loop posts |post|:
+        [if post.content is |body|:
+            [Route::Page(path = post.metadata.stem, body = body)]
+        ]
+    ]
+]
+
+The blog index shows the name `hello.moth` and its character count even
+if the example contains invalid Moth syntax. `examples/views/card.mtf`
+stays raw too, so a broken qualified reference inside it doesn't affect
+the build.
+
+The homepage and `blog/posts/first.mtf` can both use the same image:
+
+[codeblock, $code "moth":
+    [$html:<img src="[@examples/picture.png]" alt="Picture">]
+]
+
+Under the default trailing-slash policy, the homepage uses
+`./examples/picture.png` and `blog/first/index.html` uses
+`../../examples/picture.png`. Both links reach one copy. The marker,
+raw examples and original article aren't copied. To publish the original
+program too, add a download link to the homepage:
+
+[codeblock, $code "moth":
+    [$html:<a href="[@examples/hello.moth]">Download the example</a>]
+]
+
+The builder now also copies `examples/hello.moth` byte for byte.
 
 ### Resource strings are ordinary strings
 
-A resource file value is a normal `String`, so ordinary string rules apply.
+A resource URL is a normal `String`, so ordinary string rules apply.
 
 [codeblock, $code "moth":
     logo = @assets/logo.svg
@@ -169,7 +232,9 @@ Site navigation is the separate case. A route is not a file the build emits, so 
 
 ### Crossing a module boundary
 
-A file value obeys filesystem ownership, so it cannot reach into a child module's or support package's private files. Content and resources cross a boundary as ordinary exported strings instead:
+A file path can't reach another module's private files. To share an eligible
+asset or document behind that boundary, select its value in the owning
+module and export it:
 
 [codeblock, $code "moth":
     $export
@@ -179,7 +244,10 @@ A file value obeys filesystem ownership, so it cannot reach into a child module'
     intro #= @docs/intro.mtf::Content
 ]
 
-A consumer binds those as ordinary exported `String` constants. Aliases and re-exports preserve the resource behind the string, so the link still renders correctly from the consumer's own pages.
+A consumer binds those as ordinary exported `String` constants without
+gaining filesystem access. Aliases and re-exports preserve the resource
+behind the string, so the link still renders correctly from the consumer's
+own pages.
 
 ### Moth templates and Markdown
 
@@ -192,7 +260,7 @@ A consumer binds those as ordinary exported `String` constants. Aliases and re-e
 ]
 
 - plain `@images/ownership.webp` Markdown text remains ordinary text
-- a nested file path resolves from the `.mtf` file's owning module root
+- local paths in an `.mtf` file start at the owning module root. Scoped names must be visible to every role sharing the document, not just the role that requested `Content`
 - `.mtf` gains no frontmatter, no dependency clauses and no implicit root scope
 - a template value from a same-module helper uses a qualified reference naming the helper and one selected symbol
 - plain `.md` link and image targets remain literal and untracked

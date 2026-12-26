@@ -380,6 +380,122 @@ fn stage0_serial_missing_source_load_retains_siblings_and_finalizes_failures() {
 }
 
 #[test]
+fn resource_root_does_not_supply_synthetic_helpers_or_provider_sources() {
+    use super::super::stage0_filesystem_identity_tests::compile_single_file_for_filesystem_test;
+
+    for name in ["main.moth", "@entry.moth"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let entry = root.join(name);
+        fs::create_dir_all(root.join("raw/deep")).unwrap();
+        fs::write(root.join("raw/@resources.moth"), "").unwrap();
+        fs::write(root.join("raw/deep/example.moth"), [0xff]).unwrap();
+        fs::write(root.join("raw/deep/example.js"), [0xff]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("raw/deep", root.join("alias")).unwrap();
+        #[cfg(unix)]
+        {
+            fs::write(root.join("local.js"), "").unwrap();
+            std::os::unix::fs::symlink("../../local.js", root.join("raw/deep/bounce.js")).unwrap();
+            fs::write(root.join("private.js"), "").unwrap();
+            std::os::unix::fs::symlink("private.js", root.join("@config.moth")).unwrap();
+            fs::create_dir(root.join("regular")).unwrap();
+            fs::write(root.join("regular/logo.svg"), "asset").unwrap();
+            fs::write(root.join("late.js"), "").unwrap();
+            fs::write(root.join("bridge.moth"), "logo #= @regular/logo.svg\n").unwrap();
+            std::os::unix::fs::symlink("../late.js", root.join("regular/@config.moth")).unwrap();
+        }
+        for dependency in [
+            "@raw/deep/example value",
+            "@raw/deep/example.js as drawing",
+            #[cfg(unix)]
+            "@alias/example value",
+            #[cfg(unix)]
+            "@alias/example.js as drawing",
+            #[cfg(unix)]
+            "@alias/bounce.js as drawing",
+            #[cfg(unix)]
+            "@private.js as drawing",
+            #[cfg(unix)]
+            "@late.js as drawing\nlogo #= @regular/logo.svg",
+            #[cfg(unix)]
+            "@late.js as drawing\n@bridge logo",
+            #[cfg(unix)]
+            "@bridge logo\n@late.js as drawing",
+        ] {
+            fs::write(&entry, format!("{dependency}\n[:page]\n")).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut surface = crate::builder_surface::BuilderSurface::with_mandatory_core();
+            surface.external_import_providers.register(Arc::new(
+                CountingExternalImportProvider::new(Arc::clone(&calls)),
+            ));
+            let result = compile_single_file_for_filesystem_test(
+                &Config::new(entry.clone()),
+                &mut surface,
+                entry.extension().unwrap(),
+                &mut StringTable::new(),
+            );
+            let error = first_error_diagnostic(&result);
+            assert_eq!(
+                error.descriptor().code,
+                "MOTH-IMPORT-0015",
+                "{name}: {dependency}"
+            );
+            assert_eq!(calls.load(Ordering::Relaxed), 0);
+        }
+    }
+}
+
+#[test]
+fn resource_root_allows_a_nested_normal_facade_in_bounded_discovery() {
+    use super::super::stage0_filesystem_identity_tests::compile_single_file_for_filesystem_test;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = root.join("@entry.moth");
+    fs::create_dir_all(root.join("raw/child")).unwrap();
+    fs::write(root.join("raw/@resources.moth"), "").unwrap();
+    fs::write(root.join("raw/child/@mod.moth"), "$export\nvalue #= 1\n").unwrap();
+    fs::write(&entry, "@raw/child value\n[:[value]]\n").unwrap();
+    successful_compilation_value(compile_single_file_for_filesystem_test(
+        &Config::new(entry.clone()),
+        &mut crate::builder_surface::BuilderSurface::with_mandatory_core(),
+        entry.extension().unwrap(),
+        &mut StringTable::new(),
+    ));
+}
+
+#[test]
+fn synthetic_provider_keeps_the_first_unresolved_import_diagnostic() {
+    use super::super::stage0_filesystem_identity_tests::compile_single_file_for_filesystem_test;
+    let project = tempfile::tempdir().unwrap();
+    let entry = project.path().join("main.moth");
+    fs::write(project.path().join("drawing.js"), "").unwrap();
+    fs::write(
+        &entry,
+        "@drawing.js as drawing\n@missing value\n@other.txt as other\n",
+    )
+    .unwrap();
+    let mut surface = crate::builder_surface::BuilderSurface::with_mandatory_core();
+    surface
+        .external_import_providers
+        .register(Arc::new(CountingExternalImportProvider::new(Arc::new(
+            AtomicUsize::new(0),
+        ))));
+    let result = compile_single_file_for_filesystem_test(
+        &Config::new(entry.clone()),
+        &mut surface,
+        entry.extension().unwrap(),
+        &mut StringTable::new(),
+    );
+    assert_eq!(
+        first_error_diagnostic(&result).descriptor().code,
+        "MOTH-IMPORT-0005"
+    );
+    assert_primary_span_text(&result, &entry, "@missing");
+}
+
+#[test]
 fn provider_backed_imports_are_resolved_without_becoming_source_inputs() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
@@ -445,13 +561,16 @@ fn synthetic_nested_module_provider_resolves_from_owning_module_root() {
     fs::write(src.join("@entry.moth"), "[:entry]\n").expect("should write entry root");
     fs::write(
         feature.join("@entry.moth"),
-        "@drawing.js as drawing\n[:feature]\n",
+        "@drawing.js as drawing\n@builder/test/drawing_api as api\n[:feature]\n",
     )
     .expect("should write nested entry");
     fs::write(src.join("drawing.js"), "entry provider\n")
         .expect("should write conflicting entry provider");
     fs::write(feature.join("drawing.js"), "feature provider\n")
         .expect("should write nested provider");
+    // The dependency binds the provider's package, not this inaccessible local spelling.
+    fs::create_dir_all(feature.join("builder/test")).unwrap();
+    fs::write(feature.join("builder/test/@resources.moth"), "").unwrap();
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -498,6 +617,7 @@ fn synthetic_nested_module_provider_resolves_from_owning_module_root() {
         &mut string_table,
     )
     .expect("synthetic nested provider should resolve");
+    assert!(external_packages.package_is_source_bindable("@builder/test/drawing_api"));
 
     assert_eq!(
         *recorded_paths

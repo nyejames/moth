@@ -302,8 +302,56 @@ fn single_file_selection_checks_the_authored_name_of_a_config_symlink() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn resource_root_single_file_rejection_names_the_actual_marker_on_either_end_of_a_link() {
+    use crate::compiler_frontend::compiler_messages::compiler_errors::CompilationOutcome;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
+        InvalidConfigCode, InvalidConfigView,
+    };
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    fs::create_dir(root.join("raw")).unwrap();
+    for (selected, target) in [
+        ("raw/@resources.moth", "actual.moth"),
+        ("alias.moth", "raw/@resources.moth"),
+    ] {
+        fs::write(root.join(target), "").unwrap();
+        let selected = root.join(selected);
+        symlink(root.join(target), &selected).unwrap();
+        let result = compile_single_file_for_filesystem_test(
+            &Config::new(selected.clone()),
+            &mut crate::builder_surface::BuilderSurface::with_mandatory_core(),
+            selected.extension().unwrap(),
+            &mut StringTable::new(),
+        );
+        let Ok(CompilationOutcome::Diagnosed(reports)) = result else {
+            panic!("neither spelling can select a resource marker");
+        };
+        let (report, diagnostic) = reports.iter().next().unwrap();
+        assert_eq!(
+            diagnostic
+                .family_view::<InvalidConfigView>()
+                .unwrap()
+                .reason,
+            InvalidConfigCode::ResourceRootSelectedAsEntry
+        );
+        assert!(diagnostic.string_ids().iter().any(|id| {
+            report
+                .context()
+                .strings()
+                .resolve(*id)
+                .ends_with("raw/@resources.moth")
+        }));
+        fs::remove_file(selected).unwrap();
+        fs::remove_file(root.join(target)).unwrap();
+    }
+}
+
 #[cfg(test)]
-fn compile_single_file_for_filesystem_test(
+pub(super) fn compile_single_file_for_filesystem_test(
     config: &crate::projects::settings::Config,
     builder_surface: &mut crate::builder_surface::BuilderSurface,
     extension: &std::ffi::OsStr,
@@ -2446,13 +2494,26 @@ mod module_identity_tests {
     }
 
     #[test]
-    fn package_library_directories_are_excluded_before_module_marker_classification() {
+    fn package_library_directories_are_excluded_before_module_marker_and_resource_root_classification()
+     {
         use crate::build_system::package_libraries::validate_package_libraries;
 
         let temp = tempfile::tempdir().expect("project root");
         let root = temp.path().canonicalize().expect("canonical project root");
         let library = root.join("@assets.moth");
         fs::create_dir(&library).expect("marker-shaped package library");
+        fs::create_dir(root.join("@resources.moth")).unwrap();
+        fs::create_dir(root.join("raw")).unwrap();
+        fs::write(root.join("raw/@resources.moth"), "").unwrap();
+        fs::write(root.join("raw/example.moth"), "{").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../@assets.moth", root.join("raw/@mod.moth")).unwrap();
+        #[cfg(unix)]
+        {
+            fs::create_dir(root.join("raw/deep")).unwrap();
+            fs::write(root.join("raw/deep/example.moth"), "{").unwrap();
+            std::os::unix::fs::symlink("raw/deep", root.join("a")).unwrap();
+        }
         fs::write(library.join("@package.moth"), "").expect("library source");
         let entry = root.join("@entry.moth");
         fs::write(&entry, "").expect("project entry");
@@ -2464,7 +2525,7 @@ mod module_identity_tests {
         let mut strings = StringTable::new();
         config.validated_package_libraries = validate_package_libraries(
             &root,
-            Some(&["@assets.moth".to_owned()]),
+            Some(&["@assets.moth".to_owned(), "@resources.moth".to_owned()]),
             None,
             None,
             &mut strings,

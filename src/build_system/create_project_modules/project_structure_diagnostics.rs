@@ -45,6 +45,38 @@ pub(super) fn invalid_module_root_file_name_error(
     capture_structure_diagnostic(project_structure_diagnostic(reason), string_table)
 }
 
+/// Direct entries may be selected by an alias. Both spellings must be ordinary inputs.
+pub(crate) fn validate_selected_source(
+    path: &Path,
+    strings: &mut StringTable,
+) -> Result<(), PreparedFailure> {
+    use crate::compiler_frontend::source_packages::root_file::{
+        RESOURCE_ROOT_FILE_NAME, file_name_is_config_file, file_name_is_invalid_module_root_marker,
+    };
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(());
+    };
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    if name == RESOURCE_ROOT_FILE_NAME {
+        let path = DiagnosticStringBuilder::new(strings).intern_path(path);
+        return Err(capture_structure_diagnostic(
+            project_structure_diagnostic(InvalidConfigReason::ResourceRootSelectedAsEntry { path }),
+            strings,
+        ));
+    }
+    if file_name_is_config_file(name) {
+        return Err(config_file_selected_as_entry_error(
+            directory, name, strings,
+        ));
+    }
+    if file_name_is_invalid_module_root_marker(name) {
+        return Err(invalid_module_root_file_name_error(
+            directory, name, strings,
+        ));
+    }
+    Ok(())
+}
+
 /// Reject the build-only config source when it is selected as a single-file entry.
 ///
 /// WHY: single-file compilation has no config consumer, so the reserved source would otherwise

@@ -210,6 +210,8 @@ An insert and its value can come from different files or packages. Use the inser
 
 An SDK builder can reserve a structural resource at an explicit relative output path. Repeating an origin at the same destination in one compilation requests one copy. A different origin, a byte artefact or a reservation from another compilation cannot take that claim. The SDK passes deferred sources to the central writer. It does not turn a logical path into a filesystem read or infer URL placement.
 
+Before the first deferred read of a shared file, the resource registry checks the selected physical path and its recorded ownership boundary. Changing the bytes alone is valid. Withdrawing the marker or making an example private cannot authorise a new read through the old reservation. Live reads follow destination and manifest validation and precede emission. An existing semantic snapshot still supplies the original bytes.
+
 HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. Each registration gives the destination's type, whether it collects content or takes one value and whether a selected entry must supply it. A direct top-level `[in name: ...]` or `[in name, value]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, checks the contribution against that type and records the destination, authored span, folded value and runtime insertion index in the existing fragment handoff. Text stays structural and other types arrive as owned folded values. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
 
 The HTML body and the HTML builder's document destinations require `String`. The `routes` destination collects the nominal `Route` type of the site package. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
@@ -248,7 +250,7 @@ Structural `$feature` selection must use bootstrap-available facts and act befor
 
 Stage 0 builds one canonical source index per project/package boundary from the selected directory. A directory project's source root is the selected directory itself; there is no configurable entry directory beneath it. A nested module can be compiled independently by selecting its directory as a new root. Single-file compilation is a separate synthetic-module mode.
 
-The index inventories optional `@mod`, `@package` and `@entry` root surfaces per rooted directory, nearest ownership, supported source-kind candidates, provider-owned files, logical source/namespace identities, path collisions and deterministic order. It does not scan arbitrary `.moth` files as page entries. Entry selection consumes `@entry.moth` presence; retained entry activity serves fragment accounting and link facts only.
+The index inventories semantic roots and resource markers, nearest ownership, source-kind candidates, provider-owned files, logical source and namespace identities and path collisions in deterministic order. It assigns ownership before admitting source or provider candidates. Entry selection uses `@entry.moth` presence alone. Retained entry activity serves fragment accounting and link facts only.
 
 A directory component below the selected build root whose final filename starts with `_` is excluded from the entire compilation: root files, helpers, `.mtf`, resources, check-only inventory, providers, dependency resolution, incremental watches and other discovered inputs. The explicitly selected root is exempt for that root component only. Check both lexical components and canonical ancestry so a visible symlink alias cannot reveal a hidden physical subtree. Retain independently justified non-source skips such as `.git`, `target`, `node_modules` and `.cache`; do not skip visible `dev`, `release`, `dist` or `build` by name.
 
@@ -256,13 +258,15 @@ Project-local support packages are structural facades, not library entries. A su
 
 ### Owned source set
 
-`OwnedSourceSet` contains recognised source files whose nearest root is the module. It governs legal filesystem boundaries, collisions, diagnostic attribution, orphan detection and inventory identity. Ownership alone introduces no declarations into the module.
+`OwnedSourceSet` contains recognised source files whose nearest owner is the module. It governs legal filesystem boundaries, collisions, diagnostic attribution, orphan detection and inventory identity. Ownership alone introduces no declarations.
+
+A resource marker without a co-located semantic root takes its directory and ordinary descendants out of module source and provider ownership. Raw files claim no helper names, source slots or orphan checks. A nested semantic root restores module ownership for its subtree until the next ownership boundary. A marker paired with a semantic root leaves that module's source sets intact. `@config.moth` remains build-only and does not restore module ownership.
 
 ### Semantic source set
 
-`SemanticSourceSet` contains the root, owned `.moth` files reachable through source clauses, reachable supported content-source assets and other inputs explicitly classified as semantic by the selected builder.
+`SemanticSourceSet` contains the present semantic roots, reachable owned `.moth` helpers, selected supported content sources and other inputs explicitly classified as semantic by the selected builder.
 
-A content view selected in an expression gives its source semantic membership and one preparation. No dependency clause does. A qualified expression's provider target follows the same provider-discovery, visibility and registration contract as an authored direct selection. It adds the provider to the graph without adding a file-local binding. Only this set contributes canonical module declarations, HIR, interfaces and link facts. Its contents determine the semantic source fingerprint.
+An authorised `Content` view gives its document semantic membership and one preparation. No dependency clause or raw view adds a document to this set. A qualified expression's provider target follows the same provider-discovery, visibility and registration contract as an authored direct selection. It adds the provider to the graph without adding a file-local binding. Only this set contributes canonical module declarations, HIR, interfaces and link facts. Its contents determine the semantic source fingerprint.
 
 Provider-backed explicit-extension files follow their provider's ownership contract. They produce binding interfaces and runtime facts, not ordinary module declarations.
 
@@ -305,15 +309,19 @@ These source ownership rules come from the data-layout authority. Direct-templat
 
 ### Physical reference resolution
 
-Every retained physical-target-bearing reference receives one filesystem resolution under ownership/containment rules. A requested content view adds the content source to the semantic set through its normal adapter before AST. Every other view creates an input/watch interest and may register an unhashed byte source, whatever the file's extension.
+Stage 0 selects an owner and authorises each retained file request before opening the target or enumerating a pattern directory. A scoped resource claim selects its marked directory. Otherwise the request starts at the declaring module root, not the source file's directory. An ownership denial or miss never falls back from a selected claim to local files. Cached filesystem facts do not grant access to another consumer or role.
 
-A pattern resolves its parent directory under the same rules, then admits each matching name as an exact path. The build lists a directory once and every pattern shares that listing, while admission stays with the declaring module. An unsafe, missing or unportable member is a diagnostic, never a gap in the collection.
+The [file-path reference](docs/resources/file-paths.mtf) owns the access rules. Local selection keeps ordinary module rights, including `Content` for supported documents but no file value for semantic `.moth` source. A scoped request is raw-only. It can select `.moth`, `.mtf` and `.md` examples unless the marked directory also contains a semantic root or reserved `@config.moth`. Then those extensions are protected even from metadata access. Deny a forbidden extension or `Content` request even for a pattern with no matches. An ordinary local `.moth` request keeps its no-file-value diagnostic without probing the target.
 
-Stage 0 may inspect filesystem metadata needed to resolve and validate targets. It checks the authored and canonical file kinds before any read, so an alias cannot expose Moth source. It reads a file only for a requested content, text or byte view, so metadata and URL selections read nothing. It never hashes unused bytes, chooses output paths, renders URLs or decides output liveness. AST receives the resolved outcome and has no filesystem resolver.
+Ordinary subdirectories stay with their owner. A nested semantic root, support package or independent resource marker ends traversal. Reach a nested root only through its own eligible name. Check exclusions, exact spelling, containment and the authored and canonical file kinds, including an alias's target. Reserved files and their canonical targets never become file values. A pattern shares the directory listing but admits each matching member under the same rules, skips reserved names and returns members in portable name order. An unsafe, missing or unportable member fails the selection rather than disappearing from it.
 
-SiteRoot, checked links, extensionless non-dependency paths and `SourceKindNoFileValue` do not enter physical resolution. They create no source membership, byte-source record or watch interest. The compiler owns their value/diagnostic meaning.
+Direct-file and standalone template requests keep synthetic scope. A directory template request first discovers documents under the selected directory, excluding raw examples. Each admitted document resolves files from its own parent directory. Synthetic resolution respects encountered lexical and canonical boundaries without searching above its root or publishing a project namespace. It grants no scoped resource names. Site-root strings, checked links and extensionless non-dependency paths create no physical input, regardless of compilation mode.
 
-A resource input records canonical physical source, owning root, validated logical target and watch interest. AST later creates stable semantic origin and authored-use facts. Association with the byte source publishes only with a successful module. Missing-target watch interests have no manufactured semantic origin. One physical file may back several origins, while equal origins must agree on byte-source facts.
+Synthetic discovery retains the boundary facts it encounters across the source closure. A later config link can invalidate an earlier import or a whole collection. Withdraw queued documents unless another admitted selection needs them. Run external providers only after their targets survive these checks.
+
+Stage 0 may inspect filesystem metadata to resolve an eligible request. An authorised `Content` view admits the source for preparation through its ordinary adapter. Content, text and byte views read the payload. Metadata and URLs alone do not. AST consumes the resolved outcome without filesystem access. Stage 0 never chooses output paths, renders URLs or decides output liveness.
+
+The build retains admitted physical input and watch facts separately from the compiler's stable origins and authored uses. A missing eligible target can retain a recovery watch without a semantic origin. A byte-source association publishes only with a successful module. One physical file can back several origins, but equal origins must agree on their byte source.
 
 Content preparation, text and byte views, copied output and check-only preparation share the first version read of each canonical file, so their values cannot mix two edits. A registered external import provider still reads its own input. Reading a file for a compile-time value is not publication: only a live URL makes it an output.
 
@@ -340,9 +348,11 @@ A **module** is a directory-scoped compilation/visibility unit rooted by `@mod.m
 
 A rooted directory is one structural module with one `ModuleId`, one compilation and shared owned helper sources. It recognises exactly three optional authored root files, case-sensitively: `@mod.moth` is the normal API facade, `@package.moth` is the support API facade or external project package surface, and `@entry.moth` is the entry root. At least one present root makes the directory rooted, and a directory may contain any subset of the three, including all three. An entry-only directory is a valid module with no importable API.
 
-`@config.moth` is a fourth reserved compiler filename, accepted only at the selected project root as the optional build-only config. It is not a module-root role and never roots a directory, so a directory containing only `@config.moth` is not a module. Source classification recognises that exact spelling before the generic invalid-marker check, and a case variant such as `@Config.moth` stays invalid. A nested `@config.moth` is inert to the enclosing build. Unmarked `config.moth` keeps ordinary helper rules, so an `@config` dependency resolves it when present and never the build-only file.
+`@config.moth` is reserved for the selected root's optional build-only config. A nested copy is inert. Unmarked `config.moth` keeps ordinary helper rules, so an `@config` dependency resolves it when present and never the build-only file.
 
-Any other authored `.moth` filename whose stem starts with `@`, `+` or `#`, including case-only variants such as `@Entry.moth`, is a Stage 0 `InvalidModuleRootFileName` error that names the invalid file and the three accepted root files without inferring a replacement role. Non-`.moth` files such as `@theme.css` and `+notes.mtf` remain ordinary resources resolved by ordinary dependency path and visibility rules.
+`@resources.moth` is an exact, case-sensitive marker. It must be a regular file, not a symlink. Stage 0 validates that it contains only whitespace and ordinary `--` line comments during indexing, even if no consumer uses the directory. `-- [` begins an ordinary comment, unlike the structured documentation form. A marker assigns resource ownership, not a module role. Neither reserved file creates a module, interface or entry by itself.
+
+Apart from these two reserved names and the three exact semantic roots, an authored `.moth` filename whose stem starts with `@`, `+` or `#` is a Stage 0 `InvalidModuleRootFileName` error, including inside a raw directory. The diagnostic names the invalid file and the three accepted root roles without inferring a replacement. Non-`.moth` files such as `@theme.css` and `+notes.mtf` follow ordinary file selection.
 
 Each root file is a root-local declaration and visibility scope. Its top-level declarations are visible only in that file. Ordinary helper `.moth` files are shared, prepared once and cannot see any root-local declaration. A root binds helper declarations through ordinary dependency clauses and cannot import another root by a direct special-file path. Same-spelling declarations in disjoint roots remain independent. Every root claim must resolve to a distinct physical file owned by its structural module. Aliases to one canonical file, including across directories, are rejected before module identity or semantics.
 
@@ -401,6 +411,14 @@ For a paired directory, a normal-position parent imports the normal surface when
 
 The same name may occur in disjoint scopes. Overlapping visible scopes are rejected with both locations. Direct normal-sibling dependencies remain outside the accepted topology rather than becoming an implicit fallback.
 
+### Scoped resource roots
+
+A marker assigns ownership even without a normal-position ancestor. Scoped access by directory name requires an ancestor with `@mod.moth` or `@entry.moth`. The selected build root publishes no such name. A marker alone satisfies no dependency clause, qualified declaration reference, re-export or registered provider request. It creates no graph node, compilation job or package assembly.
+
+Apply the support consumer-position rule relative to the nearest normal-position ancestor of the marked directory. That ancestor and eligible normal sibling branches and their descendants may use the claim. A support consumer needs its own nearest normal owner strictly below that ancestor. Consumers in the marked directory's private subtree, above its normal owner or outside that owner's subtree do not gain scoped access. A shared helper must satisfy every consuming role. Normal local file access inside a paired module is unchanged.
+
+Claims and file access end at each compilation boundary. A facade may export an already selected value under ordinary public-value rules, but consumers gain no filesystem access. An exact package alias exposes neither the package's resource claims nor its private files.
+
 ### Project package surface
 
 A `@package.moth` at the selected build root is an ordinary support surface over that structural module. Package assembly may select it as the external project package surface, whether or not the same directory also has `@mod.moth`, `@entry.moth` or `@config.moth`. It is not a separate graph node or root-file kind. Only an external project package requires this project-root facade. Without it, the project has no external Moth package surface even when it has `@mod.moth`.
@@ -419,7 +437,7 @@ Stage 0 registers each declared public export route as a namespace identity bene
 
 `core/` and `builder/` are reserved package namespace roots with one owning origin each. Core owns every registered path below `core/`, Builder owns every registered path below `builder/`. Builder registrations use an explicit path below the root, such as `@builder/web/site` or `@builder/game`. Neither exact root is importable, and ProjectLocal or Dependency packages cannot claim either root, including case-only variants. Registration rejects empty components, exact reserved-root registrations, case-insensitive equal overlaps, ancestor or descendant overlaps and cross-origin claims. The rule covers source-backed and binding-backed registrations alike, so the backing never changes namespace ownership.
 
-Project-local structural claims reserve only importable names. A local normal or support facade, importable helper or alias that claims `core` or `builder` under case folding is rejected. Entry-only modules, their private helpers, directories containing only entry modules and plain asset directories stay legal because they publish no importable package identity. A directory name alone never triggers that rejection. An import whose first component is either root resolves only to a registered package, never to a local source, so a private helper below a local `core/` directory stays unreachable through `@core`.
+Project-local structural claims reserve importable names and scoped resource names. A local facade, importable helper, alias or scoped resource claim cannot claim `core` or `builder` under case folding. Entry-only modules, their private helpers, directories containing only entry modules and plain asset directories stay legal when they make no such claim. An import whose first component is either root resolves only to a registered package, never to local source.
 
 A separate exact-path rule protects registered source package identities. A distinct folder whose project-relative path matches a registered source package prefix, such as `core/html/` or `builder/web/site/`, collides even when the folder holds no importable surface. Comparison ignores ASCII case. An SDK-registered source directory below the selected project root compiles only in the registered package graph. The project retains its physical folder claims and checks its boundary. Installation at the package's own prefix counts as a single physical claim. A binding-backed package has no source module, so an asset folder at `builder/web/canvas/` or `core/io/` stays legal. An ancestor folder such as `core/` alone, or an unrelated asset directory, stays legal. Unrelated local `html/`, `css/`, `styles/` and `web/` folders also stay legal. Copying a source package folder to a non-colliding local path grants ordinary support-facade visibility rather than Core or Builder identity, while copying a binding asset folder creates no package.
 
@@ -429,7 +447,9 @@ Two facades that share one visible key create an ambiguous base. Stage 0 marks t
 
 An exact declared route resolves before the hidden-directory guard and only to its facade surface. A route entry never acts as a bypass prefix: a deeper undeclared suffix, a route miss or a private path below the facade never falls through to physical source lookup. Under a registered prefix, an external consumer selects only `@<exact prefix>/<declared root support-facade route>`. Package-internal child-facade routes stay inside that boundary and never become external registrations.
 
-Only Moth source declares dependency names. `docs.moth` and `docs/` cannot coexist where each means `@docs`. `docs.mtf`, `docs.md` and other files with an explicit extension claim no name, so they may share a stem with either. Diagnostics identify every conflicting declaration and the overlapping scope.
+A scoped resource claim collides with distinct overlapping visible claims, including helper and facade names, aliases, concrete public routes, registered provider and package prefixes and case-only matches. Only the resource and semantic surfaces of the same directory may share its root claim. A nested normal facade retains its declaration path below the marked directory without granting file traversal. Collision diagnostics retain both sites. Disjoint scopes and private directories which make no conflicting claim remain legal. The ambiguous-facade rules above still govern declaration lookup.
+
+Only Moth source declares dependency names. `docs.moth` and `docs/` cannot coexist where each means `@docs`. Ordinary `docs.mtf`, `docs.md` and other explicit-extension file values declare no name, so they may share a stem with either.
 
 ### Package classification
 
@@ -867,7 +887,7 @@ One build registry aggregates project, source-package and provider resource resu
 
 Several origins may share a byte source. Equal origins must agree on byte-source facts. Physical paths are IO facts only and content hashes are output-invalidation facts. Successful module deltas merge transactionally. Diagnosed modules publish no origin association.
 
-Preparation/semantic validation never read or hash ordinary resource contents. Output placement/conflicts are validated before emission-time content metadata, hashing or byte reads. This restriction does not forbid the filesystem metadata already needed for discovery and containment checks.
+URL and metadata selection do not read or hash payloads. `Content`, `Utf8` and `Bytes` read the payload as a semantic input, not for publication. Validate output placement and conflicts before emission-time content metadata checks, hashing or byte reads.
 
 ### Exact resource unions
 
@@ -877,7 +897,7 @@ Package unions include selected exports, resource-bearing exported folded values
 
 ### Output placement
 
-Project-local resources preserve their paths relative to the selected project directory. Source/Core/Builder/dependency package resources use an injective package prefix followed by the package-relative path. Provider-managed/generated resources use their declared stable output paths and byte sources.
+Default placement preserves a project resource's path relative to the selected project directory, including its marked directory if resource-owned. A resource from a separate source package uses an injective package prefix followed by its package-relative path, regardless of aliasing or re-export. A paired asset selected locally and through its scoped name keeps one module-owned origin and one copy at the same destination. Provider-managed and generated resources use their declared output paths and byte sources. An SDK builder can instead make an [explicit relative output reservation](#builder-slots-and-entry-roots).
 
 One encoder owns package prefixes. Injective means distinct stable package origins/names/instances cannot map to the same prefix. Consumer aliases never change output identity. A future package-instance policy must remain part of that identity rather than relying on display names.
 
@@ -905,7 +925,11 @@ All output paths/conflicts validate before content hashing, emission-time metada
 
 ### Invalidation
 
-Stable-origin changes follow semantic fingerprint rules. Changed bytes behind a URL invalidate content/output and affected provider transforms without recompiling semantic consumers. A `Content`, `Utf8` or `Bytes` selection folds the bytes into a value, so its module changes with them. Output-route, output-root, origin-policy and URL-context changes replan affected physical/output facts without reopening source legality.
+Track targets and ordered pattern membership separately from payload dependencies and live outputs. Adding, removing or renaming a match refreshes membership. An existing directory with no matches is distinct from a missing directory. Unrelated files do not change the selection. Changed bytes behind a URL or metadata have no semantic byte dependency unless another view selects the payload. Refresh live copies and affected provider transforms only. Changes to bytes selected by `Content`, `Utf8` or `Bytes` invalidate the dependent semantic inputs.
+
+Adding, removing or invalidating a resource marker or a co-located root rechecks ownership and per-use access before reusing outcomes. Notify and polling watches retain enough interest to recover from a missing target or an invalid marker without restarting. A diagnosed rebuild does not write outputs. Successful rebuilds remove obsolete managed copies when no live use requires their destination and leave unmanaged files alone.
+
+Stable-origin changes follow semantic fingerprint rules. Output-route, output-root, origin-policy and URL-context changes replan affected physical/output facts without reopening source legality.
 
 ## Output ownership
 

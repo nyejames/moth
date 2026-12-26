@@ -54,6 +54,8 @@ mod compiler_tests {
     #[cfg(test)]
     mod mon_syntax_parity;
     #[cfg(test)]
+    mod resource_root_rebuild_tests;
+    #[cfg(test)]
     mod template_receiver_span_tests;
     #[cfg(test)]
     pub mod test_diagnostics;

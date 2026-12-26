@@ -1,0 +1,4 @@
+-- A resource name cannot reach the private files of a nested module.
+secret #= @examples/private/secret.txt::Utf8
+
+[:[secret]]

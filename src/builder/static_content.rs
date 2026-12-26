@@ -459,7 +459,7 @@ impl<'view> StructuralText<'view> {
     }
 }
 
-/// Semantic identity includes the owning module or provider, not just the path.
+/// Identity includes the owning module, resource directory or provider, not just the path.
 /// Publication also requires the compilation that supplied the resource.
 #[derive(Clone, Copy)]
 pub struct ResourceOrigin<'view>(
@@ -483,52 +483,44 @@ impl Hash for ResourceOrigin<'_> {
 }
 
 impl<'view> ResourceOrigin<'view> {
-    fn package(self) -> &'view StablePackageIdentity {
-        match self.0.owner() {
-            StableResourceOwnerId::Module(module) => module.package(),
-            StableResourceOwnerId::Provider(provider) => provider.package(),
-        }
-    }
-
     pub fn package_name(self) -> &'view str {
-        self.package().name()
+        self.0.owner().package().name()
     }
 
     /// A portable directory prefix unique to the owning package and its exact build.
     /// A consumer's import alias never participates in this path.
     pub fn package_mount(self) -> PathBuf {
-        self.package().portable_mount_path()
+        self.0.owner().package().portable_mount_path()
     }
 
     pub(super) fn describe(self) -> String {
-        let package = self.package().source_package_key();
-        match self.0.owner() {
-            StableResourceOwnerId::Module(module) if !module.logical_module_path().is_empty() => {
-                format!(
-                    "{package}:{}/{}",
-                    module.logical_module_path(),
-                    self.logical_path()
-                )
-            }
-            StableResourceOwnerId::Module(_) => format!("{package}:{}", self.logical_path()),
-            StableResourceOwnerId::Provider(provider) => format!(
-                "{package} ({}):{}",
-                provider.provider_kind(),
-                self.logical_path()
-            ),
+        let package = self.0.owner().package().source_package_key();
+        let path = self.logical_path();
+        if let Some(provider) = self.provider_kind() {
+            format!("{package} ({provider}):{path}")
+        } else if let Some(directory) = self.owner_directory().filter(|dir| !dir.is_empty()) {
+            format!("{package}:{directory}/{path}")
+        } else {
+            format!("{package}:{path}")
         }
+    }
+
+    /// Package-relative directory of a module or resource-only owner. Empty at
+    /// the package root. Providers have no filesystem owner directory.
+    pub fn owner_directory(self) -> Option<&'view str> {
+        self.0.owner().directory()
     }
 
     pub fn module_path(self) -> Option<&'view str> {
         match self.0.owner() {
             StableResourceOwnerId::Module(module) => Some(module.logical_module_path()),
-            StableResourceOwnerId::Provider(_) => None,
+            StableResourceOwnerId::ResourceRoot { .. } | StableResourceOwnerId::Provider(_) => None,
         }
     }
 
     pub fn provider_kind(self) -> Option<&'view str> {
         match self.0.owner() {
-            StableResourceOwnerId::Module(_) => None,
+            StableResourceOwnerId::Module(_) | StableResourceOwnerId::ResourceRoot { .. } => None,
             StableResourceOwnerId::Provider(provider) => Some(provider.provider_kind()),
         }
     }

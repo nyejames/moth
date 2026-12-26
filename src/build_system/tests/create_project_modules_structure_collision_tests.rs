@@ -4,6 +4,12 @@ use super::project_structure_diagnostics::{
     reserved_package_namespace_root_claim_error,
 };
 use super::*;
+use crate::build_system::build::build_project;
+use crate::compiler_frontend::build_config::BuildConfigInputSet;
+use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
+use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
@@ -1376,6 +1382,299 @@ fn route_namespace_fixture(files: &[(&str, &str)]) -> RouteNamespaceFixture {
         _temporary_directory: temporary_directory,
         root,
         config,
+    }
+}
+
+fn assert_resource_root_collision(reports: &DiagnosticReportSet, marker: &Path, other: &Path) {
+    let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+    let (report, diagnostic) = errors.next().expect("expected a scoped claim collision");
+    assert_eq!(diagnostic.descriptor().code, "MOTH-CONFIG-0001");
+    assert_eq!(
+        diagnostic
+            .family_view::<InvalidConfigView>()
+            .unwrap()
+            .reason,
+        InvalidConfigCode::ResourceRootCollision,
+    );
+    let strings = report.context().strings();
+    let claims = diagnostic
+        .string_ids()
+        .iter()
+        .map(|id| strings.resolve(*id))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        claims,
+        [portable_path_text(marker), portable_path_text(other)]
+    );
+    assert!(
+        errors.next().is_none(),
+        "a collision should be reported once"
+    );
+}
+
+#[test]
+fn resource_root_rejects_distinct_visible_claimants_in_stable_order() {
+    for (first, second) in [
+        ("a/examples/@resources.moth", "b/examples/@resources.moth"),
+        ("a/examples/@resources.moth", "b/Examples/@resources.moth"),
+        ("a/Δata/@resources.moth", "b/δata/@resources.moth"),
+        ("a/Δata/@resources.moth", "δata.moth"),
+        ("a/examples/@resources.moth", "Examples.moth"),
+        ("a/examples/@resources.moth", "Examples/helpers.moth"),
+        ("a/examples/@resources.moth", "Examples/@mod.moth"),
+        ("a/examples/@resources.moth", "b/Examples/@package.moth"),
+    ] {
+        for order in [[first, second], [second, first]] {
+            let fixture =
+                route_namespace_fixture(&[("@entry.moth", ""), (order[0], ""), (order[1], "")]);
+            let failure =
+                build_namespace_set_for_test(&fixture.config, &SourcePackageRegistry::default())
+                    .err()
+                    .unwrap_or_else(|| panic!("expected overlapping identities for {order:?}"));
+            let src = fixture.root.join("src").canonicalize().unwrap();
+            assert_resource_root_collision(
+                &prepared_failure_reports(failure),
+                &src.join(first),
+                &src.join(second),
+            );
+        }
+    }
+}
+
+#[test]
+fn resource_root_rejects_a_second_facade_behind_its_own_ambiguous_base() {
+    let fixture = route_namespace_fixture(&[
+        ("@mod.moth", ""),
+        ("a/forms/@resources.moth", ""),
+        ("a/forms/@package.moth", ""),
+        ("b/forms/@package.moth", ""),
+    ]);
+    let failure = build_namespace_set_for_test(&fixture.config, &SourcePackageRegistry::default())
+        .err()
+        .expect("the retained paired facade must not hide the other claimant");
+    let src = fixture.root.join("src").canonicalize().unwrap();
+    assert_resource_root_collision(
+        &prepared_failure_reports(failure),
+        &src.join("a/forms/@resources.moth"),
+        &src.join("b/forms/@package.moth"),
+    );
+}
+
+#[test]
+fn resource_root_preserves_paired_routes_nested_normal_paths_and_disjoint_scopes() {
+    let fixture = route_namespace_fixture(&[
+        ("@entry.moth", ""),
+        ("core/icon.png", ""),
+        (
+            "left/@entry.moth",
+            "@forms/private/forms label\n[:[label]]\n",
+        ),
+        ("left/forms/@resources.moth", ""),
+        (
+            "left/forms/@mod.moth",
+            "$export @private/forms\nlabel #= \"left\"\n",
+        ),
+        ("left/forms/@package.moth", ""),
+        ("left/forms/private/forms.moth", ""),
+        (
+            "right/@mod.moth",
+            "@forms/nested/detail label\n$export\nname #= label\n",
+        ),
+        ("right/forms/@resources.moth", ""),
+        (
+            "right/forms/nested/@mod.moth",
+            "$export @detail\nlabel #= \"right\"\n",
+        ),
+    ]);
+    let mut stops = DiagnosticDiscoveryStops::NONE;
+    successful_compilation_value(
+        build_project(
+            &HtmlProjectBuilder::new(),
+            fixture.root.to_str().unwrap(),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .unwrap_or_else(|never| match never {}),
+    );
+}
+
+#[test]
+fn resource_root_rejects_reserved_names_and_registered_package_prefixes() {
+    for root in ["Core", "builder"] {
+        let marker = format!("nested/{root}/@resources.moth");
+        let fixture = route_namespace_fixture(&[("@entry.moth", ""), (&marker, "")]);
+        let failure =
+            build_namespace_set_for_test(&fixture.config, &SourcePackageRegistry::default())
+                .err()
+                .expect("reserved names are not available for scoped files");
+        assert_reserved_package_claim_failure(failure, root, &marker);
+    }
+
+    let fixture =
+        route_namespace_fixture(&[("@mod.moth", ""), ("nested/Tools/@resources.moth", "")]);
+    let marker = fixture
+        .root
+        .join("src/nested/Tools/@resources.moth")
+        .canonicalize()
+        .unwrap();
+    let package = fixture.root.join("packages/local/widgets");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("@package.moth"), "").unwrap();
+    let mut sources = SourcePackageRegistry::default();
+    sources
+        .register_filesystem_root(
+            "tools/widgets",
+            package.clone(),
+            PackageOrigin::ProjectLocal,
+        )
+        .unwrap();
+    let failure = build_namespace_set_for_test(&fixture.config, &sources)
+        .err()
+        .expect("a scoped root cannot cover a source package prefix");
+    assert_resource_root_collision(
+        &prepared_failure_reports(failure),
+        &marker,
+        &package.join("@package.moth").canonicalize().unwrap(),
+    );
+
+    let mut bindings = ExternalPackageRegistry::new();
+    bindings
+        .register_package("@tools/widgets", PackageOrigin::ProjectLocal)
+        .unwrap();
+    let failure = build_namespace_set_with_routes_for_test(
+        &fixture.config,
+        &SourcePackageRegistry::default(),
+        &bindings,
+        &[],
+    )
+    .err()
+    .expect("a scoped root cannot cover a binding package prefix");
+    assert_resource_root_collision(
+        &prepared_failure_reports(failure),
+        &marker,
+        Path::new("tools/widgets"),
+    );
+}
+
+#[test]
+fn resource_root_rejects_provider_identity_before_provider_execution() {
+    let fixture = route_namespace_fixture(&[
+        ("@entry.moth", "@forms.js as forms\n[:entry]\n"),
+        ("shared/Forms.js/@resources.moth", ""),
+        ("forms.js", ""),
+    ]);
+    let mut providers = ExternalImportProviderRegistry::empty();
+    let calls = Arc::new(AtomicUsize::new(0));
+    providers.register(Arc::new(ResolvingCountingProvider::new(Arc::clone(&calls))));
+    let result = discover_modules_for_test_with_providers(
+        &fixture.config,
+        &configured_resolver(&fixture.config),
+        &test_style_directives(),
+        &providers,
+    );
+    let src = fixture.root.join("src").canonicalize().unwrap();
+    assert_resource_root_collision(
+        diagnosed_reports(&result),
+        &src.join("shared/Forms.js/@resources.moth"),
+        &src.join("forms.js"),
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn resource_root_preserves_authored_route_and_exact_alias_sites_across_boundaries() {
+    for case in [
+        "project route",
+        "package route",
+        "alias",
+        "paired alias",
+        "bounded entry",
+    ] {
+        let fixture = route_namespace_fixture(&[("@entry.moth", "[:entry]\n")]);
+        let root = fixture.root.canonicalize().unwrap();
+        let package = root.join("packages/renderer/2027.2");
+        if matches!(case, "alias" | "paired alias" | "package route") {
+            fs::create_dir_all(&package).unwrap();
+            fs::write(
+                root.join("@config.moth"),
+                "@renderer::2027.2 as forms\n\n[in project_name:docs]\n",
+            )
+            .unwrap();
+            fs::write(
+                package.join("@config.moth"),
+                "[in project_name:renderer]\n[in version:2027.2]\n",
+            )
+            .unwrap();
+            fs::write(package.join("@package.moth"), "").unwrap();
+            fs::write(package.join("@mod.moth"), "").unwrap();
+        }
+        let owner = if case == "package route" {
+            package
+        } else {
+            root.join("src")
+        };
+        let marker = owner.join(if case == "paired alias" {
+            "forms/@resources.moth"
+        } else {
+            "shared/Forms/@resources.moth"
+        });
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, "").unwrap();
+        let other = match case {
+            "alias" => PathBuf::from("forms"),
+            "bounded entry" => {
+                let helper = owner.join("forms.moth");
+                fs::write(&helper, "").unwrap();
+                helper
+            }
+            _ => {
+                let facade = owner.join("forms/@mod.moth");
+                fs::create_dir_all(facade.parent().unwrap()).unwrap();
+                fs::write(&facade, "$export @details/item\nvalue #= 1\n").unwrap();
+                facade
+            }
+        };
+        let selection = if case == "bounded entry" {
+            owner.join("@entry.moth")
+        } else {
+            root.clone()
+        };
+        let mut stops = DiagnosticDiscoveryStops::NONE;
+        let result = build_project(
+            &HtmlProjectBuilder::new(),
+            selection.to_str().unwrap(),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut stops,
+        )
+        .unwrap_or_else(|never| match never {});
+        if case == "paired alias" {
+            let reports = diagnosed_reports(&result);
+            let (report, diagnostic) = reports
+                .iter()
+                .find(|(_, diagnostic)| diagnostic.descriptor().code == "MOTH-IMPORT-0006")
+                .expect("alias and facade still conflict");
+            assert_primary_span_text(&result, &root.join("@config.moth"), "forms");
+            let related = diagnostic
+                .durable_labels()
+                .next()
+                .expect("related facade site");
+            let position = DiagnosticRenderContext::for_report(report)
+                .site_position(related.site)
+                .expect("facade source");
+            assert_eq!(position.host_path, Some(other.as_path()));
+            continue;
+        }
+        assert_resource_root_collision(diagnosed_reports(&result), &marker, &other);
+        match case {
+            "alias" => assert_primary_span_text(&result, &root.join("@config.moth"), "forms"),
+            "bounded entry" => assert!(matches!(
+                first_error_diagnostic(&result).primary_site(),
+                SiteRef::Absent
+            )),
+            _ => assert_primary_span_text(&result, &other, "@details/item"),
+        }
     }
 }
 

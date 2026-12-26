@@ -18,7 +18,7 @@ use crate::compiler_frontend::paths::file_selection::{
 };
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, explicit_extension,
+    PortableResourcePath, StableResourceOwnerId, explicit_extension,
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -29,8 +29,8 @@ use std::sync::Arc;
 /// Shallow classification of one non-dependency path row.
 ///
 /// Classification never inspects the surrounding expression. An extensionless path is retained so
-/// AST can diagnose it; a `.moth` path is retained so AST can issue the no-file-value diagnostic
-/// without the file entering the semantic source set.
+/// AST can diagnose it. Only Stage 0 knows whether an explicit extension names a protected
+/// semantic source or a raw example, so every file retains its selection until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PreparedFileReferenceClass {
     SiteRoot,
@@ -40,7 +40,6 @@ pub(crate) enum PreparedFileReferenceClass {
     File(FileSelection),
     /// Every direct child with one extension, each giving the values the selector requests.
     Files(FileSelection),
-    SourceKindNoFileValue,
     Extensionless,
 }
 
@@ -145,7 +144,6 @@ fn classify_authored_path(
         .file_selection(path)
         .unwrap_or(FileSelection::Direct(FileView::Url));
     match explicit_extension(name) {
-        Some("moth") => PreparedFileReferenceClass::SourceKindNoFileValue,
         Some(_) if wildcard_extension(name).is_some() => {
             PreparedFileReferenceClass::Files(selection)
         }
@@ -216,6 +214,9 @@ impl FileSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ResolvedFileMember<Content = SourceId> {
     pub(crate) owner_relative_path: PortableResourcePath,
+    /// Present only for scoped URLs. Members of a collection share their producer;
+    /// generic capture drops the local byte-source handle but retains this identity.
+    pub(crate) scoped_owner: Option<Arc<StableResourceOwnerId>>,
     pub(crate) content: Option<Content>,
     /// The publishable input behind a requested URL. A captured body has only the stable origin.
     pub(crate) resource: Option<ResourceSourceId>,
@@ -269,7 +270,6 @@ pub(crate) enum ResolvedFileReferenceOutcome<Content = SourceId> {
     /// The authored path is structural but has no physical input target (`@/`, a
     /// generated link or an extensionless path retained for AST's typed diagnostic).
     NoPhysicalTarget,
-    IdentifiedSourceKind,
     /// The selected files in their value order.
     Files(Vec<ResolvedFileMember<Content>>),
     Diagnostic(ResolvedFileReferenceFailure),
@@ -283,7 +283,6 @@ impl<Content> ResolvedFileReferenceOutcome<Content> {
     ) -> Result<ResolvedFileReferenceOutcome<Mapped>, Error> {
         Ok(match self {
             Self::NoPhysicalTarget => ResolvedFileReferenceOutcome::NoPhysicalTarget,
-            Self::IdentifiedSourceKind => ResolvedFileReferenceOutcome::IdentifiedSourceKind,
             Self::Diagnostic(failure) => ResolvedFileReferenceOutcome::Diagnostic(failure),
             Self::Files(members) => ResolvedFileReferenceOutcome::Files(
                 members
@@ -291,6 +290,7 @@ impl<Content> ResolvedFileReferenceOutcome<Content> {
                     .map(|member| {
                         Ok(ResolvedFileMember {
                             owner_relative_path: member.owner_relative_path,
+                            scoped_owner: member.scoped_owner,
                             content: member.content.map(&mut map).transpose()?,
                             resource: member.resource,
                             snapshot: member.snapshot,
@@ -351,10 +351,6 @@ fn class_accepts_outcome<Content>(
             | PreparedFileReferenceClass::GeneratedLink
             | PreparedFileReferenceClass::Extensionless,
             ResolvedFileReferenceOutcome::NoPhysicalTarget,
-        )
-        | (
-            PreparedFileReferenceClass::SourceKindNoFileValue,
-            ResolvedFileReferenceOutcome::IdentifiedSourceKind,
         ) => true,
         (
             PreparedFileReferenceClass::File(selection)
@@ -368,7 +364,8 @@ fn class_accepts_outcome<Content>(
                     member.content.is_some() == views.contains(FileView::Content)
                         && member.snapshot.is_some()
                             == (views.contains(FileView::Utf8) || views.contains(FileView::Bytes))
-                        && (member.resource.is_none() || views.contains(FileView::Url))
+                        && ((member.resource.is_none() && member.scoped_owner.is_none())
+                            || views.contains(FileView::Url))
                 })
         }
         _ => false,

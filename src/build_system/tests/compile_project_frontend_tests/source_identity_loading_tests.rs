@@ -84,6 +84,200 @@ fn directory_graph_retains_independent_diagnostics_without_blocked_consumer_casc
 }
 
 #[test]
+fn resource_root_is_not_a_dependency_or_a_fallback_to_local_assets() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::MissingImportTargetView;
+
+    let reports = compile_template_fixture_reports(&[
+        ("src/@entry.moth", "@samples/example value\n[ : [value]]\n"),
+        ("src/samples/@resources.moth", ""),
+        ("src/samples/example.moth", "$export\nvalue #= 1\n"),
+    ]);
+    assert!(reports.iter().any(|(_, diagnostic)| {
+        diagnostic
+            .family_view::<MissingImportTargetView>()
+            .is_some()
+    }));
+
+    // A local file exists under the same spelling, but the scoped name selects the
+    // sibling marker. The support surface and its shared helpers cannot use that name.
+    for (source, body, check_only) in [
+        ("@package.moth", "asset #= @Samples/local.svg\n", false),
+        ("orphan.moth", "body #= @article.mtf::Content\n", true),
+    ] {
+        let fixture = write_project_fixture(&[
+            ("src/@entry.moth", ""),
+            ("src/samples/@resources.moth", ""),
+            ("src/blog/@mod.moth", ""),
+            ("src/blog/@package.moth", ""),
+            ("src/blog/Samples/local.svg", "local"),
+            ("src/blog/article.mtf", "[:[@Samples/local.svg]]\n"),
+            (&format!("src/blog/{source}"), body),
+        ]);
+        let mut config = Config::new(fixture.path().to_owned());
+        let mut surface = HtmlProjectBuilder::new().frontend_surface();
+        let mut warnings = BoundaryAccumulator::with_root_string_table(StringTable::new());
+        let styles = StyleDirectiveRegistry::built_ins();
+        let result = if check_only {
+            compile_project_frontend_with_inputs(
+                &mut config,
+                None,
+                &styles,
+                &mut surface,
+                &mut warnings,
+                &mut None,
+                &mut None,
+                Default::default(),
+                &BuildConfigInputSet::new(),
+                FrontendCompilationMode::Check,
+            )
+        } else {
+            compile_project_frontend(&mut config, None, &styles, &mut surface, &mut warnings)
+        };
+        let reports = diagnosed_reports(&result);
+        let (report, diagnostic) = reports
+            .iter()
+            .find(|(_, diagnostic)| {
+                diagnostic.reason_key() == Some("invalid_compile_time_path.escapes_module_boundary")
+            })
+            .unwrap_or_else(|| {
+                panic!("expected a scoped access rejection in {source}: {reports:?}")
+            });
+        let position = DiagnosticRenderContext::for_report(report)
+            .site_position(diagnostic.primary_site())
+            .expect("scoped file use");
+        let expected = if check_only { "article.mtf" } else { source };
+        assert_eq!(
+            position.host_path,
+            Some(
+                fixture
+                    .path()
+                    .join("src/blog")
+                    .join(expected)
+                    .canonicalize()
+                    .unwrap()
+                    .as_path()
+            )
+        );
+    }
+}
+
+#[test]
+fn resource_root_urls_keep_one_producer_across_consumers_and_checkouts() {
+    let compile = || {
+        let compiled = compile_template_fixture(&[
+            (
+                "src/@entry.moth",
+                "[:[@examples/card.moth] [@blog/icon.svg]]\n",
+            ),
+            ("src/shared/examples/@resources.moth", ""),
+            ("src/shared/examples/card.moth", "{INVALID"),
+            (
+                "src/blog/@entry.moth",
+                "[:[@examples/card.moth] [@icon.svg]]\n",
+            ),
+            ("src/blog/@mod.moth", ""),
+            ("src/blog/@resources.moth", ""),
+            ("src/blog/icon.svg", "art"),
+        ]);
+        let mut origins = std::collections::BTreeMap::new();
+        for module in compiled.project.successful_module_views() {
+            for row in module.executable.resource_table.origins() {
+                let input = compiled
+                    .resource_inputs
+                    .source_for_origin(&row.origin)
+                    .expect("successful module publishes the URL association");
+                let record = &compiled.resource_inputs.records()[input.index()];
+                let expected = match row.origin.owner() {
+                    StableResourceOwnerId::ResourceRoot { directory, .. } => {
+                        assert_eq!(directory, "src/shared/examples");
+                        "shared/examples/card.moth"
+                    }
+                    StableResourceOwnerId::Module(module) => {
+                        assert_eq!(module.logical_module_path(), "src/blog");
+                        "blog/icon.svg"
+                    }
+                    other => panic!("unexpected owner {other:?}"),
+                };
+                assert!(record.canonical_source_path().ends_with(expected));
+                let sites = origins.entry(row.origin.clone()).or_insert_with(Vec::new);
+                sites.push(row.first_authored_span.expect("consumer span"));
+            }
+        }
+        assert_eq!(origins.len(), 2);
+        for sites in origins.values() {
+            assert_eq!(sites.len(), 2);
+            assert_ne!(sites[0].source(), sites[1].source());
+        }
+        origins.into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(compile(), compile());
+}
+
+#[test]
+fn resource_root_raw_document_does_not_resolve_a_nested_reference() {
+    let broken = "[:[@missing.svg]]";
+    let compiled = compile_template_fixture(&[
+        ("src/@entry.moth", "[:[@examples/views/card.mtf::Utf8]]\n"),
+        ("src/examples/@resources.moth", ""),
+        ("src/examples/views/card.mtf", broken),
+    ]);
+    assert!(entry_folded_output(&compiled).contains(broken));
+    assert!(
+        compiled
+            .resource_inputs
+            .missing_watch_interests()
+            .is_empty()
+    );
+    let reports = compile_template_fixture_reports(&[
+        (
+            "src/@entry.moth",
+            "[:[@examples/views/card.mtf::Content]]\n",
+        ),
+        ("src/examples/views/card.mtf", broken),
+    ]);
+    let (report, diagnostic) = reports
+        .iter()
+        .find(|(_, diagnostic)| {
+            diagnostic.reason_key() == Some("invalid_compile_time_path.missing_target")
+        })
+        .expect("ordinary Content resolves its dependencies");
+    let position = DiagnosticRenderContext::for_report(report)
+        .site_position(diagnostic.primary_site())
+        .expect("nested use");
+    assert!(
+        position
+            .host_path
+            .unwrap()
+            .ends_with("examples/views/card.mtf")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_cannot_download_a_nested_config_link_target() {
+    let project = write_project_fixture(&[
+        ("src/@entry.moth", "[:[@examples/settings.txt]]\n"),
+        ("src/examples/@resources.moth", ""),
+        ("src/examples/settings.txt", "private config"),
+    ]);
+    std::os::unix::fs::symlink(
+        "settings.txt",
+        project.path().join("src/examples/@config.moth"),
+    )
+    .unwrap();
+    let result = compile_project_frontend(
+        &mut Config::new(project.path().to_owned()),
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut HtmlProjectBuilder::new().frontend_surface(),
+        &mut BoundaryAccumulator::with_root_string_table(StringTable::new()),
+    );
+    assert!(diagnosed_reports(&result).iter().any(|(_, diagnostic)| {
+        diagnostic.reason_key() == Some("invalid_compile_time_path.reserved_config_file")
+    }));
+}
+
+#[test]
 fn registered_source_database_retains_exact_text_for_multiple_compiled_sources() {
     // Hold the shared instrumentation lock; see the mechanism test below.
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();

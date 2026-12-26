@@ -8,7 +8,7 @@ use crate::compiler_frontend::paths::resource_identity::{
     StableResourceOwnerId,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
+    ExactPackageBuild, ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use std::path::Path;
 
@@ -94,7 +94,7 @@ fn two_modules_naming_the_same_relative_path_own_distinct_origins() {
 }
 
 #[test]
-fn a_provider_owner_is_distinct_from_the_module_owner_of_the_same_path() {
+fn resource_root_module_and_provider_owners_are_distinct_for_the_same_path() {
     let module_owned =
         StableResourceOriginId::module_owned(module_origin("blog"), portable("logo.svg"));
 
@@ -106,7 +106,38 @@ fn a_provider_owner_is_distinct_from_the_module_owner_of_the_same_path() {
         portable("logo.svg"),
     );
 
+    let root_owned = StableResourceOriginId::new(
+        StableResourceOwnerId::ResourceRoot {
+            package: StablePackageIdentity::project_local("site"),
+            directory: "blog".to_owned(),
+        },
+        portable("logo.svg"),
+    );
+
+    assert_ne!(root_owned, module_owned);
+    assert_ne!(root_owned, provider_owned);
     assert_ne!(module_owned, provider_owned);
+}
+
+#[test]
+fn resource_root_origin_tracks_the_directory_and_exact_package_build() {
+    let origin = |name: &str, build: &str, directory: &str| {
+        StableResourceOriginId::new(
+            StableResourceOwnerId::ResourceRoot {
+                package: StablePackageIdentity::external_package(
+                    name.to_owned(),
+                    ExactPackageBuild::parse(build).unwrap(),
+                ),
+                directory: directory.to_owned(),
+            },
+            portable("views/card.mtf"),
+        )
+    };
+    let first = origin("library", "2027.2", "docs/examples");
+
+    assert_ne!(first, origin("library", "2027.2", "guide/examples"));
+    assert_ne!(first, origin("different", "2027.2", "docs/examples"));
+    assert_ne!(first, origin("library", "2027.2-debug", "docs/examples"));
 }
 
 #[test]

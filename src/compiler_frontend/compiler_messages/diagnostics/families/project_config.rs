@@ -52,6 +52,9 @@ unit_code! {
         ExcludedDirectory = 15,
         TargetNotDirectory = 16,
         UnportableFileName = 17,
+        SharedResourceContent = 18,
+        ProtectedResourceSource = 19,
+        ReservedResourceMarker = 20,
     }
 }
 
@@ -75,6 +78,9 @@ impl InvalidCompileTimePathCode {
             InvalidCompileTimePathReason::ExcludedDirectory => Self::ExcludedDirectory,
             InvalidCompileTimePathReason::TargetNotDirectory => Self::TargetNotDirectory,
             InvalidCompileTimePathReason::UnportableFileName => Self::UnportableFileName,
+            InvalidCompileTimePathReason::SharedResourceContent => Self::SharedResourceContent,
+            InvalidCompileTimePathReason::ProtectedResourceSource => Self::ProtectedResourceSource,
+            InvalidCompileTimePathReason::ReservedResourceMarker => Self::ReservedResourceMarker,
             InvalidCompileTimePathReason::PackageLibraryPath => Self::PackageLibraryPath,
         }
     }
@@ -117,6 +123,9 @@ impl InvalidCompileTimePathCode {
             Self::ExcludedDirectory => InvalidCompileTimePathReason::ExcludedDirectory,
             Self::TargetNotDirectory => InvalidCompileTimePathReason::TargetNotDirectory,
             Self::UnportableFileName => InvalidCompileTimePathReason::UnportableFileName,
+            Self::SharedResourceContent => InvalidCompileTimePathReason::SharedResourceContent,
+            Self::ProtectedResourceSource => InvalidCompileTimePathReason::ProtectedResourceSource,
+            Self::ReservedResourceMarker => InvalidCompileTimePathReason::ReservedResourceMarker,
             Self::PackageLibraryPath => InvalidCompileTimePathReason::PackageLibraryPath,
         })
     }
@@ -577,6 +586,10 @@ unit_code! {
         ConfigFileSelectedAsEntry = 93,
         ReservedPackageNamespaceRootClaim = 94,
         ProjectPackagePrefixCollision = 95,
+        ResourceRootContent = 96,
+        ResourceRootNotRegularFile = 97,
+        ResourceRootSelectedAsEntry = 98,
+        ResourceRootCollision = 99,
     }
 }
 
@@ -648,6 +661,14 @@ impl InvalidConfigCode {
             }
             InvalidConfigReason::InvalidModuleRootFileName { .. } => {
                 Self::InvalidModuleRootFileName
+            }
+            InvalidConfigReason::ResourceRootContent => Self::ResourceRootContent,
+            InvalidConfigReason::ResourceRootCollision { .. } => Self::ResourceRootCollision,
+            InvalidConfigReason::ResourceRootNotRegularFile { .. } => {
+                Self::ResourceRootNotRegularFile
+            }
+            InvalidConfigReason::ResourceRootSelectedAsEntry { .. } => {
+                Self::ResourceRootSelectedAsEntry
             }
             InvalidConfigReason::ConfigFileSelectedAsEntry { .. } => {
                 Self::ConfigFileSelectedAsEntry
@@ -1073,6 +1094,11 @@ fn invalid_config_string_ids(
             file_name,
             directory,
         } => strings.extend([*file_name, *directory]),
+        InvalidConfigReason::ResourceRootCollision { marker, other } => {
+            strings.extend([*marker, *other])
+        }
+        InvalidConfigReason::ResourceRootNotRegularFile { path }
+        | InvalidConfigReason::ResourceRootSelectedAsEntry { path } => strings.push(*path),
         InvalidConfigReason::ConfigFileSelectedAsEntry {
             file_name,
             directory,
@@ -1358,6 +1384,17 @@ pub(crate) fn decode_invalid_config(
                 file_name: strings.take()?,
                 directory: strings.take()?,
             }
+        }
+        InvalidConfigCode::ResourceRootContent => InvalidConfigReason::ResourceRootContent,
+        InvalidConfigCode::ResourceRootCollision => InvalidConfigReason::ResourceRootCollision {
+            marker: strings.take()?,
+            other: strings.take()?,
+        },
+        InvalidConfigCode::ResourceRootNotRegularFile => {
+            InvalidConfigReason::ResourceRootNotRegularFile { path: strings.take()? }
+        }
+        InvalidConfigCode::ResourceRootSelectedAsEntry => {
+            InvalidConfigReason::ResourceRootSelectedAsEntry { path: strings.take()? }
         }
         InvalidConfigCode::ConfigFileSelectedAsEntry => {
             InvalidConfigReason::ConfigFileSelectedAsEntry {

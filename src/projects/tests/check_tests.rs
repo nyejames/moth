@@ -584,6 +584,280 @@ fn check_takes_a_linked_file_kind_from_its_physical_name() {
     }
 }
 
+#[test]
+fn resource_root_single_file_reports_the_first_provider_failure_before_a_later_miss() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("drawing.js"), [0xff]).unwrap();
+    let entry = root.join("single.moth");
+    fs::write(&entry, "@drawing.js as drawing\n@missing.js as missing\n").unwrap();
+    let outcome = execute_check(
+        entry.to_str().unwrap(),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    let rows = diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, root);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "MOTH-IMPORT-0022");
+    assert_eq!(rows[0].1, Some("invalid_external_module.non_utf8_source"));
+    assert_eq!(rows[0].2, "single.moth");
+    assert_eq!(rows[0].3, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_single_file_preserves_bounded_claims_and_rejects_whole_collections() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("posts")).unwrap();
+    fs::write(root.join("settings.txt"), "config").unwrap();
+    fs::write(root.join("posts/a.mtf"), "[\"unterminated").unwrap();
+    fs::write(root.join("posts/z.mtf"), "private").unwrap();
+    let config = root.join("posts/@config.moth");
+    for (entry, target, selected) in [
+        ("@entry.moth", "../settings.txt", "@settings.txt::Utf8"),
+        ("single.moth", "z.mtf", "@posts/*.mtf::Content"),
+    ] {
+        std::os::unix::fs::symlink(target, &config).unwrap();
+        let path = root.join(entry);
+        fs::write(&path, format!("body #= {selected}\n")).unwrap();
+        let outcome = execute_check(
+            path.to_str().unwrap(),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        let rows = diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, root);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            rows[0].1,
+            Some("invalid_compile_time_path.reserved_config_file"),
+            "{selected}"
+        );
+        fs::remove_file(&config).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_single_file_rejects_late_config_claims_before_reading_any_member() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::create_dir(root.join("posts")).unwrap();
+    fs::write(root.join("regular/logo.svg"), "logo").unwrap();
+    fs::write(root.join("posts/a.mtf"), "[\"broken").unwrap();
+    fs::write(root.join("posts/z.mtf"), [0xff]).unwrap();
+    std::os::unix::fs::symlink("../posts/z.mtf", root.join("regular/@config.moth")).unwrap();
+    let entry = root.join("single.moth");
+    for selected in ["@posts/*.mtf::Content", "@posts/z.mtf::Utf8"] {
+        for logo_first in [true, false] {
+            let mut lines = [
+                format!("draft #= {selected}"),
+                "logo #= @regular/logo.svg".to_owned(),
+            ];
+            if logo_first {
+                lines.reverse();
+            }
+            fs::write(&entry, lines.join("\n")).unwrap();
+            let outcome = execute_check(
+                entry.to_str().unwrap(),
+                &BuildConfigInputSet::new(),
+                &test_project_builder(),
+            );
+            let rows =
+                diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, root);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(
+                rows[0].1,
+                Some("invalid_compile_time_path.reserved_config_file"),
+                "{rows:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_dependency_claim_rejects_a_queued_helper_at_its_import() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::write(root.join("regular/helper.moth"), "other #= 1\n").unwrap();
+    fs::write(root.join("private.moth"), [0xff]).unwrap();
+    std::os::unix::fs::symlink("../private.moth", root.join("regular/@config.moth")).unwrap();
+    let entry = root.join("main.moth");
+    for (imports, line) in [
+        ("@private value\n@regular/helper other\n", 1),
+        ("@regular/helper other\n@private value\n", 2),
+    ] {
+        fs::write(&entry, imports).unwrap();
+        let outcome = execute_check(
+            entry.to_str().unwrap(),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].0, "MOTH-IMPORT-0015", "{rows:?}");
+        assert_eq!(rows[0].3, line, "{rows:?}");
+    }
+
+    // A different source can expose the claim before or after the helper is prepared.
+    fs::write(root.join("private.moth"), "value #= 1\n").unwrap();
+    fs::write(root.join("regular/logo.svg"), "logo").unwrap();
+    fs::write(root.join("bridge.moth"), "logo #= @regular/logo.svg\n").unwrap();
+    for (imports, line) in [
+        ("@private value\n@bridge logo\n", 1),
+        ("@bridge logo\n@private value\n", 2),
+    ] {
+        fs::write(&entry, imports).unwrap();
+        let outcome = execute_check(
+            entry.to_str().unwrap(),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].0, "MOTH-IMPORT-0015", "{rows:?}");
+        assert_eq!(rows[0].2, "main.moth");
+        assert_eq!(rows[0].3, line, "{rows:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_dependency_probes_close_a_content_collection_before_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::create_dir(root.join("posts")).unwrap();
+    fs::write(root.join("regular/helper.moth"), "value #= 1\n").unwrap();
+    fs::write(root.join("posts/a.mtf"), [0xff]).unwrap();
+    fs::write(root.join("posts/z.mtf"), "config").unwrap();
+    std::os::unix::fs::symlink("../posts/z.mtf", root.join("regular/@config.moth")).unwrap();
+    let entry = root.join("main.moth");
+    fs::write(
+        &entry,
+        "@regular/helper value\ndraft #= @posts/*.mtf::Content\n[:[value]]\n",
+    )
+    .unwrap();
+    let outcome = execute_check(
+        entry.to_str().unwrap(),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    let reports = diagnostic_reports(&outcome.messages);
+    assert!(
+        reports
+            .iter()
+            .any(|(_, view)| view.reason_key()
+                == Some("invalid_compile_time_path.reserved_config_file")),
+        "{reports:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_encountered_config_cannot_promote_its_target_to_an_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::write(root.join("regular/logo.svg"), "logo").unwrap();
+    let entry = root.join("main.moth");
+    fs::write(&entry, "[:[@regular/logo.svg]]\n").unwrap();
+    std::os::unix::fs::symlink("../main.moth", root.join("regular/@config.moth")).unwrap();
+    let outcome = execute_check(
+        entry.to_str().unwrap(),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    let reports = diagnostic_reports(&outcome.messages);
+    let (report, diagnostic) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_config.config_file_selected_as_entry")
+    );
+    let directory = portable_path_text(root.join("regular"));
+    assert!(
+        diagnostic
+            .string_ids()
+            .iter()
+            .any(|id| report.context().strings().resolve(*id) == directory)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_bounded_config_target_cannot_shadow_a_builder_import() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("builder.moth"), "not a helper {").unwrap();
+    std::os::unix::fs::symlink("../builder.moth", root.join("nested/@config.moth")).unwrap();
+    fs::write(root.join("nested/helper.moth"), "").unwrap();
+    std::os::unix::fs::symlink("nested/helper.moth", root.join("z.moth")).unwrap();
+    for name in ["main.moth", "@entry.moth"] {
+        let entry = root.join(name);
+        fs::write(&entry, "@builder/web/site Route\n[:page]\n").unwrap();
+        let outcome = execute_check(
+            entry.to_str().unwrap(),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        assert!(!has_errors(&outcome.messages), "{name}");
+        fs::remove_file(entry).unwrap();
+        if name == "main.moth" {
+            fs::remove_file(root.join("z.moth")).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_root_single_file_check_withdraws_a_queued_collection_as_a_unit() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("regular")).unwrap();
+    fs::create_dir(root.join("posts")).unwrap();
+    fs::write(root.join("regular/logo.svg"), "logo").unwrap();
+    fs::write(root.join("bridge.mtf"), "[@regular/logo.svg]").unwrap();
+    fs::write(root.join("posts/a.mtf"), "[from title = \"unterminated]").unwrap();
+    fs::write(root.join("posts/z.mtf"), "config").unwrap();
+    std::os::unix::fs::symlink("../posts/z.mtf", root.join("regular/@config.moth")).unwrap();
+    let entry = root.join("single.moth");
+    let body = "bridge #= @bridge.mtf::Content\nposts #= @posts/*.mtf::Content\n";
+    for independent in [false, true] {
+        let extra = if independent {
+            "own #= @posts/a.mtf::Content\n"
+        } else {
+            ""
+        };
+        fs::write(&entry, format!("{body}{extra}")).unwrap();
+        let outcome = execute_check(
+            entry.to_str().unwrap(),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        let rows = diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, root);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        if independent {
+            assert_eq!(rows[0].2, "posts/a.mtf", "{rows:?}");
+        } else {
+            assert_eq!(
+                rows[0].1,
+                Some("invalid_compile_time_path.reserved_config_file"),
+                "{rows:?}"
+            );
+            assert_eq!(rows[0].3, 2);
+        }
+    }
+}
+
 /// A single-file entry stays Moth source when its own name links to a file with another extension.
 #[cfg(unix)]
 #[test]
@@ -1610,6 +1884,8 @@ fn site_failure(
     };
     let failure = describe(reports);
     let checked = execute_check(entry, &BuildConfigInputSet::new(), &test_project_builder());
+    assert_path_missing(&root.join("_dev"));
+    assert_path_missing(&root.join("_release"));
     if check_agrees {
         assert_eq!(describe(diagnostic_reports(&checked.messages)), failure);
     } else {
@@ -1643,6 +1919,34 @@ fn check_and_build_reject_a_route_path_which_is_no_portable_name() {
         reject("Page(path = [:[@/]x], body = \"\")"),
         "invalid_html_slot_contribution.unresolved_route_path"
     );
+}
+
+#[test]
+fn resource_root_check_and_build_reject_paired_route_collisions_before_emission() {
+    for route in [
+        r#"File(path = "dot.svg", content = "same")"#,
+        r#"File(path = "DOT.svg", content = "same")"#,
+        r#"Page(path = "dot.svg", body = "same")"#,
+    ] {
+        let page = format!("@builder/web/site Route\n[in routes: [Route::{route}]]\n");
+        let files = [
+            (
+                "@entry.moth",
+                "[:Home]\n[$html:<img src=\"[@blog/dot.svg]\">]\n",
+            ),
+            ("blog/@entry.moth", page.as_str()),
+            ("blog/@resources.moth", ""),
+            ("blog/dot.svg", "same"),
+        ];
+        let (reason, site, other) = site_failure(&files, &[], true);
+        assert_eq!(
+            reason,
+            Some("invalid_config.output_path_conflict"),
+            "{route}"
+        );
+        assert_eq!(site, "@entry.moth:2", "{route}");
+        assert_eq!(other.as_deref(), Some("blog/@entry.moth:2"), "{route}");
+    }
 }
 
 #[test]

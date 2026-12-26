@@ -105,7 +105,8 @@ listed = sync_navigation(sidebar_id)!
       qualified expression references, file values with URL, `::Content`,
       `::Utf8`, `::Bytes` and `::File(...)` views (`MOTH-SYNTAX-0043`, builtin
       `File` record, strict UTF-8, one retained version per build), final `*.ext`
-      patterns over one directory's files, `$`
+      patterns over one directory's files, scoped `@resources.moth` directories
+      that share raw files without creating modules and `$`
       directives including `$runtime` and retained `["--[...]"]` doc-comment metadata (not yet consumed by
       tools). See @../project-structure/ (Project structure), @../packages/
       (Packages and dependencies), @../directives/ (Directives) and
@@ -196,7 +197,14 @@ listed = sync_navigation(sidebar_id)!
             [: Direct file collections]
             [:[status_partial]]
             [: Frontend / Build / HTML-JS, HTML-Wasm (folded values)]
-            [$md: One `*.ext` component selects the direct children of one directory in byte order of their names, with an empty collection for no match. Failed members and content cycles name the file, and `moth dev` watches the directory for additions, renames and removals. Recursive searches, partial names and shared `@resources.moth` directories are unavailable. See @../resources/#file-paths (File paths).]
+            [$md: One `*.ext` component selects the direct children of one directory in byte order of their names, with an empty collection for no match. Failed members and content cycles name the file. `moth dev` watches for additions, renames and removals. Recursive searches and partial names are unavailable. See @../resources/#file-paths (File paths).]
+        ]
+
+        [matrix_data:
+            [: Scoped file access]
+            [:[status_partial]]
+            [: Frontend / Build / HTML-JS and experimental static HTML-Wasm]
+            [$md: Discovery validates even unused `@resources.moth` markers and rejects structured comments and competing visible names. On both HTML targets `resource_root_shared_files` shows an invalid example's name and character count and shares one image across pages. Frontend and build checks also cover raw bytes and reject `Content` and traversal into nested owners. A shared name beside a semantic root or config hides `.moth`, `.mtf` and `.md` even from metadata and empty collection requests. A marker grants no declaration access.]
         ]
 
         [matrix_data:

@@ -8,7 +8,44 @@ use crate::projects::settings::{CONFIG_FILE_NAME, Config};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant, SystemTime};
+
+impl WatchSession {
+    /// Make the test edit only once the production wait observes an idle revision.
+    pub(in crate::projects::dev_server) fn wait_for_stable_change_after_edit(
+        &self,
+        last_seen_revision: u64,
+        edit: impl FnOnce(),
+    ) -> io::Result<u64> {
+        let deadline =
+            Instant::now() + crate::compiler_tests::test_support::WORKER_COMPLETION_DEADLINE;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        let mut edit = Some(edit);
+        let revision = self.wait_for_stable_change_with(
+            last_seen_revision,
+            || {
+                if let Some(edit) = edit.take() {
+                    edit();
+                }
+                self.receiver.recv_timeout(remaining()).map_err(|error| {
+                    let kind = match error {
+                        RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
+                        RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe,
+                    };
+                    io::Error::new(kind, error)
+                })
+            },
+            Some(&remaining),
+        )?;
+        if edit.is_some() {
+            return Err(io::Error::other(
+                "watch revision advanced before the idle edit",
+            ));
+        }
+        Ok(revision)
+    }
+}
 
 #[test]
 fn detects_added_and_removed_files() {
@@ -112,66 +149,71 @@ fn hidden_directories_are_unwatched_but_underscore_files_stay_watched() {
     );
 }
 
-/// Both watchers see every change that can alter which files a pattern selects.
+/// Both dispatchers observe membership and ordinary resource edits, but not output writes.
 #[test]
-fn directory_membership_changes_are_observed() {
+fn resource_root_rename_and_output_dispatch_in_notify_and_polling() {
+    use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+    use notify::{Event, EventKind};
+
     let temp = tempfile::tempdir().expect("should create temp dir");
-    let root = temp
-        .path()
-        .canonicalize()
-        .expect("temp root should canonicalize");
+    let root = temp.path().canonicalize().expect("canonical project root");
     let output = root.join("_dev");
-    fs::create_dir(&output).expect("should create output");
-    let scope = WatchScope::derive(&root, None, &output);
-    let posts = root.join("posts");
+    fs::create_dir(&output).expect("create output");
+    fs::create_dir_all(root.join("examples/posts")).expect("create shared subdirectory");
+    fs::write(root.join("examples/@resources.moth"), "").expect("mark shared root");
+    fs::write(root.join("examples/posts/a.mtf"), "").expect("write original match");
+    let (session, trigger) = WatchSession::manual(WatchScope::derive(&root, None, &output));
+    let scope = session.scope();
+    let mut config = scope.config_fingerprint().expect("notify baseline");
+    let mut before = collect_fingerprints(scope).expect("polling baseline");
+    let expect_wake = |observed, context: &str| {
+        let expected = if observed {
+            Ok(())
+        } else {
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        };
+        assert_eq!(session.receiver.try_recv(), expected, "{context}");
+    };
 
     type Change = fn(&Path);
-    let changes: [(&str, Change, bool); 8] = [
-        ("posts", |posts| fs::create_dir(posts).unwrap(), true),
+    let changes: [(&str, EventKind, Change); 5] = [
         (
-            "posts/a.mtf",
-            |posts| fs::write(posts.join("a.mtf"), "").unwrap(),
-            true,
+            "examples/posts/b.mtf",
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            |path| fs::rename(path.with_file_name("a.mtf"), path).unwrap(),
         ),
         (
-            "posts/b.mtf",
-            |posts| fs::rename(posts.join("a.mtf"), posts.join("b.mtf")).unwrap(),
-            true,
-        ),
-        (
-            "posts/note.txt",
-            |posts| fs::write(posts.join("note.txt"), "").unwrap(),
-            true,
+            "examples/posts/note.txt",
+            EventKind::Create(CreateKind::File),
+            |path| fs::write(path, "").unwrap(),
         ),
         (
             "_dev/index.html",
-            |posts| {
-                fs::write(posts.with_file_name("_dev").join("index.html"), "").unwrap();
-            },
-            false,
+            EventKind::Create(CreateKind::File),
+            |path| fs::write(path, "").unwrap(),
         ),
         (
-            "posts/note.txt",
-            |posts| fs::remove_file(posts.join("note.txt")).unwrap(),
-            true,
+            "examples/posts/note.txt",
+            EventKind::Remove(RemoveKind::File),
+            |path| fs::remove_file(path).unwrap(),
         ),
         (
-            "posts/b.mtf",
-            |posts| fs::remove_file(posts.join("b.mtf")).unwrap(),
-            true,
+            "examples/posts/b.mtf",
+            EventKind::Remove(RemoveKind::File),
+            |path| fs::remove_file(path).unwrap(),
         ),
-        ("posts", |posts| fs::remove_dir(posts).unwrap(), true),
     ];
-    for (path, change, observed) in changes {
-        let before = collect_fingerprints(&scope).expect("scan before change");
-        change(&posts);
-        let after = collect_fingerprints(&scope).expect("scan after change");
-        assert_eq!(detect_changes(&before, &after), observed, "polling {path}");
-        assert_eq!(
-            scope.watches_path(&root.join(path)),
-            observed,
-            "notify {path}"
-        );
+    for (relative, kind, change) in changes {
+        let path = root.join(relative);
+        let observed = !path.starts_with(&output);
+        change(&path);
+        let after = collect_fingerprints(scope).expect("poll after change");
+        trigger.dispatch_poll(&mut before, after);
+        expect_wake(observed, relative);
+        trigger.dispatch_poll(&mut before, collect_fingerprints(scope).unwrap());
+        expect_wake(false, "unchanged follow-up poll");
+        trigger.dispatch_event(scope, &Event::new(kind).add_path(path), &mut config);
+        expect_wake(observed, relative);
     }
 }
 

@@ -13,7 +13,7 @@ Fill in settings with `in` at the top level of `@config.moth`:
 ### Where things live
 
 - `@config.moth` at the selected root is optional and controls build settings. It is not module source, and a helper named `config.moth` is ordinary source.
-- Everything below the selected root is source unless it is excluded or is generated output.
+- Ordinary folders can hold source files or assets. Files in a resource-only folder aren't compiled.
 - `_dev/` and `_release/` are generated output. Do not edit them.
 - A folder name starting with `_` is excluded from the build unless you select it directly.
 
@@ -32,6 +32,14 @@ A page appears for every folder with `@entry.moth`. The file can be empty, hold 
 ]
 
 That metadata-only entry still produces a page. No other filename creates a page.
+
+### Shared files
+
+Put an empty `@resources.moth` in `examples/` to share files with eligible
+nearby modules. To share `examples/hello.moth` as a raw example, leave
+module roots and `@config.moth` out of that directory. A path through
+`@examples` can't reach a nested module's files. If you build `examples/`
+itself, the marker publishes no name. See @../resources/#file-paths (File paths).
 
 ### Shared scoped packages
 

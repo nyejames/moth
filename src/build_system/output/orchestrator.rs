@@ -8,7 +8,9 @@ use crate::timing_scope;
 
 use super::manifest::{OutputCleanupFinalization, finalize_output_cleanup, prepare_output_cleanup};
 use super::policy::OutputPlan;
-use super::writer::{OutputWriteSummary, emit_prepared_output_files, prepare_output_write};
+use super::writer::{
+    OutputWriteSummary, emit_prepared_output_files, prepare_output_write, read_prepared_resources,
+};
 use crate::build_system::build::Project;
 use crate::build_system::utils::file_error;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
@@ -88,6 +90,7 @@ fn write_project_outputs_inner(
         &prepared_write.canonical_output_root,
         &prepared_write.managed_artifact_paths,
     )?;
+    read_prepared_resources(project, &prepared_write)?;
 
     fs::create_dir_all(output_root).map_err(|error| {
         file_error(
@@ -102,8 +105,7 @@ fn write_project_outputs_inner(
     // ---------------------------------------
     //  Emit individual output files
     // ---------------------------------------
-    // Deferred resources are materialised here, after the complete batch and output root have
-    // passed central validation.
+    // Deferred resource destinations now use their preflighted byte snapshots.
     let mut write_summary =
         emit_prepared_output_files(project, &prepared_write, options.write_mode)?;
 

@@ -1,0 +1,4 @@
+-- A valid raw view does not authorise Content in the same selection.
+article #= @examples/first.mtf::File(Utf8, Content)
+
+[:[article.metadata.path]]

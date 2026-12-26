@@ -407,6 +407,47 @@ empty #[String] = []
     );
     assert_eq!(fs::read(output.join(&second)).unwrap(), b"alternate");
     assert_eq!(fs::read(output.join(icon(&updated))).unwrap(), changed);
+
+    // A package facade can return a resource from a separate, non-module owner.
+    let examples = renderer.join("examples");
+    fs::create_dir(&examples).unwrap();
+    fs::write(examples.join("@resources.moth"), "").unwrap();
+    fs::write(examples.join("emblem.bin"), b"shared").unwrap();
+    fs::write(
+        alternate.join("@mod.moth"),
+        "$export\nbadge #= @examples/emblem.bin\n",
+    )
+    .unwrap();
+    check_project(&builder, BuildRequest::new(project.path())).unwrap();
+    build_project(&builder, BuildRequest::new(project.path()))
+        .unwrap()
+        .write_outputs()
+        .unwrap();
+    let catalogue = builder.observation().catalogue.unwrap();
+    let placed = icon(&catalogue);
+    assert_eq!(
+        placed,
+        icon(&updated).parent().unwrap().join("examples/emblem.bin")
+    );
+    let retained = icon(&updated);
+    assert_eq!(catalogue.actors[1].icon.as_ref(), Some(&retained));
+    assert_eq!(fs::read(output.join(&placed)).unwrap(), b"shared");
+    assert_eq!(fs::read(output.join(&retained)).unwrap(), changed);
+    assert!(!output.join(second).try_exists().unwrap());
+    let mut expected = [
+        STATUS_ARTEFACT.to_owned(),
+        placed.to_str().unwrap().replace('\\', "/"),
+        retained.to_str().unwrap().replace('\\', "/"),
+    ];
+    expected.sort();
+    let manifest = String::from_utf8(project.publication().1).unwrap();
+    assert!(
+        manifest
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .eq(expected),
+        "{manifest}"
+    );
 }
 
 fn assert_producer(site: &DiagnosticSite, file: &Path, source: &str) {

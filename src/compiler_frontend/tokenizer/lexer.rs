@@ -903,22 +903,14 @@ fn get_token_tag(
         {
             // Line comments (--)
             if next_char == '-' {
-                stream.next();
-
-                // Exact `--[` opens documentation, but only as the first thing on a source line.
-                // The next step lexes `[` as an ordinary template.
                 let starts_line = matches!(
                     context.previous_token_tag,
                     Some(TokenTag::NEWLINE | TokenTag::MODULE_START)
                 );
-                if starts_line && stream.mode == TokenizeMode::Normal && stream.peek() == Some(&'[')
-                {
-                    return emit_static(stream, TokenTag::DOC_COMMENT);
+                if consume_ordinary_comment(stream, starts_line) {
+                    continue 'next_token;
                 }
-                skip_line_comment(stream, stream.mode);
-
-                // WHY: Comments do not produce tokens. Loop back to lex the next item.
-                continue 'next_token;
+                return emit_static(stream, TokenTag::DOC_COMMENT);
             }
 
             if next_char == '=' {
@@ -1462,6 +1454,38 @@ pub(crate) fn tokenize_identifier_or_keyword(
 
         return Err(token_lexical::invalid_identifier(Some(current_source_span(stream)?)).into());
     }
+}
+
+/// Consume the second dash and ordinary comment text. Leave a documentation `[` to the lexer.
+fn consume_ordinary_comment(stream: &mut TokenStream<'_>, starts_line: bool) -> bool {
+    stream.next();
+    if starts_line && stream.mode == TokenizeMode::Normal && stream.peek() == Some(&'[') {
+        return false;
+    }
+    skip_line_comment(stream, stream.mode);
+    true
+}
+
+/// Find the first non-trivia site without lexing an invalid marker as an executable source.
+/// With no preceding tokens, every comment starts a source line.
+pub(crate) fn first_non_comment_site(
+    text: &str,
+    source: SourceId,
+    spans: &mut ExtendedSpanBuilder,
+) -> TokenizeResult<Option<SourceSpan>> {
+    let mut stream =
+        TokenStream::with_capacity(text, source, TokenizerEntryMode::SourceFile, spans, 0);
+    while let Some(ch) = stream.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        stream.begin_token_bytes_at_consumed_char();
+        if ch == '-' && stream.peek() == Some(&'-') && consume_ordinary_comment(&mut stream, true) {
+            continue;
+        }
+        return current_source_span(&mut stream).map(Some);
+    }
+    Ok(None)
 }
 
 /// Skip one line comment, starting after its `--`.

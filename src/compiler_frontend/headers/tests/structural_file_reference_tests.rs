@@ -111,10 +111,7 @@ fn moth_value_paths_are_classified_without_becoming_dependency_clauses() {
     assert!(output.file_dependency_clauses.is_empty());
     let references = output.structural_file_references.references();
     assert_eq!(references.len(), 1);
-    assert_eq!(
-        references[0].class,
-        PreparedFileReferenceClass::SourceKindNoFileValue
-    );
+    assert_eq!(references[0].class, URL_FILE);
 }
 
 #[test]

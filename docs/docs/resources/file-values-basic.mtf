@@ -1,18 +1,20 @@
-### A link, an article or the original text?
+### A rendered article and a raw example
+
+Keep `posts/` in your module. Put an empty `@resources.moth` in
+`examples/`, with no module root or config there.
 
 [codeblock, $code "moth":
-    download #= @posts/hello.mtf
     article #= @posts/hello.mtf::Content
-    source #= @posts/hello.mtf::Utf8
-    data #= @posts/hello.mtf::Bytes
+    source #= @examples/hello.moth::Utf8
+    data #= @examples/hello.moth::Bytes
 
     [..article]
-    [$html:<a href="[download]">Download the original</a>]
+    [$html:<a href="[@examples/hello.moth]">Download the example</a>]
 ]
 
-`article` contains HTML. `source` contains the text you wrote, including
-the Markdown. `data` holds the original bytes. Only the link asks the
-builder to publish the file itself.
+`article` contains HTML. `source` holds the program text and `data` holds
+its original bytes. Moth doesn't compile the example, even if a page
+links to it. The link publishes the program but not the article's source.
 
 ### Reading more than one detail
 

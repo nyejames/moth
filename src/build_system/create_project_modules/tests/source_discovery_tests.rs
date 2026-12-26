@@ -166,7 +166,7 @@ fn provider_cache_reuses_results_within_each_logical_boundary() {
                 path_fork: &mut path_fork,
                 provider_sources: &mut ProviderOwnedSourceStaging::new(),
             },
-            Some(provider_file.clone()),
+            provider_file.clone(),
             &mut discovery,
             &mut string_table,
         )

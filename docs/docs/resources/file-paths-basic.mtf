@@ -13,10 +13,12 @@ of rendered documents, one per matching file directly inside `docs/`.
 
 ### Sharing files
 
-Put an empty `@resources.moth` in a folder such as `examples/` to share raw
-files with nearby modules. If the folder contains only resources, you can
-even show the text of a Moth program with `@examples/hello.moth::Utf8`.
-Keep programs you want to compile outside that folder.
+Put an empty `@resources.moth` in a folder such as `examples/` to share
+raw files with nearby modules. An eligible module can then link to
+`@examples/picture.png`. To share sample programs without compiling them,
+don't put a module root or config in `examples/`. Keep articles you want
+to render in your own module. See @#file-values (File values) for both
+uses together.
 
 ### Linking to your own pages
 

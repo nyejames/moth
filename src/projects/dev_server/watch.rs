@@ -483,12 +483,13 @@ pub struct WatchSnapshot {
 
 pub struct WatchSession {
     scope: WatchScope,
-    revision: Arc<AtomicU64>,
+    trigger: WatchTrigger,
     receiver: Receiver<()>,
-    sender: SyncSender<()>,
     stop_signal: Arc<AtomicBool>,
     backend: WatchBackend,
     poll_interval: Duration,
+    #[cfg(test)]
+    start_for_adoption: fn(WatchScope, Duration) -> Self,
 }
 
 enum WatchBackend {
@@ -504,26 +505,38 @@ enum WatchBackend {
 
 impl WatchSession {
     pub fn start(scope: WatchScope, poll_interval: Duration) -> Self {
-        let revision = Arc::new(AtomicU64::new(0));
-        let (sender, receiver) = mpsc::sync_channel::<()>(1);
+        Self::start_with_notify(scope, poll_interval, |scope, trigger, stop_signal| {
+            match start_notify_backend(scope, trigger, stop_signal) {
+                Ok(watcher) => Some(watcher),
+                Err(error) => {
+                    say!(
+                        Yellow "Dev server watch warning: notify backend unavailable, falling back to polling: ",
+                        Yellow error.to_string()
+                    );
+                    None
+                }
+            }
+        })
+    }
+
+    fn start_with_notify(
+        scope: WatchScope,
+        poll_interval: Duration,
+        start_notify: impl FnOnce(
+            &WatchScope,
+            WatchTrigger,
+            Arc<AtomicBool>,
+        ) -> Option<RecommendedWatcher>,
+    ) -> Self {
+        let (trigger, receiver) = WatchTrigger::channel();
         let stop_signal = Arc::new(AtomicBool::new(false));
 
-        let backend = match start_notify_backend(
-            &scope,
-            Arc::clone(&revision),
-            sender.clone(),
-            Arc::clone(&stop_signal),
-        ) {
-            Ok(watcher) => WatchBackend::Notify { _watcher: watcher },
-            Err(error) => {
-                say!(
-                    Yellow "Dev server watch warning: notify backend unavailable, falling back to polling: ",
-                    Yellow error.to_string()
-                );
+        let backend = match start_notify(&scope, trigger.clone(), Arc::clone(&stop_signal)) {
+            Some(watcher) => WatchBackend::Notify { _watcher: watcher },
+            None => {
                 let join_handle = start_polling_backend(
                     scope.clone(),
-                    Arc::clone(&revision),
-                    sender.clone(),
+                    trigger.clone(),
                     Arc::clone(&stop_signal),
                     poll_interval,
                 );
@@ -535,21 +548,22 @@ impl WatchSession {
 
         Self {
             scope,
-            revision,
+            trigger,
             receiver,
-            sender,
             stop_signal,
             backend,
             poll_interval,
+            #[cfg(test)]
+            start_for_adoption: Self::start,
         }
     }
 
     pub fn current_revision(&self) -> u64 {
-        self.revision.load(Ordering::Relaxed)
+        self.trigger.revision.load(Ordering::Relaxed)
     }
 
     pub(super) fn queue_reconciliation(&self) {
-        signal_change(&self.revision, &self.sender);
+        self.trigger.notify_change();
     }
 
     #[cfg(test)]
@@ -567,23 +581,45 @@ impl WatchSession {
             self.scope = scope;
             return true;
         }
-        *self = Self::start(scope, self.poll_interval);
+        #[cfg(test)]
+        let start = self.start_for_adoption;
+        #[cfg(not(test))]
+        let start = Self::start;
+        *self = start(scope, self.poll_interval);
         true
     }
 
     pub fn wait_for_stable_change(&self, last_seen_revision: u64) -> io::Result<u64> {
-        if self.current_revision() <= last_seen_revision {
-            loop {
+        self.wait_for_stable_change_with(
+            last_seen_revision,
+            || {
                 self.receiver.recv().map_err(|_| {
                     io::Error::other("Dev server watch session closed while waiting for changes")
-                })?;
-                if self.current_revision() > last_seen_revision {
-                    break;
-                }
-            }
+                })
+            },
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn wait_for_stable_change_with(
+        &self,
+        last_seen_revision: u64,
+        mut receive_idle_wakeup: impl FnMut() -> io::Result<()>,
+        #[cfg(test)] remaining: Option<&dyn Fn() -> Duration>,
+    ) -> io::Result<u64> {
+        while self.current_revision() <= last_seen_revision {
+            receive_idle_wakeup()?;
         }
 
         loop {
+            #[cfg(test)]
+            if remaining.is_some_and(|remaining| remaining() < WATCH_DEBOUNCE_WINDOW) {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "watch changes did not settle",
+                ));
+            }
             match self.receiver.recv_timeout(WATCH_DEBOUNCE_WINDOW) {
                 Ok(()) => continue,
                 Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
@@ -594,20 +630,36 @@ impl WatchSession {
     }
 
     #[cfg(test)]
-    pub(crate) fn manual(scope: WatchScope) -> (Self, ManualWatchTrigger) {
-        let revision = Arc::new(AtomicU64::new(0));
-        let (sender, receiver) = mpsc::sync_channel::<()>(1);
+    pub(super) fn start_native_for_test(scope: WatchScope, poll_interval: Duration) -> Self {
+        let mut session = Self::start(scope, poll_interval);
+        assert!(
+            matches!(session.backend, WatchBackend::Notify { .. }),
+            "native notify registration must succeed instead of falling back to polling"
+        );
+        session.start_for_adoption = Self::start_native_for_test;
+        session
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_polling_for_test(scope: WatchScope, poll_interval: Duration) -> Self {
+        let mut session = Self::start_with_notify(scope, poll_interval, |_, _, _| None);
+        session.start_for_adoption = Self::start_polling_for_test;
+        session
+    }
+
+    #[cfg(test)]
+    pub(super) fn manual(scope: WatchScope) -> (Self, WatchTrigger) {
+        let (trigger, receiver) = WatchTrigger::channel();
         let stop_signal = Arc::new(AtomicBool::new(false));
         let session = Self {
             scope,
-            revision: Arc::clone(&revision),
+            trigger: trigger.clone(),
             receiver,
-            sender: sender.clone(),
             stop_signal,
             backend: WatchBackend::Manual,
             poll_interval: Duration::ZERO,
+            start_for_adoption: Self::start,
         };
-        let trigger = ManualWatchTrigger { revision, sender };
         (session, trigger)
     }
 }
@@ -626,29 +678,56 @@ impl Drop for WatchSession {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct ManualWatchTrigger {
+/// The revision and its coalescing wakeup always travel together.
+#[derive(Clone)]
+pub(super) struct WatchTrigger {
     revision: Arc<AtomicU64>,
     sender: SyncSender<()>,
 }
 
-#[cfg(test)]
-impl ManualWatchTrigger {
-    pub(crate) fn notify_change(&self) {
-        signal_change(&self.revision, &self.sender);
+impl WatchTrigger {
+    fn channel() -> (Self, Receiver<()>) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        (
+            Self {
+                revision: Arc::new(AtomicU64::new(0)),
+                sender,
+            },
+            receiver,
+        )
+    }
+
+    pub(super) fn notify_change(&self) {
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        let _ = self.sender.try_send(());
+    }
+
+    pub(super) fn dispatch_event(
+        &self,
+        scope: &WatchScope,
+        event: &Event,
+        config: &mut Option<ConfigFingerprint>,
+    ) {
+        if scope.watches_event(event, config) {
+            self.notify_change();
+        }
+    }
+
+    pub(super) fn dispatch_poll(&self, previous: &mut WatchSnapshot, current: WatchSnapshot) {
+        if detect_changes(previous, &current) {
+            *previous = current;
+            self.notify_change();
+        }
     }
 }
 
 fn start_notify_backend(
     scope: &WatchScope,
-    revision: Arc<AtomicU64>,
-    sender: SyncSender<()>,
+    trigger: WatchTrigger,
     stop_signal: Arc<AtomicBool>,
 ) -> notify::Result<RecommendedWatcher> {
     scope.remember_present_library_spellings();
     let callback_scope = scope.clone();
-    let callback_revision = Arc::clone(&revision);
-    let callback_sender = sender;
     let callback_stop_signal = stop_signal;
     let mut config = scope.config_fingerprint().ok().flatten();
 
@@ -660,9 +739,7 @@ fn start_notify_backend(
         let Ok(event) = event_result else {
             return;
         };
-        if callback_scope.watches_event(&event, &mut config) {
-            signal_change(&callback_revision, &callback_sender);
-        }
+        trigger.dispatch_event(&callback_scope, &event, &mut config);
     })?;
 
     for target in &scope.targets {
@@ -680,8 +757,7 @@ fn start_notify_backend(
 
 fn start_polling_backend(
     scope: WatchScope,
-    revision: Arc<AtomicU64>,
-    sender: SyncSender<()>,
+    trigger: WatchTrigger,
     stop_signal: Arc<AtomicBool>,
     poll_interval: Duration,
 ) -> JoinHandle<()> {
@@ -710,17 +786,9 @@ fn start_polling_backend(
                 }
             };
 
-            if detect_changes(&known_fingerprints, &current_fingerprints) {
-                known_fingerprints = current_fingerprints;
-                signal_change(&revision, &sender);
-            }
+            trigger.dispatch_poll(&mut known_fingerprints, current_fingerprints);
         }
     })
-}
-
-fn signal_change(revision: &Arc<AtomicU64>, sender: &SyncSender<()>) {
-    revision.fetch_add(1, Ordering::Relaxed);
-    let _ = sender.try_send(());
 }
 
 fn is_actionable_event(event: &Event) -> bool {

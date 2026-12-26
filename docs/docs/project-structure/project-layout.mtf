@@ -16,9 +16,12 @@ A configurable value uses `$config` before one explicitly typed top-level `#` bi
 
 [codeblock, $code "text":
     website/
-    ├── @config.moth        # optional
+    ├── @config.moth        # optional build settings
     ├── @entry.moth
-    ├── @package.moth         # optional external package surface
+    ├── @package.moth       # optional external package surface
+    ├── examples/
+    │   ├── @resources.moth
+    │   └── hello.moth
     ├── shared/
     │   └── @package.moth
     ├── pages/
@@ -43,7 +46,12 @@ A configurable value uses `$config` before one explicitly typed top-level `#` bi
 
 `@core` and `@builder` are reserved package namespace roots. Compiler-shipped Core packages register below `@core/`, such as `@core/html`, `@core/css` and `@core/math`, and Builder packages below `@builder/`, such as `@builder/web/site`. Neither root alone names an importable package.
 
-A project-local import name whose first path component claims `core` or `builder`, in any ASCII case, is rejected. This covers normal and support facades, importable helpers and aliases. A directory name alone claims nothing, so entry-only modules, their private helpers, folders that contain only entries and plain asset directories below `core/` or `builder/` stay legal.
+A project-local import or scoped resource name whose first path component
+claims `core` or `builder`, in any ASCII case, is rejected. This covers
+normal and support facades, importable helpers, aliases and names published
+by `@resources.moth`. A directory name alone claims nothing, so entry-only
+modules, their private helpers, folders that contain only entries and
+unmarked asset directories below `core/` or `builder/` stay legal.
 
 A project folder whose full path matches a registered source package path, such as `core/html/` or `builder/web/site/`, collides whichever module owns it, even when the folder holds no importable surface. Comparison ignores ASCII case. A binding-backed package has no source module, so an asset folder at `builder/web/canvas/` stays legal. An ancestor folder such as `core/` alone stays legal, and so do unrelated project folders named `html/`, `css/`, `styles/` or `web/`. `@project` remains a separate reserved interface for project globals.
 
@@ -53,7 +61,9 @@ A source directory recognises exactly three optional root files: `@mod.moth`, `@
 
 `@mod.moth` publishes a normal API facade. `@package.moth` publishes a scoped support facade, or the external project package surface when it sits at the selected project root. `@entry.moth` owns executable page or application work. Only entry roots may hold top-level runtime code, page fragments and direct builder slots.
 
-Apart from `@config.moth` and `@resources.moth`, any other `@*.moth` or `+*.moth` spelling, such as `@page.moth`, is rejected as a structure error. The exact filename is the role. See @#module-roots (Module roots) for the full vocabulary and visibility rules.
+Apart from `@config.moth` and `@resources.moth`, other special spellings
+such as `@page.moth` are structure errors. See @#module-roots (Module roots)
+for the full vocabulary and visibility rules.
 
 A project produces an HTML page for each `@entry.moth` directory. Entry eligibility comes from file presence, not from the amount of authored activity:
 
@@ -65,8 +75,16 @@ This metadata-only entry still produces a complete document. An empty `@entry.mo
 
 Helpers in ordinary files stay inside the surrounding module. They never become entries on their own.
 
-An empty `@resources.moth` shares raw files with eligible nearby modules.
-It creates no API or page. See @../resources/#file-paths (File paths).
+### Resource ownership
+
+In the example above, `examples/@resources.moth` makes `examples/hello.moth`
+a raw file rather than a helper. Eligible modules can read it as text or
+offer it as a download even if it isn't valid Moth code.
+
+The marker covers ordinary subdirectories, not nested modules or independently
+marked resource directories. Those have their own ownership boundaries.
+Selecting a directory for a new build establishes a new boundary without
+looking above it for scoped names. See @../resources/#file-paths (File paths).
 
 ### Structural packages
 

@@ -17,7 +17,9 @@ has no namespace to import. See @../packages/#dependency-paths (Dependency paths
 
 ### Resolution
 
-Resolution starts at the owning module root, exactly like dependency paths. The physical directory of the declaring file has no effect.
+Resolution starts at the owning module root unless the path selects a
+visible shared resource name. The physical directory of the declaring
+file has no effect.
 
 [codeblock, $code "moth":
     -- in internal/deep/renderer.moth, whose module root is the selected project root
@@ -60,40 +62,67 @@ error. A bad match never disappears from the result silently.
 
 ### Sharing raw examples with other modules
 
-Create an empty `examples/@resources.moth` to share a directory named
-`examples`. The marker may contain whitespace and ordinary line comments
-only. Keep documentation and tasks elsewhere. It creates no module,
-entry, package or page. You can't select, import or download the marker.
-A marker at the build root publishes no name.
+An exact, case-sensitive regular file named `@resources.moth` marks its
+directory as a resource root. It can't be a symlink. Leave it empty or
+use whitespace and ordinary `--` line comments. `["-- ["]` is an ordinary
+comment because of the space. Moth rejects structured documentation and
+all other syntax, even if nobody uses the directory. The marker can't be
+executed, imported, selected or downloaded. It creates no module, entry,
+package or page.
 
-[codeblock, $code "moth":
-    program #= @examples/hello.moth::Utf8
-    samples #= @examples/*.moth::File(Utf8)
+For `examples/@resources.moth`, the scoped name is `examples`, so an
+eligible module can write `@examples/hello.moth::Utf8`. The marker supplies
+no declaration namespace or provider. There is no special `@resources`
+import. A marker at the selected build root affects ownership but publishes
+no name.
+
+[table:
+    [th:
+        [: How you reach the file]
+        [: Eligible files]
+        [: Access]
+    ]
+
+    [td:
+        [: Within its owning module, with or without a marker]
+        [$md: Ordinary assets and documents. Semantic `.moth` files have no file value.]
+        [$md: Ordinary file views, including `Content` for supported documents.]
+    ]
+
+    [td:
+        [$md: Through a marked directory with neither a module root nor `@config.moth`]
+        [$md: Ordinary files, including `.moth`, `.mtf` and `.md` examples.]
+        [: Raw only.]
+    ]
+
+    [td:
+        [$md: Through a shared resource name beside `@mod.moth`, `@entry.moth`, `@package.moth` or `@config.moth`]
+        [$md: Ordinary assets only. `.moth`, `.mtf` and `.md` are protected, even from metadata lookup.]
+        [: Raw only.]
+    ]
 ]
 
-Which files you can read depends on how you reach them.
+Raw access permits URLs, metadata, UTF-8 text and bytes. It doesn't compile
+the examples or follow references inside them. It rejects `Content` even
+in a mixed `File(...)` request. See @#file-values (File values) for the
+selectors and an example alongside a rendered article.
 
-- Inside your own module, use local assets and render supported documents
-  with `::Content`. Moth source files that supply declarations stay private.
-- Through a resource-only directory, read raw files including `.moth`,
-  `.mtf` and `.md` examples. Moth doesn't compile them or follow references
-  inside them. You can request URLs, metadata, text or bytes.
-- Through a shared resource name alongside `@mod.moth`, `@entry.moth`,
-  `@package.moth` or `@config.moth`, only ordinary assets are available.
-  All three source extensions are protected, even for metadata.
-
-Shared access never includes `Content`, even as part of a larger selection.
-Moth checks these rules before enumerating a directory, including when
-no files match. It checks the marker even when nobody uses the directory.
+Moth checks access before opening a file or listing a directory. A shared
+`@examples/*.mtf::File()` fails beside a module root or config even if no
+files match. In a resource-only directory containing only the marker,
+`@examples/*.moth::File(Utf8)` returns an empty collection.
 
 ### Where access stops
 
-The nearest ancestor with `@mod.moth` or `@entry.moth` can use the shared
-name, as can normal sibling branches and their descendants. A support
-package can use it only when its own normal owner lies strictly below
-that ancestor. Same-scope support siblings, the marked directory's own
-private subtree and unrelated branches can't use it. A shared helper
-needs permission in each role that uses it.
+The shared name follows @../packages/#project-local-packages (support
+package visibility). Without an ancestor containing `@mod.moth` or
+`@entry.moth`, the marker grants no scoped access. The nearest such
+ancestor can use the name, as can eligible normal sibling branches and
+their descendants. A support package can use it only when its own normal
+owner lies strictly below that ancestor. The name is unavailable above
+that ancestor, to same-scope support siblings, inside the marked
+directory's own private subtree and in unrelated branches. A shared
+helper needs permission in each role that uses it.
 
 Ordinary subfolders belong to their owner. A nested module, support
 package or resource marker ends traversal. Reach a nested root through
@@ -101,26 +130,27 @@ its own visible name. A module and resource root can share a name in
 the same directory. Distinct visible roots can't compete for that name,
 even with a change of case. Failed lookups stop at the selected owner.
 
-Paths must stay within the selected source tree, including after resolving
-aliases and symbolic links. Hidden directories, output folders, registered
-source trees, package libraries and reserved files remain protected.
-A standalone file can't search above its selected root. A package can
-export a selected value without giving the caller access to its files.
+Paths stay within the selected build boundary. Hidden `_` directories,
+output folders, registered source trees and exact package libraries are
+excluded. Reserved markers, config files and their canonical targets are
+inaccessible. An alias or symbolic link can't bypass those exclusions,
+disguise a protected file or cross into a different owner. Standalone
+file and template compilation can't search above their selected root.
 
-### Rejected spellings
+### Invalid file paths
 
 These are diagnostics rather than file values:
 
-- an absolute-root path such as `@/logo.svg`
+- an absolute-root file path such as `@/examples/hello.moth`
 - `@./` and parent components such as `..`
 - `@@name`
 - a missing extension
-- a `.moth` file belonging to a source module
 - a directory target
 - a missing target
 - a path followed by dependency selections
 
-A file path in `@config.moth` is also rejected. Config is compiled before the source graph exists, so it cannot name a build input by path.
+Project config can't select a file. Moth compiles `@config.moth` before
+discovering the source tree.
 
 ### Site-root URLs
 
@@ -137,7 +167,9 @@ A resource URL and a site-root URL answer different questions. A resource URL re
 
 A site-root URL has no resource identity. It is never checked, copied, hashed, rewritten, watched or included in a resource union.
 
-Only the bare spelling is a site-root URL. `@/logo.svg` is a rejected absolute-root path, because an absolute root would escape module ownership. That is the same rule a dependency clause applies, and `@/` remains invalid in a dependency clause for the same reason.
+Only the bare spelling is a site-root URL. It remains invalid in a
+dependency clause. Neither `@/` nor a checked link to a generated output
+grants file access.
 
 Moth-aware Markdown links share that site root. A `$md` link target beginning with a single `/`, such as `@/docs/packages (Packages)`, renders through it and picks up the origin without spelling the site root out. See @../templates/#markdown-formatting (Markdown formatting).
 

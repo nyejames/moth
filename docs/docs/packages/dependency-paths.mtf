@@ -1,14 +1,21 @@
-Dependency paths resolve declaration surfaces, not file bytes. Ordinary source dependency paths resolve from the declaring file's owning module root, not the file's physical directory. Exact package build declarations in `@config.moth` make external packages available for ordinary source to bind.
+Dependency clauses and qualified references resolve declarations, not
+file bytes. Ordinary source dependency paths resolve from the owning
+module root, not from the declaring file's own directory. Exact package
+build declarations in `@config.moth` make external packages available to bind.
 
-Outside `@config.moth`, a dependency path has three distinct roles:
+Distinguish these three uses of an `@` path outside `@config.moth`:
 
 - `@module symbol` in expression position is a qualified expression reference. It selects one symbol as an operand.
-- `@module symbol, other` in statement position is an ordinary dependency clause. It binds the selected names for later statements.
-- `@file.ext` is a file value. On its own it evaluates to a URL. A selector such as `::Content` asks for another representation.
+- `@module symbol, other` in statement position is an ordinary dependency clause. It binds the selected names throughout its file.
+- `@file.ext` in expression position is a file value. On its own it evaluates to a URL. A selector such as `::Utf8` asks for another representation.
 
-The spelling and provider rules are shared, but the roles never convert into
-each other. A clause never becomes a file value, and a file value never exposes
-a provider namespace. See @../resources/#file-paths (File paths) and
+The site root `@/` and checked links such as `@::hello` are separate.
+They don't grant file access or publish an original file.
+
+A resource marker can make `@examples/hello.moth::Utf8` a valid file
+expression without supplying a provider for `@examples/hello`. A marker
+alone can't satisfy a dependency clause, qualified reference or re-export.
+See @../resources/#file-paths (File paths) and
 @../moth-templates/#template-scope (Template scope).
 
 A facade may publish names under a public route. A path can then name that
@@ -39,7 +46,7 @@ In ordinary source, bind a declared package without the qualifier:
 
 `@cool_package/forms` works only if the package facade publishes `forms`. The config alias replaces the source-visible root, so use `@graphics`, not `@renderer`. The alias changes neither the package/build identity nor its resource output prefix. It applies across the declaring project or package, unlike an ordinary file-local dependency alias.
 
-Ordinary source clauses, qualified expressions and file values don't accept a package build qualifier. External package roots come only from direct declarations in the owning project or package. A package's transitive dependencies stay private to the package that declares them.
+Ordinary source clauses, qualified expressions and file values don't accept a package build qualifier. External package roots come only from direct declarations in the owning project or package. A package's transitive dependencies stay private to the package that declares them. The package name, its alias and its public routes select declarations only. They don't grant file access to the installed build.
 
 Moth requires permission to list the immediate parent of a found entry so Moth
 can verify its stored spelling. Moth checks the requested names only, not
@@ -138,11 +145,12 @@ their facade-root constants, so a public route never adds a prelude name.
 - Core and builder runtime packages use their registered package path. The exact `@core` and `@builder` roots are not package targets.
 - Specific symbol bindings use flat direct selections. A path such as `@core/math/sin` does not select a nested member. It is invalid unless the provider facade publishes `sin` as a public route. Route names come from that facade, not from guessing a file or member path.
 - Route misses report the layer they reached. An unknown facade path gives `MOTH-IMPORT-0005`, an undeclared route or deeper suffix beneath a visible facade gives `MOTH-IMPORT-0015`, a hidden-directory-shaped path that names no published route gives `MOTH-IMPORT-0016`, and a declared route with a missing selected leaf gives `MOTH-IMPORT-0011`. None falls through to a private path.
-- Direct dependency clauses on `@mod.moth`, `@package.moth`, `@entry.moth` and `@config.moth` are rejected. Depend on the module directory instead.
+- Direct dependency clauses on `@mod.moth`, `@package.moth`, `@entry.moth`, `@config.moth` and `@resources.moth` are rejected. Depend on the module directory if it has an applicable facade.
 - `@@name` is invalid. The leading `@` starts a dependency path and is not part of the module name.
 - A bare explicit-extension clause requires `as` or at least one direct selection. An explicit-extension clause with no registered provider gets a targeted diagnostic.
-- Template and Markdown documents have no declarations to import. Select
-  `@docs/intro.mtf::Content` or `@docs/intro.md::Content` in an expression.
+- Template and Markdown documents have no declarations to import. Use
+  `@docs/intro.mtf::Content` or `@docs/intro.md::Content` to render a
+  supported document owned by your module.
 - The public surface comes from `$export` declarations and direct-selection clauses in the applicable facade, at its root or under a public route. See @#module-visibility (Module visibility).
 
 ### Same-module dependencies

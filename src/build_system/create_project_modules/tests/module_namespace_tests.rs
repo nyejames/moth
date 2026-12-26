@@ -1088,6 +1088,7 @@ fn exact_package_root_collisions_keep_the_declaring_config_site() {
     ] {
         let failure = validate_package_root_bindings(
             namespaces,
+            &index,
             Some(&bindings),
             shared_packages,
             binding_packages,

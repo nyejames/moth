@@ -6,18 +6,27 @@
 //! watchable even when no reachable output ultimately emits it, while the compiler-facing table
 //! remains free of filesystem and byte-source policy.
 use crate::build_system::utils::stable_content_hash;
+use crate::builder_surface::SourceFileKind;
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::paths::file_references::{FileSnapshot, ResourceSourceId};
 use crate::compiler_frontend::paths::module_resources::ResourceSourceAssociation;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
+use crate::compiler_frontend::source_packages::root_file::{
+    ENTRY_ROOT_FILE_NAME, NORMAL_ROOT_FILE_NAME, RESOURCE_ROOT_FILE_NAME, SUPPORT_ROOT_FILE_NAME,
+};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use crate::projects::settings::CONFIG_FILE_NAME;
 
-use rustc_hash::FxHashMap;
+use super::file_reference_resolution::scoped_file_link_chain_is_intact;
+use super::source_tree_index::validate_resource_marker;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -77,30 +86,20 @@ pub(crate) struct ResourceInputRecord {
     content: ResourceContentState,
     /// The one version of the file every value of it shares, once a consumer needed it.
     snapshot: Option<FileSnapshot>,
+    scoped_read: Option<Box<ScopedResourceRead>>,
 }
 
 impl ResourceInputRecord {
-    fn load_snapshot(&mut self) -> Result<&FileSnapshot, InfrastructureFailure> {
+    fn load_snapshot(
+        &mut self,
+        checked_markers: Option<&mut FxHashSet<PathBuf>>,
+    ) -> Result<&FileSnapshot, InfrastructureFailure> {
         if self.snapshot.is_none() {
-            let source_path = &self.canonical_source_path;
-            let bytes = fs::read(source_path).map_err(|error| {
-                let mut reason = format!(
-                    "Failed to read resource source '{}': {error}",
-                    portable_path_text(source_path)
-                );
-                // Only a registration the compiler ships as part of its package set makes a
-                // failed read evidence of a damaged installation. The physical path and
-                // registration order never decide that lane.
-                if let Some(report) = damaged_package_set_report(self.package_set_membership) {
-                    reason.push_str(". ");
-                    reason.push_str(&report);
-                }
-                InfrastructureFailure::filesystem(
-                    CompilerStage::ProjectBuildAssembly,
-                    source_path,
-                    reason,
-                )
-            })?;
+            if let Some(scope) = &self.scoped_read {
+                scope.validate(self, checked_markers)?;
+            }
+            let bytes =
+                fs::read(&self.canonical_source_path).map_err(|error| self.read_failure(error))?;
             self.snapshot = Some(FileSnapshot::from_bytes(bytes));
         }
         Ok(self
@@ -108,6 +107,235 @@ impl ResourceInputRecord {
             .as_ref()
             .expect("the snapshot was just loaded"))
     }
+
+    fn read_failure(&self, error: io::Error) -> InfrastructureFailure {
+        let source_path = &self.canonical_source_path;
+        let mut reason = format!(
+            "Failed to read resource source '{}': {error}",
+            portable_path_text(source_path)
+        );
+        // Only a registration the compiler ships as part of its package set makes a failed
+        // read evidence of a damaged installation.
+        if let Some(report) = damaged_package_set_report(self.package_set_membership) {
+            reason.push_str(". ");
+            reason.push_str(&report);
+        }
+        InfrastructureFailure::filesystem(CompilerStage::ProjectBuildAssembly, source_path, reason)
+    }
+}
+
+/// The marked directory and normal position that authorized its scoped name in Stage 0.
+pub(super) struct ScopedResourceGrant<'a> {
+    pub(super) root: &'a Path,
+    pub(super) build_root: &'a Path,
+    pub(super) normal_ancestor: &'a Path,
+    pub(super) normal_roots: [Option<&'a Path>; 2],
+}
+
+/// The Stage 0 facts needed to refresh bytes without reopening a scoped file grant.
+///
+/// A shared source has one physical owner, but a logical alias can traverse a different part of
+/// that owner. Check those paths too. Already captured bytes require no revalidation because they
+/// are the same version authorised by the first read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScopedResourceRead {
+    root: PathBuf,
+    /// Config links reserve targets through the build root, even above the granting module.
+    ancestor_count: usize,
+    normal_ancestor: PathBuf,
+    /// Canonical targets of linked `@mod` and `@entry` claims only.
+    normal_links: [Option<Box<Path>>; 2],
+    needs_raw_root: bool,
+    aliases: Vec<PathBuf>,
+}
+
+impl ScopedResourceRead {
+    fn validate(
+        &self,
+        record: &ResourceInputRecord,
+        checked_markers: Option<&mut FxHashSet<PathBuf>>,
+    ) -> Result<(), InfrastructureFailure> {
+        let source = &record.canonical_source_path;
+        let read_failure = |error| record.read_failure(error);
+        if !fs::symlink_metadata(source)
+            .map_err(read_failure)?
+            .is_file()
+            || source.canonicalize().map_err(read_failure)? != *source
+        {
+            return Err(read_failure(changed_resource_scope(source)));
+        }
+
+        let marker = self.root.join(RESOURCE_ROOT_FILE_NAME);
+        if !resource_marker_metadata(&marker)
+            .map_err(read_failure)?
+            .is_some_and(|metadata| metadata.is_file())
+            || marker.canonicalize().map_err(read_failure)? != marker
+        {
+            return Err(read_failure(changed_resource_scope(&marker)));
+        }
+        if let Some(checked) = checked_markers
+            && !checked.contains(&self.root)
+        {
+            // Compile-time reads use the marker just validated by discovery. Publication may
+            // happen later, so recheck its contents once for this output batch.
+            match validate_resource_marker(&marker, &self.root) {
+                Ok(()) => {
+                    checked.insert(self.root.clone());
+                }
+                Err(PreparedFailure::Diagnosed(_)) => {
+                    return Err(read_failure(changed_resource_scope(&marker)));
+                }
+                Err(PreparedFailure::Infrastructure(errors)) => {
+                    return Err(read_failure(io::Error::other(
+                        errors.primary.message.into_string(),
+                    )));
+                }
+            }
+        }
+
+        self.validate_granting_ancestry(source)
+            .map_err(read_failure)?;
+        self.validate_directory(&self.root, source, true)
+            .map_err(read_failure)?;
+        if let Some(parent) = source.parent() {
+            self.validate_descendant_directories(parent, source)
+                .map_err(read_failure)?;
+        }
+
+        // A new boundary can cut a link chain without changing either endpoint.
+        for alias in &self.aliases {
+            if alias.canonicalize().map_err(read_failure)? != *source
+                || !scoped_file_link_chain_is_intact(alias, &self.root, |directory| {
+                    self.validate_descendant_directories(directory, source)
+                        .map_err(read_failure)
+                })?
+            {
+                return Err(read_failure(changed_resource_scope(alias)));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_granting_ancestry(&self, source: &Path) -> io::Result<()> {
+        let mut still_grants_scope = false;
+        for directory in self.root.ancestors().skip(1).take(self.ancestor_count) {
+            // An inert config can still reserve its physical target outside its directory.
+            let config = directory.join(CONFIG_FILE_NAME);
+            if resource_marker_metadata(&config)?.is_some_and(|metadata| metadata.is_symlink())
+                && resource_link_target(&config)?.as_deref() == Some(source)
+            {
+                return Err(changed_resource_scope(&config));
+            }
+            if !directory.starts_with(&self.normal_ancestor) {
+                continue;
+            }
+            for (name, original) in [NORMAL_ROOT_FILE_NAME, ENTRY_ROOT_FILE_NAME]
+                .into_iter()
+                .zip(&self.normal_links)
+            {
+                let marker = directory.join(name);
+                let Some(metadata) = resource_marker_metadata(&marker)? else {
+                    continue;
+                };
+                if directory != self.normal_ancestor {
+                    return Err(changed_resource_scope(&marker));
+                }
+                if metadata.is_symlink() {
+                    let target = marker.canonicalize()?;
+                    if target == source || original.as_deref() != Some(target.as_path()) {
+                        return Err(changed_resource_scope(&marker));
+                    }
+                    still_grants_scope |= fs::metadata(target)?.is_file();
+                } else {
+                    still_grants_scope |= metadata.is_file();
+                }
+            }
+        }
+        if !still_grants_scope {
+            return Err(changed_resource_scope(&self.normal_ancestor));
+        }
+        Ok(())
+    }
+
+    fn validate_descendant_directories(&self, directory: &Path, source: &Path) -> io::Result<()> {
+        for directory in directory
+            .ancestors()
+            .take_while(|directory| *directory != self.root)
+        {
+            self.validate_directory(directory, source, false)?;
+        }
+        Ok(())
+    }
+
+    fn validate_directory(&self, directory: &Path, source: &Path, at_root: bool) -> io::Result<()> {
+        for name in [
+            ENTRY_ROOT_FILE_NAME,
+            NORMAL_ROOT_FILE_NAME,
+            SUPPORT_ROOT_FILE_NAME,
+            CONFIG_FILE_NAME,
+            RESOURCE_ROOT_FILE_NAME,
+        ] {
+            if at_root && name == RESOURCE_ROOT_FILE_NAME {
+                continue;
+            }
+            let marker = directory.join(name);
+            let Some(metadata) = resource_marker_metadata(&marker)? else {
+                continue;
+            };
+
+            let is_config = name == CONFIG_FILE_NAME;
+            if !is_config && (!at_root || self.needs_raw_root) {
+                return Err(changed_resource_scope(&marker));
+            }
+
+            // A nested config is inert unless it links to this file. A colocated config protects
+            // source kinds only when it is a file, not a directory with that spelling.
+            let config_protects_sources = is_config && at_root && self.needs_raw_root;
+            if metadata.is_symlink() {
+                let Some(target) = resource_link_target(&marker)? else {
+                    continue;
+                };
+                if target.as_path() == source
+                    || (config_protects_sources && fs::metadata(target)?.is_file())
+                {
+                    return Err(changed_resource_scope(&marker));
+                }
+            } else if config_protects_sources && metadata.is_file() {
+                return Err(changed_resource_scope(&marker));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn resource_link_target(marker: &Path) -> io::Result<Option<PathBuf>> {
+    match marker.canonicalize() {
+        Ok(target) => Ok(Some(target)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn resource_marker_metadata(marker: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(marker) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn changed_resource_scope(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "resource file or ownership changed at '{}'; build again before publishing",
+        portable_path_text(path)
+    ))
 }
 
 #[cfg(test)]
@@ -116,7 +344,6 @@ impl ResourceInputRecord {
         self.content
     }
 
-    #[cfg(unix)]
     pub(crate) fn canonical_source_path(&self) -> &Path {
         &self.canonical_source_path
     }
@@ -143,6 +370,8 @@ pub(crate) struct ResourceInputRegistry {
     missing_watch_interests: Vec<ResourceWatchInterest>,
     /// File names of each directory a pattern selected from, listed once per build.
     directory_files: FxHashMap<PathBuf, Arc<[OsString]>>,
+    /// This registry enters one publication batch. Only fresh live reads check marker content.
+    checked_publication_markers: FxHashSet<PathBuf>,
 }
 
 impl ResourceInputRegistry {
@@ -184,10 +413,59 @@ impl ResourceInputRegistry {
             package_set_membership,
             content: ResourceContentState::Unhashed,
             snapshot: None,
+            scoped_read: None,
         });
         self.by_canonical_path
             .insert(canonical_source_path, source_id);
         source_id
+    }
+
+    /// Keep the grant on the shared physical owner before any selection reads from it.
+    pub(super) fn retain_scoped_read(
+        &mut self,
+        source_id: ResourceSourceId,
+        grant: ScopedResourceGrant<'_>,
+        relative_path: &Path,
+    ) {
+        let owner = self.physical_owner(source_id);
+        let record = &mut self.records[owner.index()];
+        let canonical = record.canonical_source_path.as_path();
+        let scope = record.scoped_read.get_or_insert_with(|| {
+            Box::new(ScopedResourceRead {
+                root: grant.root.to_path_buf(),
+                ancestor_count: grant
+                    .root
+                    .strip_prefix(grant.build_root)
+                    .expect("resource grant belongs to its indexed boundary")
+                    .components()
+                    .count(),
+                normal_ancestor: grant.normal_ancestor.to_path_buf(),
+                normal_links: std::array::from_fn(|i| {
+                    let name = [NORMAL_ROOT_FILE_NAME, ENTRY_ROOT_FILE_NAME][i];
+                    grant.normal_roots[i]
+                        .filter(|target| {
+                            target.strip_prefix(grant.normal_ancestor).ok() != Some(Path::new(name))
+                        })
+                        .map(Box::from)
+                }),
+                needs_raw_root: false,
+                aliases: Vec::new(),
+            })
+        });
+        debug_assert_eq!(scope.root, grant.root);
+        debug_assert_eq!(scope.normal_ancestor, grant.normal_ancestor);
+        scope.needs_raw_root |= [relative_path, canonical].into_iter().any(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .and_then(SourceFileKind::from_extension)
+                .is_some()
+        });
+        if canonical.strip_prefix(grant.root).ok() != Some(relative_path) {
+            let alias = grant.root.join(relative_path);
+            if !scope.aliases.contains(&alias) {
+                scope.aliases.push(alias);
+            }
+        }
     }
 
     /// Register one compiler-shipped installed asset whose byte path is not yet proven canonical.
@@ -213,6 +491,7 @@ impl ResourceInputRegistry {
             package_set_membership: PackageSetMembership::CompilerShipped,
             content: ResourceContentState::Unhashed,
             snapshot: None,
+            scoped_read: None,
         });
         self.by_canonical_path
             .insert(registered_source_path, source_id);
@@ -508,22 +787,23 @@ impl ResourceInputRegistry {
         &mut self,
         source_id: ResourceSourceId,
     ) -> Result<u64, InfrastructureFailure> {
-        let record = self.physical_record(source_id)?;
+        let record = Self::physical_record(&mut self.records, source_id)?;
         if let ResourceContentState::Hashed { content_hash }
         | ResourceContentState::Read { content_hash } = record.content
         {
             return Ok(content_hash);
         }
-        let content_hash = stable_content_hash(record.load_snapshot()?.as_bytes());
+        let snapshot = record.load_snapshot(Some(&mut self.checked_publication_markers))?;
+        let content_hash = stable_content_hash(snapshot.as_bytes());
         record.content = ResourceContentState::Hashed { content_hash };
         Ok(content_hash)
     }
 
     fn physical_record(
-        &mut self,
+        records: &mut [ResourceInputRecord],
         source_id: ResourceSourceId,
     ) -> Result<&mut ResourceInputRecord, InfrastructureFailure> {
-        self.records.get_mut(source_id.index()).ok_or_else(|| {
+        records.get_mut(source_id.index()).ok_or_else(|| {
             InfrastructureFailure::internal(
                 CompilerStage::ProjectBuildAssembly,
                 format!(
@@ -541,7 +821,9 @@ impl ResourceInputRegistry {
     ) -> Result<FileSnapshot, InfrastructureFailure> {
         self.settle_deferred_sources();
         let owner = self.physical_owner(source_id);
-        self.physical_record(owner)?.load_snapshot().cloned()
+        Self::physical_record(&mut self.records, owner)?
+            .load_snapshot(None)
+            .cloned()
     }
 
     /// The version already read for a registered path.
@@ -571,15 +853,7 @@ impl ResourceInputRegistry {
         source_id: ResourceSourceId,
     ) -> Result<&[u8], InfrastructureFailure> {
         let (owner, content_hash) = self.hash_owner_source(source_id)?;
-        let record = self.records.get_mut(owner.index()).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "resource source ID {} disappeared while reading",
-                    owner.index()
-                ),
-            )
-        })?;
+        let record = Self::physical_record(&mut self.records, owner)?;
 
         if matches!(record.content, ResourceContentState::Hashed { .. }) {
             record.content = ResourceContentState::Read { content_hash };

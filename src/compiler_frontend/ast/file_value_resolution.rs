@@ -59,7 +59,7 @@ use crate::compiler_frontend::paths::generated_link::{GeneratedLinkSite, generat
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
+    PortableResourcePath, StableResourceOriginId, StableResourceOwnerId,
 };
 use crate::compiler_frontend::source::{SourceDatabase, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -265,6 +265,7 @@ fn ordinary_content<'a>(
 /// One selected file with its content lane already resolved.
 struct SelectedFile<'a> {
     path: &'a PortableResourcePath,
+    scoped_owner: Option<&'a StableResourceOwnerId>,
     resource: Option<ResourceSourceId>,
     content: Option<FileContentSource<'a>>,
     snapshot: Option<&'a FileSnapshot>,
@@ -286,6 +287,7 @@ fn file_value_target<'a, Content>(
     let mut selected = |member: &'a ResolvedFileMember<Content>| {
         Ok::<_, InfrastructureFailure>(SelectedFile {
             path: &member.owner_relative_path,
+            scoped_owner: member.scoped_owner.as_deref(),
             resource: member.resource,
             content: member.content.as_ref().map(&mut content).transpose()?,
             snapshot: member.snapshot.as_ref(),
@@ -294,9 +296,6 @@ fn file_value_target<'a, Content>(
     match (reference.class, &reference.outcome) {
         (PreparedFileReferenceClass::Extensionless, _) => {
             Err(invalid_expression(InvalidExpressionReason::ExtensionlessFileValue, span).into())
-        }
-        (PreparedFileReferenceClass::SourceKindNoFileValue, _) => {
-            Err(invalid_expression(InvalidExpressionReason::MothFileHasNoValue, span).into())
         }
         (_, ResolvedFileReferenceOutcome::Diagnostic(failure)) => {
             Err(file_reference_failure_draft(*failure).into())
@@ -467,13 +466,18 @@ pub(crate) fn resolve_file_value(
             None => None,
         };
         let url = if selection.views().contains(FileView::Url) {
-            let module_origin = services.module_origin.clone().ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "resource file value reached AST without a stable module origin",
-                )
-            })?;
-            let origin = StableResourceOriginId::module_owned(module_origin, file.path.clone());
+            let owner = match file.scoped_owner {
+                Some(owner) => owner.clone(),
+                None => StableResourceOwnerId::Module(services.module_origin.clone().ok_or_else(
+                    || {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "resource file value reached AST without a stable module origin",
+                        )
+                    },
+                )?),
+            };
+            let origin = StableResourceOriginId::new(owner, file.path.clone());
             let mut resources = services.module_resources.borrow_mut();
             Some(match file.resource {
                 Some(source) => resources.intern_origin_with_source(origin, source, span),
