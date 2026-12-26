@@ -858,7 +858,7 @@ fn non_utf8_source_takes_the_terminal_status_once_and_stays_unloaded() {
 }
 
 #[test]
-fn retaining_source_text_moves_the_original_allocation_into_the_loaded_record() {
+fn retaining_a_text_snapshot_shares_its_allocation_with_the_loaded_record() {
     let source_path = PathBuf::from("/project/main.moth");
     let mut string_table = StringTable::new();
     let mut database = SourceDatabase::build(
@@ -872,18 +872,16 @@ fn retaining_source_text_moves_the_original_allocation_into_the_loaded_record() 
         .get_by_canonical_path(&source_path)
         .expect("source should be registered")
         .id;
-    let text = "x".repeat(4096);
-    let original_ptr = text.as_ptr();
+    let text: Arc<str> = "x".repeat(4096).into();
 
     database
-        .retain_text(source_id, text)
+        .retain_text(source_id, Arc::clone(&text))
         .expect("source text should be retained");
 
     let retained = database
-        .retained_text(source_id)
+        .retained_snapshot(source_id)
         .expect("loaded source should retain text");
-    assert_eq!(retained.as_ptr(), original_ptr);
-    assert_eq!(retained, "x".repeat(4096));
+    assert!(Arc::ptr_eq(retained, &text));
 }
 
 #[test]

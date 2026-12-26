@@ -1,6 +1,7 @@
-@templates-and-tir content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @templates-and-tir.mtf::Content
 
 [in title:["09. Templates and TIR"]]
 [in description:["How Moth preserves template structure before runtime lowering."]]

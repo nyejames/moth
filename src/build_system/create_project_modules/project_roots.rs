@@ -97,7 +97,6 @@ pub(super) fn build_project_path_resolver_with_index(
         project_root.clone(),
         project_root,
         prepared_source_package_roots,
-        source_file_kinds,
         source_tree_index
             .module_identities()
             .derive_compilation_root_table(),

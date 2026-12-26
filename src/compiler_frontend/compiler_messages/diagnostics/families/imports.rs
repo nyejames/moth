@@ -59,6 +59,7 @@ unit_code! {
         CaseMismatch = 6,
         HiddenDirectory = 7,
         ImplicitPackage = 8,
+        FilePattern = 9,
     }
 }
 
@@ -321,6 +322,7 @@ impl InvalidImportPathCode {
             InvalidImportPathReason::EscapesSourcePackageRoot => Self::EscapesSourcePackageRoot,
             InvalidImportPathReason::HiddenDirectory => Self::HiddenDirectory,
             InvalidImportPathReason::ImplicitPackage => Self::ImplicitPackage,
+            InvalidImportPathReason::FilePattern => Self::FilePattern,
             InvalidImportPathReason::CaseMismatch { .. } => Self::CaseMismatch,
         }
     }
@@ -351,6 +353,7 @@ impl InvalidImportPathCode {
             Self::EscapesSourcePackageRoot => InvalidImportPathReason::EscapesSourcePackageRoot,
             Self::HiddenDirectory => InvalidImportPathReason::HiddenDirectory,
             Self::ImplicitPackage => InvalidImportPathReason::ImplicitPackage,
+            Self::FilePattern => InvalidImportPathReason::FilePattern,
             Self::CaseMismatch => InvalidImportPathReason::CaseMismatch {
                 provided: provided?,
                 expected: expected?,

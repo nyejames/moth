@@ -1,4 +1,4 @@
-@docs/intro content as intro_text
+intro_text #= @docs/intro.mtf::Content
 
 two #= [:<[from 1]|[from 2]>]
 guarded #= [:[if from:shown][from = "empty"]]

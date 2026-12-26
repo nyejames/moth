@@ -1,5 +1,3 @@
-@collections content as collections_advanced
-@collections-basic content as collections_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+collections_advanced #= @collections.mtf::Content
+collections_basic #= @collections-basic.mtf::Content
 
 [in title:["Core collections"]]
 [in description:["Ordered collection literals and common collection methods."]]

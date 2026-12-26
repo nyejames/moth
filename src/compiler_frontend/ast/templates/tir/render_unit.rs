@@ -177,6 +177,7 @@ pub(in crate::compiler_frontend::ast::templates) fn run_tir_formatter_with_warni
         phase,
         context,
         style,
+        scope_context.shared.file_value_resolution.as_deref(),
         string_table,
     )?;
 
@@ -214,6 +215,7 @@ pub(in crate::compiler_frontend::ast::templates) fn format_tir_body_root(
         TemplateTirPhase::Parsed,
         empty_context,
         style,
+        context.shared.file_value_resolution.as_deref(),
         string_table,
     )?;
 

@@ -16,6 +16,8 @@ pub(crate) mod compile_time_paths;
 pub(crate) mod const_paths;
 pub(crate) mod dependency_resolution;
 pub(crate) mod file_references;
+pub(crate) mod file_selection;
+pub(crate) mod generated_link;
 pub(crate) mod module_resources;
 pub(crate) mod module_roots;
 pub(crate) mod path_normalization;

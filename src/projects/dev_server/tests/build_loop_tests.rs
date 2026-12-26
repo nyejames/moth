@@ -73,7 +73,7 @@ fn html_build_result() -> BuildResult {
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html><body>Hello</body></html>")),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -113,7 +113,7 @@ fn multi_page_html_build_result() -> BuildResult {
                     FileKind::Html(String::from("<html><body>Docs</body></html>")),
                 ),
             ],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -151,7 +151,7 @@ fn html_build_result_with_warning() -> BuildResult {
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html><body>Hello</body></html>")),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -251,7 +251,7 @@ fn directory_build_result(project_root: &Path, output_folder: &str) -> BuildResu
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html><body>Directory</body></html>")),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -959,7 +959,7 @@ fn build_without_declared_entry_page_is_treated_as_failure() {
 
     let state = Arc::new(DevServerState::new(root.join("dev")));
     let mut warning_build = html_build_result_with_warning();
-    warning_build.project.entry_page_rel = None;
+    warning_build.project.entry_pages.clear();
     let executor = FakeExecutor::with_compilation_results(vec![Ok(
         successful_build_with_warnings(warning_build),
     )]);
@@ -1807,9 +1807,13 @@ fn get_page(state: &Arc<DevServerState>) -> String {
 }
 
 fn post_entry_error(state: &Arc<DevServerState>, version: u64) -> String {
+    post_error_of(state, version, "", "index.html")
+}
+
+fn post_error_of(state: &Arc<DevServerState>, version: u64, mount: &str, entry: &str) -> String {
     let body = serde_json::json!({
         "build": version,
-        "entry": "index.html",
+        "entry": entry,
         "invocation": "startup-1",
         "category": "entry_error",
         "code": 301,
@@ -1819,7 +1823,7 @@ fn post_entry_error(state: &Arc<DevServerState>, version: u64) -> String {
     let response = request_bytes(
         Arc::clone(state),
         &format!(
-            "POST /__moth/runtime-report HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST {mount}/__moth/runtime-report HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len(),
         ),
     );
@@ -2119,7 +2123,7 @@ fn exact_html_asset_uses_failed_generation_page_after_rebuild_failure() {
             "<html><body>generation-1 exact HTML</body></html>",
         )),
     )];
-    first_build.project.entry_page_rel = Some(PathBuf::from("main.html"));
+    first_build.project.entry_pages = vec![PathBuf::from("main.html")];
     let executor = FakeExecutor::with_worker_responses(vec![
         FakeWorkerResponse::Build {
             value: Box::new(first_build),
@@ -2663,4 +2667,106 @@ fn real_module_allowance_stop_reaches_browser_error_page_and_clears_after_repair
         0,
         "a successful build must not retain the stop explanation"
     );
+}
+
+/// A blog-only site launches its blog, and each HTML output gets the client that suits its kind.
+#[test]
+fn generated_outputs_are_served_by_kind_across_failure_and_recovery() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let project = tempfile::tempdir().expect("project directory");
+    let root = project.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture directory");
+        fs::write(path, text).expect("fixture file");
+    };
+    let entry = |body: &str| {
+        format!(
+            "@builder/web/site Route\n\nio.line(\"started\")\n[:{body}]\n[in routes:\n    \
+             [Route::Page(path = \"hello\", body = \"generated page\")]\n    \
+             [Route::File(path = \"embed.html\", content = \"<head></head>raw\")]\n    \
+             [Route::File(path = \"feed.xml\", content = \"<feed/>\")]\n]\n"
+        )
+    };
+    write(
+        "@config.moth",
+        "[in project_name:blog_only]\n[in origin:/site]\n",
+    );
+    write("blog/@entry.moth", &entry("[@::hello]"));
+    let state = Arc::new(DevServerState::new(root.join("_dev")));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    let get = |path: &str| {
+        String::from_utf8(request_bytes(
+            Arc::clone(&state),
+            &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        ))
+        .expect("response is UTF-8")
+    };
+    let reports = "globalThis.__moth_record_entry_failure";
+    let reloads = "new EventSource(";
+
+    let first = run_single_build_cycle(&state, &executor, root, &[]);
+    assert!(first.build_ok);
+    // An unmanaged neighbour is served after the next build, but it is no entry.
+    write("_dev/notes.html", "<head></head>unmanaged");
+    let second = run_single_build_cycle(&state, &executor, root, &[]);
+    assert!(second.build_ok);
+
+    let assert_served = |version: u64| {
+        assert_eq!(
+            state
+                .build_state
+                .lock()
+                .expect("build state")
+                .entry_page_rel,
+            Some(PathBuf::from("blog/index.html"))
+        );
+        // The root has no page, but a reader waiting there is told where the site starts.
+        let root = get("/site/");
+        assert!(root.starts_with("HTTP/1.1 404 "));
+        assert!(root.contains("/site/blog/") && root.contains("EventSource"));
+        let page = get("/site/blog/");
+        assert!(page.contains("/site/blog/hello/") && page.contains(reports));
+        for (path, text) in [
+            ("/site/blog/hello/", "generated page"),
+            ("/site/notes.html", "unmanaged"),
+        ] {
+            let page = get(path);
+            assert!(page.contains(text), "{path}");
+            assert!(page.contains(reloads) && !page.contains(reports), "{path}");
+        }
+        assert!(get("/site/blog/embed.html").ends_with("\r\n\r\n<head></head>raw"));
+        let feed = get("/site/blog/feed.xml");
+        assert!(feed.contains("Content-Type: application/xml") && feed.ends_with("<feed/>"));
+        for (entry, status) in [
+            ("blog/hello/index.html", "409"),
+            ("blog/embed.html", "409"),
+            ("notes.html", "409"),
+            ("blog/index.html", "204"),
+        ] {
+            let response = post_error_of(&state, version, "/site", entry);
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{entry}: {response}"
+            );
+        }
+    };
+    assert_served(second.version);
+
+    write("blog/@entry.moth", &entry("[@::missing]"));
+    assert!(!run_single_build_cycle(&state, &executor, root, &[]).build_ok);
+    for path in ["/site/", "/site/blog/", "/site/blog/hello/"] {
+        let response = get(path);
+        assert!(response.starts_with("HTTP/1.1 200 "), "{path}");
+        assert!(response.contains("MOTH-RULE-0095"), "{path}");
+    }
+    assert!(get("/site/blog/embed.html").ends_with("\r\n\r\n<head></head>raw"));
+
+    write("blog/@entry.moth", &entry("[@::hello]"));
+    let repaired = run_single_build_cycle(&state, &executor, root, &[]);
+    assert!(repaired.build_ok);
+    assert_served(repaired.version);
 }

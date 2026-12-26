@@ -1,9 +1,3 @@
-@type-aliases content as type_aliases
-@type-aliases-basic content as type_aliases_basic
-@dependency-aliases content as dependency_aliases
-@dependency-aliases-basic content as dependency_aliases_basic
-@payload-capture-aliases content as payload_capture_aliases
-@payload-capture-aliases-basic content as payload_capture_aliases_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -12,6 +6,13 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+type_aliases #= @type-aliases.mtf::Content
+type_aliases_basic #= @type-aliases-basic.mtf::Content
+dependency_aliases #= @dependency-aliases.mtf::Content
+dependency_aliases_basic #= @dependency-aliases-basic.mtf::Content
+payload_capture_aliases #= @payload-capture-aliases.mtf::Content
+payload_capture_aliases_basic #= @payload-capture-aliases-basic.mtf::Content
 
 [in title:["Aliases"]]
 [in description:["Type aliases, dependency aliases and named field capture aliases in Moth."]]

@@ -6,18 +6,23 @@
 //! they have no Stage 0 physical target.
 //! WHY: preparation owns shallow classification and AST owns value semantics. This build-system
 //! owner is the only physical resolver for directory paths, so later stages receive settled
-//! targets and cannot rediscover the filesystem. It never parses expressions or reads bytes.
+//! targets and cannot rediscover the filesystem. It reads a payload only when a selection asks for
+//! content, text or bytes, and it never parses expressions.
 
 use crate::build_system::package_libraries::ValidatedPackageLibrary;
+use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidCompileTimePathReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::paths::const_paths::is_portable_component;
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReference, PreparedFileReferenceClass, ResolvedFileReference,
-    ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome, ResolvedFileReferenceTarget,
-    ResourceSourceId,
+    FileSnapshot, PreparedFileReference, PreparedFileReferenceClass, ResolvedFileMember,
+    ResolvedFileReference, ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome,
+};
+use crate::compiler_frontend::paths::file_selection::{
+    FileSelection, FileView, FileViewSet, wildcard_extension,
 };
 use crate::compiler_frontend::paths::path_normalization::path_has_hidden_component_below;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
@@ -33,9 +38,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::module_identity::ModuleId;
 use super::resource_inputs::ResourceInputRegistry;
+use super::source_loading::SelectedSourceTextMap;
 use super::source_tree_index::{
     SourceClassification, SourceOwnership, SourceRecordIndex, SourceTreeIndex,
 };
@@ -60,12 +67,338 @@ fn physical_source_kind(canonical: &Path) -> Option<SourceFileKind> {
 pub(crate) struct FileReferenceResolver<'a> {
     source_tree_index: &'a SourceTreeIndex,
     resource_inputs: &'a mut ResourceInputRegistry,
-    settled: FxHashMap<(PathBuf, PathBuf, PreparedFileReferenceClass), PhysicalResolution>,
+    settled: FxHashMap<(PathBuf, PathBuf), PhysicalResolution>,
+}
+
+/// One authored file path and the values it requests.
+#[derive(Clone, Copy)]
+struct AuthoredFile {
+    selection: FileSelection,
+    path: PathId,
+    span: SourceSpan,
+}
+
+/// Why an authored path selected nothing.
+enum SelectionError {
+    Authored(ResolvedFileReferenceFailure),
+    Infrastructure(InfrastructureFailure),
+}
+
+impl From<ResolvedFileReferenceFailure> for SelectionError {
+    fn from(failure: ResolvedFileReferenceFailure) -> Self {
+        Self::Authored(failure)
+    }
+}
+
+impl From<InfrastructureFailure> for SelectionError {
+    fn from(failure: InfrastructureFailure) -> Self {
+        Self::Infrastructure(failure)
+    }
+}
+
+impl AuthoredFile {
+    fn invalid(&self, reason: InvalidCompileTimePathReason) -> SelectionError {
+        SelectionError::Authored(ResolvedFileReferenceFailure::InvalidCompileTimePath {
+            path: self.path,
+            reason,
+            span: self.span,
+        })
+    }
+
+    /// The source kind to prepare for a name with `extension` when content was requested.
+    fn content_kind(
+        &self,
+        extension: &str,
+        supported: &SourceFileKindRegistry,
+        string_table: &mut StringTable,
+    ) -> Result<Option<SourceFileKind>, SelectionError> {
+        if !self.selection.views().contains(FileView::Content) {
+            return Ok(None);
+        }
+        match supported.kind_for_extension(extension) {
+            Some(kind) => Ok(Some(kind)),
+            None => Err(ResolvedFileReferenceFailure::UnsupportedSourceFileKind {
+                path: self.path,
+                extension: DiagnosticStringBuilder::new(string_table).intern(extension),
+                span: self.span,
+            }
+            .into()),
+        }
+    }
+}
+
+/// What the path being located has to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathTarget {
+    File,
+    Directory,
+}
+
+impl PathTarget {
+    /// The directory that decides who owns a path.
+    fn container(self, path: &Path) -> Option<&Path> {
+        match self {
+            Self::File => path.parent(),
+            Self::Directory => Some(path),
+        }
+    }
+}
+
+/// Admission rules of the module or synthetic root that declares a path.
+///
+/// Both scopes share one walk from authored path to loaded files. Each scope decides which
+/// canonical targets it owns and where prepared content is recorded.
+trait FileScope {
+    type Content;
+
+    /// The directory every authored path starts from.
+    fn root_directory(&self) -> &Path;
+
+    /// The content kinds the active builder prepares.
+    fn supported_kinds(&self) -> &SourceFileKindRegistry;
+
+    fn resource_inputs(&mut self) -> &mut ResourceInputRegistry;
+
+    /// Find the canonical target of `candidate` and prove this scope owns it.
+    ///
+    /// `spelled` holds the components whose exact spelling is still unproven.
+    fn locate(
+        &mut self,
+        authored: &AuthoredFile,
+        candidate: &Path,
+        spelled: &[String],
+        target: PathTarget,
+        string_table: &mut StringTable,
+    ) -> Result<PathBuf, SelectionError>;
+
+    /// The kind of an owned physical file, whatever name reached it.
+    fn canonical_kind(&self, canonical: &Path) -> Option<SourceFileKind>;
+
+    /// Register and read the requested values of one admitted file.
+    fn load(
+        &mut self,
+        authored: &AuthoredFile,
+        owner_relative_path: PortableResourcePath,
+        canonical: &Path,
+        kind: Option<SourceFileKind>,
+    ) -> Result<ResolvedFileMember<Self::Content>, SelectionError>;
+}
+
+/// Settle one authored path as an ordinary outcome.
+fn resolve_selection<Scope: FileScope>(
+    scope: &mut Scope,
+    authored: AuthoredFile,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<ResolvedFileReferenceOutcome<Scope::Content>, InfrastructureFailure> {
+    match select_files(scope, authored, string_table, path_fork) {
+        Ok(members) => Ok(ResolvedFileReferenceOutcome::Files(members)),
+        Err(SelectionError::Authored(failure)) => {
+            Ok(ResolvedFileReferenceOutcome::Diagnostic(failure))
+        }
+        Err(SelectionError::Infrastructure(failure)) => Err(failure),
+    }
+}
+
+/// Load every file an authored path names, in value order.
+fn select_files<Scope: FileScope>(
+    scope: &mut Scope,
+    authored: AuthoredFile,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<Vec<ResolvedFileMember<Scope::Content>>, SelectionError> {
+    let mut components_scratch = Vec::new();
+    let components = path_fork
+        .resolve_components(authored.path, &mut components_scratch)
+        .iter()
+        .map(|component| string_table.resolve(*component).to_owned())
+        .collect::<Vec<_>>();
+    if let Some(failure) = invalid_components_failure(&components, authored.path, authored.span) {
+        return Err(failure.into());
+    }
+    if let Some(reason) = authored_directory_exclusion(&components) {
+        return Err(authored.invalid(reason));
+    }
+
+    let pattern = components
+        .split_last()
+        .and_then(|(name, parents)| Some((wildcard_extension(name)?, parents)));
+    let Some((extension, parents)) = pattern else {
+        let candidate = join_components(scope.root_directory(), &components);
+        return select_file(scope, &authored, &candidate, &components, string_table)
+            .map(|member| vec![member]);
+    };
+
+    // A kind mistake belongs to the pattern, so it is reported even when nothing matches.
+    authored.content_kind(extension, scope.supported_kinds(), string_table)?;
+    let parent = AuthoredFile {
+        path: path_fork.parent(authored.path).unwrap_or(PathId::ROOT),
+        ..authored
+    };
+    let directory = join_components(scope.root_directory(), parents);
+    let canonical_directory = scope.locate(
+        &parent,
+        &directory,
+        parents,
+        PathTarget::Directory,
+        string_table,
+    )?;
+    let names = scope
+        .resource_inputs()
+        .directory_files(&canonical_directory)?;
+    let mut members = Vec::new();
+    let mut folded_names = FxHashSet::default();
+    for name in names.iter().filter(|name| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|own| own == extension)
+    }) {
+        let text = name.to_string_lossy();
+        let member = AuthoredFile {
+            path: path_fork
+                .try_intern_child(parent.path, string_table.intern(&text))
+                .ok_or_else(path_capacity_failure)?,
+            ..authored
+        };
+        if name
+            .to_str()
+            .is_none_or(|name| !is_portable_component(name))
+            || !folded_names.insert(text.to_lowercase())
+        {
+            return Err(member.invalid(InvalidCompileTimePathReason::UnportableFileName));
+        }
+        // The listing already proved the spelling of the name and its parents.
+        let candidate = directory.join(name);
+        members.push(select_file(scope, &member, &candidate, &[], string_table)?);
+    }
+    Ok(members)
+}
+
+/// Admit one file, check its kind and load the requested values.
+///
+/// An alias cannot expose a Moth source through any value, or prepare content under a name of
+/// another kind. Both checks run before the target is registered or read.
+fn select_file<Scope: FileScope>(
+    scope: &mut Scope,
+    authored: &AuthoredFile,
+    candidate: &Path,
+    spelled: &[String],
+    string_table: &mut StringTable,
+) -> Result<ResolvedFileMember<Scope::Content>, SelectionError> {
+    let canonical = scope.locate(authored, candidate, spelled, PathTarget::File, string_table)?;
+    let canonical_kind = scope.canonical_kind(&canonical);
+    if canonical_kind == Some(SourceFileKind::Moth) {
+        return Err(ResolvedFileReferenceFailure::MothTargetHasNoValue {
+            span: authored.span,
+        }
+        .into());
+    }
+    let extension = candidate
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    let kind = authored.content_kind(extension, scope.supported_kinds(), string_table)?;
+    if kind.is_some() && canonical_kind != kind {
+        return Err(authored.invalid(InvalidCompileTimePathReason::ContentKindMismatch));
+    }
+    let owner_relative_path = owner_relative_path(candidate, scope.root_directory())?;
+    scope.load(authored, owner_relative_path, &canonical, kind)
+}
+
+fn path_capacity_failure() -> InfrastructureFailure {
+    InfrastructureFailure::internal(
+        CompilerStage::ProjectBuildAssembly,
+        "selected file path exceeded the path table capacity",
+    )
+}
+
+/// One canonical target that passed scope and kind checks.
+struct SelectedTarget<'a> {
+    owner_relative_path: PortableResourcePath,
+    canonical: &'a Path,
+    /// The path that owns this file's text. It differs from `canonical` only for a document whose
+    /// text was supplied by the caller.
+    text_key: &'a Path,
+    membership: PackageSetMembership,
+    /// Text a source database already retained for this file.
+    retained_text: Option<Arc<str>>,
+    /// Whether that database already holds an outcome for this file, including a failed read.
+    text_is_settled: bool,
+}
+
+/// Register and read exactly the inputs one selection needs.
+///
+/// Content, text, bytes and a published URL of one file all share the first version read, so each
+/// owner that already holds the text supplies it to the other.
+fn load_selected_file<Content>(
+    authored: &AuthoredFile,
+    content: Option<Content>,
+    target: SelectedTarget<'_>,
+    resource_inputs: &mut ResourceInputRegistry,
+    texts: &mut SelectedSourceTextMap,
+) -> Result<ResolvedFileMember<Content>, SelectionError> {
+    let views = authored.selection.views();
+    let known = target
+        .retained_text
+        .or_else(|| texts.snapshot(target.text_key).cloned());
+
+    let mut resource = None;
+    if views != FileViewSet::single(FileView::Content) {
+        resource = Some(
+            resource_inputs
+                .register_source_with_membership(target.canonical.to_path_buf(), target.membership),
+        );
+        if let Some(text) = &known {
+            resource_inputs.share_snapshot(target.canonical, FileSnapshot::Text(Arc::clone(text)));
+        }
+    }
+    let mut snapshot = None;
+    if (views.contains(FileView::Utf8) || views.contains(FileView::Bytes))
+        && let Some(source) = resource
+    {
+        let read = resource_inputs.read_snapshot(source)?;
+        if views.contains(FileView::Utf8) && read.text().is_none() {
+            return Err(authored.invalid(InvalidCompileTimePathReason::InvalidUtf8));
+        }
+        snapshot = Some(read);
+    }
+    // A failed content read stays in the text map. Preparation reports it against the source.
+    if content.is_some() && known.is_none() && !target.text_is_settled {
+        if let Some(read) = resource_inputs.snapshot_for_path(target.canonical) {
+            texts.retain_snapshot(target.text_key, read);
+        } else if texts.load(target.text_key).is_ok()
+            && let Some(text) = texts.snapshot(target.text_key)
+        {
+            resource_inputs.share_snapshot(target.canonical, FileSnapshot::Text(Arc::clone(text)));
+        }
+    }
+
+    Ok(ResolvedFileMember {
+        owner_relative_path: target.owner_relative_path,
+        content,
+        resource: resource.filter(|_| views.contains(FileView::Url)),
+        snapshot,
+    })
+}
+
+/// The logical name a file keeps under its declaring module.
+fn owner_relative_path(
+    candidate: &Path,
+    root_directory: &Path,
+) -> Result<PortableResourcePath, InfrastructureFailure> {
+    let relative_path = candidate.strip_prefix(root_directory).map_err(|_| {
+        InfrastructureFailure::internal(
+            CompilerStage::ProjectBuildAssembly,
+            "file reference escaped its consumer module root after component validation",
+        )
+    })?;
+    PortableResourcePath::from_relative_logical_path(relative_path)
 }
 
 #[derive(Clone, Debug)]
 enum PhysicalResolution {
-    Target(PathBuf),
+    File(PathBuf),
+    Directory(PathBuf),
     Missing {
         watch_path: PathBuf,
         canonical_ancestor: Option<PathBuf>,
@@ -78,7 +411,6 @@ enum PhysicalResolution {
 enum PhysicalInvalidReason {
     CaseMismatch { provided: String, expected: String },
     EscapesSymlink,
-    TargetIsDirectory,
     TargetNotRegular,
     ReservedConfigFile,
     PackageLibraryPath,
@@ -103,7 +435,7 @@ impl<'a> FileReferenceResolver<'a> {
     /// canonical target is an infrastructure invariant failure and returns `InfrastructureFailure`.
     #[allow(
         clippy::too_many_arguments,
-        reason = "resolution keeps mutable resolver, consumer module identity, path syntax, the reference, source database, mutable string/discovered-source state and shared path fork as separate inputs"
+        reason = "resolution keeps mutable resolver, consumer module identity, path syntax, the reference, source database, selected texts, mutable string/discovered-source state and shared path fork as separate inputs"
     )]
     pub(crate) fn resolve(
         &mut self,
@@ -111,441 +443,331 @@ impl<'a> FileReferenceResolver<'a> {
         path_syntax: &PathSyntaxTable,
         reference: &PreparedFileReference,
         source_files: &SourceDatabase,
+        selected_source_texts: &mut SelectedSourceTextMap,
         string_table: &mut StringTable,
-        path_fork: &PathInternerFork,
+        path_fork: &mut PathInternerFork,
         discovered_content_sources: &mut Vec<SourceRecordIndex>,
     ) -> Result<ResolvedFileReference, InfrastructureFailure> {
-        let source_file = reference.source_file;
         let authored_path = path_syntax
             .try_path_for_token(reference.path_syntax, reference.span)?
             .root;
-
         // `.moth` values, including `@config.moth`, are never physical targets: AST owns their
         // `MothFileHasNoValue` rejection. A directory with the same name is ordinary topology;
         // only a canonical file alias to the exact name is rejected by physical resolution.
-        match reference.class {
-            PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::Extensionless => {
-                return Ok(ResolvedFileReference {
-                    source_file,
-                    path_syntax: reference.path_syntax,
-                    class: reference.class,
-                    outcome: ResolvedFileReferenceOutcome::NoPhysicalTarget,
-                });
+        let outcome = match reference.class {
+            PreparedFileReferenceClass::SiteRoot
+            | PreparedFileReferenceClass::GeneratedLink
+            | PreparedFileReferenceClass::Extensionless => {
+                ResolvedFileReferenceOutcome::NoPhysicalTarget
             }
             PreparedFileReferenceClass::SourceKindNoFileValue => {
-                return Ok(ResolvedFileReference {
-                    source_file,
-                    path_syntax: reference.path_syntax,
-                    class: reference.class,
-                    outcome: ResolvedFileReferenceOutcome::Target(
-                        ResolvedFileReferenceTarget::IdentifiedSourceKind,
-                    ),
-                });
+                ResolvedFileReferenceOutcome::IdentifiedSourceKind
             }
-            PreparedFileReferenceClass::ContentSource
-            | PreparedFileReferenceClass::ResourceFile => {}
-        }
+            PreparedFileReferenceClass::File(selection)
+            | PreparedFileReferenceClass::Files(selection) => {
+                let previous_content = discovered_content_sources.len();
+                let mut scope = ModuleFileScope {
+                    source_tree_index: self.source_tree_index,
+                    resource_inputs: self.resource_inputs,
+                    settled: &mut self.settled,
+                    consumer_module_id,
+                    source_files,
+                    source_texts: selected_source_texts,
+                    discovered_content_sources,
+                };
+                let outcome = resolve_selection(
+                    &mut scope,
+                    AuthoredFile {
+                        selection,
+                        path: authored_path,
+                        span: reference.span,
+                    },
+                    string_table,
+                    path_fork,
+                )?;
+                if matches!(outcome, ResolvedFileReferenceOutcome::Diagnostic(_)) {
+                    discovered_content_sources.truncate(previous_content);
+                }
+                outcome
+            }
+        };
+        Ok(ResolvedFileReference {
+            source_file: reference.source_file,
+            path_syntax: reference.path_syntax,
+            class: reference.class,
+            outcome,
+        })
+    }
+}
 
-        let root_directory = self
-            .source_tree_index
+/// One module's view of the directory boundary while a single occurrence resolves.
+struct ModuleFileScope<'r> {
+    source_tree_index: &'r SourceTreeIndex,
+    resource_inputs: &'r mut ResourceInputRegistry,
+    settled: &'r mut FxHashMap<(PathBuf, PathBuf), PhysicalResolution>,
+    consumer_module_id: ModuleId,
+    source_files: &'r SourceDatabase,
+    source_texts: &'r mut SelectedSourceTextMap,
+    discovered_content_sources: &'r mut Vec<SourceRecordIndex>,
+}
+
+impl FileScope for ModuleFileScope<'_> {
+    type Content = SourceId;
+
+    fn root_directory(&self) -> &Path {
+        self.source_tree_index
             .module_identities()
-            .record(consumer_module_id)
+            .record(self.consumer_module_id)
             .root_directory()
-            .to_path_buf();
-        let mut authored_components_scratch = Vec::new();
-        let authored_components = path_fork
-            .resolve_components(authored_path, &mut authored_components_scratch)
-            .iter()
-            .map(|component| string_table.resolve(*component).to_owned())
-            .collect::<Vec<_>>();
+    }
 
-        if let Some(failure) =
-            invalid_components_failure(&authored_components, authored_path, reference.span)
-        {
-            return Ok(ResolvedFileReference {
-                source_file,
-                path_syntax: reference.path_syntax,
-                class: reference.class,
-                outcome: ResolvedFileReferenceOutcome::Diagnostic(failure),
-            });
-        }
+    fn supported_kinds(&self) -> &SourceFileKindRegistry {
+        self.source_tree_index.source_file_kinds()
+    }
 
-        if let Some(reason) = authored_directory_exclusion(&authored_components) {
-            return Ok(self.diagnostic_outcome(source_file, reference, authored_path, reason));
-        }
+    fn resource_inputs(&mut self) -> &mut ResourceInputRegistry {
+        self.resource_inputs
+    }
 
-        let package_libraries = self.source_tree_index.package_libraries();
+    fn locate(
+        &mut self,
+        authored: &AuthoredFile,
+        candidate: &Path,
+        spelled: &[String],
+        target: PathTarget,
+        string_table: &mut StringTable,
+    ) -> Result<PathBuf, SelectionError> {
+        let index = self.source_tree_index;
+        let entry_root = index.entry_root();
+        let package_libraries = index.package_libraries();
         let enters_package_library = |path: &Path| {
             package_libraries
                 .iter()
                 .any(|library| library.contains_path(path))
         };
 
-        let candidate = join_components(&root_directory, &authored_components);
-        let lexical_failure = if enters_package_library(&candidate) {
-            Some(InvalidCompileTimePathReason::PackageLibraryPath)
-        } else if self.lexically_escapes_module_boundary(consumer_module_id, &candidate) {
-            Some(InvalidCompileTimePathReason::EscapesModuleBoundary)
-        } else {
-            None
-        };
-        if let Some(reason) = lexical_failure {
-            return Ok(self.diagnostic_outcome(source_file, reference, authored_path, reason));
+        if enters_package_library(candidate) {
+            return Err(authored.invalid(InvalidCompileTimePathReason::PackageLibraryPath));
+        }
+        if target
+            .container(candidate)
+            .is_some_and(|directory| self.escapes_module_boundary(directory))
+        {
+            return Err(authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary));
         }
         let resolution = resolve_physical_target_cached(
-            &mut self.settled,
-            &root_directory,
-            &candidate,
-            &authored_components,
-            reference.class,
+            self.settled,
+            index
+                .module_identities()
+                .record(self.consumer_module_id)
+                .root_directory(),
+            candidate,
+            spelled,
             package_libraries,
-            || Ok(self.source_tree_index.entry_root().to_path_buf()),
+            || Ok(entry_root.to_path_buf()),
         )?;
-        let canonical = match resolution {
-            PhysicalResolution::Target(canonical) => canonical,
-            PhysicalResolution::Missing {
-                watch_path,
-                canonical_ancestor,
-                missing_directory_prefix,
-            } => {
-                let missing_boundary_failure = if enters_package_library(&watch_path)
-                    || missing_directory_prefix
-                        .as_deref()
-                        .is_some_and(enters_package_library)
-                    || canonical_ancestor
-                        .as_deref()
-                        .is_some_and(enters_package_library)
+        let canonical = match (resolution, target) {
+            (PhysicalResolution::File(canonical), PathTarget::File)
+            | (PhysicalResolution::Directory(canonical), PathTarget::Directory) => canonical,
+            (PhysicalResolution::File(_), PathTarget::Directory) => {
+                return Err(authored.invalid(InvalidCompileTimePathReason::TargetNotDirectory));
+            }
+            (PhysicalResolution::Directory(_), PathTarget::File) => {
+                return Err(authored.invalid(InvalidCompileTimePathReason::TargetIsDirectory));
+            }
+            (
+                PhysicalResolution::Missing {
+                    watch_path,
+                    canonical_ancestor,
+                    missing_directory_prefix,
+                },
+                _,
+            ) => {
+                if [
+                    Some(&watch_path),
+                    missing_directory_prefix.as_ref(),
+                    canonical_ancestor.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|path| enters_package_library(path))
                 {
-                    Some(InvalidCompileTimePathReason::PackageLibraryPath)
-                } else if canonical_ancestor.as_deref().is_some_and(|ancestor| {
-                    self.directory_escapes_module_boundary(consumer_module_id, ancestor)
-                }) {
-                    Some(InvalidCompileTimePathReason::EscapesModuleBoundary)
-                } else {
-                    None
-                };
-                if let Some(reason) = missing_boundary_failure {
-                    return Ok(self.diagnostic_outcome(
-                        source_file,
-                        reference,
-                        authored_path,
-                        reason,
-                    ));
+                    return Err(authored.invalid(InvalidCompileTimePathReason::PackageLibraryPath));
+                }
+                if canonical_ancestor
+                    .as_deref()
+                    .is_some_and(|ancestor| self.escapes_module_boundary(ancestor))
+                {
+                    return Err(
+                        authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary)
+                    );
                 }
                 // A missing target behind a visible alias can still resolve under a hidden
                 // subtree. Diagnose it before recording a watch so excluded content gains no
                 // watcher edge.
-                let hidden_missing_target =
-                    watch_path.parent().is_some_and(|parent| {
-                        path_has_hidden_component_below(parent, self.source_tree_index.entry_root())
-                    }) || canonical_ancestor.as_deref().is_some_and(|ancestor| {
-                        path_has_hidden_component_below(
-                            ancestor,
-                            self.source_tree_index.entry_root(),
-                        )
-                    }) || missing_directory_prefix.as_deref().is_some_and(|prefix| {
-                        path_has_hidden_component_below(prefix, self.source_tree_index.entry_root())
-                    });
-                if hidden_missing_target {
-                    return Ok(self.diagnostic_outcome(
-                        source_file,
-                        reference,
-                        authored_path,
-                        InvalidCompileTimePathReason::HiddenPath,
-                    ));
+                if [
+                    target.container(&watch_path),
+                    canonical_ancestor.as_deref(),
+                    missing_directory_prefix.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|path| path_has_hidden_component_below(path, entry_root))
+                {
+                    return Err(authored.invalid(InvalidCompileTimePathReason::HiddenPath));
                 }
                 self.resource_inputs.record_missing_target_watch(watch_path);
-                return Ok(self.diagnostic_outcome(
-                    source_file,
-                    reference,
-                    authored_path,
-                    InvalidCompileTimePathReason::MissingTarget,
-                ));
+                return Err(authored.invalid(InvalidCompileTimePathReason::MissingTarget));
             }
-            PhysicalResolution::Invalid(reason) => {
-                return Ok(self.diagnostic_outcome(
-                    source_file,
-                    reference,
-                    authored_path,
-                    invalid_reason(reason, &mut DiagnosticStringBuilder::new(string_table)),
-                ));
+            (PhysicalResolution::Invalid(reason), _) => {
+                return Err(authored.invalid(invalid_reason(
+                    reason,
+                    &mut DiagnosticStringBuilder::new(string_table),
+                )));
             }
         };
 
         // The bootstrap config source is build-only even when an authored alias resolves to its
         // canonical path under an ordinary-looking sibling name. Exclude that one source identity
         // before source admission; the SourceTreeIndex never contains it as an ordinary row.
-        if self.source_tree_index.config_source_path(source_files) == Some(canonical.as_path()) {
-            return Ok(self.diagnostic_outcome(
-                source_file,
-                reference,
-                authored_path,
-                invalid_reason(
-                    PhysicalInvalidReason::ReservedConfigFile,
-                    &mut DiagnosticStringBuilder::new(string_table),
-                ),
-            ));
+        if index.config_source_path(self.source_files) == Some(canonical.as_path()) {
+            return Err(authored.invalid(InvalidCompileTimePathReason::ReservedConfigFile));
         }
 
         if enters_package_library(&canonical) {
-            return Ok(self.diagnostic_outcome(
-                source_file,
-                reference,
-                authored_path,
-                InvalidCompileTimePathReason::PackageLibraryPath,
-            ));
+            return Err(authored.invalid(InvalidCompileTimePathReason::PackageLibraryPath));
         }
 
         // Canonical directory ancestry catches a visible symlink alias whose physical target lies
-        // inside an excluded `_` subtree. The terminal file name is not a directory component.
-        if canonical.parent().is_some_and(|parent| {
-            path_has_hidden_component_below(parent, self.source_tree_index.entry_root())
-        }) {
-            return Ok(self.diagnostic_outcome(
-                source_file,
-                reference,
-                authored_path,
-                InvalidCompileTimePathReason::HiddenPath,
-            ));
+        // inside an excluded `_` subtree. A file's own name is not a directory component.
+        let owner = target.container(&canonical);
+        if owner.is_some_and(|directory| path_has_hidden_component_below(directory, entry_root)) {
+            return Err(authored.invalid(InvalidCompileTimePathReason::HiddenPath));
         }
 
-        let target_parent = canonical.parent().unwrap_or(&root_directory);
-        if self
-            .source_tree_index
-            .is_registered_package_path(target_parent)
-            || self
-                .source_tree_index
+        let owner = owner.unwrap_or(entry_root);
+        if index.is_registered_package_path(owner)
+            || index
                 .module_identities()
-                .nearest_module_for_directory(target_parent)
-                != Some(consumer_module_id)
+                .nearest_module_for_directory(owner)
+                != Some(self.consumer_module_id)
         {
-            return Ok(self.diagnostic_outcome(
-                source_file,
-                reference,
-                authored_path,
-                InvalidCompileTimePathReason::EscapesModuleBoundary,
-            ));
+            return Err(authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary));
         }
+        Ok(canonical)
+    }
 
-        let outcome = match reference.class {
-            PreparedFileReferenceClass::ContentSource => {
-                let target_source_index = self
-                    .source_tree_index
-                    .source_index_for_canonical_path(&canonical)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                            "canonical content target {:?} is absent from SourceTreeIndex",
-                            canonical
-                        ))
-                    })?;
-                let target_record = self.source_tree_index.source(target_source_index);
-                // The source index retains the canonical physical entry's classification when
-                // visible spellings disagree, so a content-spelled alias cannot disguise a Moth
-                // source. A Moth target has no `content` file value and must never be published
-                // as a content target or enter the content worklist.
-                if matches!(
-                    target_record.classification(),
-                    SourceClassification::CompilerSemantic(SourceFileKind::Moth)
-                ) {
-                    return Ok(ResolvedFileReference {
-                        source_file,
-                        path_syntax: reference.path_syntax,
-                        class: reference.class,
-                        outcome: ResolvedFileReferenceOutcome::Diagnostic(
-                            ResolvedFileReferenceFailure::MothTargetHasNoValue {
-                                span: reference.span,
-                            },
-                        ),
-                    });
-                }
-                // A provider-owned physical entry is recognised source kind beside compiler
-                // semantic content. It supplies imports and runtime assets, so a content-spelled
-                // alias must report that typed rejection here instead of reaching the index
-                // invariant for a non-compiler-semantic target.
-                if matches!(
-                    target_record.classification(),
-                    SourceClassification::ProviderOwned(_)
-                ) {
-                    return Ok(self.diagnostic_outcome(
-                        source_file,
-                        reference,
-                        authored_path,
-                        InvalidCompileTimePathReason::ProviderOwnedContentTarget,
-                    ));
-                }
-                if !target_record.supported() {
-                    let extension = canonical
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .unwrap_or_default();
-                    let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-                    return Ok(ResolvedFileReference {
-                        source_file,
-                        path_syntax: reference.path_syntax,
-                        class: reference.class,
-                        outcome: ResolvedFileReferenceOutcome::Diagnostic(
-                            ResolvedFileReferenceFailure::UnsupportedSourceFileKind {
-                                path: authored_path,
-                                extension: diagnostic_strings.intern(extension),
-                                span: reference.span,
-                            },
-                        ),
-                    });
-                }
-                let target_source_index = self.indexed_source(consumer_module_id, &canonical)?;
-                discovered_content_sources.push(target_source_index);
-                // `indexed_source` already proved this canonical path is compiler semantic, so
-                // only the identity is still missing here.
-                let target_file_id = source_files
-                    .get_by_canonical_path(&canonical)
-                    .map(|identity| identity.id)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "indexed content target is absent from the module SourceDatabase")
-                    })?;
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource {
-                    source: target_file_id,
-                })
-            }
-            PreparedFileReferenceClass::ResourceFile => {
-                let relative_path = candidate.strip_prefix(&root_directory).map_err(|_| {
-                    InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "resource candidate escaped its consumer module root after component validation")
-                })?;
-                let owner_relative_path =
-                    PortableResourcePath::from_relative_logical_path(relative_path)?;
-                // Module resources inherit their boundary's registration provenance: a file
-                // authored in a compiler-shipped package belongs to the installed set, while a
-                // project or custom package resource stays ordinary.
-                let resource_source = self.resource_inputs.register_source_with_membership(
-                    canonical.clone(),
-                    self.source_tree_index.package_set_membership(),
-                );
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-                    source: resource_source,
-                    owner_relative_path,
-                })
-            }
-            PreparedFileReferenceClass::SiteRoot
-            | PreparedFileReferenceClass::Extensionless
-            | PreparedFileReferenceClass::SourceKindNoFileValue => {
-                crate::compiler_bug!(
+    /// The index knows a module root surface as Moth source even when a link gives it another
+    /// physical extension. Every other indexed kind is the physical file's own.
+    fn canonical_kind(&self, canonical: &Path) -> Option<SourceFileKind> {
+        self.source_tree_index
+            .source_index_for_canonical_path(canonical)
+            .and_then(
+                |index| match self.source_tree_index.source(index).classification() {
+                    SourceClassification::CompilerSemantic(kind) => Some(*kind),
+                    _ => None,
+                },
+            )
+            .or_else(|| physical_source_kind(canonical))
+    }
+
+    fn load(
+        &mut self,
+        authored: &AuthoredFile,
+        owner_relative_path: PortableResourcePath,
+        canonical: &Path,
+        kind: Option<SourceFileKind>,
+    ) -> Result<ResolvedFileMember, SelectionError> {
+        let registered = self.source_files.get_by_canonical_path(canonical);
+        let content = if kind.is_some() {
+            let Some(source_index) = self
+                .source_tree_index
+                .source_index_for_canonical_path(canonical)
+            else {
+                return Err(authored.invalid(InvalidCompileTimePathReason::ExcludedDirectory));
+            };
+            self.require_owned_content(source_index)?;
+            self.discovered_content_sources.push(source_index);
+            Some(registered.map(|source| source.id).ok_or_else(|| {
+                InfrastructureFailure::internal(
                     CompilerStage::ProjectBuildAssembly,
-                    "non-physical file-reference class reached physical resolution"
+                    "indexed content target is absent from the module SourceDatabase",
                 )
-            }
+            })?)
+        } else {
+            None
         };
-
-        Ok(ResolvedFileReference {
-            source_file,
-            path_syntax: reference.path_syntax,
-            class: reference.class,
-            outcome,
-        })
+        // Module resources inherit their boundary's registration provenance: a file authored in a
+        // compiler-shipped package belongs to the installed set, while a project or custom package
+        // resource stays ordinary.
+        load_selected_file(
+            authored,
+            content,
+            SelectedTarget {
+                owner_relative_path,
+                canonical,
+                text_key: canonical,
+                membership: self.source_tree_index.package_set_membership(),
+                retained_text: registered
+                    .and_then(|source| self.source_files.retained_snapshot(source.id))
+                    .cloned(),
+                text_is_settled: registered
+                    .is_some_and(|source| !self.source_files.is_source_pending(source.id)),
+            },
+            self.resource_inputs,
+            self.source_texts,
+        )
     }
+}
 
-    fn lexically_escapes_module_boundary(
-        &self,
-        consumer_module_id: ModuleId,
-        candidate: &Path,
-    ) -> bool {
-        let Some(parent) = candidate.parent() else {
-            return false;
-        };
-        self.directory_escapes_module_boundary(consumer_module_id, parent)
-    }
-
-    fn directory_escapes_module_boundary(
-        &self,
-        consumer_module_id: ModuleId,
-        directory: &Path,
-    ) -> bool {
+impl ModuleFileScope<'_> {
+    /// Whether a directory belongs to another module or package. Unowned directories stay open.
+    fn escapes_module_boundary(&self, directory: &Path) -> bool {
         self.source_tree_index.is_registered_package_path(directory)
             || self
                 .source_tree_index
                 .module_identities()
                 .nearest_module_for_directory(directory)
-                .is_some_and(|module_id| module_id != consumer_module_id)
+                .is_some_and(|module_id| module_id != self.consumer_module_id)
     }
-    fn indexed_source(
+
+    /// Check that an indexed content source agrees with the ownership `locate` proved.
+    fn require_owned_content(
         &self,
-        consumer_module_id: ModuleId,
-        canonical: &Path,
-    ) -> Result<SourceRecordIndex, InfrastructureFailure> {
-        let source_index = self
-            .source_tree_index
-            .source_index_for_canonical_path(canonical)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                    "canonical source target {:?} is absent from SourceTreeIndex",
-                    canonical
-                ))
-            })?;
+        source_index: SourceRecordIndex,
+    ) -> Result<(), InfrastructureFailure> {
         let record = self.source_tree_index.source(source_index);
-        if record.ownership() != SourceOwnership::Owned(consumer_module_id) {
-            return Err(InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+        let mismatch = |problem: &str| {
+            InfrastructureFailure::internal(
+                CompilerStage::ProjectBuildAssembly,
                 format!(
-                    "canonical source target {:?} disagrees with indexed ownership facts",
-                    canonical
+                    "canonical source target {:?} {problem}",
+                    record.canonical_path()
                 ),
-            ));
-        }
-        if !record.supported() {
-            return Err(InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "unsupported source target {:?} must be diagnosed before indexed_source",
-                    canonical
-                ),
-            ));
-        }
-
-        // Kind is not compared here: this tree record is the same one whose classification the
-        // source database registered, so a comparison would check that value against itself.
-        let SourceClassification::CompilerSemantic(_) = record.classification() else {
-            return Err(InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "canonical source target {:?} is not compiler semantic",
-                    canonical
-                ),
-            ));
+            )
         };
-
-        Ok(source_index)
-    }
-
-    fn diagnostic_outcome(
-        &self,
-        source_file: SourceId,
-        reference: &PreparedFileReference,
-        authored_path: PathId,
-        reason: InvalidCompileTimePathReason,
-    ) -> ResolvedFileReference {
-        ResolvedFileReference {
-            source_file,
-            path_syntax: reference.path_syntax,
-            class: reference.class,
-            outcome: ResolvedFileReferenceOutcome::Diagnostic(
-                ResolvedFileReferenceFailure::InvalidCompileTimePath {
-                    path: authored_path,
-                    reason,
-                    span: reference.span,
-                },
-            ),
+        if record.ownership() != SourceOwnership::Owned(self.consumer_module_id) {
+            return Err(mismatch("disagrees with indexed ownership facts"));
         }
+        if !matches!(
+            record.classification(),
+            SourceClassification::CompilerSemantic(_)
+        ) {
+            return Err(mismatch("is not compiler semantic"));
+        }
+        Ok(())
     }
 }
 
 fn resolve_physical_target_cached(
-    settled: &mut FxHashMap<(PathBuf, PathBuf, PreparedFileReferenceClass), PhysicalResolution>,
+    settled: &mut FxHashMap<(PathBuf, PathBuf), PhysicalResolution>,
     root_directory: &Path,
     candidate: &Path,
     authored_components: &[String],
-    class: PreparedFileReferenceClass,
     package_libraries: &[ValidatedPackageLibrary],
     containment_root: impl FnOnce() -> Result<PathBuf, InfrastructureFailure>,
 ) -> Result<PhysicalResolution, InfrastructureFailure> {
-    let key = (root_directory.to_path_buf(), candidate.to_path_buf(), class);
+    let key = (root_directory.to_path_buf(), candidate.to_path_buf());
     if let Some(resolution) = settled.get(&key) {
         return Ok(resolution.clone());
     }
@@ -578,7 +800,7 @@ fn resolve_physical_target(
                     )
                 })?;
                 if metadata.is_dir() {
-                    PhysicalResolution::Invalid(PhysicalInvalidReason::TargetIsDirectory)
+                    PhysicalResolution::Directory(canonical)
                 } else if !metadata.is_file() {
                     PhysicalResolution::Invalid(PhysicalInvalidReason::TargetNotRegular)
                 } else if path_names_reserved_config_file(&canonical) {
@@ -587,7 +809,7 @@ fn resolve_physical_target(
                     // nor resource dispatch may observe the target.
                     PhysicalResolution::Invalid(PhysicalInvalidReason::ReservedConfigFile)
                 } else {
-                    PhysicalResolution::Target(canonical)
+                    PhysicalResolution::File(canonical)
                 }
             }
         }
@@ -898,7 +1120,6 @@ fn invalid_reason(
             }
         }
         PhysicalInvalidReason::EscapesSymlink => InvalidCompileTimePathReason::EscapesSymlink,
-        PhysicalInvalidReason::TargetIsDirectory => InvalidCompileTimePathReason::TargetIsDirectory,
         PhysicalInvalidReason::TargetNotRegular => InvalidCompileTimePathReason::TargetNotRegular,
         PhysicalInvalidReason::ReservedConfigFile => {
             InvalidCompileTimePathReason::ReservedConfigFile
@@ -960,17 +1181,11 @@ fn authored_directory_exclusion(components: &[String]) -> Option<InvalidCompileT
     None
 }
 
-/// One retained invalid-path failure for a synthesized single-file reference.
-fn invalid_path_outcome(
-    authored_path: PathId,
-    reason: InvalidCompileTimePathReason,
-    reference: &PreparedFileReference,
-) -> SingleFileReferenceOutcome {
-    SingleFileReferenceOutcome::Diagnostic(ResolvedFileReferenceFailure::InvalidCompileTimePath {
-        path: authored_path,
-        reason,
-        span: reference.span,
-    })
+/// Content selected by a single-file closure, named by the path that owns its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContentInput {
+    pub(crate) path: PathBuf,
+    pub(crate) kind: SourceFileKind,
 }
 
 /// A Stage 0 outcome retained while synthetic single-file discovery is still assembling its
@@ -980,21 +1195,35 @@ pub(crate) struct SingleFileResolvedReference {
     pub(crate) source_path: PathBuf,
     pub(crate) path_syntax: PathSyntaxId,
     pub(crate) class: PreparedFileReferenceClass,
-    pub(crate) outcome: SingleFileReferenceOutcome,
+    pub(crate) outcome: ResolvedFileReferenceOutcome<ContentInput>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum SingleFileReferenceOutcome {
-    NoPhysicalTarget,
-    Source {
-        canonical: PathBuf,
-    },
-    IdentifiedSourceKind,
-    Resource {
-        source: ResourceSourceId,
-        owner_relative_path: PortableResourcePath,
-    },
-    Diagnostic(ResolvedFileReferenceFailure),
+impl SingleFileResolvedReference {
+    /// Join this occurrence to the identities of its completed source closure.
+    pub(crate) fn into_final_identity(
+        self,
+        source_files: &SourceDatabase,
+    ) -> Result<ResolvedFileReference, InfrastructureFailure> {
+        let source_id = |path: &Path| {
+            source_files
+                .get_by_canonical_path(path)
+                .map(|source| source.id)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        format!("file-reference source {path:?} is absent from its source closure"),
+                    )
+                })
+        };
+        Ok(ResolvedFileReference {
+            source_file: source_id(&self.source_path)?,
+            path_syntax: self.path_syntax,
+            class: self.class,
+            outcome: self
+                .outcome
+                .try_map_content(|content| source_id(&content.path))?,
+        })
+    }
 }
 
 /// Physical resolver for synthetic single-file discovery.
@@ -1011,7 +1240,12 @@ pub(crate) struct SingleFileReferenceResolver<'a> {
     boundary_cache: FxHashMap<PathBuf, bool>,
     source_file_kinds: &'a SourceFileKindRegistry,
     resource_inputs: &'a mut ResourceInputRegistry,
-    settled: FxHashMap<(PathBuf, PathBuf, PreparedFileReferenceClass), PhysicalResolution>,
+    /// Text of the whole closure. A synthetic boundary has no source database while it is open.
+    source_texts: SelectedSourceTextMap,
+    /// The canonical Moth entry, which can be a link to a file with another extension.
+    moth_entry: Option<PathBuf>,
+    supplied_entry: Option<PathBuf>,
+    settled: FxHashMap<(PathBuf, PathBuf), PhysicalResolution>,
 }
 
 impl<'a> SingleFileReferenceResolver<'a> {
@@ -1026,8 +1260,34 @@ impl<'a> SingleFileReferenceResolver<'a> {
             boundary_cache: FxHashMap::default(),
             source_file_kinds,
             resource_inputs,
+            source_texts: SelectedSourceTextMap::default(),
+            moth_entry: None,
+            supplied_entry: None,
             settled: FxHashMap::default(),
         }
+    }
+
+    /// Refuse every value of the entry the caller compiles as Moth source.
+    pub(crate) fn protect_moth_entry(&mut self, canonical_path: PathBuf) {
+        self.moth_entry = Some(canonical_path);
+    }
+
+    /// Use caller-supplied text for the entry document under every value and lookup.
+    ///
+    /// Only the direct template service, which is itself test-only, supplies an entry.
+    #[cfg(test)]
+    pub(crate) fn supply_entry_text(&mut self, path: PathBuf, text: String) {
+        self.source_texts
+            .retain_snapshot(&path, &FileSnapshot::Text(text.into()));
+        self.supplied_entry = Some(path);
+    }
+
+    pub(crate) fn source_texts(&mut self) -> &mut SelectedSourceTextMap {
+        &mut self.source_texts
+    }
+
+    pub(crate) fn into_source_texts(self) -> SelectedSourceTextMap {
+        self.source_texts
     }
 
     /// The native root established for physical references, if one has been needed.
@@ -1042,76 +1302,72 @@ impl<'a> SingleFileReferenceResolver<'a> {
         path_syntax: &PathSyntaxTable,
         reference: &PreparedFileReference,
         string_table: &mut StringTable,
-        path_fork: &PathInternerFork,
+        path_fork: &mut PathInternerFork,
     ) -> Result<SingleFileResolvedReference, InfrastructureFailure> {
         let authored_path = path_syntax
             .try_path_for_token(reference.path_syntax, reference.span)?
             .root;
-        let result = SingleFileResolvedReference {
+        let outcome = match reference.class {
+            PreparedFileReferenceClass::SiteRoot
+            | PreparedFileReferenceClass::GeneratedLink
+            | PreparedFileReferenceClass::Extensionless => {
+                ResolvedFileReferenceOutcome::NoPhysicalTarget
+            }
+            PreparedFileReferenceClass::SourceKindNoFileValue => {
+                ResolvedFileReferenceOutcome::IdentifiedSourceKind
+            }
+            PreparedFileReferenceClass::File(selection)
+            | PreparedFileReferenceClass::Files(selection) => resolve_selection(
+                self,
+                AuthoredFile {
+                    selection,
+                    path: authored_path,
+                    span: reference.span,
+                },
+                string_table,
+                path_fork,
+            )?,
+        };
+        Ok(SingleFileResolvedReference {
             source_path: source_path.to_path_buf(),
             path_syntax: reference.path_syntax,
             class: reference.class,
-            outcome: SingleFileReferenceOutcome::NoPhysicalTarget,
-        };
+            outcome,
+        })
+    }
+}
 
-        // The build-only config spelling is `SourceKindNoFileValue` like any other `.moth` value;
-        // AST owns that rejection (`MothFileHasNoValue`). A directory with the same name follows
-        // ordinary topology; only a canonical file alias to the exact name is rejected by physical
-        // resolution.
-        match reference.class {
-            PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::Extensionless => {
-                return Ok(result);
-            }
-            PreparedFileReferenceClass::SourceKindNoFileValue => {
-                return Ok(SingleFileResolvedReference {
-                    outcome: SingleFileReferenceOutcome::IdentifiedSourceKind,
-                    ..result
-                });
-            }
-            PreparedFileReferenceClass::ContentSource
-            | PreparedFileReferenceClass::ResourceFile => {}
-        }
+impl FileScope for SingleFileReferenceResolver<'_> {
+    type Content = ContentInput;
 
-        let mut authored_components_scratch = Vec::new();
-        let authored_components = path_fork
-            .resolve_components(authored_path, &mut authored_components_scratch)
-            .iter()
-            .map(|component| string_table.resolve(*component).to_owned())
-            .collect::<Vec<_>>();
-        if let Some(failure) =
-            invalid_components_failure(&authored_components, authored_path, reference.span)
-        {
-            return Ok(SingleFileResolvedReference {
-                outcome: SingleFileReferenceOutcome::Diagnostic(failure),
-                ..result
-            });
-        }
+    fn root_directory(&self) -> &Path {
+        &self.root_directory
+    }
 
-        if let Some(reason) = authored_directory_exclusion(&authored_components) {
-            return Ok(SingleFileResolvedReference {
-                outcome: invalid_path_outcome(authored_path, reason, reference),
-                ..result
-            });
-        }
+    fn supported_kinds(&self) -> &SourceFileKindRegistry {
+        self.source_file_kinds
+    }
 
-        let candidate = join_components(&self.root_directory, &authored_components);
-        let lexically_escapes = match candidate.parent() {
-            Some(parent) => Self::chain_escapes_module_boundary(
+    fn resource_inputs(&mut self) -> &mut ResourceInputRegistry {
+        self.resource_inputs
+    }
+
+    fn locate(
+        &mut self,
+        authored: &AuthoredFile,
+        candidate: &Path,
+        spelled: &[String],
+        target: PathTarget,
+        string_table: &mut StringTable,
+    ) -> Result<PathBuf, SelectionError> {
+        if let Some(directory) = target.container(candidate)
+            && Self::chain_escapes_module_boundary(
                 &mut self.boundary_cache,
-                parent,
+                directory,
                 &self.root_directory,
-            )?,
-            None => false,
-        };
-        if lexically_escapes {
-            return Ok(SingleFileResolvedReference {
-                outcome: invalid_path_outcome(
-                    authored_path,
-                    InvalidCompileTimePathReason::EscapesModuleBoundary,
-                    reference,
-                ),
-                ..result
-            });
+            )?
+        {
+            return Err(authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary));
         }
 
         // Resolve the physical root only after lexical checks, and retain it for this resolver.
@@ -1119,9 +1375,8 @@ impl<'a> SingleFileReferenceResolver<'a> {
         let resolution = resolve_physical_target_cached(
             &mut self.settled,
             &self.root_directory,
-            &candidate,
-            &authored_components,
-            reference.class,
+            candidate,
+            spelled,
             &[],
             || {
                 if let Some(root) = &self.physical_root {
@@ -1160,157 +1415,117 @@ impl<'a> SingleFileReferenceResolver<'a> {
             .physical_root
             .as_deref()
             .unwrap_or(&self.root_directory);
-        let canonical = match resolution {
-            PhysicalResolution::Target(canonical) => canonical,
-            PhysicalResolution::Missing {
-                watch_path,
-                canonical_ancestor,
-                missing_directory_prefix,
-            } => {
-                let escapes = match canonical_ancestor.as_deref() {
-                    Some(ancestor) => Self::chain_escapes_module_boundary(
+        let canonical = match (resolution, target) {
+            (PhysicalResolution::File(canonical), PathTarget::File)
+            | (PhysicalResolution::Directory(canonical), PathTarget::Directory) => canonical,
+            (PhysicalResolution::File(_), PathTarget::Directory) => {
+                return Err(authored.invalid(InvalidCompileTimePathReason::TargetNotDirectory));
+            }
+            (PhysicalResolution::Directory(_), PathTarget::File) => {
+                return Err(authored.invalid(InvalidCompileTimePathReason::TargetIsDirectory));
+            }
+            (
+                PhysicalResolution::Missing {
+                    watch_path,
+                    canonical_ancestor,
+                    missing_directory_prefix,
+                },
+                _,
+            ) => {
+                if let Some(ancestor) = canonical_ancestor.as_deref()
+                    && Self::chain_escapes_module_boundary(
                         &mut self.boundary_cache,
                         ancestor,
                         physical_root,
-                    )?,
-                    None => false,
-                };
-                if escapes {
-                    return Ok(SingleFileResolvedReference {
-                        outcome: invalid_path_outcome(
-                            authored_path,
-                            InvalidCompileTimePathReason::EscapesModuleBoundary,
-                            reference,
-                        ),
-                        ..result
-                    });
+                    )?
+                {
+                    return Err(
+                        authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary)
+                    );
                 }
-                let hidden_missing_target =
-                    watch_path.parent().is_some_and(|parent| {
-                        path_has_hidden_component_below(parent, &self.root_directory)
-                    }) || canonical_ancestor.as_deref().is_some_and(|ancestor| {
-                        path_has_hidden_component_below(ancestor, physical_root)
-                    }) || missing_directory_prefix.as_deref().is_some_and(|prefix| {
-                        path_has_hidden_component_below(prefix, physical_root)
-                            || path_has_hidden_component_below(prefix, &self.root_directory)
-                    });
-                if hidden_missing_target {
-                    return Ok(SingleFileResolvedReference {
-                        outcome: invalid_path_outcome(
-                            authored_path,
-                            InvalidCompileTimePathReason::HiddenPath,
-                            reference,
-                        ),
-                        ..result
-                    });
+                let is_hidden = target.container(&watch_path).is_some_and(|directory| {
+                    path_has_hidden_component_below(directory, &self.root_directory)
+                }) || canonical_ancestor.as_deref().is_some_and(|ancestor| {
+                    path_has_hidden_component_below(ancestor, physical_root)
+                }) || missing_directory_prefix.as_deref().is_some_and(|prefix| {
+                    path_has_hidden_component_below(prefix, physical_root)
+                        || path_has_hidden_component_below(prefix, &self.root_directory)
+                });
+                if is_hidden {
+                    return Err(authored.invalid(InvalidCompileTimePathReason::HiddenPath));
                 }
                 self.resource_inputs.record_missing_target_watch(watch_path);
-                return Ok(SingleFileResolvedReference {
-                    outcome: invalid_path_outcome(
-                        authored_path,
-                        InvalidCompileTimePathReason::MissingTarget,
-                        reference,
-                    ),
-                    ..result
-                });
+                return Err(authored.invalid(InvalidCompileTimePathReason::MissingTarget));
             }
-            PhysicalResolution::Invalid(reason) => {
-                return Ok(SingleFileResolvedReference {
-                    outcome: invalid_path_outcome(
-                        authored_path,
-                        invalid_reason(reason, &mut DiagnosticStringBuilder::new(string_table)),
-                        reference,
-                    ),
-                    ..result
-                });
+            (PhysicalResolution::Invalid(reason), _) => {
+                return Err(authored.invalid(invalid_reason(
+                    reason,
+                    &mut DiagnosticStringBuilder::new(string_table),
+                )));
             }
         };
 
-        if canonical
-            .parent()
-            .is_some_and(|parent| path_has_hidden_component_below(parent, physical_root))
-        {
-            return Ok(SingleFileResolvedReference {
-                outcome: invalid_path_outcome(
-                    authored_path,
-                    InvalidCompileTimePathReason::HiddenPath,
-                    reference,
-                ),
-                ..result
-            });
+        let owner = target.container(&canonical).unwrap_or(physical_root);
+        if path_has_hidden_component_below(owner, physical_root) {
+            return Err(authored.invalid(InvalidCompileTimePathReason::HiddenPath));
         }
-
-        if Self::chain_escapes_module_boundary(
-            &mut self.boundary_cache,
-            canonical.parent().unwrap_or(physical_root),
-            physical_root,
-        )? {
-            return Ok(SingleFileResolvedReference {
-                outcome: invalid_path_outcome(
-                    authored_path,
-                    InvalidCompileTimePathReason::EscapesModuleBoundary,
-                    reference,
-                ),
-                ..result
-            });
+        if Self::chain_escapes_module_boundary(&mut self.boundary_cache, owner, physical_root)? {
+            return Err(authored.invalid(InvalidCompileTimePathReason::EscapesModuleBoundary));
         }
-
-        if matches!(reference.class, PreparedFileReferenceClass::ContentSource) {
-            if physical_source_kind(&canonical) == Some(SourceFileKind::Moth) {
-                return Ok(SingleFileResolvedReference {
-                    outcome: SingleFileReferenceOutcome::Diagnostic(
-                        ResolvedFileReferenceFailure::MothTargetHasNoValue {
-                            span: reference.span,
-                        },
-                    ),
-                    ..result
-                });
-            }
-            let extension = canonical
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .unwrap_or_default();
-            if self
-                .source_file_kinds
-                .kind_for_extension(extension)
-                .is_none()
-            {
-                let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-                return Ok(SingleFileResolvedReference {
-                    outcome: SingleFileReferenceOutcome::Diagnostic(
-                        ResolvedFileReferenceFailure::UnsupportedSourceFileKind {
-                            path: authored_path,
-                            extension: diagnostic_strings.intern(extension),
-                            span: reference.span,
-                        },
-                    ),
-                    ..result
-                });
-            }
-            return Ok(SingleFileResolvedReference {
-                outcome: SingleFileReferenceOutcome::Source { canonical },
-                ..result
-            });
-        }
-
-        let owner_relative_path = candidate.strip_prefix(&self.root_directory).map_err(|_| {
-            InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                "single-file resource candidate escaped its module root after validation",
-            )
-        })?;
-        let owner_relative_path =
-            PortableResourcePath::from_relative_logical_path(owner_relative_path)?;
-        let source = self.resource_inputs.register_source(canonical);
-        Ok(SingleFileResolvedReference {
-            outcome: SingleFileReferenceOutcome::Resource {
-                source,
-                owner_relative_path,
-            },
-            ..result
-        })
+        Ok(canonical)
     }
 
+    fn canonical_kind(&self, canonical: &Path) -> Option<SourceFileKind> {
+        if self.moth_entry.as_deref() == Some(canonical) {
+            Some(SourceFileKind::Moth)
+        } else {
+            physical_source_kind(canonical)
+        }
+    }
+
+    fn load(
+        &mut self,
+        authored: &AuthoredFile,
+        owner_relative_path: PortableResourcePath,
+        canonical: &Path,
+        kind: Option<SourceFileKind>,
+    ) -> Result<ResolvedFileMember<ContentInput>, SelectionError> {
+        let physical_root = self
+            .physical_root
+            .as_deref()
+            .unwrap_or(&self.root_directory);
+        // A reference to the supplied entry's own name reads the supplied text.
+        let text_key = match &self.supplied_entry {
+            Some(entry)
+                if entry
+                    .file_name()
+                    .is_some_and(|name| canonical == physical_root.join(name)) =>
+            {
+                entry
+            }
+            _ => canonical,
+        };
+        load_selected_file(
+            authored,
+            kind.map(|kind| ContentInput {
+                path: text_key.to_path_buf(),
+                kind,
+            }),
+            SelectedTarget {
+                owner_relative_path,
+                canonical,
+                text_key,
+                membership: PackageSetMembership::Ordinary,
+                retained_text: None,
+                text_is_settled: false,
+            },
+            self.resource_inputs,
+            &mut self.source_texts,
+        )
+    }
+}
+
+impl SingleFileReferenceResolver<'_> {
     /// Walk the directory chain from `path` up to (and excluding) the synthetic module root and
     /// report whether any directory on that chain is the root of another normal or support module.
     /// Each probe is one `read_dir` cached per directory, so repeated occurrences never re-read.

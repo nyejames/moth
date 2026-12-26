@@ -25,7 +25,7 @@ pub enum SourceFileKind {
     MothTemplate,
     /// Plain Markdown content files.
     ///
-    /// WHY: HTML projects can bind Markdown as a generated `content #String` constant.
+    /// WHY: HTML projects can publish the content of a Markdown file.
     PlainMarkdown,
 }
 
@@ -36,17 +36,8 @@ pub enum SourceFileKind {
 ///      policy in the type system instead of a rejected runtime registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OptionalSourceKind {
-    /// Plain Markdown content files, bound as a generated `content #String` constant.
+    /// Plain Markdown content files.
     PlainMarkdown,
-}
-
-/// A single compiler-recognized source file kind mapping.
-///
-/// WHAT: pairs a file extension with its source kind for lookup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SupportedSourceFileKind {
-    pub extension: &'static str,
-    pub kind: SourceFileKind,
 }
 
 /// Registry of builder-selected optional source kinds.
@@ -54,7 +45,7 @@ pub struct SupportedSourceFileKind {
 /// WHAT: collects the optional kinds the active builder supports.
 /// WHY: source-kind support is declarative and builder-local, but only for kinds the compiler
 ///      does not already support everywhere.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceFileKindRegistry {
     optional_kinds: BTreeSet<OptionalSourceKind>,
 }
@@ -87,9 +78,8 @@ impl SourceFileKind {
     /// Looks up compiler-recognized source-file kinds by extension.
     ///
     /// WHAT: separates recognition, which is compiler-owned, from active-builder support.
-    /// WHY: Stage 0 must diagnose a known but unsupported optional kind, such as plain Markdown
-    ///      under a builder that did not select it, instead of falling through to a
-    ///      missing-dependency error.
+    /// WHY: Stage 0 must diagnose content from a known but unsupported optional kind, such as
+    ///      plain Markdown under a builder that did not select it.
     pub fn from_extension(extension: &str) -> Option<Self> {
         match extension {
             LANGUAGE_SOURCE_EXTENSION => Some(Self::Moth),
@@ -126,25 +116,5 @@ impl SourceFileKind {
             Self::MothTemplate => CONTENT_SUFFIX,
             Self::PlainMarkdown => MARKDOWN_SUFFIX,
         }
-    }
-
-    /// Returns all compiler-recognized source-file kinds.
-    pub fn recognized_kinds() -> &'static [SupportedSourceFileKind] {
-        const RECOGNIZED_KINDS: &[SupportedSourceFileKind] = &[
-            SupportedSourceFileKind {
-                extension: LANGUAGE_SOURCE_EXTENSION,
-                kind: SourceFileKind::Moth,
-            },
-            SupportedSourceFileKind {
-                extension: CONTENT_EXTENSION,
-                kind: SourceFileKind::MothTemplate,
-            },
-            SupportedSourceFileKind {
-                extension: MARKDOWN_EXTENSION,
-                kind: SourceFileKind::PlainMarkdown,
-            },
-        ];
-
-        RECOGNIZED_KINDS
     }
 }

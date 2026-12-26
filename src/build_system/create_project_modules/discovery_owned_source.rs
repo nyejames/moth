@@ -99,7 +99,7 @@ fn owned_source_text<'a>(
     let source_code = selected_source_texts
         .load(record.canonical_path())
         .map_err(|error| registered_source_read_error(error, source_id, source_files, path_fork))?;
-    Ok((source_id, *source_kind, source_code))
+    Ok((source_id, *source_kind, source_code.as_ref()))
 }
 #[allow(
     clippy::too_many_arguments,

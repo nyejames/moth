@@ -20,6 +20,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceId};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, content_outcome};
 use crate::compiler_frontend::tests::parse_support::{
     assert_ast_diagnostic, parse_single_file_ast_diagnostic,
 };
@@ -385,17 +386,13 @@ fn template_head_content_path_uses_stage0_resolution_without_project_resolver() 
         .id();
     let content_declaration = make_test_variable(content_path, content_value, &expression_builder);
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     resolved_references
         .push(ResolvedFileReference {
             source_file,
             path_syntax,
-            class: PreparedFileReferenceClass::ContentSource,
-            outcome: ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ContentSource {
-                    source: source_file,
-                },
-            ),
+            class: CONTENT_FILE,
+            outcome: content_outcome("intro.mtf", source_file),
         })
         .expect("content resolved row should be unique");
 
@@ -491,7 +488,7 @@ fn template_head_extensionless_path_retains_exact_span() {
         .expect("path diagnostic source identity should be present")
         .id;
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     resolved_references
         .push(ResolvedFileReference {
             source_file,

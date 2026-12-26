@@ -28,7 +28,7 @@ use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_front
 use crate::compiler_frontend::module_metadata::{HirLoweringMetadata, ModuleDocFragment};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::public_interface::PublicSemanticInterface;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathIdRemap, PathTable};
 use crate::compiler_frontend::symbols::string_interning::StringIdRemap;
 
@@ -69,6 +69,7 @@ impl Module {
 
         self.executable
             .remap_string_ids_with_type_environment_cache(remap, type_environment_cache);
+        self.link_facts.functions.remap_string_ids(remap);
     }
 }
 
@@ -196,6 +197,8 @@ pub(crate) struct EntryRootMetadata {
     /// Canonical entry file: a project-local `@entry.moth`, or the explicitly selected source of
     /// a synthetic single-file compilation.
     pub(crate) entry_point: PathBuf,
+    /// The entry file in its boundary's source database, for diagnostics about the whole entry.
+    pub(crate) entry_source: SourceId,
     pub(crate) const_top_level_fragments: Vec<ResolvedConstFragment>,
     /// Required destinations this root leaves unsupplied. Only an entry selected for output
     /// owes them, so a dormant root records the fact without reporting it.

@@ -1191,7 +1191,9 @@ fn remap_side_payloads(
         }
     }
     for piece in string_pieces {
-        if let ConstStringPiece::Text(string_id) = piece {
+        if let ConstStringPiece::Text(string_id) | ConstStringPiece::GeneratedLink(string_id) =
+            piece
+        {
             *string_id = remap.get(*string_id);
         }
     }

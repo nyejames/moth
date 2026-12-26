@@ -644,6 +644,9 @@ impl HirValidator<'_> {
             BuiltinCastPolicyId::FoldedCollectionCapacityErasure => {
                 return Err(self.error_with_hir("Folded collection capacity erasure is infallible"));
             }
+            BuiltinCastPolicyId::StringToGeneratedLink(_) => {
+                return Err(self.error_with_hir("A generated link has no fallible form"));
+            }
         };
         let row = lookup_builtin_evidence(pair.0, pair.1)
             .ok_or_else(|| self.error_with_hir("Cast policy has no builtin evidence"))?;

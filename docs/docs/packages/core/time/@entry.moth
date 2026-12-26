@@ -1,5 +1,3 @@
-@time content as time_advanced
-@time-basic content as time_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+time_advanced #= @time.mtf::Content
+time_basic #= @time-basic.mtf::Content
 
 [in title:["Core time"]]
 [in description:["Duration, TimeMark and Timestamp helpers in @core/time."]]

@@ -99,21 +99,13 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
             Rc::clone(&requester.const_execution_meter),
         )
         .unwrap();
-    let builtin_manifest =
-        crate::compiler_frontend::builtins::error_type::register_builtin_error_types(
-            paths, strings,
-        );
     let mut module_symbols = ModuleSymbols::empty();
-    module_symbols
-        .builtin_visible_symbol_paths
-        .extend(builtin_manifest.visible_symbol_paths);
-    module_symbols.compiler_owned_declarations = builtin_manifest.declarations;
-    module_symbols
-        .resolved_struct_fields_by_path
-        .extend(builtin_manifest.resolved_struct_fields_by_path);
-    module_symbols
-        .nominal_source_by_path
-        .extend(builtin_manifest.nominal_source_by_path);
+    module_symbols.compiler_owned_declarations =
+        crate::compiler_frontend::builtins::record_types::declare_builtin_records(
+            &mut module_symbols,
+            paths,
+            strings,
+        );
     let mut generated = AstModuleEnvironmentBuilder::new(&mut phase_context, paths)
         .build(
             &[],

@@ -1,0 +1,50 @@
+@lib file_names, picked
+
+-- Every form selects direct children in name order and keeps its own element type.
+files [File] = @posts/*.mtf::File(Content)
+bodies [String] = @posts/*.mtf::Content
+texts [String] = @posts/*.mtf::Utf8
+octets #[[Byte]] = @posts/*.mtf::Bytes
+urls [String] = @posts/*.md
+exact = @posts/b.mtf::Content
+
+no_files [File] = @posts/*.zip::File(Url, Utf8)
+no_bodies [String] = @assets/*.mtf::Content
+no_octets [[Byte]] = @assets/*.zip::Bytes
+
+octet_total {
+    -> I32
+:
+    total ~= 0
+    loop octets |values| {
+        ~total += values.length()
+    }
+    return total
+}
+
+unused {
+    show Bool -> I32
+:
+    if show {
+        late = @late/*.mtf::Content
+        return late.length()
+    }
+    return 0
+}
+
+$runtime
+[loop files |file|: [file.metadata.path]=[if file.content is |body|: [body]];]
+$runtime
+[loop bodies |body|: ([body])]
+$runtime
+[loop texts |text|: ([text])]
+$runtime
+[: [octet_total()] [exact] [unused(false)]]
+$runtime
+[loop urls |url|: ([url])]
+$runtime
+[: [no_files.length()][no_bodies.length()][no_octets.length()]]
+$runtime
+[loop file_names() |name|: ([name])]
+$runtime
+[loop picked(1) |body|: ([body])]

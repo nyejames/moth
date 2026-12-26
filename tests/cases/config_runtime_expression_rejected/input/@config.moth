@@ -1,1 +1,1 @@
-sample_key #= Error("bad").message
+sample_key #= ["a"].length()

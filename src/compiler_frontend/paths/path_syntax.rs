@@ -13,6 +13,7 @@
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
+use crate::compiler_frontend::paths::file_selection::FileSelection;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 
@@ -109,12 +110,34 @@ pub(crate) struct PathBuildQualifierSyntax {
     pub(crate) path_span: LocalSpan,
 }
 
+/// The attached `::` suffix of one authored path.
+#[derive(Clone, Debug)]
+pub(crate) enum PathSelectorSyntax {
+    Build(PathBuildQualifierSyntax),
+    File(FileSelection),
+    Generated(GeneratedLinkSyntax),
+}
+
+/// The authored parts of a link to a generated output.
+///
+/// The text is owned, so a frozen body read in another module needs no translation. The path row
+/// holds only the span and an empty root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GeneratedLinkSyntax {
+    /// Whether the family starts at the site root instead of the declaring module.
+    pub(crate) from_site_root: bool,
+    /// The authored family, empty for the starting directory itself.
+    pub(crate) family: Box<str>,
+    /// `None` leaves a parenthesised key expression after the path token.
+    pub(crate) key: Option<Box<str>>,
+}
+
 /// Dense source-owned store of authored path rows.
 #[derive(Clone, Debug, Default)]
 pub struct PathSyntaxTable {
     paths: Vec<PathSyntax>,
-    // Sparse by design: ordinary paths do not pay for the config-only payload.
-    build_qualifiers: Vec<(PathSyntaxId, PathBuildQualifierSyntax)>,
+    // Sparse and in row order: a path without a selector pays nothing for it.
+    selectors: Vec<(PathSyntaxId, PathSelectorSyntax)>,
     owner_source: Option<SourceId>,
     frozen: bool,
 }
@@ -128,7 +151,7 @@ impl PathSyntaxTable {
     pub fn with_source(source: SourceId) -> Self {
         Self {
             paths: Vec::new(),
-            build_qualifiers: Vec::new(),
+            selectors: Vec::new(),
             owner_source: Some(source),
             frozen: false,
         }
@@ -183,27 +206,59 @@ impl PathSyntaxTable {
             .filter_map(|(index, path)| Some((PathSyntaxId::from_index(index)?, path)))
     }
 
-    pub(crate) fn build_qualifier(&self, path: PathSyntaxId) -> Option<&PathBuildQualifierSyntax> {
+    fn selector(&self, path: PathSyntaxId) -> Option<&PathSelectorSyntax> {
         let index = self
-            .build_qualifiers
+            .selectors
             .binary_search_by_key(&path, |(id, _)| *id)
             .ok()?;
-        Some(&self.build_qualifiers[index].1)
+        Some(&self.selectors[index].1)
     }
 
-    pub(crate) fn build_qualifiers(&self) -> &[(PathSyntaxId, PathBuildQualifierSyntax)] {
-        &self.build_qualifiers
+    pub(crate) fn build_qualifier(&self, path: PathSyntaxId) -> Option<&PathBuildQualifierSyntax> {
+        match self.selector(path)? {
+            PathSelectorSyntax::Build(qualifier) => Some(qualifier),
+            PathSelectorSyntax::File(_) | PathSelectorSyntax::Generated(_) => None,
+        }
+    }
+
+    pub(crate) fn file_selection(&self, path: PathSyntaxId) -> Option<FileSelection> {
+        match self.selector(path)? {
+            PathSelectorSyntax::File(selection) => Some(*selection),
+            PathSelectorSyntax::Build(_) | PathSelectorSyntax::Generated(_) => None,
+        }
+    }
+
+    pub(crate) fn generated_link(&self, path: PathSyntaxId) -> Option<&GeneratedLinkSyntax> {
+        match self.selector(path)? {
+            PathSelectorSyntax::Generated(link) => Some(link),
+            PathSelectorSyntax::Build(_) | PathSelectorSyntax::File(_) => None,
+        }
+    }
+
+    /// Whether the authored suffix makes this path a value, which binds no declaration.
+    pub(crate) fn selects_value(&self, path: PathSyntaxId) -> bool {
+        matches!(
+            self.selector(path),
+            Some(PathSelectorSyntax::File(_) | PathSelectorSyntax::Generated(_))
+        )
+    }
+
+    /// The config build declared at `ordinal`. A config table holds no other selector.
+    pub(crate) fn build_qualifier_at(
+        &self,
+        ordinal: usize,
+    ) -> Option<(PathSyntaxId, &PathBuildQualifierSyntax)> {
+        match self.selectors.get(ordinal)? {
+            (path, PathSelectorSyntax::Build(qualifier)) => Some((*path, qualifier)),
+            (_, PathSelectorSyntax::File(_) | PathSelectorSyntax::Generated(_)) => None,
+        }
     }
 
     /// Attach syntax as part of the lexer's append of a fresh row.
-    pub(crate) fn record_build_qualifier(
-        &mut self,
-        path: PathSyntaxId,
-        qualifier: PathBuildQualifierSyntax,
-    ) {
+    pub(crate) fn record_selector(&mut self, path: PathSyntaxId, selector: PathSelectorSyntax) {
         debug_assert!(!self.frozen);
         debug_assert_eq!(path.index(), self.paths.len().checked_sub(1));
-        self.build_qualifiers.push((path, qualifier));
+        self.selectors.push((path, selector));
     }
 
     /// Read one path row through a fallible boundary.

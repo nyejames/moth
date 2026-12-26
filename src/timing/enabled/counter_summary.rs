@@ -47,7 +47,6 @@ const COUNTER_SUMMARY_GROUPS: &[CounterSummaryGroup] = &[
                 "reachable files",
             ),
             ("stage0_source_cache_hit_count", "source hits"),
-            ("stage0_source_cache_miss_count", "source misses"),
             ("stage0_source_bytes_loaded", "bytes loaded"),
         ],
     },

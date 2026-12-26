@@ -454,10 +454,8 @@ fn directory_stage0_resolves_resource_from_consuming_module_root() {
     assert_eq!(references.len(), 1);
     assert!(matches!(
         &references[0].outcome,
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-            owner_relative_path,
-            ..
-        }) if owner_relative_path.as_str() == "assets/logo.svg"
+        ResolvedFileReferenceOutcome::Files(members)
+            if members[0].owner_relative_path.as_str() == "assets/logo.svg"
     ));
 }
 
@@ -592,7 +590,7 @@ fn directory_stage0_identifies_moth_value_without_preparing_it() {
     assert_eq!(references.len(), 1);
     assert!(matches!(
         references[0].outcome,
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::IdentifiedSourceKind)
+        ResolvedFileReferenceOutcome::IdentifiedSourceKind
     ));
 }
 
@@ -609,7 +607,7 @@ fn directory_stage0_classifies_not_a_directory_as_typed_path_failure() {
     .expect("should write config");
     fs::write(
         src.join("@entry.moth"),
-        "value #= @not_a_directory/value.mtf\n[:ok]\n",
+        "value #= @not_a_directory/value.mtf::Content\n[:ok]\n",
     )
     .expect("should write entry");
     fs::write(src.join("not_a_directory"), "regular file").expect("should write blocker file");
@@ -622,8 +620,7 @@ fn directory_stage0_classifies_not_a_directory_as_typed_path_failure() {
         &style_directives,
     )
     .expect("config should parse");
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -927,12 +924,12 @@ fn synthetic_stage0_resolves_content_and_resource_references() {
     let entry = root.join("main.moth");
     fs::write(
         &entry,
-        "template #= @docs/intro.mtf\nmarkdown #= @docs/notes.md\nlogo #= @assets/logo.svg\nsource #= @helper.moth\n",
+        "template #= @docs/intro.mtf::Content\nmarkdown #= @docs/notes.md::Content\nlogo #= @assets/logo.svg\nsource #= @helper.moth\n",
     )
     .expect("should write synthetic entry");
     fs::write(
         docs.join("intro.mtf"),
-        "template body [@docs/second.mtf] [@assets/logo.svg]\n",
+        "template body [@docs/second.mtf::Content] [@assets/logo.svg]\n",
     )
     .expect("should write template");
     fs::write(docs.join("second.mtf"), "second template body\n")
@@ -942,9 +939,7 @@ fn synthetic_stage0_resolves_content_and_resource_references() {
     fs::write(root.join("helper.moth"), "value #= 1\n").expect("should write source target");
 
     let config = Config::new(root.clone());
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
     let style_directives = test_style_directives();
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -970,7 +965,7 @@ fn synthetic_stage0_resolves_content_and_resource_references() {
         &resolver,
         &style_directives,
         &mut external_imports,
-        &source_file_kinds,
+        &markdown_source_file_kinds(),
         &mut resource_inputs,
         &mut path_fork,
         &mut string_table,
@@ -1025,21 +1020,18 @@ fn synthetic_stage0_resolves_content_and_resource_references() {
     let references = collected.resolved_file_references;
     assert_eq!(references.len(), 6);
     assert!(references.iter().any(|reference| {
-        reference.class == PreparedFileReferenceClass::ContentSource
-            && matches!(reference.outcome, SingleFileReferenceOutcome::Source { .. })
+        reference.class == CONTENT_FILE
+            && matches!(reference.outcome, ResolvedFileReferenceOutcome::Files(_))
     }));
     assert!(references.iter().any(|reference| {
-        reference.class == PreparedFileReferenceClass::ResourceFile
-            && matches!(
-                reference.outcome,
-                SingleFileReferenceOutcome::Resource { .. }
-            )
+        reference.class == URL_FILE
+            && matches!(reference.outcome, ResolvedFileReferenceOutcome::Files(_))
     }));
     assert!(references.iter().any(|reference| {
         reference.class == PreparedFileReferenceClass::SourceKindNoFileValue
             && matches!(
                 reference.outcome,
-                SingleFileReferenceOutcome::IdentifiedSourceKind
+                ResolvedFileReferenceOutcome::IdentifiedSourceKind
             )
     }));
     assert_eq!(resource_inputs.records().len(), 1);
@@ -1059,7 +1051,7 @@ fn ordinary_synthetic_stage0_rejects_child_and_support_boundaries() {
     let entry = root.join("main.moth");
     fs::write(
         &entry,
-        "child_content #= @child/existing.mtf\nsupport_resource #= @support/existing.svg\nchild_missing #= @child/missing.mtf\nsupport_missing #= @support/missing.svg\n",
+        "child_content #= @child/existing.mtf::Content\nsupport_resource #= @support/existing.svg\nchild_missing #= @child/missing.mtf::Content\nsupport_missing #= @support/missing.svg\n",
     )
     .expect("should write synthetic entry");
     fs::write(child.join("@entry.moth"), "[:ok]\n").expect("should write child root");
@@ -1071,12 +1063,10 @@ fn ordinary_synthetic_stage0_rejects_child_and_support_boundaries() {
     .expect("should write support root");
     fs::write(support.join("existing.svg"), "resource").expect("should write support resource");
 
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
     let resolver = ProjectPathResolver::new_with_module_roots(
         root.clone(),
         root,
         PreparedSourcePackageRoots::default(),
-        &source_file_kinds,
         ModuleRootTable::empty(),
     );
 
@@ -1104,7 +1094,7 @@ fn ordinary_synthetic_stage0_rejects_child_and_support_boundaries() {
         &resolver,
         &style_directives,
         &mut external_imports,
-        &source_file_kinds,
+        &markdown_source_file_kinds(),
         &mut resource_inputs,
         &mut path_fork,
         &mut string_table,
@@ -1115,7 +1105,7 @@ fn ordinary_synthetic_stage0_rejects_child_and_support_boundaries() {
     assert_eq!(collected.resolved_file_references.len(), 4);
     assert!(collected.resolved_file_references.into_iter().all(
         |reference| match reference.outcome {
-            SingleFileReferenceOutcome::Diagnostic(diagnostic) => {
+            ResolvedFileReferenceOutcome::Diagnostic(diagnostic) => {
                 invalid_compile_time_path_reason(&diagnostic)
                     == Some(InvalidCompileTimePathCode::EscapesModuleBoundary)
             }
@@ -1141,7 +1131,7 @@ fn compile_single_file_frontend_retains_ordinary_boundary_registry() {
     let entry = root.join("main.moth");
     fs::write(
         &entry,
-        "child_content #= @child/existing.mtf\nsupport_resource #= @support/existing.svg\nchild_missing #= @child/missing.mtf\nsupport_missing #= @support/missing.svg\n[:ok]\n",
+        "child_content #= @child/existing.mtf::Content\nsupport_resource #= @support/existing.svg\nchild_missing #= @child/missing.mtf::Content\nsupport_missing #= @support/missing.svg\n[:ok]\n",
     )
     .expect("should write synthetic entry");
     fs::write(child.join("@entry.moth"), "[:ok]\n").expect("should write child root");
@@ -1290,11 +1280,14 @@ fn directory_stage0_reaches_content_reference_fixed_point() {
         "[in project_name:docs]\n",
     )
     .expect("should write config");
-    fs::write(src.join("@entry.moth"), "unused #= @docs/one.mtf\n[:ok]\n")
-        .expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "unused #= @docs/one.mtf::Content\n[:ok]\n",
+    )
+    .expect("should write entry");
     fs::write(
         src.join("docs/one.mtf"),
-        "[:[@docs/two.mtf]]\n[@assets/logo.svg]\n[@assets/logo.svg]\n",
+        "[:[@docs/two.mtf::Content]]\n[@assets/logo.svg]\n[@assets/logo.svg]\n",
     )
     .expect("should write first content source");
     fs::write(src.join("docs/two.mtf"), "second content\n")
@@ -1309,8 +1302,7 @@ fn directory_stage0_reaches_content_reference_fixed_point() {
         &style_directives,
     )
     .expect("config should parse");
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -1351,17 +1343,11 @@ fn directory_stage0_reaches_content_reference_fixed_point() {
     assert!(
         references
             .iter()
-            .all(|reference| matches!(reference.outcome, ResolvedFileReferenceOutcome::Target(_)))
+            .all(|reference| matches!(reference.outcome, ResolvedFileReferenceOutcome::Files(_)))
     );
     let resource_ids = references
         .iter()
-        .filter_map(|reference| match &reference.outcome {
-            ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-                source,
-                ..
-            }) => Some(source),
-            _ => None,
-        })
+        .filter_map(|reference| url_source(&reference.outcome))
         .collect::<Vec<_>>();
     assert_eq!(resource_ids.len(), 2);
     assert_eq!(resource_ids[0], resource_ids[1]);

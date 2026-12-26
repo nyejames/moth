@@ -29,3 +29,4 @@ docs/release/** -whitespace
 *.gif binary
 *.ico binary
 *.wasm binary
+*.dat binary

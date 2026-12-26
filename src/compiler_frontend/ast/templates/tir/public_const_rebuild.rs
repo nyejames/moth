@@ -754,11 +754,11 @@ impl Rebuild<'_> {
                         span,
                     ))
                 }
-                Piece::Resource(_) | Piece::SiteRoot => {
-                    let anchor = if let Piece::Resource(resource) = piece {
-                        ConstStringPiece::Resource(resource)
-                    } else {
-                        ConstStringPiece::SiteRoot
+                Piece::Resource(_) | Piece::SiteRoot | Piece::GeneratedLink(_) => {
+                    let anchor = match piece {
+                        Piece::Resource(resource) => ConstStringPiece::Resource(resource),
+                        Piece::GeneratedLink(target) => ConstStringPiece::GeneratedLink(target),
+                        _ => ConstStringPiece::SiteRoot,
                     };
                     let expression = structural_string(
                         self.expression_builder,

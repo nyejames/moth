@@ -84,6 +84,7 @@ use crate::compiler_frontend::semantic_identity::{
     ModulePrivateExecutableIdentity, ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity,
     StablePackageIdentity,
 };
+use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
@@ -101,8 +102,10 @@ fn fixture_lane_js_runtime_asset(canonical_source_path: PathBuf) -> RuntimeAsset
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling("_moth/js/lane.js".to_owned())
-                .expect("lane fixture asset logical path should be valid"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                "_moth/js/lane.js",
+            ))
+            .expect("lane fixture asset logical path should be valid"),
         ),
         canonical_source_path,
         package_set_membership:
@@ -267,6 +270,7 @@ fn remap_string_ids_routes_hir_and_link_fact_names_through_their_lanes() {
         metadata: ModuleCompilerMetadata {
             entry: Some(EntryRootMetadata {
                 entry_point: entry_point.clone(),
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: vec![],
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity::default(),
@@ -382,6 +386,7 @@ fn entry_assembly_rejects_reachable_external_function_without_package_owner() {
         metadata: ModuleCompilerMetadata {
             entry: Some(EntryRootMetadata {
                 entry_point: PathBuf::from("@entry.moth"),
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: vec![],
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
@@ -1791,6 +1796,7 @@ fn lane_module_with_generated_and_cross_module_calls(
         metadata: ModuleCompilerMetadata {
             entry: active_root.then(|| EntryRootMetadata {
                 entry_point,
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: vec![],
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
@@ -2047,6 +2053,7 @@ fn minimal_lane_module(entry_point: PathBuf, active_root: bool) -> Module {
         metadata: ModuleCompilerMetadata {
             entry: active_root.then(|| EntryRootMetadata {
                 entry_point,
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: vec![],
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {

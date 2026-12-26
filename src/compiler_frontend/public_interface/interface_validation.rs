@@ -18,7 +18,7 @@ use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastTarget,
 };
 use crate::compiler_frontend::builtins::casts::traits::BUILTIN_CAST_TRAIT_ROWS;
-use crate::compiler_frontend::builtins::error_type::builtin_error_field_type;
+use crate::compiler_frontend::builtins::record_types::builtin_record_fields;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
     CanonicalTraitIdentity, CanonicalTypeIdentity,
@@ -1091,12 +1091,10 @@ where
                 }
                 (base, arguments.len())
             }
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error) => {
-                return OrderedLookup::Found(
-                    (0..)
-                        .take_while(|&ordinal| builtin_error_field_type(ordinal).is_some())
-                        .count(),
-                );
+            CanonicalTypeIdentity::Builtin(builtin) => {
+                return builtin_record_fields(*builtin).map_or(OrderedLookup::Invalid, |fields| {
+                    OrderedLookup::Found(fields.len())
+                });
             }
             _ => return OrderedLookup::Invalid,
         };
@@ -1130,12 +1128,9 @@ where
                 variant: OPTION_SOME_VARIANT_INDEX as u32,
                 field: 0,
             }),
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error) => {
-                for ordinal in 0.. {
-                    if builtin_error_field_type(ordinal).is_none() {
-                        break;
-                    }
-                    emit(CallField::Field(ordinal));
+            CanonicalTypeIdentity::Builtin(builtin) => {
+                for ordinal in 0..builtin_record_fields(*builtin).map_or(0, <[_]>::len) {
+                    emit(CallField::Field(ordinal as u32));
                 }
             }
             CanonicalTypeIdentity::SourceNominal(origin)
@@ -1309,15 +1304,9 @@ fn canonical_path_type<'a, 'path>(
         | (CanonicalTypeIdentity::OrderedMap { key: value, .. }, CallField::MapKey) => {
             canonical_path_type(value, path, layouts, arguments)
         }
-        (
-            CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
-            CallField::Field(ordinal),
-        ) => {
-            let field = builtin_error_field_type(ordinal)?;
-            // The manifest's field types are builtins with no allocation-bearing children.
-            path.next()
-                .is_none()
-                .then_some(CallPathType::Known(Cow::Owned(field)))
+        (CanonicalTypeIdentity::Builtin(builtin), CallField::Field(ordinal)) => {
+            let field = builtin_record_fields(*builtin)?.get(ordinal as usize)?;
+            canonical_path_type(&field.ty, path, layouts, arguments)
         }
         (CanonicalTypeIdentity::SourceNominal(origin), _) => {
             nominal_path_type(origin, &[], selector, path, layouts, arguments)
@@ -1482,7 +1471,7 @@ fn instantiate_path_type<'a>(
 }
 
 /// Canonical counterpart of HIR's `has_in_place_mutation_surface`. The builtin Error
-/// identity denotes the compiler-owned choice, not a scalar.
+/// identity denotes a compiler-owned record, not a scalar, as do the File identities.
 fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
     match ty {
         CanonicalTypeIdentity::Builtin(builtin) => match builtin {
@@ -1491,7 +1480,10 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
             | CanonicalBuiltinType::None
             | CanonicalBuiltinType::FixedScalar(_)
             | CanonicalBuiltinType::Number(_) => false,
-            CanonicalBuiltinType::Range | CanonicalBuiltinType::Error => true,
+            CanonicalBuiltinType::Range
+            | CanonicalBuiltinType::Error
+            | CanonicalBuiltinType::File
+            | CanonicalBuiltinType::FileMetadata => true,
         },
         CanonicalTypeIdentity::GenericParameter(_) | CanonicalTypeIdentity::Function(_) => false,
         CanonicalTypeIdentity::SourceNominal(_)

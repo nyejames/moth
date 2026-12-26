@@ -1,0 +1,13 @@
+-- A generic body keeps its own module as the base of its file paths.
+$export
+pick type T {
+    value T,
+    file File
+    -> T
+:
+    bound = @x.txt::File(Utf8, Bytes)
+    if bound.utf8 is |t| {
+        io.line([:[file.metadata.path]<[t]])
+    }
+    return value
+}

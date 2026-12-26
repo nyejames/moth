@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["const cast label: 42"]
+rendered_output_exact = " const cast label: 42\n(2024= year 2024)(2025= year 2025)\n(Archive 2024)(Archive 2025)\n(2026)(2027)\n(9)\n(7)\n(2024)(2025)"

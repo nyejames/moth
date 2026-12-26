@@ -1005,7 +1005,6 @@ fn compile_multi_file_receiver_fixture(
         root.clone(),
         root,
         PreparedSourcePackageRoots::default(),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
     let entry = &canonical_files[0];

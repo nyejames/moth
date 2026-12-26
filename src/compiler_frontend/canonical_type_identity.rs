@@ -243,7 +243,7 @@ impl ModulePrivateNominalIdentity {
     }
 }
 
-/// Builtin canonical type identity, including seeded scalar, `None`, and `Error` identities.
+/// Builtin canonical type identity, including seeded scalar, `None` and predefined record identities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum CanonicalBuiltinType {
     Bool,
@@ -251,6 +251,10 @@ pub(crate) enum CanonicalBuiltinType {
     Range,
     None,
     Error,
+    /// The predefined compile-time file value.
+    File,
+    /// The anonymous record declared by `File.metadata`.
+    FileMetadata,
     /// Explicit-width builtin scalar or the `Byte` octet type.
     ///
     /// The width is part of the identity.
@@ -879,7 +883,7 @@ pub(crate) fn canonical_builtin_for_key(key: BuiltinTypeKey) -> CanonicalBuiltin
 ///      instead of a second identity-to-seeded-id table. Seeded scalars always have an entry;
 ///      `Dec` scales appear once a consumer interned that scale.
 ///
-/// Returns `None` for `Error`, which is a source-declared nominal rather than a keyed builtin.
+/// Returns `None` for a predefined record, which is an ordinary nominal rather than a keyed builtin.
 pub(crate) fn builtin_key_for_canonical_builtin(
     builtin: CanonicalBuiltinType,
 ) -> Option<BuiltinTypeKey> {
@@ -890,7 +894,9 @@ pub(crate) fn builtin_key_for_canonical_builtin(
         CanonicalBuiltinType::None => BuiltinTypeKey::None,
         CanonicalBuiltinType::Number(scale) => BuiltinTypeKey::Number(scale),
         CanonicalBuiltinType::FixedScalar(scalar) => BuiltinTypeKey::FixedScalar(scalar),
-        CanonicalBuiltinType::Error => return None,
+        CanonicalBuiltinType::Error
+        | CanonicalBuiltinType::File
+        | CanonicalBuiltinType::FileMetadata => return None,
     })
 }
 
@@ -902,7 +908,7 @@ pub(crate) fn builtin_key_for_canonical_builtin(
 ///      seeded layout, while `Dec` scales intern lazily into the given environment so
 ///      every consumer share of one scale keeps one local `TypeId`.
 ///
-/// Returns `None` for `Error`, which is a source-declared nominal materialised by a real
+/// Returns `None` for a predefined record, which is an ordinary nominal materialised by a real
 /// compilation, so its `TypeId` must come from the declaring environment.
 pub(crate) fn intern_canonical_builtin(
     builtin: CanonicalBuiltinType,

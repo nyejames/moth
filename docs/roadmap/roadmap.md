@@ -33,8 +33,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Compile-time file selection and generated routes](./plans/compile-time-file-selection-and-generated-routes-plan.md) - Next in sequence. Reuse the qualified syntax, Custom Types, const preparation and typed entry destinations. Generalise the attached `::` path selector without changing exact package builds. Give module-owned files explicit representations and one-directory collections. Let a directory entry contribute checked static pages and files through the HTML builder.
-
 - [Typed builder SDK for static content](./plans/typed-builder-sdk-plan.md) - Queued immediately after the HTML route proof. Expose exported nominal receivers, ordered folded data, logical schemas and source diagnostics. Prove an external Rust catalogue builder before any guest execution. Mothagy can use this checkpoint for a first content-only experiment.
 
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
@@ -156,9 +154,8 @@ on the Never return contracts row.
 
 The [slot design](../template-value-slots-design.md) owns the delivered
 contract. Direct named inserts in entries and config stay const-required.
-Runtime named root inserts remain deferred. HTML adds the first production
-nominal sequence, `routes`, after the shared receiving contract. Its page
-bodies still require rendered text. The public SDK follows that proof.
+Runtime named root inserts remain deferred. The public SDK can follow the
+nominal sequence which HTML receives through `routes`.
 A root destination grants no special meaning to nested fields.
 
 A stylesheet insert contributes one tracked CSS origin and head deduplication compares each complete rendered

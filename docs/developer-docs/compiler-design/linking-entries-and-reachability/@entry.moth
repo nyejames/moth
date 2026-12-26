@@ -1,6 +1,7 @@
-@linking-entries-and-reachability content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @linking-entries-and-reachability.mtf::Content
 
 [in title:["15. Linking, entries and reachability"]]
 [in description:["How dormant roots become an explicit entry and reachable function union."]]

@@ -1,0 +1,4 @@
+-- Text selection of the same files adds no dependency on what they name.
+sources #= @posts/*.mtf::Utf8
+
+posts #= @posts/*.mtf::Content

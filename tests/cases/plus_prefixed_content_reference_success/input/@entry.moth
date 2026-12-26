@@ -1,4 +1,4 @@
-@+notes content
+content #= @+notes.mtf::Content
 
 $runtime
 [:[content]]

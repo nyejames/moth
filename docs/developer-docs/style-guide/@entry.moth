@@ -1,7 +1,8 @@
-@style-guide content as style_content
-@testing content as testing_content
-@validation content as validation_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+style_content #= @style-guide.mtf::Content
+testing_content #= @testing.mtf::Content
+validation_content #= @validation.mtf::Content
 
 [in title:["Codebase development standards"]]
 [in description:["Rust code style, testing strategy and validation gates for Moth compiler work."]]

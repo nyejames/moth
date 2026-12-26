@@ -469,11 +469,11 @@ fn minimal_sdk_builder_rejects_removed_flat_core_package_names() {
 
 /// A page holding an explicit `.mtf` file value and a qualified `content` constant reference.
 const MTF_FILE_VALUE_PAGE: &str =
-    "intro #= @intro.mtf\nbody = @intro content\n$runtime\n[: [intro] [body] ]\n";
+    "intro #= @intro.mtf::Content\nbody = @intro.mtf::Content\n$runtime\n[: [intro] [body] ]\n";
 
 /// A template body that imports a nested `.mtf` and uses bare `@core/html` and `@core/css`
 /// prelude names.
-const INTRO_TEMPLATE_SOURCE: &str = "[: intro [p, center: nested [@nested.mtf] ] ]\n";
+const INTRO_TEMPLATE_SOURCE: &str = "[: intro [p, center: nested [@nested.mtf::Content] ] ]\n";
 
 /// The nested template body reached from `intro.mtf`.
 const NESTED_TEMPLATE_SOURCE: &str = "nested template body\n";

@@ -236,7 +236,7 @@ fn function_default_path_token_reports_structured_diagnostic_not_panic() {
     // default buffer; the header must own its path row so AST parsing reports the
     // missing target as a structured diagnostic instead of indexing a missing row.
     assert_function_diagnostic(
-        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n    return prefix\n}\n",
+        "label {prefix String = [: [@docs/intro.md::Content] ]  -> String:\n    return prefix\n}\n",
         "MOTH-RULE-0063",
         Some("invalid_compile_time_path.missing_target"),
     );

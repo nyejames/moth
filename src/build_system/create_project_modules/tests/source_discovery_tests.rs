@@ -4,9 +4,7 @@ use super::discovery_provider_imports::{
 use super::*;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceOwner;
 use crate::builder_surface::package_metadata::PackageSetMembership;
-use crate::builder_surface::{
-    BuilderSurface, PackageOrigin, SourceFileKind, SourceFileKindRegistry,
-};
+use crate::builder_surface::{BuilderSurface, PackageOrigin};
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::semantic_identity::{ExactPackageBuild, StablePackageIdentity};
 use crate::projects::html_project::external_js::js_import_provider::JsExternalImportProvider;
@@ -50,7 +48,6 @@ fn synthetic_traversal_fixture(
         source_root.clone(),
         source_root,
         prepared_roots,
-        &surface.source_file_kinds,
         ModuleRootTable::empty(),
     );
     let namespace_set = ModuleNamespaceSet::for_single_file(
@@ -74,7 +71,6 @@ fn synthetic_traversal_fixture(
 
 #[test]
 fn provider_identity_distinguishes_exact_builds_not_library_locations() {
-    let kinds = SourceFileKindRegistry::new();
     let logical_path = |owner, root: &str| {
         let root = PathBuf::from(root);
         let source = root.join("scripts/draw.js");
@@ -82,7 +78,6 @@ fn provider_identity_distinguishes_exact_builds_not_library_locations() {
             root.clone(),
             root,
             Default::default(),
-            &kinds,
             ModuleRootTable::empty(),
         );
         provider_logical_source_path(owner, &resolver, &source).unwrap()
@@ -131,7 +126,6 @@ fn provider_cache_reuses_results_within_each_logical_boundary() {
         root.clone(),
         root.clone(),
         Default::default(),
-        &SourceFileKindRegistry::new(),
         ModuleRootTable::empty(),
     );
     let shared = StablePackageIdentity::source_package(PackageOrigin::Builder, "builder/renderer");
@@ -257,7 +251,7 @@ fn synthetic_traversal_follows_moth_template_occurrence_to_helper_source() {
     let temp = tempfile::tempdir().expect("should create temporary source root");
     let directory = temp.path();
     let entry = directory.join("entry.moth");
-    fs::write(&entry, "title #= @intro.mtf\n").expect("should write entry");
+    fs::write(&entry, "title #= @intro.mtf::Content\n").expect("should write entry");
     fs::write(directory.join("intro.mtf"), "# [@settings site_name]\n")
         .expect("should write template");
     fs::write(directory.join("settings.moth"), "site_name #= \"Moth\"\n")
@@ -308,7 +302,7 @@ fn synthetic_traversal_follows_moth_occurrence_to_template_content_source() {
     let temp = tempfile::tempdir().expect("should create temporary source root");
     let directory = temp.path();
     let entry = directory.join("entry.moth");
-    fs::write(&entry, "message = @intro content\n").expect("should write entry");
+    fs::write(&entry, "message = @intro.mtf::Content\n").expect("should write entry");
     fs::write(directory.join("intro.mtf"), "hello\n").expect("should write template");
 
     let mut surface = BuilderSurface::with_mandatory_core();
@@ -349,71 +343,4 @@ fn synthetic_traversal_follows_moth_occurrence_to_template_content_source() {
         2,
         "the `.mtf` content source is reachable only through the `.moth` occurrence"
     );
-}
-
-#[test]
-fn deferred_source_infrastructure_failure_dominates_diagnostic_in_both_orders() {
-    let temp = tempfile::tempdir().expect("should create temporary source root");
-    let invalid_utf8_path = temp.path().join("invalid.md");
-    fs::write(&invalid_utf8_path, [0xff]).expect("should write invalid UTF-8 source");
-    let directory_path = temp.path().join("directory.md");
-    fs::create_dir(&directory_path).expect("should create directory where file is expected");
-    let invalid_utf8_path =
-        fs::canonicalize(invalid_utf8_path).expect("invalid UTF-8 source should canonicalize");
-    let directory_path =
-        fs::canonicalize(directory_path).expect("directory source should canonicalize");
-
-    for ordered_paths in [
-        [invalid_utf8_path.clone(), directory_path.clone()],
-        [directory_path.clone(), invalid_utf8_path.clone()],
-    ] {
-        let files = ordered_paths
-            .into_iter()
-            .map(|path| ReachableSourceFile {
-                path,
-                kind: SourceFileKind::PlainMarkdown,
-            })
-            .collect::<Vec<_>>();
-        let registration_index = SourceRegistrationIndex::from_rows(
-            files
-                .iter()
-                .map(|file| (file.path.as_path(), SourceKind::Compiler(file.kind))),
-        );
-        let mut string_table = StringTable::new();
-        let source_files = SourceDatabase::from_registration_index_sorted_by_logical_path(
-            &registration_index,
-            &files[0].path,
-            None,
-            &mut string_table,
-        )
-        .expect("deferred sources should register");
-        let mut source_builder = SourceDatabaseBuilder::new(source_files);
-        let missing_sources = files
-            .iter()
-            .enumerate()
-            .map(|(input_index, source_file)| MissingSourceFile {
-                input_index,
-                source_file: source_file.clone(),
-            })
-            .collect();
-        let load_results = discovery_missing_source_load::load_missing_sources(missing_sources);
-        let mut path_fork = source_builder.sources().fork_path_interner();
-
-        let error = discovery_finalization::finalize_missing_source_loads(
-            &files,
-            load_results,
-            &mut source_builder,
-            &mut string_table,
-            &mut path_fork,
-        )
-        .expect_err("the deferred directory read should fail");
-
-        assert!(
-            matches!(
-                &error,
-                SourceDiscoveryError::Premerge(PreparedFailure::Infrastructure(_))
-            ),
-            "infrastructure failure should dominate regardless of load order: {error:?}"
-        );
-    }
 }

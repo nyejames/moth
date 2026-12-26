@@ -10,9 +10,8 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
-use crate::compiler_frontend::builtins::error_type::{
-    builtin_error_type_path, register_builtin_error_types,
-};
+use crate::compiler_frontend::builtins::error_type::builtin_error_type_path;
+use crate::compiler_frontend::builtins::record_types::builtin_record_fields;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
@@ -303,16 +302,19 @@ fn lower_collection_loop_with_step_fixture(
         CollectionLoopFixtureFailure::Trap => CallableReturnShape::from_slots([], None),
         CollectionLoopFixtureFailure::BuiltinError => {
             let error_path = builtin_error_type_path(&mut path_fork, &mut string_table);
-            let manifest = register_builtin_error_types(&mut path_fork, &mut string_table);
-            let fields = manifest
-                .resolved_struct_fields_by_path
-                .get(&error_path)
+            let fields = builtin_record_fields(CanonicalBuiltinType::Error)
                 .expect("builtin Error should expose its canonical fields")
                 .iter()
-                .map(|field| FieldDefinition {
-                    name: field.id,
-                    type_id: field.type_id,
-                    span: field.binding_span,
+                .zip([
+                    builtin_type_ids::STRING,
+                    builtin_type_ids::fixed_scalar(FixedScalar::U32),
+                ])
+                .map(|(field, type_id)| FieldDefinition {
+                    name: path_fork
+                        .try_intern_child(error_path, string_table.intern(field.name))
+                        .expect("test path fits"),
+                    type_id,
+                    span: None,
                 })
                 .collect::<Vec<_>>();
             let definition = CustomTypeDefinition {

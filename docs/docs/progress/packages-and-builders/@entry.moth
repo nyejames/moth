@@ -60,8 +60,8 @@ listed = sync_navigation(sidebar_id)!
       one entry and no homepage, `check` accepts zero), `moth dev` entry-error
       reporting (page-local view, hot reload, once-only terminal notice,
       structural assertion detection, completed-generation barriers, no dev
-      dependency in release), plain Markdown `.md` assets compiled to private
-      `content #String` constants (no Moth syntax, templates or frontmatter)
+      dependency in release), plain Markdown `.md` assets rendered by
+      `::Content` (no Moth syntax, templates or frontmatter)
       and compile-time `@builder/web/site` URL helpers (`root` and `url`
       compose strings only, route validation, encoding and matching are outside
       V1). See @../../project-structure/ (Project structure),
@@ -139,7 +139,14 @@ listed = sync_navigation(sidebar_id)!
             [: HTML builder root slots]
             [:[status_partial]]
             [: HTML builder (compile-time)]
-            [$md: Direct const inserts in `@entry.moth` supply metadata, tracked stylesheets (one origin each, first wins) and deduplicated head HTML with title fallback and escaping. Runtime named slots, `routes`, `$required`, `$unique` and `$page` are not implemented.]
+            [$md: Direct const inserts in `@entry.moth` supply metadata, tracked stylesheets (one origin each, first wins) and deduplicated head HTML with title fallback and escaping. Runtime named slots, `$required`, `$unique` and `$page` are not implemented.]
+        ]
+
+        [matrix_data:
+            [: Static generated routes]
+            [:[status_partial]]
+            [: HTML builder (compile-time)]
+            [$md: The `routes` slot collects typed `Route` values into child pages and UTF-8 files for HTML-JS and HTML-Wasm builds. `check` and `build` share one plan which rejects invalid names, file versus directory overlaps and every second producer of a path. Checked `@family::key` links resolve against the same plan, and every page's URLs work from its public address. The development server reloads generated pages and serves generated files unchanged. Binary payloads, runtime routing and registration through the public SDK are unavailable. `site.url` stays unchecked.]
         ]
 
         [matrix_data:

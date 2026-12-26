@@ -96,68 +96,6 @@ fn synthetic_discovery_keeps_authored_kind_when_canonical_extension_disagrees() 
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn indexed_discovery_keeps_authored_kind_when_canonical_extension_disagrees() {
-    use std::os::unix::fs::symlink;
-
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-    let source_root = root.join("src");
-    fs::create_dir_all(&source_root).expect("should create source root");
-    fs::write(source_root.join("main.moth"), "value #= 1\n").expect("should write entry");
-    let payload = source_root.join("payload.bin");
-    fs::write(&payload, "template body\n").expect("should write unrecognized-extension payload");
-    symlink(&payload, source_root.join("page.mtf"))
-        .expect("should symlink a template name onto the payload");
-
-    let config = Config::new(source_root.clone());
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
-    let mut string_table = StringTable::new();
-    let project_root = fs::canonicalize(&config.entry_dir).expect("project root should resolve");
-    let entry_root = project_root.clone();
-    let source_tree_index = super::source_tree_index::SourceTreeIndex::discover(
-        entry_root,
-        super::source_tree_index::SourceTreeProjectContext {
-            validated_output_settings: None,
-            config_source: None,
-        },
-        &config,
-        &crate::builder_surface::SourcePackageRegistry::default(),
-        &source_file_kinds,
-        &crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry::default(),
-        &mut string_table,
-    )
-    .expect("source tree index should discover the symlinked template");
-
-    let registration_index = source_tree_index.source_registration_index();
-    let source_files = SourceDatabase::from_ordered_registration_index(
-        &registration_index,
-        resolver.entry_root(),
-        Some(&resolver),
-        &mut string_table,
-    )
-    .expect("indexed inventory should register");
-
-    let canonical = fs::canonicalize(source_root.join("page.mtf"))
-        .expect("symlinked template should canonicalize");
-    assert_eq!(
-        canonical
-            .extension()
-            .and_then(|extension| extension.to_str()),
-        Some("bin"),
-        "canonical target must keep the unrecognized extension"
-    );
-    assert_eq!(
-        source_files
-            .get_by_canonical_path(&canonical)
-            .and_then(|record| record.kind),
-        Some(SourceKind::Compiler(SourceFileKind::MothTemplate)),
-        "Stage 0's authored .mtf classification must reach the record"
-    );
-}
-
 #[test]
 fn stage0_source_ids_keep_module_origin_order_when_flat_portable_path_disagrees() {
     // WHY: a flat portable key sorts `a-b/@mod.moth` before `a/@mod.moth` because '-' precedes '/'.
@@ -430,7 +368,6 @@ fn synthetic_diagnosed_preparation_is_not_consumed_again() {
         cache: &mut external_import_cache,
         resolution_table: &mut external_dependency_resolution_table,
     };
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::default();
     let mut resource_inputs = ResourceInputRegistry::new();
     let mut path_fork = crate::compiler_frontend::symbols::path_interner::PathInternerFork::empty();
 
@@ -440,7 +377,7 @@ fn synthetic_diagnosed_preparation_is_not_consumed_again() {
         &resolver,
         &style_directives,
         &mut external_imports,
-        &source_file_kinds,
+        &markdown_source_file_kinds(),
         &mut resource_inputs,
         &mut path_fork,
         &mut string_table,

@@ -96,7 +96,7 @@ fn cleanup_manifest_diff_removes_stale_managed_files() {
                 FileKind::Js(String::from("console.log('about');")),
             ),
         ],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_a,
@@ -114,7 +114,7 @@ fn cleanup_manifest_diff_removes_stale_managed_files() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home v2</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_b,
@@ -156,7 +156,7 @@ fn cleanup_manifest_diff_removes_stale_tracked_byte_assets_from_manifest() {
                 FileKind::Bytes(vec![1, 2, 3, 4]),
             ),
         ],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_a,
@@ -180,7 +180,7 @@ fn cleanup_manifest_diff_removes_stale_tracked_byte_assets_from_manifest() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home v2</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_b,
@@ -221,7 +221,7 @@ fn cleanup_missing_manifest_preserves_stale_html_route_alias() {
             PathBuf::from("docs/basics/index.html"),
             FileKind::Html(String::from("<html>Docs</html>")),
         )],
-        Some(PathBuf::from("docs/basics/index.html")),
+        vec![PathBuf::from("docs/basics/index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -251,7 +251,7 @@ fn cleanup_first_build_writes_manifest_without_removing() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -284,7 +284,7 @@ fn cleanup_removes_empty_parent_directories_after_deleting_managed_files() {
             PathBuf::from("a/b/c/file.js"),
             FileKind::Js(String::from("console.log('deep');")),
         )],
-        None,
+        Vec::new(),
     );
     successful_compilation_value(write_project_outputs(
         &project_a,
@@ -297,7 +297,7 @@ fn cleanup_removes_empty_parent_directories_after_deleting_managed_files() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html></html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_b,
@@ -336,7 +336,7 @@ fn cleanup_preserves_current_explicit_directory_after_removing_stale_child() {
             PathBuf::from("assets"),
             FileKind::Directory,
         )],
-        None,
+        Vec::new(),
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -413,7 +413,7 @@ fn cleanup_preserves_parent_directories_when_non_managed_files_remain() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -503,7 +503,7 @@ fn cleanup_unreadable_manifest_enters_recoverable_mode_and_preserves_existing_fi
             PathBuf::from("docs/basics/index.html"),
             FileKind::Html(String::from("<html>Docs</html>")),
         )],
-        Some(PathBuf::from("docs/basics/index.html")),
+        vec![PathBuf::from("docs/basics/index.html")],
     );
     let summary = successful_compilation_value(write_project_outputs(
         &project,
@@ -547,7 +547,7 @@ fn cleanup_disabled_skips_manifest_cleanup() {
             PathBuf::from("docs/basics/index.html"),
             FileKind::Html(String::from("<html></html>")),
         )],
-        Some(PathBuf::from("docs/basics/index.html")),
+        vec![PathBuf::from("docs/basics/index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -602,7 +602,7 @@ fn unsupported_manifest_preserves_existing_files_until_next_cleanup() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -838,7 +838,7 @@ fn foreign_profile_in_recoverable_v4_manifest_fails_without_mutation() {
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html>dev</html>")),
             )],
-            Some(PathBuf::from("index.html")),
+            vec![PathBuf::from("index.html")],
         );
         let failure = write_project_outputs(
             &project,
@@ -876,7 +876,7 @@ fn foreign_profile_with_invalid_utf8_path_record_fails_without_mutation() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>dev</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let failure = write_project_outputs(
         &project,
@@ -936,7 +936,7 @@ fn matching_owner_with_case_variant_manifest_paths_preserves_stale_files() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -977,7 +977,7 @@ fn foreign_owner_with_case_variant_manifest_paths_fails_without_mutation() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let failure = write_project_outputs(
         &project,
@@ -1055,7 +1055,7 @@ fn truncated_manifest_recovers_only_for_its_own_builder() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Replacement</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let failure = write_project_outputs(
         &project,
@@ -1123,7 +1123,7 @@ fn assert_foreign_manifest_owner_fails_without_mutation(builder: &str, profile: 
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let failure = write_project_outputs(
         &project,
@@ -1208,7 +1208,7 @@ fn cleanup_extension_mismatch_preserves_stale_files_and_rewrites_manifest() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -1395,7 +1395,7 @@ fn matching_v4_owner_performs_stale_cleanup() {
                 FileKind::Html(String::from("<html>About</html>")),
             ),
         ],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_a,
@@ -1409,7 +1409,7 @@ fn matching_v4_owner_performs_stale_cleanup() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home v2</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project_b,
@@ -1444,7 +1444,7 @@ fn stale_cleanup_tracks_canonical_final_file_symlink_destination() {
             PathBuf::from("alias.html"),
             FileKind::Html(String::from("<html>first</html>")),
         )],
-        Some(PathBuf::from("alias.html")),
+        vec![PathBuf::from("alias.html")],
     );
     successful_compilation_value(write_project_outputs(
         &first_project,
@@ -1456,7 +1456,7 @@ fn stale_cleanup_tracks_canonical_final_file_symlink_destination() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>second</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &second_project,
@@ -1493,7 +1493,7 @@ fn stale_cleanup_does_not_follow_retargeted_directory_aliases() {
             PathBuf::from("alias/old.html"),
             FileKind::Html(String::from("<html>first</html>")),
         )],
-        Some(PathBuf::from("alias/old.html")),
+        vec![PathBuf::from("alias/old.html")],
     );
     successful_compilation_value(write_project_outputs(
         &first_project,
@@ -1509,7 +1509,7 @@ fn stale_cleanup_does_not_follow_retargeted_directory_aliases() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>second</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &second_project,
@@ -1537,7 +1537,7 @@ fn dev_then_release_against_same_v4_root_fails_without_mutation() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Dev</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -1552,7 +1552,7 @@ fn dev_then_release_against_same_v4_root_fails_without_mutation() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Release</html>")),
         )],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: CleanupPolicy::html(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -1597,7 +1597,7 @@ fn builder_owner_conflict_fails_without_mutation() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>HTML</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -1728,7 +1728,7 @@ fn managed_extension_drift_preserves_old_files() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -1766,7 +1766,7 @@ fn failed_stale_deletion_remains_owned_in_next_manifest() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>Home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &project,
@@ -1798,7 +1798,7 @@ fn retained_stale_case_variant_rejects_batch_before_writing() {
                 FileKind::Html("to be removed".into()),
             ),
         ],
-        None,
+        Vec::new(),
     );
     successful_compilation_value(write_project_outputs(&initial, &options));
 
@@ -1817,7 +1817,7 @@ fn retained_stale_case_variant_rejects_batch_before_writing() {
             OutputFile::new(PathBuf::from("first.html"), FileKind::Html("first".into())),
             OutputFile::new(PathBuf::from("PAGE.html"), FileKind::Html("new".into())),
         ],
-        None,
+        Vec::new(),
     );
     let Err(failure) = write_project_outputs(&replacement, &options) else {
         panic!(
@@ -1840,7 +1840,7 @@ fn retained_stale_case_variant_rejects_batch_before_writing() {
         )
     );
 
-    let next = html_project(Vec::new(), None);
+    let next = html_project(Vec::new(), Vec::new());
     successful_compilation_value(write_project_outputs(&next, &options));
     assert_path_missing(&output_root.join("removed.html"));
     assert_eq!(
@@ -1861,7 +1861,7 @@ fn stale_regular_page_can_change_case() {
             PathBuf::from("page.html"),
             FileKind::Html("old".into()),
         )],
-        None,
+        Vec::new(),
     );
     successful_compilation_value(write_project_outputs(&original, &options));
 
@@ -1875,7 +1875,7 @@ fn stale_regular_page_can_change_case() {
             PathBuf::from("PAGE.html"),
             FileKind::Html("new".into()),
         )],
-        None,
+        Vec::new(),
     );
     successful_compilation_value(write_project_outputs(&replacement, &options));
     assert_path_missing(&output_root.join("page.html"));

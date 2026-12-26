@@ -1,13 +1,11 @@
-@docs/"@config.moth"/note content as config_directory_note
-
 -- Independent path heads retain quoted whitespace components without grouped expansion.
 $runtime
-[:[@docs/intro.md]]
+[:[@docs/intro.md::Content]]
 $runtime
-[:[@docs/"my folder"/"a file.md"]]
+[:[@docs/"my folder"/"a file.md"::Content]]
 $runtime
-[:[@docs/"my folder"/b.md]]
+[:[@docs/"my folder"/b.md::Content]]
 $runtime
-[:[@docs/"my folder"/"another folder"/c.md]]
+[:[@docs/"my folder"/"another folder"/c.md::Content]]
 $runtime
-[:[config_directory_note]]
+[:[@docs/"@config.moth"/note.md::Content]]

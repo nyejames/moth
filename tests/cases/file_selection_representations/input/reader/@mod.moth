@@ -1,0 +1,26 @@
+-- The type of a file selection is ordinary data in every module.
+$export
+exported_record #= @own.txt::File(Utf8)
+
+$export
+describe {
+    file File -> String
+:
+    content = if file.content is |value| then value else "none"
+    utf8 = if file.utf8 is |value| then value else "none"
+    bytes String = if file.bytes is |value| then byte_text(value) else "none"
+    url = if file.url is |value| then "some" else "none"
+    return [:content=[content] utf8=[utf8] bytes=[bytes] url=[url]]
+}
+
+$export
+byte_text {
+    bytes [Byte] -> String
+:
+    text ~= ""
+    loop bytes |item| {
+        value U8 = cast item
+        ~text = [:[text][value] ]
+    }
+    return text
+}

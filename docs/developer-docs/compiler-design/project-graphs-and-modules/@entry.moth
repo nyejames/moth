@@ -1,6 +1,7 @@
-@project-graphs-and-modules content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @project-graphs-and-modules.mtf::Content
 
 [in title:["04. Project graphs and modules"]]
 [in description:["How Moth turns project files into deterministic module and package graphs."]]

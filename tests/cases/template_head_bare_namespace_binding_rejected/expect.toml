@@ -4,7 +4,7 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0065"]
-message_contains = ["dependency namespace binding", "intro.content", "content as intro"]
+message_contains = ["dependency namespace binding", "`intro.member`"]
 
 [backends.html_wasm]
 mode = "failure"

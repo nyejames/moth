@@ -1523,6 +1523,7 @@ fn copied_pending_text_operand_keeps_markdown_inline_code_boundaries() {
         TemplateTirPhase::Parsed,
         TemplateViewContext::default(),
         &style,
+        None,
         &mut body.string_table,
     )
     .expect("format before numeric completion");

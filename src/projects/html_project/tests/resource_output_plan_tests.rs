@@ -152,7 +152,8 @@ fn module_resource_origin_with_identity(
         StableModuleOriginIdentity::from_portable_path(package, module_path.to_owned(), role);
     StableResourceOriginId::module_owned(
         module_origin,
-        PortableResourcePath::from_portable_spelling(resource_path.to_owned()).unwrap(),
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(resource_path))
+            .unwrap(),
     )
 }
 
@@ -181,7 +182,8 @@ fn provider_resource_origin_with_package_origin(
     );
     StableResourceOriginId::new(
         StableResourceOwnerId::Provider(owner),
-        PortableResourcePath::from_portable_spelling(resource_path.to_owned()).unwrap(),
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(resource_path))
+            .unwrap(),
     )
 }
 
@@ -226,8 +228,7 @@ fn retained_source_database(
 
 #[test]
 fn shared_origin_across_entries_emits_one_planned_record() {
-    // WHAT: one origin observed across several contexts becomes one output record with one use
-    //       per context.
+    // WHAT: one origin observed by several outputs becomes one output record.
     // WHY: output identity belongs to the semantic origin, not to a consumer entry, alias or
     //      observing artefact kind.
     let mut string_table = StringTable::new();
@@ -241,7 +242,6 @@ fn shared_origin_across_entries_emits_one_planned_record() {
     plan.plan_origin(
         origin.clone(),
         Some(first_span),
-        ResourceUrlContext::page_document(Path::new("docs/first.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -249,7 +249,6 @@ fn shared_origin_across_entries_emits_one_planned_record() {
     plan.plan_origin(
         origin.clone(),
         Some(second_span),
-        ResourceUrlContext::page_document(Path::new("docs/second.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -257,7 +256,6 @@ fn shared_origin_across_entries_emits_one_planned_record() {
     plan.plan_origin(
         origin,
         Some(third_span),
-        ResourceUrlContext::page_document(Path::new("docs/third.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -268,7 +266,6 @@ fn shared_origin_across_entries_emits_one_planned_record() {
         plan.records[0].output_path,
         PathBuf::from("docs/assets/logo.svg")
     );
-    assert_eq!(plan.records[0].uses.len(), 3);
 }
 
 #[test]
@@ -284,7 +281,6 @@ fn distinct_origins_colliding_at_provider_path_report_both_spans() {
     plan.plan_origin(
         first,
         Some(authored_site(0)),
-        ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -293,19 +289,19 @@ fn distinct_origins_colliding_at_provider_path_report_both_spans() {
         .plan_origin(
             second,
             Some(authored_site(2)),
-            ResourceUrlContext::page_document(Path::new("about.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .unwrap_err();
 
-    let InvalidConfigReason::ResourceOutputPathCollision {
+    let InvalidConfigReason::OutputPathConflict {
+        existing_producer: existing_origin,
+        producer: conflicting_origin,
         output_path,
-        existing_origin,
-        conflicting_origin,
+        ..
     } = invalid_config_reason(error, &string_table)
     else {
-        panic!("expected a resource output path collision reason");
+        panic!("expected an output path conflict reason");
     };
     assert_eq!(string_table.resolve(output_path), "shared/logo.svg");
     assert!(string_table.resolve(existing_origin).contains("name 'one'"));
@@ -338,7 +334,6 @@ fn distinct_module_origins_with_same_package_name_report_roles() {
     plan.plan_origin(
         first,
         Some(authored_site(0)),
-        ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -347,19 +342,18 @@ fn distinct_module_origins_with_same_package_name_report_roles() {
         .plan_origin(
             second,
             Some(authored_site(2)),
-            ResourceUrlContext::page_document(Path::new("about.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .unwrap_err();
 
-    let InvalidConfigReason::ResourceOutputPathCollision {
-        existing_origin,
-        conflicting_origin,
+    let InvalidConfigReason::OutputPathConflict {
+        existing_producer: existing_origin,
+        producer: conflicting_origin,
         ..
     } = invalid_config_reason(error, &string_table)
     else {
-        panic!("expected a resource output path collision reason");
+        panic!("expected an output path conflict reason");
     };
     assert!(
         string_table
@@ -397,7 +391,6 @@ fn distinct_provider_origins_with_same_package_name_report_package_origins() {
     plan.plan_origin(
         first,
         Some(authored_site(0)),
-        ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -406,19 +399,18 @@ fn distinct_provider_origins_with_same_package_name_report_package_origins() {
         .plan_origin(
             second,
             Some(authored_site(2)),
-            ResourceUrlContext::page_document(Path::new("about.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .unwrap_err();
 
-    let InvalidConfigReason::ResourceOutputPathCollision {
-        existing_origin,
-        conflicting_origin,
+    let InvalidConfigReason::OutputPathConflict {
+        existing_producer: existing_origin,
+        producer: conflicting_origin,
         ..
     } = invalid_config_reason(error, &string_table)
     else {
-        panic!("expected a resource output path collision reason");
+        panic!("expected an output path conflict reason");
     };
     assert!(
         string_table
@@ -451,9 +443,10 @@ fn reserved_html_output_rejects_resource_planning() {
     let mut plan = HtmlResourceOutputPlan::new("app");
     let origin = module_resource_origin("app", "", "index.html");
 
-    plan.reserve_builder_output_path(
+    plan.claim_output(
         Path::new("index.html"),
-        "HTML page",
+        OutputProducer::EntryPage,
+        None,
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .unwrap();
@@ -461,22 +454,22 @@ fn reserved_html_output_rejects_resource_planning() {
         .plan_origin(
             origin,
             Some(authored_site(0)),
-            ResourceUrlContext::page_document(Path::new("other.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .unwrap_err();
 
-    let InvalidConfigReason::ResourceOutputPathReserved {
+    let InvalidConfigReason::OutputPathConflict {
         output_path,
-        origin,
-        artefact_kind,
+        producer: origin,
+        existing_producer,
+        ..
     } = invalid_config_reason(error, &string_table)
     else {
-        panic!("expected a reserved resource output path reason");
+        panic!("expected an output path conflict reason");
     };
     assert_eq!(string_table.resolve(output_path), "index.html");
-    assert_eq!(string_table.resolve(artefact_kind), "HTML page");
+    assert_eq!(string_table.resolve(existing_producer), "an entry page");
     assert!(string_table.resolve(origin).contains("index.html"));
 }
 
@@ -490,9 +483,10 @@ fn reserved_javascript_glue_output_rejects_resource_planning() {
     let origin = module_resource_origin("app", "_moth/js/glue", "module-0123456789abcdef.js");
     let mut plan = HtmlResourceOutputPlan::new("app");
 
-    plan.reserve_builder_output_path(
+    plan.claim_output(
         glue_path,
-        "JavaScript",
+        OutputProducer::Companion("JavaScript"),
+        None,
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .unwrap();
@@ -500,25 +494,28 @@ fn reserved_javascript_glue_output_rejects_resource_planning() {
         .plan_origin(
             origin,
             Some(authored_site(0)),
-            ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .unwrap_err();
 
-    let InvalidConfigReason::ResourceOutputPathReserved {
+    let InvalidConfigReason::OutputPathConflict {
         output_path,
-        origin,
-        artefact_kind,
+        producer: origin,
+        existing_producer,
+        ..
     } = invalid_config_reason(error, &string_table)
     else {
-        panic!("expected a reserved resource output path reason");
+        panic!("expected an output path conflict reason");
     };
     assert_eq!(
         string_table.resolve(output_path),
         glue_path.to_str().unwrap()
     );
-    assert_eq!(string_table.resolve(artefact_kind), "JavaScript");
+    assert_eq!(
+        string_table.resolve(existing_producer),
+        "builder JavaScript"
+    );
     assert!(
         string_table
             .resolve(origin)
@@ -578,7 +575,6 @@ fn resource_collision_render_keeps_project_primary_and_package_secondary_domains
     plan.plan_origin(
         package_origin,
         Some(package_site),
-        ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -587,7 +583,6 @@ fn resource_collision_render_keeps_project_primary_and_package_secondary_domains
         .plan_origin(
             project_origin,
             Some(project_site),
-            ResourceUrlContext::PageDocument(PathBuf::from("other.html")),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
@@ -718,9 +713,10 @@ fn reserved_package_resource_render_uses_package_extended_span_table() {
         source_domain: Some(package_identity.clone()),
     };
     let mut plan = HtmlResourceOutputPlan::new("app");
-    plan.reserve_builder_output_path(
+    plan.claim_output(
         Path::new("index.html"),
-        "HTML page",
+        OutputProducer::EntryPage,
+        None,
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .expect("builder output should reserve the page path");
@@ -728,7 +724,6 @@ fn reserved_package_resource_render_uses_package_extended_span_table() {
         .plan_origin(
             package_origin,
             Some(package_site),
-            ResourceUrlContext::PageDocument(PathBuf::from("other.html")),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
@@ -766,7 +761,7 @@ fn reserved_package_resource_render_uses_package_extended_span_table() {
 }
 #[test]
 fn live_resource_use_spans_override_intern_span() {
-    // WHAT: executable resource uses retain each live authored span in the output plan.
+    // WHAT: the first live HIR use locates a planned resource.
     // WHY: the resource table's first span can point at a declaration or folded value rather
     //      than the HIR expression that keeps the resource live.
     let mut string_table = StringTable::new();
@@ -811,7 +806,6 @@ fn live_resource_use_spans_override_intern_span() {
     plan.plan_union(
         &union,
         &spans,
-        ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .unwrap();
@@ -821,16 +815,7 @@ fn live_resource_use_spans_override_intern_span() {
         record.first_authored_span,
         Some(ResourceDiagnosticSite::project(first_live_span))
     );
-    assert!(record.has_executable_use);
-    assert_eq!(record.uses.len(), 2);
-    assert_eq!(
-        record.uses[0].authored_span,
-        Some(ResourceDiagnosticSite::project(first_live_span))
-    );
-    assert_eq!(
-        record.uses[1].authored_span,
-        Some(ResourceDiagnosticSite::project(second_live_span))
-    );
+    assert_eq!(record.located_by, Some(ResourceUseKind::Executable));
 }
 
 #[test]
@@ -844,7 +829,6 @@ fn later_live_use_replaces_intern_fallback_span() {
     let live_span = authored_span(2);
     let mut union = ResourceOriginUnion::new();
     union.insert(origin.clone());
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
     let mut plan = HtmlResourceOutputPlan::new("app");
 
     let mut fallback_spans = HashMap::new();
@@ -855,7 +839,6 @@ fn later_live_use_replaces_intern_fallback_span() {
     plan.plan_union(
         &union,
         &fallback_spans,
-        context.clone(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .unwrap();
@@ -867,7 +850,6 @@ fn later_live_use_replaces_intern_fallback_span() {
     plan.plan_origin(
         origin,
         Some(ResourceDiagnosticSite::project(live_span)),
-        context,
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -876,11 +858,6 @@ fn later_live_use_replaces_intern_fallback_span() {
     let record = &plan.records[0];
     assert_eq!(
         record.first_authored_span,
-        Some(ResourceDiagnosticSite::project(live_span))
-    );
-    assert_eq!(record.uses.len(), 1);
-    assert_eq!(
-        record.uses[0].authored_span,
         Some(ResourceDiagnosticSite::project(live_span))
     );
 }
@@ -977,12 +954,10 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
     );
     assert_eq!(uses.metadata[0].span, Some(fragment_span));
     let spans = HashMap::new();
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
     let mut plan = HtmlResourceOutputPlan::new("app");
     plan.plan_origin(
         origin.clone(),
         Some(ResourceDiagnosticSite::project(metadata_span)),
-        context.clone(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Metadata,
     )
@@ -990,7 +965,6 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
     plan.plan_origin(
         origin.clone(),
         Some(ResourceDiagnosticSite::project(fragment_span)),
-        context.clone(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Metadata,
     )
@@ -998,7 +972,6 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
     plan.plan_union(
         &union,
         &spans,
-        context,
         &mut DiagnosticStringBuilder::new(&mut string_table),
     )
     .unwrap();
@@ -1008,33 +981,7 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
         record.first_authored_span,
         Some(ResourceDiagnosticSite::project(live_span))
     );
-    assert!(record.has_executable_use);
-    assert_eq!(
-        record
-            .uses
-            .iter()
-            .map(|use_record| use_record.authored_span.clone())
-            .collect::<Vec<_>>(),
-        vec![
-            Some(ResourceDiagnosticSite::project(metadata_span)),
-            Some(ResourceDiagnosticSite::project(fragment_span)),
-            Some(ResourceDiagnosticSite::project(live_span)),
-            Some(ResourceDiagnosticSite {
-                span: linked_span,
-                source_domain: Some(StablePackageIdentity::source_package(
-                    PackageOrigin::Dependency,
-                    "linked"
-                ))
-            }),
-            None,
-        ]
-    );
-    assert!(record.uses.iter().any(|use_record| {
-        use_record.authored_span == Some(ResourceDiagnosticSite::project(fragment_span))
-    }));
-    assert!(record.uses.iter().any(|use_record| {
-        use_record.authored_span == Some(ResourceDiagnosticSite::project(metadata_span))
-    }));
+    assert_eq!(record.located_by, Some(ResourceUseKind::Executable));
 }
 
 #[test]
@@ -1043,12 +990,10 @@ fn missing_and_spanless_fallbacks_are_infrastructure_failures() {
     let origin = module_resource_origin("app", "", "assets/missing.svg");
     let mut union = ResourceOriginUnion::new();
     union.insert(origin.clone());
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
     for fallback in [HashMap::new(), HashMap::from([(origin.clone(), None)])] {
         let result = HtmlResourceOutputPlan::new("app").plan_union(
             &union,
             &fallback,
-            context.clone(),
             &mut DiagnosticStringBuilder::new(&mut strings),
         );
         assert!(matches!(result, Err(PreparedFailure::Infrastructure(_))));
@@ -1069,7 +1014,6 @@ fn metadata_only_use_plans_output_without_an_executable_use() {
     plan.plan_origin(
         origin.clone(),
         Some(ResourceDiagnosticSite::project(metadata_span)),
-        ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Metadata,
     )
@@ -1083,8 +1027,7 @@ fn metadata_only_use_plans_output_without_an_executable_use() {
         record.first_authored_span,
         Some(ResourceDiagnosticSite::project(metadata_span))
     );
-    assert!(!record.has_executable_use);
-    assert_eq!(record.uses.len(), 1);
+    assert_eq!(record.located_by, Some(ResourceUseKind::Metadata));
 }
 
 #[test]
@@ -1100,7 +1043,6 @@ fn record_for_origin_resolves_planned_records_directly() {
     plan.plan_origin(
         first.clone(),
         None,
-        ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -1108,7 +1050,6 @@ fn record_for_origin_resolves_planned_records_directly() {
     plan.plan_origin(
         second.clone(),
         None,
-        ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html")),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -1140,7 +1081,6 @@ fn project_local_origin_preserves_entry_root_relative_path() {
     plan.plan_origin(
         origin,
         None,
-        ResourceUrlContext::page_document(Path::new("docs/getting-started/index.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -1156,7 +1096,6 @@ fn project_local_origin_preserves_entry_root_relative_path() {
 fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() {
     let mut string_table = StringTable::new();
     let mut plan = HtmlResourceOutputPlan::new("app");
-    let context = ResourceUrlContext::page_document(Path::new("index.html")).unwrap();
     let mut outputs = HashSet::new();
 
     let long_label = format!("2027.2-{}", "a".repeat(120));
@@ -1174,7 +1113,6 @@ fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() 
         plan.plan_origin(
             origin.clone(),
             None,
-            context.clone(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
@@ -1188,6 +1126,44 @@ fn identical_resource_paths_from_distinct_package_builds_get_distinct_outputs() 
         );
         assert!(output.ends_with("widgets/assets/logo.svg"));
         assert!(outputs.insert(output.clone()), "{build} reused {output:?}");
+    }
+}
+
+#[test]
+fn toolchain_paths_and_their_directories_belong_to_no_site() {
+    // Source discovery skips `__moth`, so no page project reaches the endpoints today.
+    for reserved in [
+        ".moth_manifest",
+        "__moth/events",
+        "__moth/ping",
+        "__moth/runtime-report",
+        "__moth",
+        "__MOTH/ping/index.html",
+    ] {
+        let mut string_table = StringTable::new();
+        let mut strings = DiagnosticStringBuilder::new(&mut string_table);
+        let mut plan = HtmlResourceOutputPlan::new("app");
+        plan.reserve_toolchain_paths(&mut strings)
+            .expect("an empty plan should reserve every toolchain path");
+        plan.claim_output(
+            Path::new("__moth/index.html"),
+            OutputProducer::EntryPage,
+            None,
+            &mut strings,
+        )
+        .expect("an unrelated neighbour should stay available");
+        let failure = plan
+            .claim_output(
+                Path::new(reserved),
+                OutputProducer::EntryPage,
+                None,
+                &mut strings,
+            )
+            .expect_err(reserved);
+        assert!(matches!(
+            invalid_config_reason(failure, &string_table),
+            InvalidConfigReason::OutputPathConflict { .. }
+        ));
     }
 }
 
@@ -1214,7 +1190,6 @@ fn literal_backslash_resource_component_is_rejected_before_collision() {
     plan.plan_origin(
         nested,
         Some(authored_site(0)),
-        ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Executable,
     )
@@ -1225,7 +1200,6 @@ fn literal_backslash_resource_component_is_rejected_before_collision() {
         .plan_origin(
             literal,
             Some(authored_site(2)),
-            ResourceUrlContext::page_document(Path::new("index.html")).unwrap(),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )

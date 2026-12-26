@@ -20,11 +20,9 @@ use crate::compiler_frontend::headers::parse_file_headers::{
 };
 use crate::compiler_frontend::paths::file_references::{
     PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget, ResourceSourceId,
+    ResolvedFileReferenceTable, ResourceSourceId,
 };
-use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
-};
+use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
@@ -35,6 +33,9 @@ use crate::compiler_frontend::source::{
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{
+    CONTENT_FILE, URL_FILE, content_outcome, portable_resource_path, url_outcome,
+};
 use crate::compiler_frontend::{
     CompilerFrontend, FrontendFilePrepareContext, FrontendFilePrepareInput,
     FrontendFilePrepareSource,
@@ -307,7 +308,7 @@ fn bundle_request_folds_resource_site_root_and_nested_content_structurally() {
     let markdown_path = Path::new(MARKDOWN_PATH);
     // The template names a nested Markdown content source, a resource file and the site root.
     let template_source = format!(
-        "{}# Intro\n\n[@docs/intro.md]\n\n[@assets/logo.svg] [@/]",
+        "{}# Intro\n\n[@docs/intro.md::Content]\n\n[@assets/logo.svg] [@/]",
         "\n".repeat(5_000),
     );
     let markdown_source = format!("{}Nested intro body.", "\n".repeat(5_000));
@@ -361,7 +362,7 @@ fn bundle_request_folds_resource_site_root_and_nested_content_structurally() {
         .structural_file_references
         .references()
         .iter()
-        .find(|reference| reference.class == PreparedFileReferenceClass::ContentSource)
+        .find(|reference| reference.class == CONTENT_FILE)
         .expect("prepared template should retain its nested content source span")
         .span;
     let source_prefix = "\n".repeat(2_000);
@@ -381,24 +382,19 @@ fn bundle_request_folds_resource_site_root_and_nested_content_structurally() {
 
     // This is the Stage 0 fact the caller supplies: one content target, one resource source and
     // the site root's no-target outcome, keyed by the prepared occurrence identities.
-    let mut resolved_file_references = ResolvedFileReferenceTable::new();
+    let mut resolved_file_references = ResolvedFileReferenceTable::default();
     for reference in prepared_template.structural_file_references.references() {
         let source_file = reference.source_file;
         let outcome = match reference.class {
-            PreparedFileReferenceClass::ContentSource => {
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource {
-                    source: file_id(&source_files, markdown_path),
-                })
+            CONTENT_FILE => content_outcome("intro.md", file_id(&source_files, markdown_path)),
+            URL_FILE => url_outcome("assets/logo.svg", Some(ResourceSourceId::from_index(0))),
+            PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::GeneratedLink => {
+                ResolvedFileReferenceOutcome::NoPhysicalTarget
             }
-            PreparedFileReferenceClass::ResourceFile => {
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-                    source: ResourceSourceId::from_index(0),
-                    owner_relative_path: portable_resource_path("assets/logo.svg"),
-                })
-            }
-            PreparedFileReferenceClass::SiteRoot => ResolvedFileReferenceOutcome::NoPhysicalTarget,
             PreparedFileReferenceClass::SourceKindNoFileValue
-            | PreparedFileReferenceClass::Extensionless => continue,
+            | PreparedFileReferenceClass::Extensionless
+            | PreparedFileReferenceClass::File(_)
+            | PreparedFileReferenceClass::Files(_) => continue,
         };
         resolved_file_references
             .push(ResolvedFileReference {
@@ -598,9 +594,4 @@ fn direct_test_module_origin() -> StableModuleOriginIdentity {
         String::new(),
         ModuleRootRole::Normal,
     )
-}
-
-fn portable_resource_path(path: &str) -> PortableResourcePath {
-    PortableResourcePath::from_relative_logical_path(std::path::Path::new(path))
-        .expect("test resource path should be portable")
 }

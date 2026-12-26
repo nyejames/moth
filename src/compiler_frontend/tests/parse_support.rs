@@ -38,14 +38,16 @@ use crate::compiler_frontend::module_dependencies::{
     ContentSourceTargets, resolve_module_dependencies,
 };
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, PreparedFileReferenceTable, ResolvedFileReference,
-    ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome, ResolvedFileReferenceTable,
-    ResolvedFileReferenceTarget,
+    PreparedFileReferenceClass, PreparedFileReferenceTable, ResolvedFileMember,
+    ResolvedFileReference, ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome,
+    ResolvedFileReferenceTable, ResourceSourceId,
 };
+use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
+use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
 use crate::compiler_frontend::public_interface::{
     DirectExportSeed, ProviderDependencyKind, PublicSemanticInterface, SourceProviderDependency,
     SourceProviderDependencySet, build_direct_export_seed,
@@ -76,7 +78,6 @@ pub(crate) fn test_project_path_resolver() -> ProjectPathResolver {
         cwd.clone(),
         cwd,
         PreparedSourcePackageRoots::default(),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     )
 }
@@ -112,6 +113,54 @@ pub(crate) fn fixture_file_role(file_path: &Path, entry_file_path: &Path) -> Opt
     }
 }
 
+/// A path without a selector.
+pub(crate) const URL_FILE: PreparedFileReferenceClass =
+    PreparedFileReferenceClass::File(FileSelection::Direct(FileView::Url));
+/// A path with `::Content`.
+pub(crate) const CONTENT_FILE: PreparedFileReferenceClass =
+    PreparedFileReferenceClass::File(FileSelection::Direct(FileView::Content));
+
+pub(crate) fn portable_resource_path(path: &str) -> PortableResourcePath {
+    PortableResourcePath::from_relative_logical_path(Path::new(path))
+        .expect("fixture path should be a portable resource path")
+}
+
+/// The settled outcome of one direct `::Content` path.
+pub(crate) fn content_outcome<Content>(
+    path: &str,
+    content: Content,
+) -> ResolvedFileReferenceOutcome<Content> {
+    ResolvedFileReferenceOutcome::Files(vec![ResolvedFileMember {
+        owner_relative_path: portable_resource_path(path),
+        content: Some(content),
+        resource: None,
+        snapshot: None,
+    }])
+}
+
+/// The settled outcome of one path without a selector.
+pub(crate) fn url_outcome<Content>(
+    path: &str,
+    resource: Option<ResourceSourceId>,
+) -> ResolvedFileReferenceOutcome<Content> {
+    ResolvedFileReferenceOutcome::Files(vec![ResolvedFileMember {
+        owner_relative_path: portable_resource_path(path),
+        content: None,
+        resource,
+        snapshot: None,
+    }])
+}
+
+/// The publishable input behind a settled path without a selector.
+pub(crate) fn url_source<Content>(
+    outcome: &ResolvedFileReferenceOutcome<Content>,
+) -> Option<ResourceSourceId> {
+    match outcome {
+        ResolvedFileReferenceOutcome::Files(members) => members.first()?.resource,
+        _ => None,
+    }
+}
+
 /// Build deterministic Stage 0 facts for parser tests without reading the filesystem.
 ///
 /// The single-file parser fixture has no project inventory, so file-value paths are represented
@@ -122,29 +171,30 @@ fn test_file_value_resolution_services(
     references: &PreparedFileReferenceTable,
     path_syntax: &PathSyntaxTable,
 ) -> Rc<FileValueResolutionServices> {
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
 
     for reference in references.iter() {
         let outcome = match reference.class {
-            PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::Extensionless => {
+            PreparedFileReferenceClass::SiteRoot
+            | PreparedFileReferenceClass::GeneratedLink
+            | PreparedFileReferenceClass::Extensionless => {
                 ResolvedFileReferenceOutcome::NoPhysicalTarget
             }
             PreparedFileReferenceClass::SourceKindNoFileValue => {
-                ResolvedFileReferenceOutcome::Target(
-                    ResolvedFileReferenceTarget::IdentifiedSourceKind,
+                ResolvedFileReferenceOutcome::IdentifiedSourceKind
+            }
+            PreparedFileReferenceClass::File(_) | PreparedFileReferenceClass::Files(_) => {
+                ResolvedFileReferenceOutcome::Diagnostic(
+                    ResolvedFileReferenceFailure::InvalidCompileTimePath {
+                        path: path_syntax
+                            .try_path(reference.path_syntax)
+                            .expect("prepared reference should point into its path table")
+                            .root,
+                        reason: InvalidCompileTimePathReason::MissingTarget,
+                        span: reference.span,
+                    },
                 )
             }
-            PreparedFileReferenceClass::ContentSource
-            | PreparedFileReferenceClass::ResourceFile => ResolvedFileReferenceOutcome::Diagnostic(
-                ResolvedFileReferenceFailure::InvalidCompileTimePath {
-                    path: path_syntax
-                        .try_path(reference.path_syntax)
-                        .expect("prepared reference should point into its path table")
-                        .root,
-                    reason: InvalidCompileTimePathReason::MissingTarget,
-                    span: reference.span,
-                },
-            ),
         };
 
         resolved_references

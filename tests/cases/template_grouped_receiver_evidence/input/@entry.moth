@@ -1,6 +1,6 @@
 card #= [:P[from]Q]
 holder #= (wrap = card)
-file_alias #= @article.mtf
+file_alias #= @article.mtf::Content
 fill #= [in who:X]
 
 bare { -> String:
@@ -14,7 +14,7 @@ grouped { -> String:
 }
 
 file { -> String:
-    out #= [:[1][@article.mtf, if true:raw]]
+    out #= [:[1][@article.mtf::Content, if true:raw]]
     return out
 }
 

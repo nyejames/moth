@@ -1,5 +1,6 @@
-@numeric-backend-contract content as numeric_backend_contract
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+numeric_backend_contract #= @numeric-backend-contract.mtf::Content
 
 [in title:["Numeric backend contract"]]
 [in description:["Ordinary and fast numeric semantics, constraint evidence, trap transport and backend parity."]]

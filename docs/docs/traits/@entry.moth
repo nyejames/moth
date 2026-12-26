@@ -1,17 +1,3 @@
-@trait-declarations content as trait_declarations
-@trait-declarations-basic content as trait_declarations_basic
-@trait-requirements content as trait_requirements
-@trait-requirements-basic content as trait_requirements_basic
-@conformance content as conformance
-@conformance-basic content as conformance_basic
-@generic-trait-bounds content as generic_trait_bounds
-@generic-trait-bounds-basic content as generic_trait_bounds_basic
-@conversion-conflicts content as conversion_conflicts
-@conversion-conflicts-basic content as conversion_conflicts_basic
-@core-cast-traits content as core_cast_traits
-@core-cast-traits-basic content as core_cast_traits_basic
-@trait-design-scope content as trait_design_scope
-@trait-design-scope-basic content as trait_design_scope_basic
 @docs_styles navbar,
     codeblock,
     section,
@@ -21,6 +7,21 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+trait_declarations #= @trait-declarations.mtf::Content
+trait_declarations_basic #= @trait-declarations-basic.mtf::Content
+trait_requirements #= @trait-requirements.mtf::Content
+trait_requirements_basic #= @trait-requirements-basic.mtf::Content
+conformance #= @conformance.mtf::Content
+conformance_basic #= @conformance-basic.mtf::Content
+generic_trait_bounds #= @generic-trait-bounds.mtf::Content
+generic_trait_bounds_basic #= @generic-trait-bounds-basic.mtf::Content
+conversion_conflicts #= @conversion-conflicts.mtf::Content
+conversion_conflicts_basic #= @conversion-conflicts-basic.mtf::Content
+core_cast_traits #= @core-cast-traits.mtf::Content
+core_cast_traits_basic #= @core-cast-traits-basic.mtf::Content
+trait_design_scope #= @trait-design-scope.mtf::Content
+trait_design_scope_basic #= @trait-design-scope-basic.mtf::Content
 
 [in title:["Traits"]]
 [in description:["Static trait contracts, structural matching and generic limits in Moth."]]

@@ -1017,8 +1017,12 @@ fn is_nominal_constructor(
     struct_or_choice_paths: &FxHashSet<PathId>,
     module_symbols: &ModuleSymbols,
 ) -> bool {
-    // Fast path: the header itself is a struct or choice.
-    if struct_or_choice_paths.contains(target_path) {
+    // The header itself is a struct or choice, or the compiler predefines the record.
+    if struct_or_choice_paths.contains(target_path)
+        || module_symbols
+            .builtin_visible_symbol_paths
+            .contains(target_path)
+    {
         return true;
     }
 

@@ -111,6 +111,8 @@ fn canonical_argument_text(
             CanonicalBuiltinType::Range => "Range".to_owned(),
             CanonicalBuiltinType::None => "None".to_owned(),
             CanonicalBuiltinType::Error => "Error".to_owned(),
+            CanonicalBuiltinType::File => "File".to_owned(),
+            CanonicalBuiltinType::FileMetadata => "File.metadata".to_owned(),
             CanonicalBuiltinType::FixedScalar(scalar) => scalar.name().to_owned(),
             CanonicalBuiltinType::Number(scale) => scale.to_string(),
         },

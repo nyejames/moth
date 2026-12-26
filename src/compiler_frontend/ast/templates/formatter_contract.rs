@@ -7,6 +7,7 @@
 //! WHY: These shapes are intentionally narrow so formatters operate on text and
 //! opaque anchors only, without reaching into template internals.
 
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 // -------------------------
@@ -92,6 +93,17 @@ pub struct FormatterOutput {
 pub enum FormatterOutputPiece {
     Text(String),
     Opaque(FormatterOpaquePiece),
+    /// A checked link which the formatter found in text. Template construction binds its family.
+    GeneratedLink(FormatterGeneratedLink),
+}
+
+/// The authored parts of a link target such as `@blog::hello`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatterGeneratedLink {
+    pub from_site_root: bool,
+    pub family: String,
+    pub key: String,
+    pub span: Option<SourceSpan>,
 }
 
 /// Converts formatter output back into formatter input for the next pipeline stage.
@@ -115,6 +127,12 @@ pub(crate) fn output_to_input(
             }),
 
             FormatterOutputPiece::Opaque(anchor) => FormatterInputPiece::Opaque(anchor),
+
+            // Only `$md` makes a link, and it runs no pass afterwards.
+            FormatterOutputPiece::GeneratedLink(_) => crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "a generated link reached a later formatter pass"
+            ),
         })
         .collect();
 

@@ -75,7 +75,7 @@ pub(crate) use registration::SourceRegistrationIndex;
 pub(crate) use span::SpanCapacityReason;
 pub(crate) use span::{
     ExtendedSpanBuilder, LocalSpan, SourceSpan, SourceSpanCover, SpanCapacityError, SpanJoinError,
-    SpanResolutionSources,
+    SpanResolutionSources, inline_span_within,
 };
 #[cfg(test)]
 pub(crate) use test_snapshot_limit::ForcedSourceSnapshotLimitGuard;

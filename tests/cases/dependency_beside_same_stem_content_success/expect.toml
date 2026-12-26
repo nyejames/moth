@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "declared content|source|<p>template body</p>|<p>markdown body</p>\n|folder|<p>guide body</p>"

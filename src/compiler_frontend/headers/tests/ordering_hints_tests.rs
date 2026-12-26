@@ -27,6 +27,7 @@ use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, URL_FILE};
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use rustc_hash::FxHashMap;
@@ -146,13 +147,13 @@ fn assert_hints(header: &Header, expected: &HashSet<LocalDeclarationOrderingHint
 #[test]
 fn constant_initializer_content_value_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("intro #= @docs/intro.mtf\n");
+        prepare_source("intro #= @docs/intro.mtf::Content\n");
 
     let header = header_of_kind(&output.headers, "constant", |kind| {
         matches!(kind, HeaderKind::Constant { .. })
     });
 
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+    let occurrences = occurrences_of_class(&output, CONTENT_FILE);
     assert_eq!(occurrences.len(), 1);
     let mut expected = HashSet::new();
     expected.insert(content_hint(
@@ -167,15 +168,15 @@ fn constant_initializer_content_value_records_content_hint() {
 #[test]
 fn documentation_discovers_content_without_ordering_its_declaration() {
     for source in [
-        "--[:[@docs/intro.mtf]]\nvalue #= 1\n",
-        "$config\n--[:[@docs/intro.mtf]]\napi_url #String = \"https://example.test\"\n",
+        "--[:[@docs/intro.mtf::Content]]\nvalue #= 1\n",
+        "$config\n--[:[@docs/intro.mtf::Content]]\napi_url #String = \"https://example.test\"\n",
     ] {
         let (output, ..) = prepare_source(source);
         let header = header_of_kind(&output.headers, "constant", |kind| {
             matches!(kind, HeaderKind::Constant { .. })
         });
 
-        let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+        let occurrences = occurrences_of_class(&output, CONTENT_FILE);
         assert_eq!(occurrences.len(), 1, "{source}");
         assert_hints(header, &HashSet::new());
     }
@@ -184,13 +185,13 @@ fn documentation_discovers_content_without_ordering_its_declaration() {
 #[test]
 fn repeated_content_values_in_one_shell_retain_each_occurrence_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("[: [@docs/intro.mtf] [@docs/intro.mtf]]\n");
+        prepare_source("[: [@docs/intro.mtf::Content] [@docs/intro.mtf::Content]]\n");
 
     let fragment_header = header_of_kind(&output.headers, "const-template", |kind| {
         matches!(kind, HeaderKind::ConstTemplate { .. })
     });
 
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+    let occurrences = occurrences_of_class(&output, CONTENT_FILE);
     assert_eq!(occurrences.len(), 2);
     let mut expected = HashSet::new();
     for occurrence in occurrences {
@@ -207,8 +208,8 @@ fn repeated_content_values_in_one_shell_retain_each_occurrence_hint() {
 #[test]
 fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
     let (output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "label {prefix String = [: [@docs/intro.md] ]  -> String:\n\
-     \x20   io.line([: [@docs/body.md]])\n\
+        "label {prefix String = [: [@docs/intro.md::Content] ]  -> String:\n\
+     \x20   io.line([: [@docs/body.md::Content]])\n\
      }\n",
     );
 
@@ -216,7 +217,7 @@ fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
         matches!(kind, HeaderKind::Function { .. })
     });
 
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+    let occurrences = occurrences_of_class(&output, CONTENT_FILE);
     assert_eq!(occurrences.len(), 2);
     let mut expected = HashSet::new();
     expected.insert(content_hint(
@@ -231,7 +232,7 @@ fn function_parameter_default_records_content_hint_and_body_stays_unhinted() {
 #[test]
 fn struct_field_default_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("Options = (\n    path String = [: [@docs/intro.md] ],\n)\n");
+        prepare_source("Options = (\n    path String = [: [@docs/intro.md::Content] ],\n)\n");
 
     let struct_header = header_of_kind(
         &output.headers,
@@ -239,7 +240,7 @@ fn struct_field_default_records_content_hint() {
         |kind| matches!(kind, HeaderKind::Custom { members, .. } if members.variants.is_empty()),
     );
 
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+    let occurrences = occurrences_of_class(&output, CONTENT_FILE);
     assert_eq!(occurrences.len(), 1);
     let mut expected = HashSet::new();
     expected.insert(content_hint(
@@ -254,13 +255,13 @@ fn struct_field_default_records_content_hint() {
 #[test]
 fn top_level_const_fragment_records_content_hint() {
     let (output, mut strings, _span_builder, mut path_fork) =
-        prepare_source("[: [@docs/intro.md]]\n");
+        prepare_source("[: [@docs/intro.md::Content]]\n");
 
     let fragment_header = header_of_kind(&output.headers, "const-template", |kind| {
         matches!(kind, HeaderKind::ConstTemplate { .. })
     });
 
-    let occurrences = occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource);
+    let occurrences = occurrences_of_class(&output, CONTENT_FILE);
     assert_eq!(occurrences.len(), 1);
     let mut expected = HashSet::new();
     expected.insert(content_hint(
@@ -274,7 +275,8 @@ fn top_level_const_fragment_records_content_hint() {
 
 #[test]
 fn runtime_start_body_content_value_records_no_content_hint() {
-    let (output, _, _span_builder, _path_fork) = prepare_source("io.line([: [@docs/intro.mtf]])\n");
+    let (output, _, _span_builder, _path_fork) =
+        prepare_source("io.line([: [@docs/intro.mtf::Content]])\n");
 
     let start_header = header_of_kind(&output.headers, "start", |kind| {
         matches!(kind, HeaderKind::StartFunction { .. })
@@ -283,7 +285,7 @@ fn runtime_start_body_content_value_records_no_content_hint() {
     // The entry body must genuinely contain a classified content occurrence, so the no-hint
     // assertion below cannot pass on a shape the collector never visits.
     assert_eq!(
-        occurrences_of_class(&output, PreparedFileReferenceClass::ContentSource).len(),
+        occurrences_of_class(&output, CONTENT_FILE).len(),
         1,
         "the entry body should carry exactly one classified content occurrence"
     );
@@ -321,7 +323,7 @@ fn struct_field_resource_default_records_no_content_hint() {
     // The field default must genuinely classify as a resource occurrence, so the no-hint
     // assertion below cannot pass on a shape preparation stopped visiting.
     assert_eq!(
-        occurrences_of_class(&output, PreparedFileReferenceClass::ResourceFile).len(),
+        occurrences_of_class(&output, URL_FILE).len(),
         1,
         "the field default should carry exactly one classified resource occurrence"
     );
@@ -355,8 +357,8 @@ fn recollecting_content_hints_deduplicates_into_the_hint_set() {
     // Re-running the collector over the same shells and rows must be a no-op, so no ordering or
     // diagnostic difference can depend on worklist insertion order.
     let (mut output, mut strings, _span_builder, mut path_fork) = prepare_source(
-        "intro #= @docs/intro.mtf\n\
-     other #= @docs/other.mtf\n",
+        "intro #= @docs/intro.mtf::Content\n\
+     other #= @docs/other.mtf::Content\n",
     );
 
     let before: Vec<usize> = output

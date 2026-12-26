@@ -1,11 +1,3 @@
-@constant-bindings content as constant_bindings
-@constant-bindings-basic content as constant_bindings_basic
-@constant-folding content as constant_folding
-@constant-folding-basic content as constant_folding_basic
-@constant-custom-values content as constant_custom_values
-@constant-custom-values-basic content as constant_custom_values_basic
-@const-templates content as const_templates
-@const-templates-basic content as const_templates_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -14,6 +6,15 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+constant_bindings #= @constant-bindings.mtf::Content
+constant_bindings_basic #= @constant-bindings-basic.mtf::Content
+constant_folding #= @constant-folding.mtf::Content
+constant_folding_basic #= @constant-folding-basic.mtf::Content
+constant_custom_values #= @constant-custom-values.mtf::Content
+constant_custom_values_basic #= @constant-custom-values-basic.mtf::Content
+const_templates #= @const-templates.mtf::Content
+const_templates_basic #= @const-templates-basic.mtf::Content
 
 [in title:["Constants and compile-time behaviour"]]
 [in description:["Compile-time bindings, folding, constant Custom Type values and const templates in Moth."]]

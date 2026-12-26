@@ -1,0 +1,8 @@
+data #= @data.txt::File(
+    Utf8, -- the text
+    Bytes,
+    Utf8,
+)
+
+$runtime
+[:[data.metadata.name]]

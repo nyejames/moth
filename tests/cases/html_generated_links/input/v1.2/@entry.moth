@@ -1,0 +1,8 @@
+@builder/web/site Route
+
+names #= ["a.b", "2024", "été", "two words"]
+
+[loop names |name|:<a href="[@::(name)]">[name]</a>]
+[:<b>[@::2024]</b>]
+
+[in routes, loop names |name|: [Route::Page(path = name, body = "Page")]]

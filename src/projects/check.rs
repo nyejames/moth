@@ -1,12 +1,14 @@
 //! Frontend-only `check` command orchestration.
 //!
-//! WHAT: compiles input through Stage 0 + frontend validation (including borrow checking)
-//! without running backend lowering or writing output artifacts.
+//! WHAT: compiles input through Stage 0 + frontend validation (including borrow checking), then
+//! checks the outputs every build would plan, without running backend lowering or writing output
+//! artifacts.
 //! WHY: users and tooling need a fast diagnostic pass that validates source correctness while
 //! remaining backend-agnostic.
 
 use crate::build_system::build::{
-    BuildBootstrap, BuilderSelection, bootstrap_project_build, finalize_project_assembly_failure,
+    BuildBootstrap, BuilderSelection, ProjectCompilation, bootstrap_project_build,
+    finalize_backend_failure, finalize_project_assembly_failure,
     finish_successful_project_warnings, validate_frontend_facade_boundaries,
 };
 use crate::build_system::create_project_modules::{
@@ -19,6 +21,7 @@ use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
+use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::finish_command_timing;
 use crate::projects::{ProjectCommandCompletion, ProjectCommandStatus, ProjectDiagnosticCounts};
 use std::time::{Duration, Instant};
@@ -234,14 +237,36 @@ fn execute_check_messages_with_warning_owner(
                 .project_source_database
                 .clone()
                 .or(project_source_files.take());
-            let validation = validate_frontend_facade_boundaries(&value);
-            drop(value);
+            // A site needs the same assembly a build makes. Without one to plan, proving the
+            // facades is enough and cheaper.
+            let site_check = builder_selection
+                .backend
+                .site_check()
+                .filter(|_| !value.project.structure.entry_modules().is_empty());
+            let validation = match site_check {
+                Some(site_check) => ProjectCompilation::from_frontend(value).map(|compilation| {
+                    site_check(
+                        &compilation,
+                        &config,
+                        &mut DiagnosticStringBuilder::new(warning_owner.string_table_mut()),
+                    )
+                }),
+                None => {
+                    let validation = validate_frontend_facade_boundaries(&value);
+                    drop(value);
+                    validation.map(Ok)
+                }
+            };
             match validation {
                 Err(error) => {
                     finalize_project_assembly_failure(error, warning_owner, project_source_database)
                         .map(CompilationOutcome::Diagnosed)
                 }
-                Ok(()) => finish_successful_project_warnings(
+                Ok(Err(failure)) => {
+                    finalize_backend_failure(failure, warning_owner, project_source_database)
+                        .map(CompilationOutcome::Diagnosed)
+                }
+                Ok(Ok(())) => finish_successful_project_warnings(
                     &mut warning_owner,
                     project_source_database,
                     (),

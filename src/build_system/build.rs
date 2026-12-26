@@ -79,7 +79,7 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceClass;
 
 use crate::compiler_frontend::source::{
-    FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceSpan,
+    FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceDatabaseBuilder, SourceId, SourceSpan,
 };
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::compiler_symbols::CompilerSymbolSet;
@@ -112,7 +112,7 @@ fn append_prepared_failure(
     }
 }
 
-fn finalize_backend_failure(
+pub(crate) fn finalize_backend_failure(
     backend_failure: PreparedFailure,
     mut warnings: BoundaryAccumulator,
     project_source_database: Option<Arc<SourceDatabase>>,
@@ -135,10 +135,7 @@ pub(crate) fn finalize_project_assembly_failure(
     project_source_database: Option<Arc<SourceDatabase>>,
 ) -> Result<DiagnosticReportSet, InfrastructureErrors> {
     warnings.discard_successful_warnings();
-    let (failure, sources) = error.into_prepared_failure(
-        warnings.string_table_mut(),
-        project_source_database.as_deref(),
-    );
+    let (failure, sources) = error.into_prepared_failure(warnings.string_table_mut());
     append_prepared_failure(
         &mut warnings,
         failure,
@@ -236,11 +233,11 @@ pub(crate) enum ProjectAssemblyError {
         draft: DiagnosticDraft,
         package_sources: Option<Arc<SourceDatabase>>,
     },
-    /// A selected entry leaves required builder destinations unsupplied. The names and the entry's
-    /// source are resolved when the diagnostic is captured.
+    /// A selected entry leaves required builder destinations unsupplied. The names are interned
+    /// when the diagnostic is captured.
     MissingRootSlots {
         slots: Vec<BuilderRootSlotName>,
-        entry_point: PathBuf,
+        entry_source: SourceId,
     },
     Infrastructure(InfrastructureFailure),
 }
@@ -279,23 +276,25 @@ impl ProjectAssemblyError {
     pub(crate) fn into_prepared_failure(
         self,
         strings: &mut StringTable,
-        project_sources: Option<&SourceDatabase>,
     ) -> (PreparedFailure, Option<Arc<SourceDatabase>>) {
         let (draft, package_sources) = match self {
             Self::Diagnostic {
                 draft,
                 package_sources,
             } => (draft, package_sources),
-            Self::MissingRootSlots { slots, entry_point } => {
+            Self::MissingRootSlots {
+                slots,
+                entry_source,
+            } => {
                 let slots = slots
                     .iter()
                     .map(|slot| strings.intern(slot.as_str()))
                     .collect();
-                let entry_start = project_sources
-                    .and_then(|sources| sources.get_by_canonical_path(&entry_point))
-                    .map(|entry| SourceSpan::new(entry.id, LocalSpan::source_start()));
                 (
-                    templates::missing_required_builder_root_slots(slots, entry_start),
+                    templates::missing_required_builder_root_slots(
+                        slots,
+                        Some(SourceSpan::new(entry_source, LocalSpan::source_start())),
+                    ),
                     None,
                 )
             }
@@ -474,7 +473,7 @@ impl ProjectCompilation {
             if !entry_metadata.missing_required_slots.is_empty() {
                 return Err(ProjectAssemblyError::MissingRootSlots {
                     slots: entry_metadata.missing_required_slots.clone(),
-                    entry_point: entry_metadata.entry_point.clone(),
+                    entry_source: entry_metadata.entry_source,
                 });
             }
 
@@ -1845,6 +1844,13 @@ pub(crate) struct ProjectEntry<'a> {
 //  Backend Abstractions
 // -------------------------
 
+/// Validates one project's planned outputs without lowering, reading or writing anything.
+pub type SiteCheck = fn(
+    &ProjectCompilation,
+    &Config,
+    &mut DiagnosticStringBuilder<'_>,
+) -> Result<(), PreparedFailure>;
+
 /// Unified build interface for all project types
 pub trait BackendBuilder {
     /// The non-compiler failure owned by the client invoking this backend.
@@ -1870,6 +1876,14 @@ pub trait BackendBuilder {
         flags: &[Flag],
         context: &mut BackendBuildContext<'_>,
     ) -> Result<Project, BackendInvocationFailure<Self::Error>>;
+
+    /// The output checks this builder can make without choosing a backend.
+    ///
+    /// `check` runs them over a successful compilation which selects an entry. A builder without
+    /// them keeps the frontend's own guarantees.
+    fn site_check(&self) -> Option<SiteCheck> {
+        None
+    }
 
     /// Validate the project configuration.
     fn validate_project_config(
@@ -2071,7 +2085,8 @@ pub(crate) struct DeferredResourceOutput {
 
 pub struct Project {
     pub output_files: Vec<OutputFile>,
-    pub entry_page_rel: Option<PathBuf>,
+    /// The HTML pages of authored entries. Development tooling launches the first one.
+    pub entry_pages: Vec<PathBuf>,
     /// Builder-owned cleanup contract for manifest tracking and stale artifact removal.
     pub cleanup_policy: CleanupPolicy,
     pub(crate) deferred_resources: Vec<DeferredResourceOutput>,

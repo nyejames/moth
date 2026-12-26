@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
@@ -44,6 +45,7 @@ impl ReportServer {
         let served_html_entries = crate::projects::dev_server::static_files::validated_html_entries(
             output.path(),
             &served_artifacts,
+            &["index.html", "other/index.html", "docs/index.html"].map(PathBuf::from),
         );
         let state = Arc::new(DevServerState::new(output.path().to_path_buf()));
         {

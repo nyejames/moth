@@ -112,6 +112,116 @@ fn hidden_directories_are_unwatched_but_underscore_files_stay_watched() {
     );
 }
 
+/// Both watchers see every change that can alter which files a pattern selects.
+#[test]
+fn directory_membership_changes_are_observed() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("temp root should canonicalize");
+    let output = root.join("_dev");
+    fs::create_dir(&output).expect("should create output");
+    let scope = WatchScope::derive(&root, None, &output);
+    let posts = root.join("posts");
+
+    type Change = fn(&Path);
+    let changes: [(&str, Change, bool); 8] = [
+        ("posts", |posts| fs::create_dir(posts).unwrap(), true),
+        (
+            "posts/a.mtf",
+            |posts| fs::write(posts.join("a.mtf"), "").unwrap(),
+            true,
+        ),
+        (
+            "posts/b.mtf",
+            |posts| fs::rename(posts.join("a.mtf"), posts.join("b.mtf")).unwrap(),
+            true,
+        ),
+        (
+            "posts/note.txt",
+            |posts| fs::write(posts.join("note.txt"), "").unwrap(),
+            true,
+        ),
+        (
+            "_dev/index.html",
+            |posts| {
+                fs::write(posts.with_file_name("_dev").join("index.html"), "").unwrap();
+            },
+            false,
+        ),
+        (
+            "posts/note.txt",
+            |posts| fs::remove_file(posts.join("note.txt")).unwrap(),
+            true,
+        ),
+        (
+            "posts/b.mtf",
+            |posts| fs::remove_file(posts.join("b.mtf")).unwrap(),
+            true,
+        ),
+        ("posts", |posts| fs::remove_dir(posts).unwrap(), true),
+    ];
+    for (path, change, observed) in changes {
+        let before = collect_fingerprints(&scope).expect("scan before change");
+        change(&posts);
+        let after = collect_fingerprints(&scope).expect("scan after change");
+        assert_eq!(detect_changes(&before, &after), observed, "polling {path}");
+        assert_eq!(
+            scope.watches_path(&root.join(path)),
+            observed,
+            "notify {path}"
+        );
+    }
+}
+
+/// A pattern can name a directory through a link, so the link's target is part of the input.
+#[cfg(unix)]
+#[test]
+fn directory_link_changes_are_observed() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp
+        .path()
+        .canonicalize()
+        .expect("temp root should canonicalize");
+    for directory in ["first", "second"] {
+        fs::create_dir(root.join(directory)).expect("should create directory");
+    }
+    fs::write(root.join("first/a.txt"), "").expect("should write file");
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+    let mut before = collect_fingerprints(&scope).expect("initial scan");
+    let mut assert_observed = |change: &str| {
+        let after = collect_fingerprints(&scope).expect("scan after change");
+        assert!(detect_changes(&before, &after), "{change}");
+        before = after;
+    };
+
+    let link = root.join("posts");
+    symlink("first", &link).expect("should create link");
+    assert_observed("directory link appears");
+    fs::remove_file(&link).expect("should remove link");
+    symlink("second", &link).expect("should retarget link");
+    assert_observed("directory link names another directory");
+    symlink("../first/a.txt", root.join("second/b.txt")).expect("should link file");
+    assert_observed("file link appears");
+
+    // Notify ignores these links, so polling must too.
+    fs::create_dir(root.join("_drafts")).expect("should create hidden directory");
+    let unhidden = collect_fingerprints(&scope).expect("scan before hidden links");
+    symlink("_drafts", root.join("notes")).expect("should link to hidden directory");
+    symlink("first", root.join("_first")).expect("should create hidden link");
+    let hidden = collect_fingerprints(&scope).expect("scan after hidden links");
+    assert!(!detect_changes(&unhidden, &hidden), "hidden links appear");
+    for link in ["notes", "_first"] {
+        assert!(
+            !scope.watches_path(&root.join(link)),
+            "notify observes {link}"
+        );
+    }
+}
+
 #[test]
 fn directory_scope_watches_selected_root_except_outputs() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -248,7 +358,10 @@ fn late_library_symlink_does_not_exclude_its_new_target() {
     );
     assert!(scope.watches_path(&source));
     let aliased = collect_fingerprints(&scope).expect("scan after alias appears");
-    assert!(!detect_changes(&before, &aliased));
+    assert_eq!(
+        detect_changes(&before, &aliased),
+        !aliases_configured_library
+    );
     fs::write(&source, "[: edited ordinary source]").expect("edit the ordinary source");
     let edited = collect_fingerprints(&scope).expect("scan after ordinary edit");
     assert!(detect_changes(&aliased, &edited));

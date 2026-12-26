@@ -7,6 +7,7 @@ use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, URL_FILE};
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use std::path::Path;
@@ -74,17 +75,14 @@ fn dependency_clause_paths_are_excluded_from_file_values() {
         path_fork.render_portable(root, &strings, &mut path_scratch),
         "assets/logo.svg"
     );
-    assert_eq!(
-        references[0].class,
-        PreparedFileReferenceClass::ResourceFile
-    );
+    assert_eq!(references[0].class, URL_FILE);
 }
 
 #[test]
 fn unused_content_and_resource_paths_are_graph_active() {
     let (output, _, _path_fork, _span_builder) = prepare_source(
-        "unused_mtf #= @docs/old.mtf\n\
-     unused_md #= @legal/license.md\n\
+        "unused_mtf #= @docs/old.mtf::Content\n\
+     unused_md #= @legal/license.md::Content\n\
      unused_resource #= @assets/large.webp\n",
     );
     let classes: Vec<_> = output
@@ -93,14 +91,7 @@ fn unused_content_and_resource_paths_are_graph_active() {
         .iter()
         .map(|reference| reference.class)
         .collect();
-    assert_eq!(
-        classes,
-        [
-            PreparedFileReferenceClass::ContentSource,
-            PreparedFileReferenceClass::ContentSource,
-            PreparedFileReferenceClass::ResourceFile,
-        ]
-    );
+    assert_eq!(classes, [CONTENT_FILE, CONTENT_FILE, URL_FILE,]);
 }
 
 #[test]
@@ -133,10 +124,7 @@ fn a_path_inside_a_broken_expression_is_still_graph_active() {
     let (output, _, _path_fork, _span_builder) = prepare_source("broken #= @assets/logo.svg 2\n");
     let references = output.structural_file_references.references();
     assert_eq!(references.len(), 1);
-    assert_eq!(
-        references[0].class,
-        PreparedFileReferenceClass::ResourceFile
-    );
+    assert_eq!(references[0].class, URL_FILE);
 }
 
 #[test]

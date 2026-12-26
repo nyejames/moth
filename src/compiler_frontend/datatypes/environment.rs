@@ -1139,6 +1139,12 @@ impl TypeEnvironment {
         (nominal, type_id)
     }
 
+    /// Register a complete declaration-owned anonymous type.
+    pub(crate) fn register_inline_custom(&mut self, definition: CustomTypeDefinition) -> TypeId {
+        self.register_custom(definition, true, NominalOrigin::Inline)
+            .1
+    }
+
     fn nominal_origin(&self, id: TypeId) -> Option<NominalOrigin> {
         let registration = self.nominal_registration(self.custom_type_for(id)?.id)?;
         if registration.origin != NominalOrigin::Named {

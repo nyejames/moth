@@ -1,7 +1,3 @@
-@file-paths content as file_paths
-@file-paths-basic content as file_paths_basic
-@file-values content as file_values
-@file-values-basic content as file_values_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -10,6 +6,11 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+file_paths #= @file-paths.mtf::Content
+file_paths_basic #= @file-paths-basic.mtf::Content
+file_values #= @file-values.mtf::Content
+file_values_basic #= @file-values-basic.mtf::Content
 
 [in title:["Resources and file values"]]
 [in description:["Select URLs, rendered content, text, bytes and metadata from project files."]]

@@ -1,0 +1,3 @@
+@builder/web/site Route
+
+[in routes: [Route::Page(path = "archive", body = "Generated")]]

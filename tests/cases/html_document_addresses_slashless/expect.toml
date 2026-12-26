@@ -1,0 +1,39 @@
+entry = "."
+
+# `/site/blog` has no trailing slash and its index alias redirects, so a browser resolves every
+# relative URL of the page from `/site/`. One folded article is one directory deeper at its own
+# address.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    '<img src="./art/dot.svg">',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = [
+    '<link rel="stylesheet" href="./blog/art/site.css">',
+    '<link rel="icon" href="./blog/art/dot.svg">',
+    '<img src="./blog/art/dot.svg">',
+    'dot=./blog/art/dot.svg feed=/site/blog/feed.xml',
+    '"@moth/runtime": "./_moth/js/runtime/moth-runtime.js"',
+    'from "./_moth/js/glue/',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/hello/index.html"
+kind = "html"
+must_contain = [
+    '<img src="./art/dot.svg">',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"

@@ -3064,7 +3064,8 @@ fn single_file_package_inventory_lane_rejects_unreferenced_package_route_collisi
     let entry_path = project_root.join("src/entry.moth");
     fs::write(project_root.join("src/intro.mtf"), "[p, center: Hello]")
         .expect("should write the single-file template input");
-    fs::write(&entry_path, "body #= @intro.mtf\n").expect("should write the single-file entry");
+    fs::write(&entry_path, "body #= @intro.mtf::Content\n")
+        .expect("should write the single-file entry");
     fs::write(
         routed_root.join("@package.moth"),
         "$export @forms\nvalue #= 1\n",

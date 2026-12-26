@@ -88,6 +88,14 @@ impl MarkdownOutputBuilder {
             }));
     }
 
+    pub(super) fn push_generated_link(&mut self, link: FormatterGeneratedLink) {
+        if self.discard {
+            return;
+        }
+        self.flush_text();
+        self.pieces.push(FormatterOutputPiece::GeneratedLink(link));
+    }
+
     pub(super) fn append_pieces(&mut self, pieces: Vec<FormatterOutputPiece>) {
         if self.discard {
             return;
@@ -96,6 +104,7 @@ impl MarkdownOutputBuilder {
             match piece {
                 FormatterOutputPiece::Text(text) => self.text_buffer.push_str(&text),
                 FormatterOutputPiece::Opaque(anchor) => self.push_opaque(anchor),
+                FormatterOutputPiece::GeneratedLink(link) => self.push_generated_link(link),
             }
         }
     }

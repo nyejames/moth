@@ -29,14 +29,14 @@ use crate::compiler_frontend::headers::plain_markdown_prepare::{
     PlainMarkdownPrepareInput, prepare_plain_markdown_file,
 };
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
+    ResolvedFileReference, ResolvedFileReferenceTable,
 };
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceDatabase};
 use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, content_outcome};
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use std::path::PathBuf;
@@ -1877,11 +1877,11 @@ fn parse_module_headers_with_content_sources(
     // Simulate Stage 0: every content-class occurrence resolves to the fixture file its authored
     // path names. An occurrence naming no fixture file has no settled content target — Stage 0
     // retains a diagnostic outcome for it — so it gains no resolved row and ordering defers.
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     let mut target_path_scratch = Vec::new();
     for output in &prepared_outputs {
         for reference in output.structural_file_references.iter() {
-            if reference.class != PreparedFileReferenceClass::ContentSource {
+            if reference.class != CONTENT_FILE {
                 continue;
             }
 
@@ -1907,9 +1907,7 @@ fn parse_module_headers_with_content_sources(
                     source_file,
                     path_syntax: reference.path_syntax,
                     class: reference.class,
-                    outcome: ResolvedFileReferenceOutcome::Target(
-                        ResolvedFileReferenceTarget::ContentSource { source: target },
-                    ),
+                    outcome: content_outcome("content.mtf", target),
                 })
                 .expect("fixture resolved rows should be unique");
         }
@@ -1972,10 +1970,10 @@ fn const_parameter_content_and_qualified_references_keep_slot_ownership() {
             (
                 "@entry.moth",
                 concat!(
-                    "render #{text String = @docs/intro.mtf, value I32 = @helper answer, ",
+                    "render #{text String = @docs/intro.mtf::Content, value I32 = @helper answer, ",
                     "other I32 = @helper calculate(), ",
-                    "callback {item String = @docs/nested.mtf, nested I32 = @helper nested_answer} -> I32:\n",
-                    "    content = @docs/intro.mtf\n",
+                    "callback {item String = @docs/nested.mtf::Content, nested I32 = @helper nested_answer} -> I32:\n",
+                    "    content = @docs/intro.mtf::Content\n",
                     "    return @helper answer\n",
                     "}\n",
                 ),
@@ -2047,11 +2045,11 @@ fn content_value_in_parameter_and_field_defaults_keeps_prerequisites() {
         parse_module_headers_with_content_sources(
             &[(
                 "@entry.moth",
-                "render {header String = [: [@docs/intro.mtf] ]  -> String:\n\
+                "render {header String = [: [@docs/intro.mtf::Content] ]  -> String:\n\
                  \x20   return header\n\
                  }\n\
                  Card = (\n\
-                 \x20   icon String = [: [@legal/notice.md] ],\n\
+                 \x20   icon String = [: [@legal/notice.md::Content] ],\n\
                  )\n",
             )],
             &[("docs/intro.mtf", "intro template body")],
@@ -2107,7 +2105,10 @@ fn content_value_in_parameter_and_field_defaults_keeps_prerequisites() {
 fn repeated_content_value_occurrences_share_one_resolved_graph_edge() {
     let (parsed, content_source_targets, string_table, path_fork) =
         parse_module_headers_with_content_sources(
-            &[("@entry.moth", "[: [@docs/intro.mtf] [@docs/intro.mtf]]\n")],
+            &[(
+                "@entry.moth",
+                "[: [@docs/intro.mtf::Content] [@docs/intro.mtf::Content]]\n",
+            )],
             &[("docs/intro.mtf", "intro template body")],
             &[],
             "@entry.moth",
@@ -2158,11 +2159,11 @@ fn content_dependency_cycle_is_diagnosed_by_the_ordering_authority() {
         parse_module_headers_with_content_sources(
             &[(
                 "@entry.moth",
-                "intro #= @docs/intro.mtf\nlicense #= @legal/license.mtf\n",
+                "intro #= @docs/intro.mtf::Content\nlicense #= @legal/license.mtf::Content\n",
             )],
             &[
-                ("docs/intro.mtf", "[@legal/license.mtf]"),
-                ("legal/license.mtf", "[@docs/intro.mtf]"),
+                ("docs/intro.mtf", "[@legal/license.mtf::Content]"),
+                ("legal/license.mtf", "[@docs/intro.mtf::Content]"),
             ],
             &[],
             "@entry.moth",
@@ -2228,7 +2229,6 @@ fn nested_module_content_reference_orders_through_resolved_targets() {
                 project_root.clone(),
                 project_root,
                 PreparedSourcePackageRoots::default(),
-                &crate::builder_surface::SourceFileKindRegistry::default(),
                 ModuleRootTable::empty(),
             )
         ),
@@ -2257,7 +2257,7 @@ fn nested_module_content_reference_orders_through_resolved_targets() {
 
     let mut root_span_builder = ExtendedSpanBuilder::new();
     let root_lexed = tokenize(
-        "icon #= @icon.mtf\n",
+        "icon #= @icon.mtf::Content\n",
         root_logical,
         TokenizerEntryMode::SourceFile,
         &style_directives,
@@ -2316,22 +2316,18 @@ fn nested_module_content_reference_orders_through_resolved_targets() {
 
     // Simulate Stage 0 for the nested module: the module-relative authored occurrence inside
     // `components/@entry.moth` resolves to the icon template's canonical identity.
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     let content_row = prepared_outputs[0]
         .structural_file_references
         .iter()
-        .find(|reference| reference.class == PreparedFileReferenceClass::ContentSource)
+        .find(|reference| reference.class == CONTENT_FILE)
         .expect("the nested initializer should retain a content-class row");
     resolved_references
         .push(ResolvedFileReference {
             source_file: content_row.source_file,
             path_syntax: content_row.path_syntax,
             class: content_row.class,
-            outcome: ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ContentSource {
-                    source: icon_file_id,
-                },
-            ),
+            outcome: content_outcome("icon.mtf", icon_file_id),
         })
         .expect("fixture resolved rows should be unique");
     let content_source_targets = ContentSourceTargets::from_resolved_references(
@@ -2399,7 +2395,7 @@ fn missing_content_target_defers_to_the_stage0_diagnostic_lane() {
     // so the resolved-reference lane keeps ownership of the user-facing diagnostic.
     let (headers, _content_source_targets, mut string_table, mut path_fork) =
         parse_module_headers_with_content_sources(
-            &[("@entry.moth", "unused #= @docs/intro.mtf\n")],
+            &[("@entry.moth", "unused #= @docs/intro.mtf::Content\n")],
             &[],
             &[],
             "@entry.moth",
@@ -2428,7 +2424,7 @@ fn qualified_template_content_cycle_reports_circular_dependency() {
         parse_module_headers_with_content_sources(
             &[
                 ("@entry.moth", "unused #= 0\n"),
-                ("settings.moth", "title #= @intro.mtf\n"),
+                ("settings.moth", "title #= @intro.mtf::Content\n"),
             ],
             &[("intro.mtf", "# [@settings title]\n")],
             &[],
@@ -2452,18 +2448,18 @@ fn qualified_template_content_cycle_reports_circular_dependency() {
 }
 
 #[test]
-fn self_qualified_template_content_reports_circular_dependency() {
-    let (headers, _content_source_targets, mut string_table, mut path_fork) =
+fn a_template_that_selects_its_own_content_reports_circular_dependency() {
+    let (headers, content_source_targets, mut string_table, mut path_fork) =
         parse_module_headers_with_content_sources(
             &[],
-            &[("intro.mtf", "# [@intro content]\n")],
+            &[("intro.mtf", "# [@intro.mtf::Content]\n")],
             &[],
             "intro.mtf",
         );
 
     let failure = resolve_module_dependencies(
         headers,
-        &ContentSourceTargets::empty(),
+        &content_source_targets,
         &mut string_table,
         &mut path_fork,
     )
@@ -2473,7 +2469,7 @@ fn self_qualified_template_content_reports_circular_dependency() {
         diagnosed_reports(&boundary).iter().any(|(_, diagnostic)| {
             diagnostic.family_view::<CircularDependencyView>().is_some()
         }),
-        "self-qualified template content must report a cycle: {boundary:?}"
+        "a template that selects its own content must report a cycle: {boundary:?}"
     );
 }
 
@@ -2485,7 +2481,7 @@ fn qualified_template_content_orders_after_its_selected_constant() {
                 ("@entry.moth", "unused #= 0\n"),
                 (
                     "settings.moth",
-                    "title #= \"Title\"\nfrom_file #= @intro.mtf\nfrom_qualified #= @intro content\n",
+                    "title #= \"Title\"\nfrom_file #= @intro.mtf::Content\nfrom_qualified #= @intro.mtf::Content\n",
                 ),
             ],
             &[("intro.mtf", "# [@settings title]\n")],

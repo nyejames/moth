@@ -1,17 +1,3 @@
-@dependency-paths content as dependency_paths
-@dependency-paths-basic content as dependency_paths_basic
-@dependency-clauses content as dependency_clauses
-@dependency-clauses-basic content as dependency_clauses_basic
-@module-visibility content as module_visibility
-@module-visibility-basic content as module_visibility_basic
-@public-reexports content as public_reexports
-@public-reexports-basic content as public_reexports_basic
-@project-local-packages content as project_local_packages
-@project-local-packages-basic content as project_local_packages_basic
-@package-origins-and-backing content as package_origins_and_backing
-@package-origins-and-backing-basic content as package_origins_and_backing_basic
-@external-binding-contracts content as external_binding_contracts
-@external-binding-contracts-basic content as external_binding_contracts_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -20,6 +6,21 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+dependency_paths #= @dependency-paths.mtf::Content
+dependency_paths_basic #= @dependency-paths-basic.mtf::Content
+dependency_clauses #= @dependency-clauses.mtf::Content
+dependency_clauses_basic #= @dependency-clauses-basic.mtf::Content
+module_visibility #= @module-visibility.mtf::Content
+module_visibility_basic #= @module-visibility-basic.mtf::Content
+public_reexports #= @public-reexports.mtf::Content
+public_reexports_basic #= @public-reexports-basic.mtf::Content
+project_local_packages #= @project-local-packages.mtf::Content
+project_local_packages_basic #= @project-local-packages-basic.mtf::Content
+package_origins_and_backing #= @package-origins-and-backing.mtf::Content
+package_origins_and_backing_basic #= @package-origins-and-backing-basic.mtf::Content
+external_binding_contracts #= @external-binding-contracts.mtf::Content
+external_binding_contracts_basic #= @external-binding-contracts-basic.mtf::Content
 
 [in title:["Packages and dependencies"]]
 [in description:["Dependency paths, module visibility, project-local packages and package origin and backing."]]

@@ -4,10 +4,10 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-IMPORT-0024"]
-message_contains = ["`@+notes.mtf`", "Use `@+notes` instead"]
+message_contains = ["`@+notes.mtf`", "`@+notes.mtf::Content`"]
 
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-IMPORT-0024"]
-message_contains = ["`@+notes.mtf`", "Use `@+notes` instead"]
+message_contains = ["`@+notes.mtf`", "`@+notes.mtf::Content`"]

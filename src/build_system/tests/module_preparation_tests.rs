@@ -10,7 +10,6 @@
 //!      semantic stages behind that call are tested with their own owners.
 
 use super::super::prepared_source::{PreparedSourceInput, PreparedSourceKind};
-use crate::builder_surface::SourceFileKindRegistry;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportResolutionTable;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::compiler_messages::diagnostics::{
@@ -645,12 +644,10 @@ fn prepare_module_retains_header_syntax_for_semantic_compilation() {
         .parent()
         .expect("entry file should have a parent directory")
         .to_path_buf();
-    let source_file_kinds = SourceFileKindRegistry::new();
     let project_path_resolver = ProjectPathResolver::new_with_module_roots(
         project_root.clone(),
         project_root.clone(),
         PreparedSourcePackageRoots::default(),
-        &source_file_kinds,
         ModuleRootTable::from_records(vec![ModuleRootRecord::new(
             project_root.clone(),
             canonical_entry.clone(),
@@ -887,7 +884,6 @@ fn compile_api_only_root_and_assert_boundary() {
         project_root.clone(),
         project_root.clone(),
         PreparedSourcePackageRoots::default(),
-        &SourceFileKindRegistry::new(),
         ModuleRootTable::from_records(vec![ModuleRootRecord::new(
             project_root,
             canonical_entry.clone(),
@@ -1079,7 +1075,6 @@ third {  -> I32:
         project_root.clone(),
         project_root.clone(),
         PreparedSourcePackageRoots::default(),
-        &SourceFileKindRegistry::new(),
         ModuleRootTable::from_records(vec![ModuleRootRecord::new(
             project_root,
             canonical_entry.clone(),
@@ -2626,7 +2621,7 @@ fn merge_skips_frozen_already_global_output_when_later_chunk_remap_is_non_identi
     source_files
         .retain_text(
             synthetic_id,
-            "io.line([: [@docs/synthetic.md]])\n".to_owned(),
+            "io.line([: [@docs/synthetic.md::Content]])\n".to_owned(),
         )
         .unwrap();
     source_files.retain_text(first_id, String::new()).unwrap();
@@ -2636,7 +2631,7 @@ fn merge_skips_frozen_already_global_output_when_later_chunk_remap_is_non_identi
     let mut synthetic_spans = ExtendedSpanBuilder::new();
     let mut synthetic_output = parsed_prepared_output(
         "synthetic-output.moth",
-        "io.line([: [@docs/synthetic.md]])\n",
+        "io.line([: [@docs/synthetic.md::Content]])\n",
         &mut string_table,
         &mut synthetic_path_fork,
         &mut synthetic_spans,

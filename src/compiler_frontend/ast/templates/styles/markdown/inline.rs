@@ -10,8 +10,8 @@
 use super::inline_code::{ParsedInlineCodeSpan, try_parse_inline_code_span_at_atoms};
 use super::parsing::{consume_soft_newline, try_parse_reference_at_atoms};
 use super::{
-    MarkdownAtomsRef, MarkdownInlineAtom, MarkdownOutputBuilder, ParsedMarkdownLink,
-    ParsedMarkdownMarker, ParsedMarkdownReference, atom_char,
+    MarkdownAtomsRef, MarkdownInlineAtom, MarkdownOutputBuilder, ParsedLinkTarget,
+    ParsedMarkdownLink, ParsedMarkdownMarker, ParsedMarkdownReference, atom_char,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
@@ -232,6 +232,15 @@ impl InlineRenderer<'_> {
                             atom_index += 1;
                         }
 
+                        ParsedMarkdownReference::InvalidGeneratedLink { reason, span } => {
+                            if self.inline_code_anchors.is_none() {
+                                return Err(super::invalid_link_target(reason, span));
+                            }
+                            self.push_visible_char('@');
+                            prev_whitespace = false;
+                            atom_index += 1;
+                        }
+
                         // A malformed candidate stays literal text. Only its `@` is consumed so
                         // the rest, including any later link, renders normally.
                         ParsedMarkdownReference::Literal => {
@@ -339,14 +348,16 @@ impl InlineRenderer<'_> {
         self.last_was_separator = false;
         self.output.push_raw("<a href=\"");
 
-        // Single-slash targets are site routes and render through the configured site root.
-        if let Some(route) = link.target.strip_prefix('/')
-            && !route.starts_with('/')
-        {
-            self.output.push_site_root();
-            self.output.push_escaped_text(route);
-        } else {
-            self.output.push_escaped_text(&link.target);
+        match &link.target {
+            ParsedLinkTarget::Generated(target) => self.output.push_generated_link(target.clone()),
+            // Single-slash targets are site routes and render through the configured site root.
+            ParsedLinkTarget::Url(url) => match url.strip_prefix('/') {
+                Some(route) if !route.starts_with('/') => {
+                    self.output.push_site_root();
+                    self.output.push_escaped_text(route);
+                }
+                _ => self.output.push_escaped_text(url),
+            },
         }
 
         self.output.push_raw("\">");

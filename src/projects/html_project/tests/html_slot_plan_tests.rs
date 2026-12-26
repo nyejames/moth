@@ -26,11 +26,12 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::html_project::document_base::DocumentBase;
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceUrlContext, ResourceUseKind,
+    HtmlResourceOutputPlan, ResourceUseKind,
 };
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn named_fragment(name: &str, value: OwnedFoldedString) -> ResolvedConstFragment {
     named_fragment_at(name, value, 0)
@@ -71,18 +72,15 @@ fn test_origin(relative_path: &str) -> StableResourceOriginId {
     )
 }
 
-fn page_context() -> ResourceUrlContext {
-    ResourceUrlContext::PageDocument(PathBuf::from("index.html"))
+fn page_context() -> DocumentBase {
+    DocumentBase::of_file(Path::new("index.html"))
 }
 
-fn nested_page_context() -> ResourceUrlContext {
-    ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"))
+fn nested_page_context() -> DocumentBase {
+    DocumentBase::of_file(Path::new("docs/index.html"))
 }
 
-fn plan_with_origins(
-    origins: &[StableResourceOriginId],
-    context: &ResourceUrlContext,
-) -> HtmlResourceOutputPlan {
+fn plan_with_origins(origins: &[StableResourceOriginId]) -> HtmlResourceOutputPlan {
     let mut plan = HtmlResourceOutputPlan::new("html-slot-plan-tests");
     let mut string_table = StringTable::new();
     {
@@ -91,7 +89,6 @@ fn plan_with_origins(
             plan.plan_origin(
                 origin.clone(),
                 None,
-                context.clone(),
                 &mut diagnostic_strings,
                 ResourceUseKind::Metadata,
             )
@@ -140,7 +137,7 @@ fn metadata_concatenates_in_fragment_order_and_keeps_explicit_empty() {
 fn structural_metadata_renders_resources_in_page_url_context() {
     let favicon = test_origin("static/favicon.png");
     let context = page_context();
-    let output_plan = plan_with_origins(std::slice::from_ref(&favicon), &context);
+    let output_plan = plan_with_origins(std::slice::from_ref(&favicon));
     let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/");
     let fragments = vec![named_fragment(
         "favicon",
@@ -163,7 +160,7 @@ fn stylesheets_render_once_per_stable_origin_in_first_contribution_order() {
     let first = test_origin("styles/first.css");
     let second = test_origin("styles/second.css");
     let context = page_context();
-    let output_plan = plan_with_origins(&[first.clone(), second.clone()], &context);
+    let output_plan = plan_with_origins(&[first.clone(), second.clone()]);
     let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/");
     let fragments = vec![
         named_fragment(
@@ -287,7 +284,7 @@ fn head_keeps_first_identical_complete_contribution_in_order() {
 fn head_deduplicates_after_structural_url_resolution_in_nested_route() {
     let stylesheet = test_origin("styles/docs.css");
     let context = nested_page_context();
-    let output_plan = plan_with_origins(std::slice::from_ref(&stylesheet), &context);
+    let output_plan = plan_with_origins(std::slice::from_ref(&stylesheet));
     let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/");
     let fragments = vec![
         named_fragment(
@@ -321,6 +318,7 @@ fn invalid_stylesheet_contribution_diagnostic_uses_stable_family_and_reason() {
     let draft = project_config::invalid_html_slot_contribution(
         slot,
         InvalidHtmlSlotContributionReason::MultipleResources,
+        None,
         Some(span),
     );
 

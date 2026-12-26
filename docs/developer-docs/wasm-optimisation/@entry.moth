@@ -1,5 +1,6 @@
 @docs_styles navbar, section, theme_head, codeblock, sidebar, sync_navigation, sidebar_id
-@wasm-optimisation content as optimisation_content
+
+optimisation_content #= @wasm-optimisation.mtf::Content
 
 [in title:["Wasm optimisation"]]
 [in description:["Optimisation ownership across Moth, WebAssembly and native execution."]]

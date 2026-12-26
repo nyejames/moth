@@ -17,8 +17,8 @@
 //! service consumes without preparing again or probing the filesystem. Source collection, scope
 //! policy and output packaging stay with the caller.
 
+use crate::builder_surface::SourceFileKind;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
-use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::ast::const_values::store::ConstValueVisit;
 use crate::compiler_frontend::ast::{
     Ast, AstBuildContext, AstBuildInput, FileValueResolutionServices, Stage0ResolutionFacts,
@@ -245,12 +245,10 @@ pub(crate) fn compile_moth_template_source(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     // `.mtf` is compiler-supported, so the direct template service needs no optional kinds.
-    let source_file_kinds = SourceFileKindRegistry::new();
     let path_resolver = ProjectPathResolver::new_with_module_roots(
         source_root.clone(),
         source_root,
         PreparedSourcePackageRoots::default(),
-        &source_file_kinds,
         ModuleRootTable::empty(),
     );
 

@@ -1,0 +1,174 @@
+entry = "."
+
+# A blog built from ordinary articles. The site names no article twice, publishes no source and gives
+# its generated pages no script. Checked links run in both directions between two entries.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "blog/posts/hello-world.mtf",
+    "blog/posts/second.mtf",
+    "blog/posts/unused.svg",
+    "blog/hello-world/page.js",
+    "blog/hello-world/page.wasm",
+    "blog/second/page.js",
+    "blog/second/page.wasm",
+    "notes/2024/page.js",
+    "notes/2024/page.wasm",
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = [
+    '<title>Blog</title>',
+    '<h1>My blog</h1>',
+    '<a href="/blog/hello-world/">hello-world</a><a href="/blog/second/">second</a>',
+]
+must_not_contain = [
+    'Hello world',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/hello-world/index.html"
+kind = "html"
+must_contain = [
+    '<title>hello-world</title>',
+    '<h1>Hello world</h1>',
+    '<a href="/blog/second/">the second post</a>',
+    '<a href="/notes/2024/">last year</a>',
+]
+must_not_contain = [
+    'My blog',
+    '<script',
+    'A second post',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/second/index.html"
+kind = "html"
+must_contain = [
+    '<title>second</title>',
+    '<h1>A second post</h1>',
+    '<img src="../posts/photo.svg" alt="Photo">',
+    '<a href="/blog/hello-world/">the first post</a>',
+]
+must_not_contain = [
+    'My blog',
+    '<script',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "blog/posts/photo.svg"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "notes/2024/index.html"
+kind = "html"
+must_contain = [
+    '<title>Archive for 2024</title>',
+    'Archive 2024. See <a href="/blog/hello-world/">hello</a>.',
+]
+must_not_contain = [
+    'Notes',
+]
+
+[[backends.html.artifact_assertions]]
+path = "notes/2025/index.html"
+kind = "html"
+must_contain = [
+    '<title>Archive for 2025</title>',
+]
+must_not_contain = [
+    '2024',
+]
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "blog/posts/hello-world.mtf",
+    "blog/posts/second.mtf",
+    "blog/posts/unused.svg",
+    "blog/hello-world/page.js",
+    "blog/hello-world/page.wasm",
+    "blog/second/page.js",
+    "blog/second/page.wasm",
+    "notes/2024/page.js",
+    "notes/2024/page.wasm",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = [
+    '<title>Blog</title>',
+    '<h1>My blog</h1>',
+    '<a href="/blog/hello-world/">hello-world</a><a href="/blog/second/">second</a>',
+]
+must_not_contain = [
+    'Hello world',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/hello-world/index.html"
+kind = "html"
+must_contain = [
+    '<title>hello-world</title>',
+    '<h1>Hello world</h1>',
+    '<a href="/blog/second/">the second post</a>',
+    '<a href="/notes/2024/">last year</a>',
+]
+must_not_contain = [
+    'My blog',
+    '<script',
+    'A second post',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/second/index.html"
+kind = "html"
+must_contain = [
+    '<title>second</title>',
+    '<h1>A second post</h1>',
+    '<img src="../posts/photo.svg" alt="Photo">',
+    '<a href="/blog/hello-world/">the first post</a>',
+]
+must_not_contain = [
+    'My blog',
+    '<script',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/posts/photo.svg"
+kind = "binary"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "notes/2024/index.html"
+kind = "html"
+must_contain = [
+    '<title>Archive for 2024</title>',
+    'Archive 2024. See <a href="/blog/hello-world/">hello</a>.',
+]
+must_not_contain = [
+    'Notes',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "notes/2025/index.html"
+kind = "html"
+must_contain = [
+    '<title>Archive for 2025</title>',
+]
+must_not_contain = [
+    '2024',
+]

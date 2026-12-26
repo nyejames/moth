@@ -773,7 +773,7 @@ fn write_project_outputs_writes_all_supported_artifacts_and_skips_not_built() {
             OutputFile::new(PathBuf::from("bin/app.wasm"), FileKind::Wasm(vec![0, 1, 2])),
             OutputFile::new(PathBuf::new(), FileKind::NotBuilt),
         ],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -827,7 +827,7 @@ fn write_project_outputs_accepts_an_empty_project() {
     let root = _temp.path().to_path_buf();
     let project = Project {
         output_files: Vec::new(),
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -858,7 +858,7 @@ fn write_project_outputs_rejects_invalid_paths() {
                 PathBuf::from("/var/absolute.js"),
                 FileKind::Js(String::from("x")),
             )],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -868,7 +868,7 @@ fn write_project_outputs_rejects_invalid_paths() {
                 PathBuf::from("../escape.js"),
                 FileKind::Js(String::from("x")),
             )],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -878,7 +878,7 @@ fn write_project_outputs_rejects_invalid_paths() {
                 PathBuf::new(),
                 FileKind::Js(String::from("x")),
             )],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -888,7 +888,7 @@ fn write_project_outputs_rejects_invalid_paths() {
                 PathBuf::from("line\nbreak.js"),
                 FileKind::Js(String::from("x")),
             )],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -920,7 +920,7 @@ fn reserved_manifest_destination_is_rejected_before_emission() {
                 FileKind::Html(String::from("<html>home</html>")),
             ),
         ],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: html_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -953,7 +953,7 @@ fn reserved_manifest_destination_is_rejected_before_emission() {
                 ),
                 OutputFile::new(reserved_descendant, FileKind::Js(String::from("child"))),
             ],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: html_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -981,7 +981,7 @@ fn reserved_manifest_destination_is_rejected_before_emission() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let result = write_project_outputs(
         &project,
@@ -1028,7 +1028,7 @@ fn manifest_symlink_destinations_are_rejected_before_emission() {
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html>home</html>")),
             )],
-            Some(PathBuf::from("index.html")),
+            vec![PathBuf::from("index.html")],
         );
         let result = write_project_outputs(&project, &always_write_options(root.clone(), None));
         let Err(messages) = result else {
@@ -1100,7 +1100,7 @@ fn output_alias_to_manifest_destination_is_rejected_before_emission() {
                     FileKind::Js(String::from("not a manifest")),
                 ),
             ],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: html_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -1187,7 +1187,7 @@ fn non_portable_canonical_aliases_are_rejected_before_emission() {
                     FileKind::Js(String::from("not portable")),
                 ),
             ],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: html_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -1231,7 +1231,7 @@ fn invalid_utf8_authored_output_path_is_rejected_before_emission() {
             ),
             OutputFile::new(invalid_path.clone(), FileKind::Js(String::from("invalid"))),
         ],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: html_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -1289,7 +1289,7 @@ fn canonical_case_collisions_are_rejected_before_emission() {
                 FileKind::Js(String::from("upper output")),
             ),
         ],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: html_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -1365,7 +1365,7 @@ fn hard_linked_outputs_are_rejected_before_emission() {
         }
         let project = Project {
             output_files,
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: html_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -1440,7 +1440,7 @@ fn file_output_to_existing_directory_is_rejected_before_emission() {
                 FileKind::Js(String::from("not a directory")),
             ),
         ],
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: html_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -1471,7 +1471,7 @@ fn skip_unchanged_mode_reports_an_identical_destination_as_skipped() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>same</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let options = skip_unchanged_options(root.clone(), None);
 
@@ -1515,7 +1515,7 @@ fn skip_unchanged_mode_still_cleans_stale_manifest_tracked_outputs() {
                 FileKind::Html(String::from("<html>about</html>")),
             ),
         ],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     successful_compilation_value(write_project_outputs(
         &initial_project,
@@ -1527,7 +1527,7 @@ fn skip_unchanged_mode_still_cleans_stale_manifest_tracked_outputs() {
             PathBuf::from("index.html"),
             FileKind::Html(String::from("<html>home</html>")),
         )],
-        Some(PathBuf::from("index.html")),
+        vec![PathBuf::from("index.html")],
     );
     let follow_up = successful_compilation_value(write_project_outputs(
         &follow_up_project,
@@ -1837,14 +1837,15 @@ fn assert_package_resource_diagnostic_source(signature: &str, call: &str) {
     )
     .expect("package config");
     let facade = installation.join("@package.moth");
-    // Unlike `con.css`, this device name passes authored path lexing and reaches output planning.
-    let resource_line = "    return [: [@COM¹.css]]";
+    // A quoted folder may end in a space, which reaches output planning.
+    let resource_line = "    return [: [@\"theme \"/main.css]]";
     fs::write(
         &facade,
         format!("$export\n{signature}:\n{resource_line}\n}}\n"),
     )
     .expect("package facade");
-    fs::write(installation.join("COM¹.css"), "main {}").expect("package CSS");
+    fs::create_dir(installation.join("theme ")).expect("package CSS folder");
+    fs::write(installation.join("theme /main.css"), "main {}").expect("package CSS");
 
     let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
     let result = build_project(
@@ -2302,7 +2303,7 @@ fn duplicate_output_destination_causes_zero_files_written() {
                 FileKind::Html(String::from("<html>B</html>")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2333,7 +2334,7 @@ fn windows_ambiguous_output_aliases_fail_before_emission() {
                 FileKind::Js(String::from("console.log('second');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2364,7 +2365,7 @@ fn file_ancestor_conflict_causes_zero_files_written() {
                 FileKind::Js(String::from("console.log('chunk');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2398,7 +2399,7 @@ fn file_ancestor_conflict_uses_component_boundaries_before_emission() {
             .collect();
         let project = Project {
             output_files,
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -2438,7 +2439,7 @@ fn deferred_resource_file_ancestor_conflict_stays_unhashed() {
             PathBuf::from("assets/app.js"),
             FileKind::Js(String::from("console.log('app');")),
         )],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: vec![DeferredResourceOutput {
             relative_output_path: PathBuf::from("assets/app.js/logo.bin"),
@@ -2490,7 +2491,7 @@ fn deferred_resource_symlink_destination_conflict_stays_unhashed() {
             PathBuf::from("real/logo.bin"),
             FileKind::Js(String::from("console.log('builder');")),
         )],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: vec![DeferredResourceOutput {
             relative_output_path: PathBuf::from("alias/logo.bin"),
@@ -2532,7 +2533,7 @@ fn explicit_directory_output_may_contain_child_files() {
                 FileKind::Bytes(vec![1, 2, 3]),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2560,7 +2561,7 @@ fn file_and_directory_same_destination_is_rejected_before_writing() {
             ),
             OutputFile::new(PathBuf::from("assets"), FileKind::Directory),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2590,7 +2591,7 @@ fn case_only_output_collision_causes_zero_files_written() {
                 FileKind::Html(String::from("<p>two</p>")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2622,7 +2623,7 @@ fn symlinked_output_ancestor_escape_causes_zero_files_written() {
             PathBuf::from("link/escape.js"),
             FileKind::Js(String::from("console.log('escape');")),
         )],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2659,7 +2660,7 @@ fn symlink_alias_destinations_are_rejected_before_writing() {
                 FileKind::Js(String::from("console.log('right');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2688,7 +2689,7 @@ fn nested_explicit_directory_outputs_may_contain_child_files() {
             OutputFile::new(PathBuf::from("assets/scripts"), FileKind::Directory),
             OutputFile::new(PathBuf::from("assets"), FileKind::Directory),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2725,7 +2726,7 @@ fn symlink_alias_file_ancestor_conflict_is_rejected_before_writing() {
                 FileKind::Js(String::from("console.log('chunk');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2762,7 +2763,7 @@ fn dangling_symlink_aliases_are_rejected_before_emission() {
                 FileKind::Js(String::from("console.log('alias');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2789,7 +2790,7 @@ fn dangling_symlink_aliases_are_rejected_before_emission() {
                 FileKind::Js(String::from("console.log('chunk');")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -2831,7 +2832,7 @@ fn directory_output_root_symlink_escape_causes_zero_files_written() {
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html>symlink</html>")),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: generic_cleanup_policy(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -2882,7 +2883,7 @@ fn invalid_later_output_path_causes_zero_files_written() {
                 FileKind::Js(String::from("x")),
             ),
         ],
-        entry_page_rel: None,
+        entry_pages: Vec::new(),
         cleanup_policy: generic_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),

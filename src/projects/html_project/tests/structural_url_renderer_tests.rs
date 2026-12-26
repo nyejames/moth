@@ -11,9 +11,9 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceUrlContext, ResourceUseKind,
+    HtmlResourceOutputPlan, ResourceUseKind,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 impl<'a> StructuralUrlRenderer<'a> {
     /// Render HIR structural pieces, resolving module-local resource IDs through their owner table.
@@ -31,7 +31,10 @@ impl<'a> StructuralUrlRenderer<'a> {
                     let origin = &resources.try_origin(*resource_id)?.origin;
                     rendered.push_str(&self.render_resource_origin(origin)?)
                 }
-                ConstStringPiece::SiteRoot => rendered.push_str(&self.render_site_root_url()),
+                ConstStringPiece::GeneratedLink(target) => {
+                    rendered.push_str(&self.render_generated_link(string_table.resolve(*target))?)
+                }
+                ConstStringPiece::SiteRoot => rendered.push_str(&origin_root_url(self.site_origin)),
             }
         }
         Ok(rendered)
@@ -52,30 +55,21 @@ fn origin(module_path: &str, resource_path: &str) -> StableResourceOriginId {
 
 fn renderer<'a>(
     plan: &'a HtmlResourceOutputPlan,
-    context: &'a ResourceUrlContext,
+    context: &'a DocumentBase,
     site_origin: &'a str,
 ) -> StructuralUrlRenderer<'a> {
     StructuralUrlRenderer::new(plan, context, site_origin)
 }
 
-/// Render one origin straight through a standalone renderer, with no resource uses in play.
-fn site_root_url(site_origin: &str) -> String {
-    let plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
-    StructuralUrlRenderer::new(&plan, &context, site_origin).render_site_root_url()
-}
-
 fn plan_origin_for(
     plan: &mut HtmlResourceOutputPlan,
     resource_origin: StableResourceOriginId,
-    context: ResourceUrlContext,
     string_table: &mut StringTable,
 ) {
     let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
     plan.plan_origin(
         resource_origin,
         None,
-        context,
         &mut diagnostic_strings,
         ResourceUseKind::Executable,
     )
@@ -86,14 +80,8 @@ fn plan_origin_for(
 fn nested_route_resource_is_relative_to_context_parent() {
     let resource_origin = origin("docs/getting-started", "assets/logo.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context =
-        ResourceUrlContext::PageDocument(PathBuf::from("docs/getting-started/index.html"));
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        context.clone(),
-        &mut StringTable::new(),
-    );
+    let context = DocumentBase::of_file(Path::new("docs/getting-started/index.html"));
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
 
     let rendered = renderer(&plan, &context, "/moth")
         .render_owned(&OwnedFoldedString::Pieces(vec![
@@ -108,13 +96,8 @@ fn nested_route_resource_is_relative_to_context_parent() {
 fn mixed_case_prefixes_follow_output_identity_and_preserve_url_spelling() {
     let resource_origin = origin("Docs", "Assets/Logo.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        context.clone(),
-        &mut StringTable::new(),
-    );
+    let context = DocumentBase::of_file(Path::new("docs/index.html"));
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
 
     let rendered = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
@@ -129,14 +112,8 @@ fn mixed_case_prefixes_follow_output_identity_and_preserve_url_spelling() {
 fn parent_relative_resource_retains_parent_segments() {
     let resource_origin = origin("docs", "assets/logo.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context =
-        ResourceUrlContext::PageDocument(PathBuf::from("docs/getting-started/index.html"));
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        context.clone(),
-        &mut StringTable::new(),
-    );
+    let context = DocumentBase::of_file(Path::new("docs/getting-started/index.html"));
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
 
     let rendered = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
@@ -151,14 +128,8 @@ fn parent_relative_resource_retains_parent_segments() {
 fn resource_segments_are_percent_encoded_as_utf8() {
     let resource_origin = origin("docs/getting-started", "assets/my logo-é.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context =
-        ResourceUrlContext::PageDocument(PathBuf::from("docs/getting-started/index.html"));
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        context.clone(),
-        &mut StringTable::new(),
-    );
+    let context = DocumentBase::of_file(Path::new("docs/getting-started/index.html"));
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
 
     let rendered = renderer(&plan, &context, "/docs")
         .render_owned(&OwnedFoldedString::Pieces(vec![
@@ -174,21 +145,11 @@ fn resource_segments_are_percent_encoded_as_utf8() {
 fn one_planned_origin_renders_relative_to_each_consuming_page() {
     let resource_origin = origin("assets", "logo.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let first_context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
-    let second_context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
+    let first_context = DocumentBase::of_file(Path::new("index.html"));
+    let second_context = DocumentBase::of_file(Path::new("docs/index.html"));
     let mut string_table = StringTable::new();
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        first_context.clone(),
-        &mut string_table,
-    );
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        second_context.clone(),
-        &mut string_table,
-    );
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut string_table);
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut string_table);
     let value = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(resource_origin)]);
 
     assert_eq!(
@@ -208,7 +169,7 @@ fn one_planned_origin_renders_relative_to_each_consuming_page() {
 #[test]
 fn site_root_uses_consuming_origin_policy() {
     let plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
+    let context = DocumentBase::of_file(Path::new("docs/index.html"));
     let value = OwnedFoldedString::Pieces(vec![
         OwnedFoldedStringPiece::SiteRoot,
         OwnedFoldedStringPiece::Text(String::from("docs/")),
@@ -227,51 +188,14 @@ fn site_root_uses_consuming_origin_policy() {
 }
 
 #[test]
-fn an_unset_origin_renders_the_bare_site_root() {
-    assert_eq!(site_root_url("/"), "/");
-}
-
-#[test]
-fn a_configured_origin_renders_with_one_trailing_slash() {
-    assert_eq!(site_root_url("/moth"), "/moth/");
-}
-
-#[test]
-fn a_nested_origin_keeps_every_prefix_segment() {
-    assert_eq!(site_root_url("/moth/docs"), "/moth/docs/");
-}
-
-/// The rendered site root always ends in `/`, so `[@/]docs/` composes by concatenation rather than
-/// by a separator rule at each authored use.
-#[test]
-fn a_rendered_site_root_composes_with_an_authored_suffix() {
-    assert_eq!(format!("{}docs/", site_root_url("/moth")), "/moth/docs/");
-    assert_eq!(format!("{}docs/", site_root_url("/")), "/docs/");
-}
-
-/// Project configuration rejects an origin that is empty, lacks a leading `/` or carries a
-/// trailing `/` beyond the bare root, so only the direct lane and other builders can still supply
-/// degenerate spellings; they collapse to the bare site root.
-#[test]
-fn a_degenerate_origin_still_renders_the_bare_site_root() {
-    assert_eq!(site_root_url(""), "/");
-    assert_eq!(site_root_url("///"), "/");
-}
-
-#[test]
 fn hir_resource_id_renders_through_its_module_table() {
     let resource_origin = origin("docs", "assets/logo.svg");
     let mut resources = ModuleResourceTable::new();
     let resource_id = resources.intern_origin(resource_origin.clone(), None);
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
+    let context = DocumentBase::of_file(Path::new("docs/index.html"));
     let mut string_table = StringTable::new();
-    plan_origin_for(
-        &mut plan,
-        resource_origin,
-        context.clone(),
-        &mut string_table,
-    );
+    plan_origin_for(&mut plan, resource_origin, &mut string_table);
 
     let rendered = renderer(&plan, &context, "/")
         .render_hir_pieces(
@@ -292,13 +216,8 @@ fn literal_backslash_context_component_is_rejected_not_re_split() {
     //       URLs for a different page parent instead of the template's real directory.
     let resource_origin = origin("", "assets/logo.svg");
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("a\\b.html"));
-    plan_origin_for(
-        &mut plan,
-        resource_origin.clone(),
-        context.clone(),
-        &mut StringTable::new(),
-    );
+    let context = DocumentBase::of_file(Path::new("a\\b/page.html"));
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
 
     let error = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
@@ -306,9 +225,9 @@ fn literal_backslash_context_component_is_rejected_not_re_split() {
         ]))
         .expect_err("a literal backslash context component must not be re-split");
 
-    assert_eq!(
-        error.message.as_ref(),
-        "HTML structural URL renderer received an invalid context artefact path 'a\\b.html': \
-         InvalidPathComponent"
+    assert!(
+        error.message.contains("InvalidPathComponent"),
+        "{}",
+        error.message
     );
 }

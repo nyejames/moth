@@ -759,6 +759,7 @@ pub struct PathSyntaxId(u32);
 #[derive(Clone, Debug, Default)]
 pub struct PathSyntaxTable {
     paths: Vec<PathSyntax>,
+    selectors: Vec<(PathSyntaxId, PathSelectorSyntax)>,
     owner_source: Option<SourceId>,
     frozen: bool,
 }
@@ -775,6 +776,8 @@ Rules:
 - The test-only `PathSyntaxId::NONE` marker is zero and means no path row; it is never a valid
   identity.
 - one authored path exists exactly once as one `PathSyntax` row
+- `selectors` is sparse and in row order. A path without an attached `::` selector has no entry, and
+  `file_selection` reports `None` for it. The row's span covers the path and its selector together
 - a path token carries the canonical `TokenTag` for the path token family plus one dense
   `PathSyntaxId` in its shape data; that tag-plus-handle vocabulary is the only path-token
   vocabulary, there is no second stable path-token shape, and there is no inline path fast path
@@ -803,6 +806,10 @@ Rules:
   already known
 - path syntax rows stay syntax-only. Semantic resource identity, filesystem resolution, output
   placement and content state belong to their own owners and never widen a `PathSyntax` row
+- a resolved file member owns its portable path, its optional content and resource identities and at
+  most one shared snapshot. A reference holds its members in one sequence in selection order. A
+  `Text` snapshot shares its allocation with the source database. A `Binary` snapshot belongs to the
+  resource registry. No consumer rereads a file
 - structural file references are classified from these dense rows during source preparation. That
   classification reads the row and its spelling only: it adds no second tokenization, no second
   expression parse and no arbitrary source-text scan, and it stores its result beside the table

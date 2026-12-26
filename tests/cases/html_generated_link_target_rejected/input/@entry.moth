@@ -1,0 +1,15 @@
+@renderer link
+[:[@/blog::hello]]
+[:[@/blog::missing]]
+[:[@/shop::hello]]
+[:[@/blog::about]]
+[:[@/blog::Hello]]
+off #= false
+[if off:[@/blog::gone]]
+[:[@/blog::gone]]
+[:[@/blog::gone]]
+[if off:[@/blog::lost]]
+[:[@/blog::("lost")]]
+[:[link]]
+missing #= @/blog::hidden
+[:[missing][@/blog::("hello")]]

@@ -63,7 +63,8 @@ fn write_project(root: &Path) -> PathBuf {
         r#"@core/html p
 @core/css right
 @builder/web/canvas as drawing_api
-@intro content as intro
+
+intro #= @intro.mtf::Content
 
 $runtime
 [:[intro]]

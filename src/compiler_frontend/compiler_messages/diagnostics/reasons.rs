@@ -466,20 +466,12 @@ pub enum InvalidConfigReason {
         value: StringId,
         expected: StringId,
     },
-    DuplicateHtmlOutputPath {
+    /// Two producers claim one output path, or one needs a directory where the other writes a file.
+    OutputPathConflict {
         output_path: StringId,
-        entry_point: StringId,
-        existing_entry_point: StringId,
-    },
-    ResourceOutputPathCollision {
-        output_path: StringId,
-        existing_origin: StringId,
-        conflicting_origin: StringId,
-    },
-    ResourceOutputPathReserved {
-        output_path: StringId,
-        origin: StringId,
-        artefact_kind: StringId,
+        producer: StringId,
+        existing_path: StringId,
+        existing_producer: StringId,
     },
     InvalidArtefactOutputPath {
         output_path: StringId,
@@ -696,6 +688,24 @@ pub enum PathKind {
     /// WHY: module-root filenames such as `@entry.moth` are fixed structural markers, not
     ///      dependency names. The module's dependency identity comes from its directory.
     LeadingAtInPathComponent,
+    /// A `*` that is not the whole stem of a final `*.ext` below a named directory.
+    InvalidPattern,
+}
+
+/// Why the `::` suffix of a file path is not a valid selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvalidFileSelectorReason {
+    /// Whitespace separates `::` from the path or from the selector.
+    Detached,
+    UnknownSelector,
+    /// `Url` as a direct selector, where the bare path already gives the URL.
+    UrlNeedsRecord,
+    RecordNeedsParentheses,
+    ArgumentsNotAllowed,
+    UnknownRepresentation,
+    DuplicateRepresentation,
+    ExpectedCommaOrClose,
+    Chained,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -733,6 +743,7 @@ pub enum InvalidDependencyClauseReason {
     ///       secondary label on the continuation comma.
     ContinuationEnteredStatement,
     BuildQualifierNotAllowed,
+    FileSelectorNotAllowed,
     ExpectedBuildQualifier,
     ExternalPackageNameRequired,
     ExternalPackageSelectionsNotAllowed,
@@ -764,6 +775,8 @@ pub enum InvalidImportPathReason {
     /// A dependency clause names a compiler-owned implicit package with no source-visible
     /// dependency surface.
     ImplicitPackage,
+    /// A `*.ext` pattern selects file values, so it names no provider.
+    FilePattern,
     CaseMismatch {
         provided: StringId,
         expected: StringId,
@@ -789,10 +802,17 @@ pub enum InvalidCompileTimePathReason {
     /// The target is the exact reserved `@config.moth` file, reached either directly or through a
     /// physical alias such as a symlink.
     ReservedConfigFile,
-    /// The target is a provider-owned input file, reached directly or through a physical alias.
-    ///
-    /// Provider-owned files supply imports and runtime assets; they have no content file value.
-    ProviderOwnedContentTarget,
+    /// The path names one content kind and its physical target has another.
+    ContentKindMismatch,
+    /// A pattern's parent names a file.
+    TargetNotDirectory,
+    /// A pattern matched a name that no quoted path could spell, or that differs from another
+    /// match only in case.
+    UnportableFileName,
+    /// Content was requested from a directory the build never compiles sources from.
+    ExcludedDirectory,
+    /// `Utf8` was requested for a file whose bytes are not valid UTF-8.
+    InvalidUtf8,
     /// The path belongs to a configured package library, not the consuming source tree.
     PackageLibraryPath,
 }
@@ -2287,6 +2307,37 @@ pub enum InvalidHtmlSlotContributionReason {
     SiteRoot,
     /// The single resource origin does not name a CSS file.
     NonCssResource,
+    /// A single-file build has no directory page to contribute routes below.
+    NeedsDirectoryBuild,
+    /// A route path contains a site root or resource URL, which has no text yet.
+    UnresolvedRoutePath,
+    /// A route path is not one portable path component.
+    InvalidRoutePath,
+    /// A generated file's path has no extension.
+    RouteFileWithoutExtension,
+}
+
+/// Why a link to a generated output has no target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GeneratedLinkReason {
+    /// The key is not one portable output name.
+    InvalidKey,
+    /// The family has a `.`, `..` or pattern component.
+    InvalidFamily,
+    /// A relative family in code which belongs to no module of the project.
+    NeedsProjectModule,
+    /// A computed key which depends on runtime values.
+    RuntimeKey,
+    /// The build has no directory site to look the output up in.
+    NoSite,
+    /// No entry page exists at the family.
+    MissingFamily,
+    /// The family's entry contributes no such output.
+    MissingKey,
+    /// An authored page has the linked address, but no entry generates it.
+    AuthoredPage,
+    /// An output exists whose name differs only in letter case.
+    CaseMismatch,
 }
 
 /// Which operand position one loop header rejected.

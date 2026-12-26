@@ -2572,6 +2572,7 @@ fn build_formatted_markdown_fixture(string_table: &mut StringTable) -> FinalView
             TemplateTirPhase::Parsed,
             context,
             &style,
+            None,
             string_table,
         )
         .expect("TIR formatter should succeed")

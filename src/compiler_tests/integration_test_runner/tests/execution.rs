@@ -640,7 +640,7 @@ fn synthetic_single_file_moth_template_uses_implicit_html_package() {
         ("selected page.moth", true),
     ] {
         let mut fixture = EntryFixture::new(
-            "intro #= @docs/intro.mtf\n\
+            "intro #= @docs/intro.mtf::Content\n\
              [$html: [intro]]\n",
             false,
         );
@@ -775,8 +775,6 @@ fn synthetic_entry_modes_reject_local_claims_below_reserved_package_roots() {
     let html_clause = "@core/html p";
     let html_collisions = [
         ("core.moth", "p #String = \"local core\"\n"),
-        ("core.mtf", "[:local core content]\n"),
-        ("core.md", "Local core content\n"),
         ("Core.moth", "p #String = \"case-only local core\"\n"),
     ];
 
@@ -805,9 +803,7 @@ fn synthetic_entry_modes_reject_local_claims_below_reserved_package_roots() {
                 &fixture,
                 local_file,
                 local_file
-                    .strip_suffix(".mtf")
-                    .or_else(|| local_file.strip_suffix(".moth"))
-                    .or_else(|| local_file.strip_suffix(".md"))
+                    .strip_suffix(".moth")
                     .expect("collision fixture should carry a recognized source extension"),
                 &format!("{entry_mode} with {local_file}"),
             );

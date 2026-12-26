@@ -1,0 +1,5 @@
+$export
+YearRow = (path String)
+
+$export
+years_only #[YearRow] = [loop [2026, 2027] |year|:[YearRow(path = cast year)]]

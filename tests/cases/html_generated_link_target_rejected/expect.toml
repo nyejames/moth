@@ -1,0 +1,172 @@
+entry = "."
+
+# Every link which reaches the site is checked against the generated outputs, at its authored place. Repeated links
+# are reported at each live use, never at an inactive one. A link from a
+# package is reported where the site uses it, and so is one
+# beside a computed key which could have written it.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 1
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 2
+reason = "generated_link.missing_family"
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 3
+reason = "generated_link.authored_page"
+path = "input/@entry.moth"
+line = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 4
+reason = "generated_link.case_mismatch"
+path = "input/@entry.moth"
+line = 6
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 5
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 6
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 10
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 7
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 12
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 8
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 13
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 9
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 15
+column = 2
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 10
+reason = "generated_link.missing_key"
+path = "input/blog/@entry.moth"
+line = 5
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 11
+reason = "generated_link.missing_key"
+path = "input/blog/@entry.moth"
+line = 7
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095", "MOTH-RULE-0095"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 1
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 3
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 2
+reason = "generated_link.missing_family"
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 3
+reason = "generated_link.authored_page"
+path = "input/@entry.moth"
+line = 5
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 4
+reason = "generated_link.case_mismatch"
+path = "input/@entry.moth"
+line = 6
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 5
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 9
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 6
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 10
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 7
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 12
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 8
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 13
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 9
+reason = "generated_link.missing_key"
+path = "input/@entry.moth"
+line = 15
+column = 2
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 10
+reason = "generated_link.missing_key"
+path = "input/blog/@entry.moth"
+line = 5
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 11
+reason = "generated_link.missing_key"
+path = "input/blog/@entry.moth"
+line = 7

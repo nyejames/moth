@@ -246,7 +246,11 @@ fn stage0_loads_asset_sources_and_preserves_deterministic_input_order() {
         "[in project_name:docs]\n",
     )
     .expect("should write config");
-    fs::write(src.join("@entry.moth"), "@intro\n@notes\n[:entry]\n").expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "intro #= @intro.mtf::Content\nnotes #= @notes.md::Content\n[:entry]\n",
+    )
+    .expect("should write entry");
     fs::write(src.join("intro.mtf"), "moth template body\n").expect("should write moth template");
     fs::write(src.join("notes.md"), "# Markdown body\n").expect("should write markdown");
 
@@ -259,9 +263,7 @@ fn stage0_loads_asset_sources_and_preserves_deterministic_input_order() {
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -274,58 +276,6 @@ fn stage0_loads_asset_sources_and_preserves_deterministic_input_order() {
         vec!["@entry.moth", "intro.mtf", "notes.md"]
     );
     assert!(modules[0].prepared.contains_moth_template);
-}
-
-#[test]
-fn stage0_parallel_missing_source_loading_preserves_input_order() {
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-
-    let source_paths = (0..super::source_discovery::STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES)
-        .map(|index| {
-            let path = root.join(format!("asset_{index}.md"));
-            fs::write(&path, format!("# Asset {index}\n")).expect("should write markdown asset");
-            path
-        })
-        .collect::<Vec<_>>();
-    let mut string_table = StringTable::new();
-
-    let (source_files, input_files) = load_missing_source_paths_for_test(
-        source_paths,
-        crate::builder_surface::SourceFileKind::PlainMarkdown,
-        &mut string_table,
-    )
-    .expect("parallel missing source loading should pass");
-
-    let loaded_names = input_files
-        .iter()
-        .map(|input| {
-            source_files
-                .get(input.source_id())
-                .and_then(|identity| identity.canonical_os_path.as_deref())
-                .and_then(Path::to_str)
-                .and_then(|path| Path::new(path).file_name())
-                .and_then(OsStr::to_str)
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect::<Vec<_>>();
-    let expected_names = (0..super::source_discovery::STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES)
-        .map(|index| format!("asset_{index}.md"))
-        .collect::<Vec<_>>();
-
-    assert_eq!(loaded_names, expected_names);
-    for (index, input_file) in input_files.iter().enumerate() {
-        assert!(
-            matches!(input_file.source, PreparedSourceKind::Deferred),
-            "missing-source loading should produce deferred inputs"
-        );
-        let source_code = source_files
-            .retained_text(input_file.source_id())
-            .expect("loaded source should retain its snapshot");
-        let expected_source = format!("# Asset {index}\n");
-        assert_eq!(source_code, expected_source);
-    }
 }
 
 #[test]
@@ -426,83 +376,6 @@ fn stage0_serial_missing_source_load_retains_siblings_and_finalizes_failures() {
     assert!(
         host_path.ends_with("z_first_missing.md"),
         "the first input-order read failure should be reported first: {host_path:?}"
-    );
-}
-
-#[test]
-fn stage0_parallel_missing_source_load_retains_siblings_and_finalizes_failures() {
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-    let source_count = super::source_discovery::STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES;
-    let source_paths = (0..source_count)
-        .map(|index| {
-            let path = root.join(format!("asset_{index}.md"));
-            if index != 1 && index != source_count - 1 {
-                fs::write(&path, format!("# Asset {index}\n"))
-                    .expect("should write parallel source");
-            }
-            path
-        })
-        .collect::<Vec<_>>();
-    let mut string_table = StringTable::new();
-
-    let (prepared_failure, source_files) =
-        match load_missing_source_paths_with_registered_paths_for_test(
-            source_paths.clone(),
-            SourceFileKind::PlainMarkdown,
-            &mut string_table,
-        ) {
-            Ok(_) => panic!("parallel missing-source failures should be reported"),
-            Err((failure, Some(source_files))) => (failure, *source_files),
-            Err((failure, None)) => {
-                panic!("parallel loading should retain its finalized source owner: {failure:?}")
-            }
-        };
-    let mut source_ids = Vec::with_capacity(source_paths.len());
-    for (index, path) in source_paths.iter().enumerate() {
-        let source_id = source_files
-            .get_by_canonical_path(path)
-            .expect("every parallel source should retain its registration slot")
-            .id;
-        source_ids.push(source_id);
-        if index == 1 || index == source_count - 1 {
-            assert!(
-                source_files.retained_text(source_id).is_none(),
-                "failed source {index} must not create a loaded record"
-            );
-            assert!(
-                source_files.source_load_error(source_id).is_some(),
-                "failed source {index} must finalize its slot"
-            );
-        } else {
-            assert_eq!(
-                source_files.retained_text(source_id),
-                Some(format!("# Asset {index}\n").as_str()),
-                "successful source {index} must survive a sibling failure"
-            );
-            assert!(source_files.source_load_error(source_id).is_none());
-        }
-    }
-
-    let boundary = prepared_failure_result::<()>(
-        prepared_failure,
-        Some(Arc::new(source_files)),
-        &string_table,
-    );
-    let Err(errors) = boundary else {
-        panic!("parallel source loading should retain its infrastructure causes");
-    };
-    let error = errors
-        .iter()
-        .next()
-        .expect("the parallel read failure should retain the infrastructure error lane");
-    let host_path = error
-        .host_path
-        .as_deref()
-        .expect("file errors should retain their host path");
-    assert!(
-        host_path.ends_with("asset_1.md"),
-        "parallel failures should be reported in deterministic input order: {host_path:?}"
     );
 }
 
@@ -1524,7 +1397,7 @@ fn scoped_support_package_is_visible_by_name_to_owner_and_sibling_descendant() {
 }
 
 #[test]
-fn recognized_source_stem_collision_is_ambiguous_without_extension_precedence() {
+fn a_dependency_selects_moth_source_beside_same_stem_content() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
     let src = root.join("src");
@@ -1535,9 +1408,10 @@ fn recognized_source_stem_collision_is_ambiguous_without_extension_precedence() 
         "[in project_name:docs]\n",
     )
     .expect("should write config");
-    fs::write(src.join("@entry.moth"), "@HELPER\n[:page]\n").expect("should write root");
+    fs::write(src.join("@entry.moth"), "@helper value\n[:page]\n").expect("should write root");
     fs::write(src.join("helper.moth"), "value #= 1\n").expect("should write Moth source");
-    fs::write(src.join("Helper.md"), "# Helper\n").expect("should write Markdown source");
+    fs::write(src.join("helper.md"), "# Helper\n").expect("should write Markdown source");
+    fs::write(src.join("helper.mtf"), "helper\n").expect("should write template source");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -1547,16 +1421,18 @@ fn recognized_source_stem_collision_is_ambiguous_without_extension_precedence() 
         &style_directives,
     )
     .expect("config should parse");
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
-    let failure = discover_modules_for_test(&config, &resolver, &style_directives);
+    let modules = successful_compilation_value(discover_modules_for_test(
+        &config,
+        &resolver,
+        &style_directives,
+    ));
+    let modules: Vec<_> = modules.waves().iter().flatten().collect();
     assert_eq!(
-        first_error_diagnostic(&failure).descriptor().code,
-        "MOTH-IMPORT-0006"
+        module_prepared_source_names(modules[0]),
+        vec!["@entry.moth", "helper.moth"]
     );
-    assert_primary_span_text(&failure, &src.join("@entry.moth"), "@HELPER");
 }
 
 fn reserved_claim_resolver(config: &Config) -> ProjectPathResolver {
@@ -1565,7 +1441,6 @@ fn reserved_claim_resolver(config: &Config) -> ProjectPathResolver {
         root.clone(),
         root,
         PreparedSourcePackageRoots::default(),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     )
 }
@@ -1669,12 +1544,6 @@ fn reserved_package_root_claims_follow_importable_namespace_entries() {
             vec![("core.moth", "value #= 1\n")],
             "core",
             "core.moth",
-        ),
-        (
-            "template helper source",
-            vec![("builder.mtf", "[:local builder]\n")],
-            "builder",
-            "builder.mtf",
         ),
         (
             "helper below reserved folder",
@@ -2120,7 +1989,11 @@ fn stage0_consumes_moth_tokens_into_retained_header_syntax() {
         "[in project_name:docs]\n",
     )
     .expect("should write config");
-    fs::write(src.join("@entry.moth"), "@helper\n@intro\n[:entry]\n").expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "@helper\nintro #= @intro.mtf::Content\n[:entry]\n",
+    )
+    .expect("should write entry");
     fs::write(src.join("helper.moth"), "value #= 42\n").expect("should write helper");
     fs::write(src.join("intro.mtf"), "moth template body\n").expect("should write moth template");
     fs::write(src.join("notes.md"), "# Markdown body\n").expect("should write markdown");
@@ -2134,9 +2007,7 @@ fn stage0_consumes_moth_tokens_into_retained_header_syntax() {
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let (modules, source_files) = successful_compilation_value(
         discover_modules_and_source_files_for_test(&config, &resolver, &style_directives),
@@ -2174,7 +2045,7 @@ fn stage0_consumes_moth_tokens_into_retained_header_syntax() {
             .file_dependency_clauses_by_source
             .get(entry_logical_path)
             .map(Vec::len),
-        Some(2),
+        Some(1),
         "the consumed Moth token payload should produce retained entry dependency facts"
     );
 }
@@ -2618,9 +2489,9 @@ fn check_only_nested_template_occurrence_reaches_the_canonical_provider_binding(
     let root = _tmp_root.path().to_path_buf();
     let child = write_check_only_template_provider_fixture(&root);
 
-    fs::write(root.join("@entry.moth"), "body #= [@intro content]\n")
+    fs::write(root.join("@entry.moth"), "body #= [@intro.mtf::Content]\n")
         .expect("should write canonically reached consumer");
-    fs::write(root.join("orphan.moth"), "body #= @intro.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @intro.mtf::Content\n")
         .expect("should write check-only consumer");
     fs::write(root.join("intro.mtf"), "[@child button(\"mtf\")]\n")
         .expect("should write nested template");
@@ -2736,7 +2607,7 @@ fn check_only_same_module_content_clause_prepares_and_binds_its_nested_provider(
         .expect("should write canonically reached entry");
     fs::write(
         root.join("orphan.moth"),
-        "@intro content as page_content\nbody #= [page_content]\n",
+        "page_content #= @intro.mtf::Content\nbody #= [page_content]\n",
     )
     .expect("should write check-only consumer");
     fs::write(root.join("intro.mtf"), "[@child button(\"mtf\")]\n")
@@ -2800,9 +2671,9 @@ fn check_only_nested_template_chain_reaches_the_provider_once() {
 
     fs::write(root.join("@entry.moth"), "value = 1\n")
         .expect("should write canonically reached entry");
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("outer.mtf"), "[@inner content]\n")
+    fs::write(root.join("outer.mtf"), "[@inner.mtf::Content]\n")
         .expect("should write first nested template");
     fs::write(root.join("inner.mtf"), "[@child button(\"mtf\")]\n")
         .expect("should write provider-selecting template");
@@ -2857,64 +2728,6 @@ fn check_only_nested_template_chain_reaches_the_provider_once() {
     );
 }
 
-/// WHAT: an extensionless authored clause names a same-module `.mtf`, which must join the
-///       content lane and contribute that content's provider binding.
-/// WHY:  the removed content lane accepted only structural file values, so an extensionless
-///       clause to `.mtf` was pushed into the Moth lane and failed the graph inventory check.
-#[test]
-fn check_only_extensionless_clause_to_nested_template_reaches_its_provider() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let child = write_check_only_template_provider_fixture(&root);
-
-    fs::write(root.join("@entry.moth"), "value = 1\n")
-        .expect("should write canonically reached entry");
-    fs::write(root.join("orphan.moth"), "@intro\nbody #= 1\n")
-        .expect("should write extensionless check-only consumer");
-    fs::write(root.join("intro.mtf"), "[@child button(\"mtf\")]\n")
-        .expect("should write provider-selecting template");
-
-    let mut config = Config::new(root.clone());
-    let style_directives = test_style_directives();
-    parse_project_config_for_test(
-        &mut config,
-        &root.join(settings::CONFIG_FILE_NAME),
-        &style_directives,
-    )
-    .expect("config should parse");
-    let resolver = configured_resolver(&config);
-
-    let (schedule, _graph, source_tree_index, _source_files, _string_table) =
-        discover_modules_and_graph_for_test_with_check_only(
-            &config,
-            &resolver,
-            &style_directives,
-            true,
-        );
-    let (_waves, _canonical_bindings, _package_dependencies, check_only_jobs) =
-        schedule.into_parts();
-
-    let canonical_child = fs::canonicalize(&child).expect("child should canonicalize");
-    let child_id = source_tree_index
-        .module_identities()
-        .module_id_for_directory(&canonical_child)
-        .expect("child module should be a graph node");
-
-    assert_eq!(check_only_jobs.len(), 1);
-    let job = &check_only_jobs[0];
-    assert_eq!(
-        job.provider_bindings.len(),
-        1,
-        "the extensionless clause must reach the nested provider"
-    );
-    assert_eq!(job.provider_bindings[0].provider_module_id, child_id);
-    assert_eq!(
-        check_only_prepared_file_names(job),
-        vec!["intro.mtf".to_owned(), "orphan.moth".to_owned()],
-        "the extensionless target must be prepared once in the content lane"
-    );
-}
-
 /// WHAT: a routed provider reached only by an unreached owned source publishes exactly one
 ///       job-local binding and no canonical graph edge or canonical source preparation.
 /// WHY:  an unrouted parity fixture that also has a canonical edge cannot detect duplicate
@@ -2931,7 +2744,7 @@ fn check_only_routed_occurrence_publishes_one_binding_without_canonical_membersh
     .expect("should write routed child root");
     fs::write(root.join("@entry.moth"), "value = 1\n")
         .expect("should write canonically reached entry");
-    fs::write(root.join("orphan.moth"), "body #= @intro.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @intro.mtf::Content\n")
         .expect("should write check-only consumer");
     fs::write(root.join("intro.mtf"), "[@child/forms button(\"mtf\")]\n")
         .expect("should write routed provider selection");
@@ -3027,7 +2840,7 @@ fn check_only_nested_template_external_provider_state_stays_job_local() {
     .expect("should write config");
     fs::write(root.join("@entry.moth"), "value = 1\n")
         .expect("should write canonically reached entry");
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
     fs::write(root.join("outer.mtf"), "[@app.js one]\n")
         .expect("should write provider-selecting template");
@@ -3104,7 +2917,7 @@ fn check_only_nested_template_records_a_registered_source_package_dependency() {
     .expect("should write config");
     fs::write(project.join("@entry.moth"), "value = 1\n")
         .expect("should write canonically reached entry");
-    fs::write(project.join("orphan.moth"), "body #= @intro.mtf\n")
+    fs::write(project.join("orphan.moth"), "body #= @intro.mtf::Content\n")
         .expect("should write check-only consumer");
     fs::write(
         project.join("intro.mtf"),

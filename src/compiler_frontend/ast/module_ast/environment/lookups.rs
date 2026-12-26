@@ -96,7 +96,6 @@ pub(crate) struct AstModuleLookups {
     /// makes that a hash lookup instead of retaining a second declaration vector beside the
     /// indexed declaration table.
     pub(crate) resolved_module_constants: Rc<ResolvedConstantSet>,
-    pub(crate) builtin_struct_ast_nodes: Vec<AstNode>,
 
     // Resolved nominal-type side tables.
     // WHY: these are populated as declarations are processed and are then frozen for body emission.

@@ -18,6 +18,8 @@
 //! carries source diagnostics when authored input exceeds a compact HIR store capacity; other
 //! source failures are emitted by AST or earlier stages.
 
+use crate::compiler_frontend::compiler_messages::GeneratedLinkReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use std::num::NonZeroU32;
 
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -1558,6 +1560,15 @@ impl<'a> HirBuilder<'a> {
         expr_type_id: FrontendTypeId,
         span: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
+        // Every compile-time key has folded before lowering.
+        if let BuiltinCastPolicyId::StringToGeneratedLink(_) = policy {
+            return Err(project_config::invalid_generated_link(
+                GeneratedLinkReason::RuntimeKey,
+                None,
+                *span,
+            )
+            .into());
+        }
         let mut prelude = Vec::new();
         let source = self.lower_child_expression_for_parent(&mut prelude, source)?;
 

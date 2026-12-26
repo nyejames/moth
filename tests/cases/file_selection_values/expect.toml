@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "a.txt<text\nchanged|4|263|b.dat|3\n (a.txt) (b.dat)\nhi p s\nz"

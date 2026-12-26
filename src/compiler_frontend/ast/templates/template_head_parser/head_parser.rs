@@ -45,6 +45,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_qualified_refer
 use crate::compiler_frontend::ast::field_access::{
     StoredTemplateUse, materialize_constant_template_expression,
 };
+use crate::compiler_frontend::ast::file_value_resolution::generated_link_has_computed_key;
 use crate::compiler_frontend::ast::file_value_resolution::{
     FileContentSource, file_content_source,
 };
@@ -2220,7 +2221,8 @@ fn parse_head_items(
                 match qualified_path_status(context, path_id) {
                     // Ordinary file values keep the existing Stage 0 value-position lane.
                     QualifiedPathStatus::FileValue
-                        if !single_expression_child
+                        if !generated_link_has_computed_key(token_stream, path_id)?
+                            && !single_expression_child
                             && head_use == StoredTemplateUse::TEMPLATE_HEAD =>
                     {
                         push_template_head_path_expression(

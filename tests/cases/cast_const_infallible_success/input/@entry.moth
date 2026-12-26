@@ -1,4 +1,65 @@
+@archive years_only
+
+Year = (path String, label String)
+
+Listing = (
+    path String,
+:
+    Page = (title String),
+    File = (content String),
+)
+
+Small = (value U8)
+
+years #[I32] = [2024, 2025]
+
 label #String = cast 42
+paired #[Year] = [loop years |year|:[Year(path = cast year, label = [: year [year]])]]
+listed #[Listing] = [loop years |year|:[Listing::Page(path = cast year, title = "Archive")]]
+
+path_of {listing Listing -> String:
+    return if listing {
+        case Page |title|: then [:[title] [listing.path]]
+        case File |content|: then content
+    }
+}
+
+-- A cast which can fail stays recoverable in a runtime body.
+recovered {-> [Small], Error!:
+    return [loop [1, 300] |n|:[Small(value = cast n)]]
+}
+
+-- The cast is total but its operand is not, so the body keeps both at runtime.
+summed {-> [Year], Error!:
+    return [loop [1, 2147483647] |n|:[Year(path = cast (n + 1), label = "")]]
+}
+
+-- Runtime text can read a member of the value it constructs.
+members {-> String:
+    return [:[loop years |year|:([Year(path = cast year, label = "").path])]]
+}
 
 $runtime
 [: const cast label: [label]]
+
+$runtime
+[:[loop paired |year|:([year.path]=[year.label])]]
+
+$runtime
+[:[loop listed |listing|:([path_of(listing)])]]
+
+$runtime
+[:[loop years_only |year|:([year.path])]]
+
+smalls = recovered() catch then [Small(9)]
+
+$runtime
+[:[loop smalls |small|:([small.value])]]
+
+sums = summed() catch then [Year(path = "7", label = "")]
+
+$runtime
+[:[loop sums |sum|:([sum.path])]]
+
+$runtime
+[..members()]

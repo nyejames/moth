@@ -51,7 +51,7 @@ use crate::compiler_frontend::source_packages::root_file::{
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::counter_observation;
-use crate::projects::settings::{CONFIG_FILE_NAME, Config};
+use crate::projects::settings::{CONFIG_FILE_NAME, Config, LANGUAGE_SOURCE_EXTENSION};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -262,7 +262,6 @@ struct DiscoveredModuleRecord {
 struct DiscoveredSourceCandidate {
     canonical_path: PathBuf,
     classification: SourceClassification,
-    supported: bool,
     logical_candidate_path: String,
     /// The discovered module-root surface role, retained before canonicalization.
     ///
@@ -408,7 +407,6 @@ fn source_kind_from_classification(classification: &SourceClassification) -> Sou
 pub(crate) struct SourceRecord {
     canonical_path: PathBuf,
     classification: SourceClassification,
-    supported: bool,
     logical_identity: SourceLogicalIdentity,
     ownership: SourceOwnership,
 }
@@ -424,16 +422,6 @@ impl SourceRecord {
     /// target is an explicit provider-owned input, not a compiler semantic file.
     pub(crate) fn classification(&self) -> &SourceClassification {
         &self.classification
-    }
-
-    /// Whether this source's extension is supported by the active builder.
-    ///
-    /// `.moth` and `.mtf` are compiler-supported under every builder. A recognized optional kind
-    /// (plain Markdown) is supported only when the builder selected it. The namespace checks this
-    /// flag to produce `UnsupportedSourceFileKind` diagnostics for recognized but unsupported
-    /// dependencies without a filesystem probe.
-    pub(crate) fn supported(&self) -> bool {
-        self.supported
     }
 
     pub(crate) fn logical_identity(&self) -> &SourceLogicalIdentity {
@@ -456,7 +444,6 @@ impl SourceRecord {
 struct ClassifiedSource {
     canonical_path: PathBuf,
     classification: SourceClassification,
-    supported: bool,
     logical_identity: SourceLogicalIdentity,
     ownership: SourceOwnership,
 }
@@ -518,6 +505,8 @@ pub(crate) struct SourceTreeIndex {
     /// WHY: file-value resolution borrows its canonical path from the owning source database, so
     ///      this ID is the single carried identity rather than another path copy.
     config_source_id: Option<SourceId>,
+    /// The content kinds the active builder prepares. Every recognised kind is indexed.
+    source_file_kinds: SourceFileKindRegistry,
     module_identities: ModuleIdentityTable,
     sources: Vec<SourceRecord>,
     owned_source_indices: Vec<Vec<SourceRecordIndex>>,
@@ -949,11 +938,11 @@ impl SourceTreeIndex {
                 }
 
                 // A `@config.moth` symlink may resolve through another authored name such as
-                // `project.moth` or a `project.mtf` alias. That visible alias is skipped so the
+                // `project.moth`. That visible alias is skipped so the
                 // build-only config source keeps its identity instead of claiming the reserved
                 // `@project` namespace; a genuine project source still reaches the rejection.
                 let claims_project_globals =
-                    source_stem_from_file_name(file_name).is_some_and(claims_project_globals_name);
+                    moth_source_stem(file_name).is_some_and(claims_project_globals_name);
                 if reserves_project_globals && directory == entry_root && claims_project_globals {
                     // An ordinary entry compares its listed path; a symlink resolves once here.
                     // Either the alias is the build-only config source and leaves admission, or
@@ -994,18 +983,9 @@ impl SourceTreeIndex {
                 }
 
                 let is_module_root = file_name_is_module_root_file(file_name);
-                let source_kind = recognized_source_kind(file_name);
-                let source_supported = source_kind.is_some_and(|kind| {
-                    source_file_kinds
-                        .kind_for_extension(kind.extension())
-                        .is_some()
-                });
-                let provider_extension = source_kind
-                    .is_none()
-                    .then(|| {
-                        provider_owned_extension_for_file(file_name, external_import_providers)
-                    })
-                    .flatten();
+                let mut source_kind = recognized_source_kind(file_name);
+                let mut provider_extension =
+                    provider_owned_extension_for_file(file_name, external_import_providers);
 
                 // A file that is neither a module root, a compiler-recognized source, nor an
                 // explicit provider-owned file needs no canonical path and contributes no
@@ -1056,11 +1036,24 @@ impl SourceTreeIndex {
                     continue;
                 }
 
+                // A linked file is the kind its physical name says, so a link cannot turn an
+                // ordinary file into source. A module root link keeps its authored role instead.
+                if !is_module_root && listed_type.is_none() {
+                    let physical_name = canonical_path.file_name().and_then(|name| name.to_str());
+                    source_kind = physical_name.and_then(recognized_source_kind);
+                    provider_extension = physical_name.and_then(|name| {
+                        provider_owned_extension_for_file(name, external_import_providers)
+                    });
+                }
+
                 // Authored module roots never supply dependency names: names come from the
                 // containing module directory or registered package identity. Registering a
                 // root's filename stem here would invent a collision with an unrelated asset
                 // directory such as `@mod`.
-                if !is_module_root && let Some(stem) = source_stem_from_file_name(file_name) {
+                if !is_module_root
+                    && source_kind == Some(SourceFileKind::Moth)
+                    && let Some(stem) = moth_source_stem(file_name)
+                {
                     source_files_by_stem.insert(stem.to_owned(), file_name.to_owned());
                 }
 
@@ -1070,7 +1063,6 @@ impl SourceTreeIndex {
                     recognized_candidates.push(DiscoveredSourceCandidate {
                         canonical_path: canonical_path.clone(),
                         classification: SourceClassification::CompilerSemantic(kind),
-                        supported: source_supported,
                         logical_candidate_path,
                         root_role: is_module_root
                             .then(|| module_root_role_for_file_name(file_name))
@@ -1087,7 +1079,6 @@ impl SourceTreeIndex {
                     recognized_candidates.push(DiscoveredSourceCandidate {
                         canonical_path: canonical_path.clone(),
                         classification: SourceClassification::ProviderOwned(extension),
-                        supported: true,
                         logical_candidate_path,
                         root_role: None,
                         is_physical_entry: canonical_path == path,
@@ -1286,6 +1277,7 @@ impl SourceTreeIndex {
             package_identity: boundary_package,
             package_set_membership,
             config_source_id,
+            source_file_kinds: source_file_kinds.clone(),
             module_identities,
             sources,
             owned_source_indices,
@@ -1331,9 +1323,6 @@ impl SourceTreeIndex {
             };
             let Some(directory_identity) = entry.directory_identity else {
                 if let Some(stem) = ordinary_helper_source_stem(&entry.listed_name) {
-                    // Ordinary supported sources may use a `+` stem (`+notes.mtf` contributes
-                    // `+notes`); canonical root files and invalid markers keep no helper
-                    // identity.
                     if !has_module_topology
                         && reserved_root_claim.is_none()
                         && reserved_package_namespace_claim_root(stem).is_some()
@@ -1537,6 +1526,10 @@ impl SourceTreeIndex {
     #[cfg(test)]
     pub(crate) fn sources(&self) -> &[SourceRecord] {
         &self.sources
+    }
+
+    pub(super) fn source_file_kinds(&self) -> &SourceFileKindRegistry {
+        &self.source_file_kinds
     }
 
     pub(super) fn package_libraries(&self) -> &[ValidatedPackageLibrary] {
@@ -2084,37 +2077,39 @@ fn package_parent_matches(parent: &str, relative_directory: &Path) -> bool {
         && components.next().is_none()
 }
 
-/// Extract the dependency-name stem from a compiler-recognized source file name.
+/// The dependency name a Moth source file claims. Other source kinds declare nothing.
 ///
 /// The caller must have already validated `file_name` as UTF-8 so that extension and stem
 /// extraction can never silently skip a non-UTF-8 component.
-fn source_stem_from_file_name(file_name: &str) -> Option<&str> {
+fn moth_source_stem(file_name: &str) -> Option<&str> {
     let path = Path::new(file_name);
-    let extension = path.extension().and_then(|extension| extension.to_str())?;
-    SourceFileKind::from_extension(extension)?;
+    if path
+        .extension()
+        .is_none_or(|extension| extension != LANGUAGE_SOURCE_EXTENSION)
+    {
+        return None;
+    }
     path.file_stem().and_then(|stem| stem.to_str())
 }
 
 /// The extensionless dependency name of one ordinary helper source.
 ///
-/// WHAT: returns the stem for every recognized source kind except module-root spellings and
-/// invalid `@`/`+`/`#` `.moth` markers.
+/// WHAT: returns the stem of a Moth source except module-root spellings and invalid
+/// `@`/`+`/`#` markers.
 /// WHY: the synthetic key scan and the reserved-directory claim walk must agree on which files
-/// own importable helper identities; `+notes.mtf` remains an ordinary source named `+notes`.
+/// own importable helper identities.
 fn ordinary_helper_source_stem(file_name: &str) -> Option<&str> {
     if file_name.starts_with('@') || file_name_is_invalid_module_root_marker(file_name) {
         return None;
     }
-    source_stem_from_file_name(file_name)
+    moth_source_stem(file_name)
 }
 
 /// Resolve the compiler-recognized source kind for one validated UTF-8 file name.
 ///
 /// Returns `Some(kind)` for every recognized extension (`moth`, `mtf`, `md`) regardless of
-/// whether the project's `SourceFileKindRegistry` supports it. The discovery pass computes
-/// `supported` by asking the registry for the extension's kind, so the index can surface
-/// recognized-but-unsupported optional files for structured dependency diagnostics without a
-/// filesystem probe during dependency resolution.
+/// whether the project's `SourceFileKindRegistry` supports it. File-value resolution checks
+/// support when a selection asks for content.
 fn recognized_source_kind(file_name: &str) -> Option<SourceFileKind> {
     let extension = Path::new(file_name)
         .extension()
@@ -2205,9 +2200,7 @@ fn classify_owned_sources(
 ) -> Result<Vec<ClassifiedSource>, InfrastructureFailure> {
     // Two visible entries can resolve to one physical source (a root symlink and its target, or
     // two aliases). Retain one record and prefer, in order, the discovered root surface role, the
-    // canonical physical entry itself, then the first visible spelling. The physical entry owns
-    // the bytes and therefore its recognised kind; an alias to an otherwise unrecognised physical
-    // filename falls back to its own classification.
+    // canonical physical entry itself, then the first visible spelling.
     let mut candidates =
         Vec::<DiscoveredSourceCandidate>::with_capacity(recognized_candidates.len());
     let mut position_by_canonical = FxHashMap::<PathBuf, usize>::default();
@@ -2259,7 +2252,6 @@ fn classify_owned_sources(
         classified.push(ClassifiedSource {
             canonical_path: candidate.canonical_path,
             classification: candidate.classification,
-            supported: candidate.supported,
             logical_identity: SourceLogicalIdentity::Owned(stable_identity),
             ownership: SourceOwnership::Owned(module_id),
         });
@@ -2275,7 +2267,6 @@ fn unrooted_classified(candidate: DiscoveredSourceCandidate) -> ClassifiedSource
     ClassifiedSource {
         canonical_path: candidate.canonical_path,
         classification: candidate.classification,
-        supported: candidate.supported,
         logical_identity: SourceLogicalIdentity::Unrooted(logical_path),
         ownership: SourceOwnership::Unrooted,
     }
@@ -2354,7 +2345,6 @@ fn build_source_inventory(
         sources.push(SourceRecord {
             canonical_path: source.canonical_path,
             classification: source.classification,
-            supported: source.supported,
             logical_identity: source.logical_identity,
             ownership: source.ownership,
         });

@@ -9,7 +9,10 @@ use crate::projects::dev_server::sse;
 use crate::projects::dev_server::state::{
     BuildState, DevServerState, RuntimeReportCategory, RuntimeReportKey,
 };
-use crate::projects::dev_server::static_files::{self, ResolvedRequest, ResolvedRequestKind};
+use crate::projects::dev_server::static_files::{
+    self, ResolvedRequest, ResolvedRequestKind, launch_path,
+};
+use crate::projects::dev_server::{EVENTS_ENDPOINT, PING_ENDPOINT, RUNTIME_REPORT_ENDPOINT};
 use crate::projects::routing::{is_bare_origin_request, origin_root_url, strip_origin_prefix};
 use saying::say;
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
@@ -62,8 +65,7 @@ fn handle_connection_with_timeouts(
                 .expect("dev-server host bug: build-state lock poisoned");
             strip_origin_prefix(request_path, &build_state.html_site_config.origin)
         };
-        if request.method == "POST" && site_local_path.as_deref() == Some("/__moth/runtime-report")
-        {
+        if request.method == "POST" && site_local_path.as_deref() == Some(RUNTIME_REPORT_ENDPOINT) {
             return handle_runtime_report(&mut stream, &mut reader, &request, &state);
         }
 
@@ -100,8 +102,8 @@ fn handle_connection_with_timeouts(
             GetResponse::Static(PreparedResponse::redirect(location))
         } else if let Some(site_local_path) = strip_origin_prefix(request_path, origin) {
             match site_local_path.as_str() {
-                "/__moth/events" => GetResponse::Events,
-                "/__moth/ping" => GetResponse::Static(PreparedResponse::text(
+                EVENTS_ENDPOINT => GetResponse::Events,
+                PING_ENDPOINT => GetResponse::Static(PreparedResponse::text(
                     "200 OK",
                     "text/plain; charset=utf-8",
                     "ok",
@@ -590,17 +592,26 @@ fn prepare_static_response(
     );
     let (resolved_path, resolved_kind) = match resolved_request {
         ResolvedRequest::File { path, kind } => (path, kind),
-        ResolvedRequest::MissingEntryPage if !build_state.last_build_ok => {
+        // The site root shows why it has no page yet.
+        ResolvedRequest::NotFound if request_path == "/" && !build_state.last_build_ok => {
             return failed_build_response(build_state);
         }
-        ResolvedRequest::MissingEntryPage => {
-            let error_page = render_runtime_error_page(
-                "Missing Entry Page",
-                "Build did not produce a HTML entry page for '/'.",
-                &build_state.html_site_config.origin,
-                build_state.last_build_version,
+        // A reader who watched the first build fail here still needs the way to the launch page.
+        ResolvedRequest::NotFound
+            if request_path == "/" && build_state.entry_page_rel.is_some() =>
+        {
+            let config = &build_state.html_site_config;
+            let launch = launch_path(build_state.entry_page_rel.as_deref(), config);
+            return PreparedResponse::text(
+                "404 NOT FOUND",
+                "text/html; charset=utf-8",
+                render_runtime_error_page(
+                    "No Page Here",
+                    &format!("This site has no page at its root. It starts at {launch}"),
+                    &config.origin,
+                    build_state.last_build_version,
+                ),
             );
-            return PreparedResponse::text("200 OK", "text/html; charset=utf-8", error_page);
         }
         ResolvedRequest::MalformedPath => {
             return PreparedResponse::text(
@@ -621,15 +632,6 @@ fn prepare_static_response(
         }
     };
 
-    // Failed builds replace page requests and direct HTML asset requests with diagnostics, but
-    // keep their last-good non-HTML assets served.
-    let content_type = static_files::content_type_for_path(&resolved_path);
-    let is_html = resolved_kind == ResolvedRequestKind::PageHtml
-        || static_files::is_html_content_type(content_type);
-    if !build_state.last_build_ok && is_html {
-        return failed_build_response(build_state);
-    }
-
     let relative_path = match resolved_path.strip_prefix(&build_state.output_dir) {
         Ok(relative_path) => relative_path,
         Err(_) => {
@@ -640,6 +642,16 @@ fn prepare_static_response(
             );
         }
     };
+    // Failed builds replace page requests and direct HTML asset requests with diagnostics, but
+    // keep their other last-good outputs served.
+    let content_type = static_files::content_type_for_path(&resolved_path);
+    let is_html = (resolved_kind == ResolvedRequestKind::PageHtml
+        || static_files::is_html_content_type(content_type))
+        && !build_state.served_generated_html.contains(relative_path);
+    if !build_state.last_build_ok && is_html {
+        return failed_build_response(build_state);
+    }
+
     let Some(body) = build_state.served_artifacts.get(relative_path) else {
         return PreparedResponse::text("404 NOT FOUND", "text/plain; charset=utf-8", "Not Found");
     };
@@ -654,7 +666,7 @@ fn prepare_static_response(
                 );
             }
         };
-        // Only published entries can report; every HTML page still needs the reload handshake.
+        // Only pages of authored entries can report; every HTML page still needs the reload handshake.
         let entry = parse_native_relative_path(relative_path)
             .ok()
             .map(|portable| portable.portable_spelling())

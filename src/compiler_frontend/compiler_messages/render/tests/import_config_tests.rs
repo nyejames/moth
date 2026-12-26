@@ -15,7 +15,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 #[test]
-fn dependency_namespace_used_as_value_message_contains_name_and_content_hint() {
+fn dependency_namespace_used_as_value_message_names_member_access() {
     let mut string_table = StringTable::new();
     let record_name = string_table.intern("intro");
     let message = dependency_namespace_used_as_value_message(record_name, &string_table);
@@ -24,14 +24,7 @@ fn dependency_namespace_used_as_value_message_contains_name_and_content_hint() {
         message.contains("`intro`"),
         "message should contain the record name: {message}"
     );
-    assert!(
-        message.contains("intro.content"),
-        "message should mention `intro.content`: {message}"
-    );
-    assert!(
-        message.contains("content as intro"),
-        "message should mention the `content as ...` dependency selection: {message}"
-    );
+    assert!(message.contains("`intro.member`"), "{message}");
 }
 
 #[test]
@@ -119,44 +112,34 @@ fn unsupported_statement_message_has_no_retired_import_spelling() {
 }
 
 #[test]
-fn resource_output_conflicts_render_typed_facts() {
+fn output_path_conflicts_explain_how_the_paths_overlap() {
     let mut string_table = StringTable::new();
-    let output_path = string_table.intern("assets/logo.svg");
-    let existing_origin = string_table.intern("module origin one/assets/logo.svg");
-    let conflicting_origin = string_table.intern("module origin two/assets/logo.svg");
-    let collision_message = invalid_config_message(
-        None,
-        &InvalidConfigReason::ResourceOutputPathCollision {
-            output_path,
-            existing_origin,
-            conflicting_origin,
-        },
-        &string_table,
-    );
-    assert_eq!(
-        collision_message,
-        "HTML resource output path 'assets/logo.svg' is claimed by distinct origins 'module origin one/assets/logo.svg' and 'module origin two/assets/logo.svg'. Ensure each resource origin maps to a unique output path.",
-    );
+    let mut message = |output_path: &str, existing_path: &str| {
+        let reason = InvalidConfigReason::OutputPathConflict {
+            output_path: string_table.intern(output_path),
+            producer: string_table.intern("generated route 'a'"),
+            existing_path: string_table.intern(existing_path),
+            existing_producer: string_table.intern("an entry page"),
+        };
+        invalid_config_message(None, &reason, &string_table)
+    };
 
-    let origin = string_table.intern("module origin/assets/index.html");
-    let artefact_kind = string_table.intern("HTML page");
-    let reserved_message = invalid_config_message(
-        None,
-        &InvalidConfigReason::ResourceOutputPathReserved {
-            output_path,
-            origin,
-            artefact_kind,
-        },
-        &string_table,
-    );
     assert_eq!(
-        reserved_message,
-        "HTML resource origin 'module origin/assets/index.html' conflicts with HTML page output path 'assets/logo.svg'. Choose a different resource path or builder output destination.",
+        message("a/index.html", "a/index.html"),
+        "Output path 'a/index.html' is claimed by generated route 'a' and by an entry page. Give each output its own path.",
     );
+    assert!(message("a/Index.html", "a/index.html").contains("differs only by letter case"));
+    assert!(message("A/index.html", "a/b.svg").contains("with different letter case"));
+    for (output_path, existing_path) in [("a", "a/index.html"), ("a/index.html", "A")] {
+        assert!(
+            message(output_path, existing_path)
+                .contains("one is a file where the other needs a directory")
+        );
+    }
 }
 
 #[test]
-fn explicit_source_extension_suggests_the_extensionless_binding() {
+fn explicit_source_extension_suggests_the_content_value() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let path = path_fork
@@ -172,7 +155,7 @@ fn explicit_source_extension_suggests_the_extensionless_binding() {
 
     assert_eq!(
         message,
-        "Dependency paths must not include the `.mtf` source-file extension: `@notes.mtf`.\nUse `@notes` instead.",
+        "`@notes.mtf` is a content file, so it declares no names to depend on.\nUse its content as a value: `@notes.mtf::Content`.",
     );
 }
 
@@ -216,7 +199,7 @@ fn plus_prefixed_source_extension_uses_the_ordinary_extensionless_binding() {
 
     assert_eq!(
         message,
-        "Dependency paths must not include the `.mtf` source-file extension: `@+notes.mtf`.\nUse `@+notes` instead.",
+        "`@+notes.mtf` is a content file, so it declares no names to depend on.\nUse its content as a value: `@+notes.mtf::Content`.",
     );
 }
 

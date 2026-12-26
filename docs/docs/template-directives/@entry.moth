@@ -1,7 +1,3 @@
-@template-directives content as template_directives
-@template-directives-basic content as template_directives_basic
-@formatters content as formatters
-@formatters-basic content as formatters_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -10,6 +6,11 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+template_directives #= @template-directives.mtf::Content
+template_directives_basic #= @template-directives-basic.mtf::Content
+formatters #= @formatters.mtf::Content
+formatters_basic #= @formatters-basic.mtf::Content
 
 [in title:["Template directives"]]
 [in description:["A reference to Moth's template directives, with head syntax, comments and text formatting."]]

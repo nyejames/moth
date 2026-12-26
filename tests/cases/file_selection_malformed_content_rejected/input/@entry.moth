@@ -1,0 +1,4 @@
+page #= @broken.mtf::File(Content)
+
+$runtime
+[:[page.metadata.name]]

@@ -103,7 +103,7 @@ fn text_code_formatter_escapes_html_without_highlighting() {
         .iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => text.as_str(),
-            FormatterOutputPiece::Opaque(_) => "<opaque>",
+            FormatterOutputPiece::Opaque(_) | FormatterOutputPiece::GeneratedLink(_) => "<opaque>",
         })
         .collect::<String>();
 
@@ -198,7 +198,9 @@ fn code_formatter_wraps_an_opaque_only_body() {
         .iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => format!("text:{text}"),
-            FormatterOutputPiece::Opaque(_) => "opaque".to_owned(),
+            FormatterOutputPiece::Opaque(_) | FormatterOutputPiece::GeneratedLink(_) => {
+                "opaque".to_owned()
+            }
         })
         .collect::<Vec<_>>();
     assert_eq!(

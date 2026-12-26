@@ -19,7 +19,7 @@ pub(super) type SourceIdentityMap = FxHashMap<SourceId, SourceId>;
 /// The cached delta is the only owner that remembers each provisional ID, while the finalized
 /// source database supplies the corresponding canonical registration.
 pub(super) fn build_source_identity_map(
-    source_cache: &FxHashMap<PathBuf, PreparedDiscoverySource>,
+    source_cache: &FxHashMap<PathBuf, SourcePreparationDelta>,
     source_files: &SourceDatabase,
     provider_sources: &super::provider_sources::ProviderOwnedSourceStaging,
 ) -> Result<SourceIdentityMap, InfrastructureFailure> {
@@ -27,7 +27,7 @@ pub(super) fn build_source_identity_map(
     source_ids.insert(SourceId::COMPILATION_ROOT, SourceId::COMPILATION_ROOT);
 
     for (canonical_path, prepared) in source_cache {
-        let provisional_source_id = prepared.prepared_output.file_id;
+        let provisional_source_id = prepared.file_id;
         let final_source_id = final_registration_for(source_files, canonical_path)?;
         insert_discovery_identity(&mut source_ids, provisional_source_id, final_source_id)?;
     }
@@ -165,7 +165,7 @@ pub(super) fn rebind_resolved_file_reference_diagnostics(
     source_ids: &SourceIdentityMap,
 ) -> Result<(), InfrastructureFailure> {
     for reference in references {
-        if let SingleFileReferenceOutcome::Diagnostic(failure) = &mut reference.outcome {
+        if let ResolvedFileReferenceOutcome::Diagnostic(failure) = &mut reference.outcome {
             rebind_discovery_source_span(failure.span_mut(), source_ids)?;
         }
     }

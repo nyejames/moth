@@ -1,0 +1,5 @@
+@settings posts, sources
+
+from_text #= [loop sources |source|: [source]]
+
+title #= [loop posts |post|: [post]]

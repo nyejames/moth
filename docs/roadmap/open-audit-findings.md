@@ -142,8 +142,6 @@ None.
   - `Redundancy` | `build.stage0.discovery`
 - [AUD-0043-F05: `SourceTreeIndex` retains two production fields that only `#[cfg(test)]` accessors read](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f05-sourcetreeindex-retains-two-production-fields-that-only-cfgtest-accessors-read)
   - `Redundancy` | `build.stage0.discovery`
-- [AUD-0043-F06: The missing-source loader duplicates its per-file read closure and re-sorts already ordered results](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f06-the-missing-source-loader-duplicates-its-per-file-read-closure-and-re-sorts-already-ordered-results)
-  - `Redundancy` | `build.stage0.discovery`
 - [AUD-0043-F07: `ClassifiedSource` and `SourceInventory` mirror `SourceRecord` and `SourceTreeIndex` field for field](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f07-classifiedsource-and-sourceinventory-mirror-sourcerecord-and-sourcetreeindex-field-for-field)
   - `Redundancy` | `build.stage0.discovery`
 

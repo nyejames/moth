@@ -2,7 +2,6 @@ use super::compiled_boundary::{
     CompiledGraphBoundary, CompiledSourcePackage, CompletedSourcePackageRegistry, DiagnosedModule,
 };
 use super::facade_route_prepass::{FacadePreparationCache, FacadeRouteIndex};
-use super::file_reference_resolution::SingleFileReferenceOutcome;
 use super::generated_store::BoundaryGeneratedFunctionStore;
 use super::module_artifact_store::ModuleArtifactStore;
 use super::module_identity::ModuleId;
@@ -61,7 +60,7 @@ use crate::compiler_frontend::module_compilation::artefact::{
 };
 use crate::compiler_frontend::module_compilation::{CompiledModuleArtifact, Module};
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReferenceOutcome, ResolvedFileReferenceTarget,
+    PreparedFileReferenceClass, ResolvedFileReferenceOutcome,
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
@@ -83,6 +82,7 @@ use crate::compiler_frontend::symbols::identity::DependencyShellId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{CONTENT_FILE, URL_FILE, url_source};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -164,17 +164,14 @@ fn build_project_path_resolver(
     .map(|setup| setup.resolver)
 }
 
-fn configured_resolver(config: &Config) -> ProjectPathResolver {
-    configured_resolver_with_source_file_kinds(
-        config,
-        &crate::builder_surface::SourceFileKindRegistry::default(),
-    )
+/// The source kinds an HTML-like builder supports.
+fn markdown_source_file_kinds() -> crate::builder_surface::SourceFileKindRegistry {
+    let mut kinds = crate::builder_surface::SourceFileKindRegistry::new();
+    kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
+    kinds
 }
 
-fn configured_resolver_with_source_file_kinds(
-    config: &Config,
-    source_file_kinds: &crate::builder_surface::SourceFileKindRegistry,
-) -> ProjectPathResolver {
+fn configured_resolver(config: &Config) -> ProjectPathResolver {
     // WHAT: rebuilds the same canonical resolver the real project build uses.
     // WHY: module-discovery tests should exercise the exact path rules used in production.
     let project_root = fs::canonicalize(&config.entry_dir).expect("project root should resolve");
@@ -189,7 +186,7 @@ fn configured_resolver_with_source_file_kinds(
         },
         config,
         &crate::builder_surface::SourcePackageRegistry::default(),
-        source_file_kinds,
+        &crate::builder_surface::SourceFileKindRegistry::default(),
         &crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry::default(),
         &mut index_string_table,
     )
@@ -199,7 +196,6 @@ fn configured_resolver_with_source_file_kinds(
         project_root,
         entry_root,
         PreparedSourcePackageRoots::default(),
-        source_file_kinds,
         source_tree_index
             .module_identities()
             .derive_compilation_root_table(),
@@ -304,33 +300,9 @@ fn finalize_loaded_source_spans_for_test(
     source_owner.assemble_finalized_tables()
 }
 
-fn load_missing_source_paths_for_test(
-    source_paths: Vec<PathBuf>,
-    source_kind: SourceFileKind,
-    string_table: &mut StringTable,
-) -> Result<(SourceDatabase, Vec<PreparedSourceInput>), TestSourceLoadFailure> {
-    let canonical_paths = source_paths
-        .into_iter()
-        .map(|path| {
-            fs::canonicalize(&path).map_err(|error| {
-                (
-                    InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, &path, format!("failed to canonicalize test source path: {error}"))
-                    .into(),
-                    None,
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    load_missing_source_paths_with_registered_paths_for_test(
-        canonical_paths,
-        source_kind,
-        string_table,
-    )
-}
-
 /// Load caller-supplied source identities through the selected-source boundary used by discovery.
 ///
-/// Unlike [`load_missing_source_paths_for_test`], this helper does not canonicalize paths first, so
+/// This helper does not canonicalize paths first, so
 /// a test can register a deterministic identity for a source that is intentionally absent.
 fn load_missing_source_paths_with_registered_paths_for_test(
     source_paths: Vec<PathBuf>,
@@ -701,7 +673,7 @@ fn discover_modules_for_test_with_resource_inputs(
         },
         config,
         &crate::builder_surface::SourcePackageRegistry::default(),
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         &crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry::default(),
         &mut string_table,
     ) {
@@ -724,7 +696,7 @@ fn discover_modules_for_test_with_resource_inputs(
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         &external_import_providers,
         &mut string_table,
     ) {
@@ -839,7 +811,7 @@ fn discover_modules_for_test_with_providers(
         },
         config,
         &crate::builder_surface::SourcePackageRegistry::default(),
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         external_import_providers,
         &mut string_table,
     ) {
@@ -860,7 +832,7 @@ fn discover_modules_for_test_with_providers(
     let source_package_boundary_indexes = match build_source_package_boundary_indexes(
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         external_import_providers,
         &mut string_table,
     ) {
@@ -948,7 +920,6 @@ fn discover_modules_for_test_with_providers(
 }
 fn with_namespace_resolution(
     config: &Config,
-    resolver: &ProjectPathResolver,
     source_packages: &crate::builder_surface::SourcePackageRegistry,
     package_prefix: Option<&str>,
     body: impl FnOnce(
@@ -962,7 +933,6 @@ fn with_namespace_resolution(
 ) {
     with_namespace_resolution_and_routes(
         config,
-        resolver,
         source_packages,
         package_prefix,
         &ExternalPackageRegistry::new(),
@@ -974,7 +944,6 @@ fn with_namespace_resolution(
 /// Resolve dependencies against a namespace set that carries authored facade routes.
 fn with_namespace_resolution_and_routes(
     config: &Config,
-    resolver: &ProjectPathResolver,
     source_packages: &crate::builder_surface::SourcePackageRegistry,
     package_prefix: Option<&str>,
     external_packages: &ExternalPackageRegistry,
@@ -1001,7 +970,7 @@ fn with_namespace_resolution_and_routes(
         },
         config,
         source_packages,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         &external_import_providers,
         &mut string_table,
     )
@@ -1011,7 +980,7 @@ fn with_namespace_resolution_and_routes(
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
         None,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         &external_import_providers,
         &mut string_table,
     )
@@ -1441,7 +1410,7 @@ pub(super) fn discover_modules_and_graph_for_test_with_check_only_snapshot(
         },
         config,
         source_packages,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         providers,
         &mut string_table,
     )
@@ -1460,7 +1429,7 @@ pub(super) fn discover_modules_and_graph_for_test_with_check_only_snapshot(
     let source_package_boundary_indexes = build_source_package_boundary_indexes(
         source_packages,
         None,
-        resolver.source_file_kinds(),
+        &markdown_source_file_kinds(),
         providers,
         &mut string_table,
     )
@@ -1540,6 +1509,7 @@ pub(super) fn discover_modules_and_graph_for_test_with_check_only_snapshot(
                     &string_table,
                     &path_interner,
                     &mut selected_source_texts,
+                    &mut resource_inputs,
                 )
                 .expect("deferred check-only units should prepare for focused tests");
         }
@@ -1789,8 +1759,10 @@ fn fixture_js_runtime_asset(canonical_source_path: PathBuf) -> RuntimeAssetIdent
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling("_moth/js/fixture.js".to_owned())
-                .expect("fixture asset logical path should be valid"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                "_moth/js/fixture.js",
+            ))
+            .expect("fixture asset logical path should be valid"),
         ),
         canonical_source_path,
         package_set_membership:
@@ -2049,13 +2021,11 @@ fn direct_selection_resolves_cross_module_child_facade() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@entry.moth")).expect("declaring_source should canonicalize");
 
     with_namespace_resolution(
         &config,
-        &resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
         |namespace_set,
@@ -2108,13 +2078,11 @@ fn namespace_route_entries_resolve_exactly_and_never_bypass_private_paths() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@mod.moth")).expect("declaring source should canonicalize");
 
     with_namespace_resolution_and_routes(
         &config,
-        &resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
         &ExternalPackageRegistry::new(),
@@ -2240,13 +2208,11 @@ fn namespace_does_not_publish_routes_under_an_ambiguous_facade_base() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@mod.moth")).expect("declaring source should canonicalize");
 
     with_namespace_resolution_and_routes(
         &config,
-        &resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
         &ExternalPackageRegistry::new(),
@@ -2321,13 +2287,11 @@ fn namespace_selects_present_child_surfaces_without_surface_fallback() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@mod.moth")).expect("declaring source should canonicalize");
 
     with_namespace_resolution(
         &config,
-        &resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         None,
         |namespace_set,
@@ -2467,13 +2431,11 @@ fn direct_selection_resolves_source_package_facade() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@entry.moth")).expect("declaring_source should canonicalize");
 
     with_namespace_resolution(
         &config,
-        &resolver,
         &source_packages,
         None,
         |namespace_set,
@@ -2549,13 +2511,11 @@ fn underscore_prefixed_source_package_prefix_precedes_hidden_directory_rejection
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     let declaring_source =
         fs::canonicalize(src.join("@entry.moth")).expect("declaring_source should canonicalize");
 
     with_namespace_resolution(
         &config,
-        &resolver,
         &source_packages,
         None,
         |namespace_set,

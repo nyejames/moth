@@ -1,6 +1,7 @@
-@backend-lowering content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @backend-lowering.mtf::Content
 
 [in title:["17. Backend lowering"]]
 [in description:["How target backends lower validated semantic inputs."]]

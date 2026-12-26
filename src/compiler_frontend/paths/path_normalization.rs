@@ -4,10 +4,9 @@
 //! paths and public path values. They do not own dependency visibility, public-surface policy, or
 //! diagnostic construction.
 
-use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::projects::settings::CONFIG_FILE_NAME;
+use crate::projects::settings::{CONFIG_FILE_NAME, LANGUAGE_SOURCE_EXTENSION};
 use std::path::{Path, PathBuf};
 
 /// Whether a directory name is hidden from source discovery by the `_` prefix.
@@ -36,25 +35,11 @@ pub(crate) fn path_has_hidden_component_below(path: &Path, selected_root: &Path)
     })
 }
 
-/// A source-file dependency candidate derived from one extensionless dependency path.
-///
-/// WHAT: carries the concrete filesystem candidate plus its typed source kind.
-/// WHY: Stage 0 must keep compiler-supported `.moth` and `.mtf` distinct from a builder-selected
-///      kind such as plain Markdown `.md` before later frontend stages choose the right
-///      preparation path.
+/// A Moth source file one extensionless dependency path could name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DependencyCandidate {
     pub(crate) path: PathBuf,
-    pub(crate) kind: SourceFileKind,
-    pub(crate) support: DependencyCandidateSupport,
     pub(crate) is_parent_fallback: bool,
-}
-
-/// Whether a dependency candidate can be used by the active builder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DependencyCandidateSupport {
-    Supported,
-    RecognizedButUnsupported,
 }
 
 /// WHAT: checks whether a dependency path contains any `..` components.
@@ -117,19 +102,15 @@ pub(crate) fn join_and_normalize_components(
     joined
 }
 
-pub(crate) fn candidate_dependency_files_for_source_kinds(
+/// The Moth files one normalised dependency path could name, then its parent-file fallback.
+///
+/// Only Moth source owns declarations, so a content file beside it is never a candidate.
+pub(crate) fn candidate_dependency_files(
     normalized_dependency_path: &Path,
     dependency_component_len: usize,
-    source_file_kinds: &SourceFileKindRegistry,
 ) -> Vec<DependencyCandidate> {
     let mut candidates = Vec::new();
-
-    add_source_kind_candidates(
-        &mut candidates,
-        normalized_dependency_path.to_path_buf(),
-        false,
-        source_file_kinds,
-    );
+    push_candidate(&mut candidates, normalized_dependency_path, false);
 
     // The reserved config spelling can only be a directory on the way to another source.
     if dependency_component_len > 1
@@ -138,45 +119,22 @@ pub(crate) fn candidate_dependency_files_for_source_kinds(
             .file_name()
             .is_none_or(|name| name != CONFIG_FILE_NAME)
     {
-        add_source_kind_candidates(
-            &mut candidates,
-            parent.to_path_buf(),
-            true,
-            source_file_kinds,
-        );
+        push_candidate(&mut candidates, parent, true);
     }
 
     candidates
 }
 
-fn add_source_kind_candidates(
+fn push_candidate(
     candidates: &mut Vec<DependencyCandidate>,
-    base_path: PathBuf,
+    base_path: &Path,
     is_parent_fallback: bool,
-    source_file_kinds: &SourceFileKindRegistry,
 ) {
-    for recognized in SourceFileKind::recognized_kinds() {
-        let path = with_extension(base_path.clone(), recognized.extension);
-        // An extensionless quoted stem must not select the build-only config source either.
-        if path
-            .file_name()
-            .is_some_and(|name| name == CONFIG_FILE_NAME)
-        {
-            continue;
-        }
-        let support = if source_file_kinds
-            .kind_for_extension(recognized.extension)
-            .is_some()
-        {
-            DependencyCandidateSupport::Supported
-        } else {
-            DependencyCandidateSupport::RecognizedButUnsupported
-        };
-
+    let path = with_extension(base_path.to_path_buf(), LANGUAGE_SOURCE_EXTENSION);
+    // An extensionless quoted stem must not select the build-only config source either.
+    if path.file_name().is_none_or(|name| name != CONFIG_FILE_NAME) {
         candidates.push(DependencyCandidate {
             path,
-            kind: recognized.kind,
-            support,
             is_parent_fallback,
         });
     }

@@ -900,7 +900,10 @@ impl PatternProjection<'_, '_, '_, '_> {
 
         for piece in pieces {
             if !string_run.is_empty()
-                && !matches!(piece, Piece::Text(_) | Piece::Resource(_) | Piece::SiteRoot)
+                && !matches!(
+                    piece,
+                    Piece::Text(_) | Piece::Resource(_) | Piece::SiteRoot | Piece::GeneratedLink(_)
+                )
             {
                 projected.push(TemplatePiece::Text(
                     self.string_run(&mut string_run, run_has_structural),
@@ -919,6 +922,10 @@ impl PatternProjection<'_, '_, '_, '_> {
                 }
                 Piece::SiteRoot => {
                     string_run.push(ConstStringPiece::SiteRoot);
+                    run_has_structural = true;
+                }
+                Piece::GeneratedLink(target) => {
+                    string_run.push(ConstStringPiece::GeneratedLink(*target));
                     run_has_structural = true;
                 }
                 Piece::Provenance(provenance) => {

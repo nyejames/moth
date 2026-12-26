@@ -295,7 +295,7 @@ F07.
 
 ### AUD-0043-F06: The missing-source loader duplicates its per-file read closure and re-sorts already ordered results
 
-- State: `candidate`
+- State: `superseded` (2026-12). The compile-time file selection cutover deleted `discovery_missing_source_load.rs`. Discovery now reads each missing source through its text owner as the walk reaches it.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the serial and parallel loaders share an identical read closure and both re-sort input that is already ascending (production builds `input_index` from `enumerate`, and rayon's indexed `collect` preserves order).
 

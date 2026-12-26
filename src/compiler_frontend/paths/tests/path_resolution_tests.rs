@@ -2,16 +2,14 @@
 
 use crate::builder_surface::PackageOrigin;
 use crate::builder_surface::external_import_providers::registry::ExternalImportProviderRegistry;
-use crate::builder_surface::{
-    OptionalSourceKind, SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry,
-};
-#[cfg(unix)]
+use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry, SourcePackageRegistry};
+#[cfg(all(unix, not(target_vendor = "apple")))]
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     AmbiguousImportTargetView, ExplicitSourceExtensionView, InvalidImportPathCode,
-    InvalidImportPathView, MissingImportTargetView, UnsupportedSourceFileKindView,
+    InvalidImportPathView, MissingImportTargetView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::{
     CompactDiagnosticBagForTest, compact_bag_for_test,
@@ -69,23 +67,6 @@ impl TestHarness {
     fn with_source_packages(
         source_packages: &crate::builder_surface::SourcePackageRegistry,
     ) -> Self {
-        Self::with_packages_and_source_file_kinds(
-            source_packages,
-            &SourceFileKindRegistry::default(),
-        )
-    }
-
-    fn with_source_file_kinds(source_file_kinds: &SourceFileKindRegistry) -> Self {
-        Self::with_packages_and_source_file_kinds(
-            &SourcePackageRegistry::default(),
-            source_file_kinds,
-        )
-    }
-
-    fn with_packages_and_source_file_kinds(
-        source_packages: &crate::builder_surface::SourcePackageRegistry,
-        source_file_kinds: &SourceFileKindRegistry,
-    ) -> Self {
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let project_root = temp_dir.path().to_path_buf();
         let entry_root = project_root.join("src");
@@ -103,7 +84,6 @@ impl TestHarness {
             project_root.clone(),
             entry_root,
             prepared_source_package_roots(source_packages),
-            source_file_kinds,
             ModuleRootTable::empty(),
         );
 
@@ -185,7 +165,6 @@ fn source_package_dependency_resolves_to_package_root() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -229,7 +208,6 @@ fn nested_source_package_prefix_matches_whole_components_and_strips_them() {
             nested.clone(),
             nested.join("@package.moth"),
         )]),
-        &SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
     let mut strings = StringTable::new();
@@ -329,7 +307,6 @@ fn source_package_prefix_takes_priority_over_entry_root() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -357,26 +334,57 @@ fn source_package_prefix_takes_priority_over_entry_root() {
 }
 
 #[test]
-fn extensionless_dependency_resolves_compiler_supported_moth_template_candidate() {
+fn content_files_never_answer_or_shadow_a_dependency_path() {
     let mut h = TestHarness::new();
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.mtf"), "hello").unwrap();
-
+    let docs = h.project_root.join("src/docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("intro.mtf"), "hello").unwrap();
+    fs::write(docs.join("intro.md"), "# Hello").unwrap();
     let path = h.make_path(&["docs", "intro"]);
     let declaring_source = h.declaring_source();
-
-    let result = h
-        .resolver
-        .resolve_dependency_to_source_file(
+    let mut resolve = || {
+        h.resolver.resolve_dependency_to_source_file(
             path,
             &h.path_fork,
             &declaring_source,
             &mut h.string_table,
         )
-        .expect("supported .mtf dependency should resolve");
+    };
 
-    assert_eq!(result.kind, SourceFileKind::MothTemplate);
-    assert!(result.path.ends_with("src/docs/intro.mtf"));
+    let diagnostics =
+        typed_dependency_diagnostic(resolve().expect_err("content files declare no names"));
+    assert!(
+        dependency_view(&diagnostics)
+            .family_view::<MissingImportTargetView>()
+            .is_some()
+    );
+
+    // A Moth name that links to a content file is still a content file.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("intro.mtf", docs.join("intro.moth")).unwrap();
+        let diagnostics =
+            typed_dependency_diagnostic(resolve().expect_err("a linked content file is refused"));
+        assert!(
+            dependency_view(&diagnostics)
+                .family_view::<MissingImportTargetView>()
+                .is_some()
+        );
+        fs::remove_file(docs.join("intro.moth")).unwrap();
+    }
+
+    fs::write(docs.join("intro.moth"), "").unwrap();
+    let resolved = resolve().expect("the Moth source is the only candidate");
+    assert!(resolved.ends_with("src/docs/intro.moth"));
+
+    fs::create_dir(docs.join("intro")).unwrap();
+    let diagnostics =
+        typed_dependency_diagnostic(resolve().expect_err("a folder competes with Moth source"));
+    assert!(
+        dependency_view(&diagnostics)
+            .family_view::<AmbiguousImportTargetView>()
+            .is_some()
+    );
 }
 
 #[test]
@@ -518,7 +526,7 @@ fn canonical_hidden_ancestry_check_exempts_the_selected_base_directory() {
         .expect("the explicitly selected hidden base is exempt");
 
     assert_eq!(
-        resolved.path,
+        resolved,
         fs::canonicalize(selected_root.join("helper.moth"))
             .expect("helper path should canonicalize")
     );
@@ -553,107 +561,6 @@ fn direct_moth_template_extension_dependency_is_rejected_as_source_extension() {
     );
 }
 
-#[test]
-fn moth_template_and_moth_same_stem_are_ambiguous() {
-    let mut h = TestHarness::new();
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.moth"), "").unwrap();
-    fs::write(h.project_root.join("src/docs/intro.mtf"), "hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err("same-stem .moth and .mtf should be ambiguous");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
-#[test]
-fn moth_template_and_folder_same_stem_are_ambiguous() {
-    let mut h = TestHarness::new();
-    fs::create_dir_all(h.project_root.join("src/docs/intro")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.mtf"), "hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err(".mtf and folder with same stem should be ambiguous");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
-#[test]
-fn source_dependency_resolution_preserves_moth_template_folder_ambiguity() {
-    let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
-    let project_root = temp_dir.path().to_path_buf();
-    let entry_root = project_root.join("src");
-
-    fs::create_dir_all(entry_root.join("docs/intro")).unwrap();
-    fs::write(entry_root.join("index.moth"), b"").unwrap();
-    fs::write(entry_root.join("docs/intro.mtf"), b"hello").unwrap();
-    fs::write(entry_root.join("docs/intro/@entry.moth"), b"").unwrap();
-
-    let registry = SourceFileKindRegistry::new();
-    let source_packages = SourcePackageRegistry::new();
-    let resolver = ProjectPathResolver::new_with_module_roots(
-        project_root.clone(),
-        entry_root.clone(),
-        prepared_source_package_roots(&source_packages),
-        &registry,
-        ModuleRootTable::empty(),
-    );
-
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let path = path_fork
-        .try_intern_portable_path("docs/intro", &mut string_table)
-        .expect("test path fits");
-
-    let declaring_source = entry_root.join("index.moth");
-    let error = resolver
-        .resolve_dependency_to_source_file(path, &path_fork, &declaring_source, &mut string_table)
-        .expect_err("source resolution must not hide .mtf/folder ambiguity");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
 #[cfg(windows)]
 #[test]
 fn canonicalized_source_package_file_resolves_to_package_prefixed_logical_path() {
@@ -681,7 +588,6 @@ fn canonicalized_source_package_file_resolves_to_package_prefixed_logical_path()
         project_root,
         entry_root,
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -708,12 +614,10 @@ fn direct_template_entry_keeps_lexical_identity_when_roots_overlap() {
     let physical_root = PathBuf::from("physical");
     let lexical_root = physical_root.join("alias");
     let entry = lexical_root.join("page.mtf");
-    let kinds = SourceFileKindRegistry::new();
     let resolver = ProjectPathResolver::new_with_module_roots(
         lexical_root,
         physical_root.clone(),
         PreparedSourcePackageRoots::default(),
-        &kinds,
         ModuleRootTable::empty(),
     )
     .with_direct_template_entry(entry.clone(), PathBuf::from("page.mtf"));
@@ -762,7 +666,6 @@ fn package_scan_root_name_is_not_package_prefix() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -815,7 +718,6 @@ fn nested_package_prefix_resolves_below_reserved_builder_root() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -858,7 +760,6 @@ fn entry_root_dependency_fallback_success() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -914,7 +815,6 @@ fn source_package_prefix_wins_consistently() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -963,7 +863,6 @@ fn dependency_dotdot_rejected() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1007,7 +906,6 @@ fn missing_dependency_target_is_typed_diagnostic() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1051,7 +949,6 @@ fn dependency_escape_project_root_rejected() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1109,7 +1006,6 @@ fn dependency_escape_package_root_rejected() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1159,7 +1055,6 @@ fn concrete_file_dependency_inside_module_root_is_accepted() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1240,7 +1135,6 @@ fn dependency_case_sensitive_symbol_mismatch_rejected() {
         project_root.clone(),
         entry_root.clone(),
         prepared_source_package_roots(&source_packages),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -1338,155 +1232,6 @@ fn non_utf8_canonical_component_reports_the_typed_identity_failure() {
     );
 }
 
-// -----------------------------------------------------------------------
-// Plain Markdown dependency discovery
-// -----------------------------------------------------------------------
-
-#[test]
-fn markdown_dependency_resolves_when_selected() {
-    let mut registry = SourceFileKindRegistry::new();
-    registry.register(OptionalSourceKind::PlainMarkdown);
-    let mut h = TestHarness::with_source_file_kinds(&registry);
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.md"), "# Hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let result = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect("registered .md dependency should resolve");
-
-    assert_eq!(result.kind, SourceFileKind::PlainMarkdown);
-    assert!(result.path.ends_with("src/docs/intro.md"));
-}
-
-#[test]
-fn markdown_dependency_rejected_when_unsupported() {
-    let mut h = TestHarness::new();
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.md"), "# Hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err("unregistered .md dependency should be rejected");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0025");
-    assert!(
-        diagnostic
-            .family_view::<UnsupportedSourceFileKindView>()
-            .is_some()
-    );
-}
-
-#[test]
-fn markdown_and_moth_same_stem_are_ambiguous() {
-    let mut registry = SourceFileKindRegistry::new();
-    registry.register(OptionalSourceKind::PlainMarkdown);
-    let mut h = TestHarness::with_source_file_kinds(&registry);
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.moth"), "").unwrap();
-    fs::write(h.project_root.join("src/docs/intro.md"), "# Hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err("same-stem .moth and .md should be ambiguous");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
-#[test]
-fn markdown_and_folder_same_stem_are_ambiguous() {
-    let mut registry = SourceFileKindRegistry::new();
-    registry.register(OptionalSourceKind::PlainMarkdown);
-    let mut h = TestHarness::with_source_file_kinds(&registry);
-    fs::create_dir_all(h.project_root.join("src/docs/intro")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.md"), "# Hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err(".md and folder with same stem should be ambiguous");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
-#[test]
-fn markdown_and_moth_template_same_stem_are_ambiguous() {
-    let mut registry = SourceFileKindRegistry::new();
-    registry.register(OptionalSourceKind::PlainMarkdown);
-    let mut h = TestHarness::with_source_file_kinds(&registry);
-    fs::create_dir_all(h.project_root.join("src/docs")).unwrap();
-    fs::write(h.project_root.join("src/docs/intro.mtf"), "hello").unwrap();
-    fs::write(h.project_root.join("src/docs/intro.md"), "# Hello").unwrap();
-
-    let path = h.make_path(&["docs", "intro"]);
-    let declaring_source = h.declaring_source();
-
-    let error = h
-        .resolver
-        .resolve_dependency_to_source_file(
-            path,
-            &h.path_fork,
-            &declaring_source,
-            &mut h.string_table,
-        )
-        .expect_err("same-stem .mtf and .md should be ambiguous");
-    let diagnostics = typed_dependency_diagnostic(error);
-    let diagnostic = dependency_view(&diagnostics);
-    assert_eq!(diagnostic.descriptor().code, "MOTH-IMPORT-0006");
-    assert!(
-        diagnostic
-            .family_view::<AmbiguousImportTargetView>()
-            .is_some()
-    );
-}
-
 fn resolver_with_prepared_source_package_roots(roots: &[(&str, &str)]) -> ProjectPathResolver {
     let entries = roots.iter().map(|(prefix, root)| {
         (
@@ -1500,7 +1245,6 @@ fn resolver_with_prepared_source_package_roots(roots: &[(&str, &str)]) -> Projec
         PathBuf::from("/project"),
         PathBuf::from("/project/src"),
         PreparedSourcePackageRoots::from_entries(entries),
-        &SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     )
 }
@@ -1572,7 +1316,7 @@ fn logical_path_outside_roots_reports_portable_host_paths() {
 
 #[cfg(unix)]
 #[test]
-fn unrecognized_resolved_source_kind_reports_the_canonical_target() {
+fn a_moth_name_linked_to_another_kind_of_file_is_missing() {
     let mut h = TestHarness::new();
     fs::create_dir_all(h.project_root.join("src/pages/deep")).expect("target folder should exist");
     let target = h.project_root.join("src/pages/deep/back-slash.txt");
@@ -1581,7 +1325,6 @@ fn unrecognized_resolved_source_kind_reports_the_canonical_target() {
     // resolution reaches the canonical source-kind check under test.
     let alias = h.project_root.join("src/pages/alias.moth");
     std::os::unix::fs::symlink(&target, &alias).expect("alias symlink should be created");
-    let canonical_target = fs::canonicalize(&target).expect("target should canonicalize");
     let declaring_source = h.declaring_source();
     let path = h.make_path(&["pages", "alias"]);
 
@@ -1593,18 +1336,11 @@ fn unrecognized_resolved_source_kind_reports_the_canonical_target() {
             &declaring_source,
             &mut h.string_table,
         )
-        .expect_err("a canonical target whose extension names no source kind must fail");
-    let DependencyPathResolutionError::Infrastructure(error) = error else {
-        panic!("an unrecognized canonical target kind must stay on the infrastructure lane");
-    };
-
-    assert_eq!(error.kind, InfrastructureFailureKind::Filesystem);
-    assert_eq!(error.host_path.as_deref(), Some(canonical_target.as_path()));
-    assert_eq!(
-        error.message(),
-        format!(
-            "Resolved dependency 'pages/alias' to '{}' but could not determine its source kind.",
-            portable_path_text(&canonical_target)
-        )
+        .expect_err("only a canonical Moth source declares names");
+    let diagnostics = typed_dependency_diagnostic(error);
+    assert!(
+        dependency_view(&diagnostics)
+            .family_view::<MissingImportTargetView>()
+            .is_some()
     );
 }

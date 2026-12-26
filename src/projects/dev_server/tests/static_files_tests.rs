@@ -69,11 +69,18 @@ fn validated_html_entries_use_validated_output_spellings() {
     fs::create_dir(output.path().join("docs")).expect("page directory");
     fs::write(output.path().join("docs/index.html"), "page").expect("page file");
 
-    let artifacts: ServedArtifactSnapshot = Arc::new(HashMap::from([(
-        PathBuf::from("docs").join("index.html"),
-        Arc::new(b"page".to_vec()),
-    )]));
-    let entries = super::validated_html_entries(output.path(), &artifacts);
+    fs::write(output.path().join("other.html"), "page").expect("other file");
+
+    let page = PathBuf::from("docs").join("index.html");
+    let artifacts: ServedArtifactSnapshot = Arc::new(HashMap::from([
+        (page.clone(), Arc::new(b"page".to_vec())),
+        (PathBuf::from("other.html"), Arc::new(b"page".to_vec())),
+    ]));
+    let entries = super::validated_html_entries(
+        output.path(),
+        &artifacts,
+        &[page, PathBuf::from("missing.html")],
+    );
 
     assert_eq!(
         entries.as_ref(),
@@ -92,11 +99,13 @@ fn validated_html_entries_skip_unrepresentable_native_names() {
     // publish a page entry that names a different artifact.
     let aliased_name = PathBuf::from("docs\\index.html");
     fs::write(output.path().join(&aliased_name), "alias").expect("alias file");
-    let artifacts: ServedArtifactSnapshot =
-        Arc::new(HashMap::from([(aliased_name, Arc::new(b"alias".to_vec()))]));
+    let artifacts: ServedArtifactSnapshot = Arc::new(HashMap::from([(
+        aliased_name.clone(),
+        Arc::new(b"alias".to_vec()),
+    )]));
 
     assert!(
-        super::validated_html_entries(output.path(), &artifacts).is_empty(),
+        super::validated_html_entries(output.path(), &artifacts, &[aliased_name]).is_empty(),
         "a native component with a literal backslash has no validated portable spelling"
     );
 }
@@ -124,6 +133,10 @@ fn content_type_map_covers_common_extensions() {
         "application/javascript; charset=utf-8"
     );
     assert_eq!(content_type_for_path(Path::new("image.png")), "image/png");
+    assert_eq!(
+        content_type_for_path(Path::new("blog/feed.xml")),
+        "application/xml; charset=utf-8"
+    );
 }
 
 #[test]
@@ -590,4 +603,96 @@ fn redirect_locations_percent_encode_page_names() {
             location: String::from("/c%23/"),
         }
     );
+}
+
+#[test]
+fn a_page_launched_from_another_route_does_not_answer_for_the_site_root() {
+    use super::launch_path;
+
+    let output = tempfile::tempdir().expect("output directory");
+    fs::create_dir(output.path().join("my blog")).expect("page directory");
+    fs::write(output.path().join("my blog/index.html"), "page").expect("page file");
+    let page = Path::new("my blog/index.html");
+    for (style, expected) in [
+        (PageUrlStyle::TrailingSlash, "/site/my%20blog/"),
+        (PageUrlStyle::Ignore, "/site/my%20blog/"),
+        (PageUrlStyle::NoTrailingSlash, "/site/my%20blog"),
+    ] {
+        let mut config = site_config(style, true);
+        config.origin = "/site".to_owned();
+        assert_eq!(launch_path(Some(page), &config), expected);
+        assert_eq!(
+            launch_path(Some(Path::new("index.html")), &config),
+            "/site/"
+        );
+        assert_eq!(launch_path(Some(Path::new("page.html")), &config), "/site/");
+        assert_eq!(launch_path(None, &config), "/site/");
+        for request in ["/", "/index.html"] {
+            assert_eq!(
+                resolve_request(request, None, output.path(), Some(page), config.clone()),
+                ResolvedRequest::NotFound,
+            );
+        }
+        let site_local = expected.strip_prefix("/site").expect("mounted path");
+        assert_eq!(
+            resolve_request(site_local, None, output.path(), Some(page), config),
+            ResolvedRequest::File {
+                path: output.path().join(page),
+                kind: ResolvedRequestKind::PageHtml,
+            }
+        );
+    }
+}
+
+#[test]
+fn an_index_alias_without_redirect_serves_the_page_under_every_style() {
+    let output = tempfile::tempdir().expect("output directory");
+    fs::create_dir_all(output.path().join("blog/hello")).expect("page directory");
+    fs::write(output.path().join("blog/hello/index.html"), "page").expect("page file");
+    fs::write(output.path().join("blog/feed.xml"), "feed").expect("generated file");
+    let resolve = |request, query, style| {
+        resolve_request(
+            request,
+            query,
+            output.path(),
+            None,
+            site_config(style, false),
+        )
+    };
+    for (style, other_form, canonical) in [
+        (
+            PageUrlStyle::TrailingSlash,
+            "/blog/hello",
+            Some("/blog/hello/?q=1"),
+        ),
+        (
+            PageUrlStyle::NoTrailingSlash,
+            "/blog/hello/",
+            Some("/blog/hello?q=1"),
+        ),
+        (PageUrlStyle::Ignore, "/blog/hello", None),
+    ] {
+        let page = ResolvedRequest::File {
+            path: output.path().join("blog/hello/index.html"),
+            kind: ResolvedRequestKind::PageHtml,
+        };
+        assert_eq!(resolve("/blog/hello/index.html", Some("q=1"), style), page);
+        assert_eq!(
+            resolve(other_form, Some("q=1"), style),
+            canonical.map_or(page, |location| ResolvedRequest::Redirect {
+                location: location.to_owned(),
+            })
+        );
+        assert_eq!(
+            resolve("/blog/feed.xml", None, style),
+            ResolvedRequest::File {
+                path: output.path().join("blog/feed.xml"),
+                kind: ResolvedRequestKind::Asset,
+            }
+        );
+        assert_eq!(
+            resolve("/blog/feed.xml/", None, style),
+            ResolvedRequest::NotFound
+        );
+    }
 }

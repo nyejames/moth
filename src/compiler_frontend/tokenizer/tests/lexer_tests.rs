@@ -25,6 +25,7 @@ use crate::compiler_frontend::compiler_messages::{
     SourceSpanCapacityResource, SymbolicSpacingConstruct, SymbolicSpacingError,
 };
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
+use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView, FileViewSet};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::line_index::{LineIndex, line_start_offsets};
 use crate::compiler_frontend::source::{
@@ -3191,31 +3192,6 @@ fn qualified_reference_path_and_selected_symbol_are_separate_tokens() {
 }
 
 #[test]
-fn build_qualifiers_are_rejected_on_ordinary_source_paths() {
-    for source in [
-        "@renderer::2026.32.0",
-        "@renderer \t::2026.32.0",
-        "value = @rénderer::2027.2-debug draw",
-        "logo #= @icons/logo.svg::2027.2-preview_1",
-    ] {
-        let (diagnostics, _) = tokenize_source_error(source);
-        let diagnostic = first_diagnostic_view(&diagnostics);
-        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0019", "{source}");
-        assert_eq!(
-            diagnostic.reason_key(),
-            Some("invalid_dependency_clause.build_qualifier_not_allowed"),
-            "{source}"
-        );
-        let start = source.find("::").unwrap() as u32;
-        assert_eq!(
-            diagnostic_byte_range(&diagnostics),
-            (start, start + 2),
-            "{source}"
-        );
-    }
-}
-
-#[test]
 fn a_single_colon_after_a_path_still_opens_the_template_body() {
     let source = "fragment = [@icons/logo.svg: body]";
     let (file, _) = tokenize_source(source);
@@ -3296,6 +3272,156 @@ fn config_path_retains_the_lossless_build_qualifier_as_path_syntax() {
         .unwrap();
     assert_eq!(text(commented_path.span()), "@audio::2027.2-debug");
     assert_eq!(&*qualifier.spelling, "2027.2-debug");
+}
+
+#[test]
+fn file_selectors_retain_shape_and_values_on_the_path_token() {
+    use FileView::{Bytes, Content, Url, Utf8};
+    let record = |views: &[FileView]| {
+        let mut set = FileViewSet::default();
+        for view in views {
+            assert!(set.insert(*view));
+        }
+        FileSelection::Record(set)
+    };
+    for (selector, expected) in [
+        ("::Content", FileSelection::Direct(Content)),
+        ("::Utf8", FileSelection::Direct(Utf8)),
+        ("::Bytes", FileSelection::Direct(Bytes)),
+        ("::File()", record(&[])),
+        ("::File(Url)", record(&[Url])),
+        ("::File(Bytes, Content,)", record(&[Content, Bytes])),
+        (
+            "::File(\n    Url, -- a comment\n    Utf8,\n    Bytes,\n    Content,\n)",
+            record(&FileView::ALL),
+        ),
+    ] {
+        let path = "@\"été 1\"/guide.en.mtf";
+        let source = format!("[{path}{selector}: body]");
+        let (file, _) = tokenize_source(&source);
+        let index = find_token_index(&file.tokens, |token| token.tag() == TokenTag::PATH);
+        let token = token_at(&file.tokens, index);
+        assert_eq!(
+            file.path_syntax
+                .file_selection(token.path_syntax_id().unwrap()),
+            Some(expected),
+            "{selector}"
+        );
+        assert_eq!(
+            token_byte_range(token),
+            (1, 1 + (path.len() + selector.len()) as u32),
+            "{selector}"
+        );
+        assert_eq!(
+            token_at(&file.tokens, index + 1).tag(),
+            TokenTag::START_TEMPLATE_BODY,
+            "{selector}"
+        );
+    }
+}
+
+#[test]
+fn malformed_file_selectors_name_the_exact_site() {
+    // The caret text marks the first occurrence after the path's extension.
+    for (source, reason, text) in [
+        ("x = @a.txt ::Utf8", "detached", "::"),
+        ("x = @a.txt:: Utf8", "detached", "::"),
+        ("x = @a.txt::", "detached", "::"),
+        ("x = @renderer \t::2026.32.0", "detached", "::"),
+        ("x = @icons/logo.svg::2027.2", "unknown_selector", "2027"),
+        ("x = @a.txt::Nope", "unknown_selector", "Nope"),
+        ("x = @a.txt::content", "unknown_selector", "content"),
+        ("x = @a.txt::stem", "unknown_selector", "stem"),
+        ("x = @a.txt::Url", "url_needs_record", "Url"),
+        ("x = @a.txt::File", "record_needs_parentheses", "File"),
+        ("x = @a.txt::File ()", "record_needs_parentheses", "File"),
+        ("x = @a.txt::Utf8()", "arguments_not_allowed", "Utf8"),
+        ("x = @a.txt::File(All)", "unknown_representation", "All"),
+        ("x = @a.txt::File([Utf8])", "unknown_representation", "["),
+        ("x = @a.txt::File(, Utf8)", "unknown_representation", ","),
+        ("x = @a.txt::File(Utf8 = 1)", "expected_comma_or_close", "="),
+        (
+            "x = @a.txt::File(Utf8 Bytes)",
+            "expected_comma_or_close",
+            "B",
+        ),
+        ("x = @a.txt::Utf8::Bytes", "chained", "::Bytes"),
+        ("x = @a.txt::File()::Utf8", "chained", "::Utf8"),
+        ("x = @a.txt::File() ::Bytes", "chained", "::Bytes"),
+    ] {
+        let (diagnostics, _) = tokenize_source_error(source);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0043", "{source}");
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some(format!("invalid_file_selector.{reason}").as_str()),
+            "{source}"
+        );
+        let selector = source.find("::").unwrap();
+        let start = selector + source[selector..].find(text).unwrap();
+        let length = if reason == "chained" { 2 } else { text.len() };
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start as u32, (start + length) as u32),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn malformed_generated_links_name_the_exact_site() {
+    for (source, reason, text) in [
+        ("x = @::", "invalid_key", "::"),
+        ("x = @blog:: hello", "invalid_file_selector", "::"),
+        ("x = @/:: hello", "invalid_key", "::"),
+        ("x = @::a/b", "invalid_key", "a"),
+        ("x = @::50%", "invalid_key", "50%"),
+        ("x = @::con", "invalid_key", "con"),
+        ("x = @::a.", "invalid_key", "a."),
+        ("x = @./blog::a", "invalid_family", "@./blog"),
+        ("x = @/../blog::a", "invalid_family", "@/../blog"),
+    ] {
+        let (diagnostics, _) = tokenize_source_error(source);
+        let diagnostic = first_diagnostic_view(&diagnostics);
+        if reason == "invalid_file_selector" {
+            assert_eq!(diagnostic.descriptor().code, "MOTH-SYNTAX-0043", "{source}");
+        } else {
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0095", "{source}");
+            assert_eq!(
+                diagnostic.reason_key(),
+                Some(format!("generated_link.{reason}").as_str()),
+                "{source}"
+            );
+        }
+        let start = source.find(text).unwrap();
+        assert_eq!(
+            diagnostic_byte_range(&diagnostics),
+            (start as u32, (start + text.len()) as u32),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_representation_labels_both_sites() {
+    let source = "x = @a.txt::File(Utf8, Bytes, Utf8)";
+    let (diagnostics, _) = tokenize_source_error(source);
+    let diagnostic = first_diagnostic_view(&diagnostics);
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_file_selector.duplicate_representation")
+    );
+    let last = source.rfind("Utf8").unwrap() as u32;
+    assert_eq!(diagnostic_byte_range(&diagnostics), (last, last + 4));
+    let first = source.find("Utf8").unwrap() as u32;
+    let label = diagnostic
+        .durable_labels()
+        .next()
+        .expect("the first use is labelled");
+    let (SiteRef::Local(span) | SiteRef::Foreign { span, .. }) = label.site else {
+        panic!("the first use keeps its span");
+    };
+    assert_eq!(span_byte_range(span.local()), (first, first + 4));
 }
 
 /// A physical newline keeps a following symbol or `::` outside the path.

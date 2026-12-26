@@ -65,7 +65,7 @@ For every compiler task, read the authority text and `Architectural invariants`.
 - Compiler AST/HIR semantic APIs must not consume a build optimisation profile. Instrumentation before the semantic boundary is observation-only; profiling cannot change semantic operations, control flow, analysis or diagnostics. Optional build-specific transformations must not participate in static selection, source-validity decisions or the meaning of the published semantic HIR. Test compilation is an explicit semantic mode, not an alias for a debug profile.
 - Ordinary static `if` validates both branches before selecting executable work and preserves the selected lexical scope. Structural `$feature` selection is a separate pre-graph contract.
 - Authored physical file references establish graph/input validity before executable reachability. Exact output liveness neither creates nor retracts graph membership.
-- File values have type `String`, with structural resource and site-root pieces until builder placement. Semantic origins, authored uses, byte sources and rendered URLs remain distinct.
+- The selector fixes the type of a file value: `String`, `[Byte]` or `File`, inside one collection for a pattern. URLs stay structural resource pieces until builder placement, as do site-root and checked-link pieces. Semantic origins, authored uses, byte sources and rendered URLs remain distinct.
 - Source cannot select or inspect physical targets. The language has one exact numeric identity for each fixed width and precision. Target partition, build profile and backend never select semantic numeric types.
 - TIR is AST-local. Completed AST and HIR contain folded values or neutral owned runtime data, never TIR authority. HIR is the first backend-facing semantic IR.
 - Zero, one and multiple results remain ordered semantic slots, with a separate error channel. They do not manufacture tuple types.
@@ -350,7 +350,7 @@ A public interface contains the complete semantic facts observable by consumers:
 
 - exported origin identities and export bindings, each binding carrying its owned public route beside the leaf name
 - canonical exported type shapes
-- owned frozen constant graphs, including allocation sharing, completed collections and maps, structural resource/site-root pieces and exact numeric width, precision or scale
+- owned frozen constant graphs, including allocation sharing, completed collections and maps, structural resource, site-root and checked-link pieces and exact numeric width, precision or scale
 - for open wrappers, the stable output type, one receiving mode and canonical type per slot key, completed defaults, slot predicates and portable composition data
 - for stored inserts, whether the operand is a colon body or one whole value, with the whole value's type
 - ordered common fields, variants and payload fields with completed typed defaults and the transitive reachable hidden-type closure
@@ -530,11 +530,13 @@ Local edges cover alias targets, reusable generic uses and their local trait lim
 
 An `.mtf` source contributes one private synthetic `content #String` declaration. Its initialiser is a structurally built `$md` template over the original body tokens. Nested templates inherit Markdown formatting unless an explicit directive overrides it.
 
-Qualified occurrences inside `.mtf` template heads are dependencies of that generated `content` declaration. A selected same-module constant must order before `content`, and a selected cross-module or package provider must be a Stage 0 graph dependency in canonical discovery. A check-only unit records that provider dependency as a job-local binding instead, and nested content reached from a file value takes the same authored walk at every level. An explicit `@intro.mtf` file value and a qualified `@intro content` reference resolve to the same synthetic declaration identity. Both cycle directions are diagnosed by the existing owners. Stage 0 catches cross-module and provider cycles, and Stage 3 catches cycles inside one module. No template-only ordering pass, constant registry or second fold exists.
+Qualified occurrences inside `.mtf` template heads are dependencies of that generated `content` declaration. A selected same-module constant must order before `content`, and a selected cross-module or package provider must be a Stage 0 graph dependency in canonical discovery. A check-only unit records that provider dependency as a job-local binding instead, and nested content reached from a file value takes the same authored walk at every level. Every `@intro.mtf::Content` selection resolves to the same synthetic declaration identity. Both cycle directions are diagnosed by the existing owners. Stage 0 catches cross-module and provider cycles, and Stage 3 catches cycles inside one module. No template-only ordering pass, constant registry or second fold exists.
+
+A content file is prepared only when an occurrence requests its content. The generated name is private: no dependency clause, namespace or export can reach it. No other view of the same file adds a declaration or ordering edge.
 
 Plain `.md` renders raw Markdown to HTML and contributes the same declaration shape with a synthetic string-literal initialiser. Ordering and AST folding then treat both as ordinary constants. Neither creates a separate AST, HIR, borrow or backend pipeline.
 
-A recognised optional source kind unsupported by the active builder receives a typed dependency diagnostic. Resolution never falls through to another extension candidate. `.moth` and `.mtf` are fixed compiler-supported source kinds under every builder. Plain `.md` remains builder-selectable.
+A content selection of a recognised optional source kind which the active builder doesn't support receives a typed diagnostic at that occurrence. Its URL, text and byte views stay available. `.moth` and `.mtf` are fixed compiler-supported source kinds under every builder. Plain `.md` remains builder-selectable.
 
 The fixed compiler-standard `.mtf` constant prelude merges public compile-time constants from the official Core/MothSource `@core/html` and `@core/css` provider interfaces. Their package roots are `packages/core/html` and `packages/core/css`, registered once by the common builder surface through `SourcePackageRegistry` for every builder, including custom SDK builders. An authored or builder package cannot replace either official root. Both providers precede every `.mtf` consumer in directory, single-file and check-only compilation, and a failed or blocked prelude provider blocks its consumer. Header binding rejects a public constant name exported by both providers before any consumer body evaluates, whether or not a template uses it. Both packages are compiler-shipped Core roots, so the report takes the internal infrastructure-failure lane at header parsing and names both packages and the name rather than becoming a source diagnostic. Runtime values, types and private constants do not enter the flat prelude. Only a public constant exported at the provider package's facade root enters it under its exported name, including when another file in that package supplies it with `as`. A constant exported under a route never enters the flat prelude; it stays reachable only through an explicit qualified occurrence naming that route. A re-export or alias of a declaration from another package does not. All project-specific data reaches `.mtf` through explicit qualified references. This policy is independent of builder-selected runtime packages such as `@builder/web/canvas`.
 
@@ -1082,19 +1084,20 @@ Unmarked headings have no `id`. IDs add no TIR node, anchor kind or metadata, an
 
 #### File values and resources
 
-A dependency clause binds declarations or a namespace and produces no value. An explicit-extension path in expression position is a file value of language type `String`. Each path occurrence has one of these owners.
+A dependency clause binds declarations or a namespace and produces no value. An explicit-extension path in expression position is a file value. It names a URL `String` unless an attached selector asks for another view. The [file value reference](docs/resources/file-values.mtf) owns the views and their types. Each path occurrence has one of these owners.
 
-Tokenization retains dense path rows. Header preparation classifies rows outside dependency-clause ranges without parsing surrounding expressions:
+Tokenization retains dense path rows. A selector stays on its path row as a direct view or a set of record views, and the few rows with one keep their selector spans in a sparse side table. Header preparation classifies rows outside dependency-clause ranges without parsing surrounding expressions:
 
 | Spelling | Retained meaning |
 |---|---|
 | Bare `@/` | Site-root string piece, with no file edge. |
-| Explicit `.mtf` or `.md` | Content-source reference. |
 | Explicit `.moth` | Diagnostic-only `SourceKindNoFileValue`, with no physical target. |
-| Another explicit extension | Resource-file reference. |
+| Final `*.ext` pattern | Direct children of the parent directory, each with the requested views. |
+| Extensionless family with `::key` | Checked link to a generated output, with no file edge. |
+| Another explicit extension | File reference with its requested views. |
 | Extensionless non-dependency path | Left for AST's semantic diagnostic, with no physical target. |
 
-Stage 0 resolves each physical-target-bearing reference once and publishes its outcome. All retained occurrences are classified even when the containing expression later fails syntax validation. That later error does not retract graph/input facts. Diagnostic ordering keeps a speculative missing-file error from displacing the primary syntax error.
+Stage 0 resolves each physical-target-bearing reference once and publishes its outcome. The outcome owns one complete member for each selected file: its portable path, content source, resource source and read snapshot, each present only when a requested view needs it. All retained occurrences are classified even when the containing expression later fails syntax validation. That later error does not retract graph/input facts. Diagnostic ordering keeps a speculative missing-file error from displacing the primary syntax error.
 
 `SourceKindNoFileValue` never causes target resolution, semantic-source membership, a byte-source record or a watch interest. AST reports `MothFileHasNoValue` regardless of whether a matching file exists. The same rule applies to another recognised source kind with no file-value semantics.
 
@@ -1102,14 +1105,20 @@ Ordinary static `if` keeps both branches structurally selected. A physical refer
 
 AST's file-value resolver receives the source-owned path identity and its resolved entry, never a filesystem resolver. It interprets:
 
-- `.mtf`/`.md` as the existing synthetic `content` constant, with no second parser, renderer or observable filename
-- an ordinary resource as a stable semantic origin plus an authored use location and one structural Resource piece
+- rendered content as the existing synthetic `content` constant, with no second parser or renderer
+- a URL as a stable semantic origin plus an authored use location and one structural Resource piece
+- original text and bytes as ordinary `String` and `[Byte]` constants of the retained snapshot
+- metadata from the authorised logical path, without a read
+- a `File(...)` record as ordinary fields holding those same values, with `none` for each unrequested view
 - `@/` as one SiteRoot piece, with no resource identity
+- `@family::key` as one GeneratedLink piece, with its family bound to the declaring module
 - `.moth` as the typed no-file-value diagnostic
+
+`File` and its declaration-owned `metadata` type are predefined compiler declarations beside `Error`. Each file value is staged against the ordinary constant budgets, so a refused value publishes nothing.
 
 Direct content constants use retained local ordering edges. Actual content-dependency cycles are diagnosed by declaration/source ordering, not an AST recursion guard.
 
-A structural string is an ordinary `String` whose ordered pieces include Text, Resource or SiteRoot. Only the compiler introduces deferred `Char` producers. Anchor pieces preserve identity until the builder supplies final characters. Such strings remain legal mutable values, parameters, returns, optionals, collection elements and exported constants. Their presence alone causes no rejection.
+A structural string is an ordinary `String` whose ordered pieces include Text, Resource, SiteRoot or GeneratedLink. A checked link keeps the canonical name of its target, which is separate from the URL the builder renders. Only the compiler introduces deferred `Char` producers. Anchor pieces preserve identity until the builder supplies final characters. Such strings remain legal mutable values, parameters, returns, optionals, collection elements and exported constants. Their presence alone causes no rejection.
 
 One module-local folded-value owner supports the plain-text fast path and structural pieces. Bounded postorder projection uses a heap stack and an identity map to publish owned values and direct-template results. Ordinary trees retain the recursive representation. Projection emits a typed definition at the first authored occurrence of each shared allocation, then uses root-local references to that completed definition. It preserves field order, occurrence provenance, distinct equal allocations and the stable origins and order of resource pieces. The consumer rebuilds the graph in its own store without interpreter storage or donor-local handles. Consumers never reconstruct a folded string from AST expressions or TIR.
 
@@ -1117,7 +1126,7 @@ Assignment, copying, storage, text spread, body and slot composition, export and
 
 A required compile-time observation of unresolved pieces is diagnosed. Partial symbolic equality, partial hashing and guessed URLs are invalid. Opportunistic Core constant evaluation may instead retain the runtime operation under its explicit refusal contract. Runtime semantics are ordinary string semantics because the selected physical variant materialises the pieces before execution observes them.
 
-Direct file values in templates become TIR Resource or SiteRoot nodes without intermediate text. Formatters treat them as opaque anchors. Every exact-view traversal, subtree copy and identity remap preserves their stable meaning. Local IDs may be reassigned, but an omitted structural case is a compiler bug.
+Direct file values and checked links in templates become structural TIR nodes without intermediate text. Formatters treat them as opaque anchors. Every exact-view traversal, subtree copy and identity remap preserves their stable meaning. Local IDs may be reassigned, but an omitted structural case is a compiler bug.
 
 The direct `.mtf` service has no containing output artefact or route. It returns owned structural content and resource-source facts. Plain-text extraction succeeds only when no unresolved piece remains. Frontend code never invents a URL context.
 
@@ -1566,7 +1575,7 @@ Document/value encoders share one writer. Moth `String` and `[Char]` both use th
 
 A standalone host field marked required stays required even when every field of its child schema has a default. Only the source compiler's declaration completion derives inline anonymous defaults and supplies the completed values at schema extraction. MON adds no default-variant selection or source evaluator. The document root remains a field record, distinct from the unified nominal schema. A codec data-record schema and the existing `Value::Record` physical shape remain valid and do not reintroduce a separate Moth source family.
 
-Resource and site-root pieces must have final characters before conversion to MON data. Unresolved anchors fail conversion. The codec exposes no Resource value and never reconstructs dependencies from strings.
+Resource, site-root and checked-link pieces must have final characters before conversion to MON data. Unresolved anchors fail conversion. The codec exposes no Resource value and never reconstructs dependencies from strings.
 
 Every public operation returns a complete result or its first structured `MonError`, never partial output. Schema misuse and MON internal failures use this public projection, not compiler diagnostics, `InfrastructureFailure` or `compiler_bug!`. Available decode spans are exact half-open byte ranges in the original input. Rendering their source excerpts or line/column locations requires that input, not compiler identity storage. The owned reason, detail and value path remain available without it.
 

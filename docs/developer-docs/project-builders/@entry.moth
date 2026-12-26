@@ -1,8 +1,9 @@
-@creating-a-builder content as builder_content
-@host-packages content as host_content
-@capabilities-and-directives content as capability_content
-@assemblies-and-runtime content as assembly_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+builder_content #= @creating-a-builder.mtf::Content
+host_content #= @host-packages.mtf::Content
+capability_content #= @capabilities-and-directives.mtf::Content
+assembly_content #= @assemblies-and-runtime.mtf::Content
 
 [in title:["Create a project builder in Rust"]]
 [in description:["Define Moth builder capabilities, expose checked Rust host packages and assemble validated application output."]]

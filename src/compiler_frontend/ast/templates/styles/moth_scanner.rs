@@ -8,7 +8,7 @@
 use super::{
     CodeHighlightRole, CodeLanguage, CodeScanner, language_profiles::NON_MOTH_OPERATOR_BYTES,
 };
-use crate::compiler_frontend::builtins::error_type::ERROR_TYPE_NAME;
+use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
@@ -311,7 +311,8 @@ impl<'source> CodeScanner<'source> {
 
         // Predefined types outside the source-word table use their canonical spellings.
         // In particular, Dec01 and Dec257 are not builtin types.
-        if matches!(word, ERROR_TYPE_NAME | STRING_TYPE_SPELLING)
+        if word == STRING_TYPE_SPELLING
+            || is_reserved_builtin_symbol(word)
             || NumberScale::from_name(word).is_some()
         {
             self.contract_state = ContractState::None;

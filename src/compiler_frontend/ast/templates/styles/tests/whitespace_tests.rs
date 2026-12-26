@@ -35,7 +35,9 @@ fn apply_default_template_body_whitespace(input: &str) -> String {
         .into_iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => text,
-            FormatterOutputPiece::Opaque(_) => panic!("whitespace pass should preserve text input"),
+            FormatterOutputPiece::Opaque(_) | FormatterOutputPiece::GeneratedLink(_) => {
+                panic!("whitespace pass should preserve text input")
+            }
         })
         .collect()
 }

@@ -60,7 +60,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::DeferredFeatureView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
-    InvalidHtmlSlotContributionView, UnsupportedBuilderPackageView,
+    InvalidGeneratedLinkView, InvalidHtmlSlotContributionView, UnsupportedBuilderPackageView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView, MalformedCssTemplateView,
@@ -79,15 +79,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticVi
 use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, BorrowAccessKind, CapacityResource, CssTemplateWarning,
     DeferredFeatureReason, DiagnosticOperator, DiagnosticPlace, ExternalJsAnnotationDirective,
-    ExternalJsDeclarationKind, GenericApplicationErrorReason, HirCapacityResource,
-    HtmlTemplateWarning, InvalidChoiceVariantReason, InvalidCollectionTypeReason,
-    InvalidCompileTimePathReason, InvalidConfigReason, InvalidConstAccessReason,
-    InvalidDependencyClauseReason, InvalidExportRouteReason, InvalidExpressionReason,
-    InvalidExternalModuleReason, InvalidGenericParameterReason, InvalidHtmlSlotContributionReason,
-    InvalidImportPathReason, InvalidLoopOperandReason, InvalidMapLiteralReason,
-    InvalidMutableAccessReason, InvalidOutputFolderReason, InvalidTemplateDirectiveReason,
-    LoopOperandKind, MalformedTemplateReason, NameNamespace, NamespaceTypeValueMisuseKind,
-    PathKind, RetiredTemplateDirective, SourceSpanCapacityResource,
+    ExternalJsDeclarationKind, GeneratedLinkReason, GenericApplicationErrorReason,
+    HirCapacityResource, HtmlTemplateWarning, InvalidChoiceVariantReason,
+    InvalidCollectionTypeReason, InvalidCompileTimePathReason, InvalidConfigReason,
+    InvalidConstAccessReason, InvalidDependencyClauseReason, InvalidExportRouteReason,
+    InvalidExpressionReason, InvalidExternalModuleReason, InvalidGenericParameterReason,
+    InvalidHtmlSlotContributionReason, InvalidImportPathReason, InvalidLoopOperandReason,
+    InvalidMapLiteralReason, InvalidMutableAccessReason, InvalidOutputFolderReason,
+    InvalidTemplateDirectiveReason, LoopOperandKind, MalformedTemplateReason, NameNamespace,
+    NamespaceTypeValueMisuseKind, PathKind, RetiredTemplateDirective, SourceSpanCapacityResource,
     UnsupportedBackendFeatureReason,
 };
 use crate::compiler_frontend::compiler_messages::{DiagnosticToken, TokenDescriptorPayload};
@@ -1324,9 +1324,11 @@ pub(crate) fn render_unsupported_builder_package(
 pub(crate) fn invalid_html_slot_contribution_message(
     slot: StringId,
     reason: InvalidHtmlSlotContributionReason,
+    value: Option<StringId>,
     string_table: &dyn StringTableResolver,
 ) -> String {
     let slot = string_table.resolve(slot);
+    let value = value.map_or("", |value| string_table.resolve(value));
     match reason {
         InvalidHtmlSlotContributionReason::MissingResource => format!(
             "The `{slot}` HTML builder slot requires exactly one tracked resource reference; this contribution contains none."
@@ -1343,6 +1345,18 @@ pub(crate) fn invalid_html_slot_contribution_message(
         InvalidHtmlSlotContributionReason::NonCssResource => format!(
             "The `{slot}` HTML builder slot requires a CSS resource; this contribution references a non-CSS file."
         ),
+        InvalidHtmlSlotContributionReason::NeedsDirectoryBuild => format!(
+            "The `{slot}` HTML builder slot adds outputs below a directory page, and a single-file build has none. Build the project directory instead."
+        ),
+        InvalidHtmlSlotContributionReason::UnresolvedRoutePath => {
+            "A route path must be plain text. This one contains a site root or resource URL, which is only known after output planning.".to_owned()
+        }
+        InvalidHtmlSlotContributionReason::InvalidRoutePath => format!(
+            "Route path '{value}' must be one portable name, such as 'hello-world' or 'feed.xml'. It can't be empty, contain a separator, escape, URL delimiter or control character, end in a dot or space, or be a reserved device name."
+        ),
+        InvalidHtmlSlotContributionReason::RouteFileWithoutExtension => format!(
+            "Generated file '{value}' needs an extension, such as '{value}.txt'. Use `Route::Page` for a page."
+        ),
     }
 }
 pub(crate) fn render_invalid_html_slot_contribution(
@@ -1354,6 +1368,64 @@ pub(crate) fn render_invalid_html_slot_contribution(
         message: invalid_html_slot_contribution_message(
             facts.slot,
             facts.reason,
+            facts.value,
+            context.string_table,
+        ),
+        guidance: Vec::new(),
+    }
+}
+
+pub(crate) fn invalid_generated_link_message(
+    reason: GeneratedLinkReason,
+    target: Option<StringId>,
+    existing: Option<StringId>,
+    string_table: &dyn StringTableResolver,
+) -> String {
+    let link = target.map_or_else(String::new, |target| {
+        format!("'@{}'", string_table.resolve(target))
+    });
+    match reason {
+        GeneratedLinkReason::InvalidKey => {
+            "The key after `::` must be one portable output name, such as `hello-world` or `feed.xml`. Compute any other valid name in parentheses, as in `@blog::(name)`.".to_owned()
+        }
+        GeneratedLinkReason::InvalidFamily => {
+            "The path before `::` names the directory of an entry page, so it takes no `.`, `..` or `*` component. Start it at this module, as in `@posts::hello-world`, or at the site root, as in `@/blog::hello-world`.".to_owned()
+        }
+        GeneratedLinkReason::NeedsProjectModule => {
+            "This link starts at its own module, but only a project module has a place in the site. Start at the site root, as in `@/blog::hello-world`.".to_owned()
+        }
+        GeneratedLinkReason::RuntimeKey => {
+            "A generated output is checked while the site is built, so its key must be known at compile time.".to_owned()
+        }
+        GeneratedLinkReason::NoSite => format!(
+            "{link} names a generated output, but only a directory build has any. Build the project directory instead."
+        ),
+        GeneratedLinkReason::MissingFamily => format!(
+            "{link} has no target, because no entry page exists at that family. A family names the directory of an `@entry.moth`."
+        ),
+        GeneratedLinkReason::MissingKey => format!(
+            "{link} has no target. The entry at that family contributes no output with this key to `routes`."
+        ),
+        GeneratedLinkReason::AuthoredPage => format!(
+            "{link} names an authored page, not a generated output. Link to it with `@/` instead."
+        ),
+        GeneratedLinkReason::CaseMismatch => format!(
+            "{link} differs from the generated output '@{}' only in letter case. Use the exact name.",
+            existing.map_or("", |existing| string_table.resolve(existing))
+        ),
+    }
+}
+
+pub(crate) fn render_invalid_generated_link(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &InvalidGeneratedLinkView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    RenderedPayload {
+        message: invalid_generated_link_message(
+            facts.reason,
+            facts.target,
+            facts.existing,
             context.string_table,
         ),
         guidance: Vec::new(),

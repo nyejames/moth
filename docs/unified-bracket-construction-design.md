@@ -483,7 +483,7 @@ At the entry root `[page]` would store one text, producing `[String]`. Use `[..p
 
 The `stylesheets` insert requires a single CSS origin. The HTML builder deduplicates each complete rendered `head` contribution. Concatenating head snippets loses their individual deduplication boundaries. A stylesheet insert which names several resources requires separate design.
 
-The compiler's internal registration contract also allows destinations of other types, as described in the [value slot design](template-value-slots-design.md#two-kinds-of-root). The public SDK doesn't expose it yet. There is no binary builder, arbitrary sink conversion or output-purpose directive. A `.mtf` source retains its Markdown and prelude contract. Plain `.md` uses its own adapter. Importing either file cannot change its content type.
+The compiler's internal registration contract also allows destinations of other types, as described in the [value slot design](template-value-slots-design.md#two-kinds-of-root). The HTML builder uses it for `routes`, which collects `Route` values. A colon body there accepts typed values and drops layout, while text is an error. The public SDK doesn't expose it yet. There is no binary builder, arbitrary sink conversion or output-purpose directive. A `.mtf` source retains its Markdown and prelude contract. Plain `.md` uses its own adapter. `::Content` selects the rendered document and never changes its content type.
 
 ## Part II - Compiler impact and simplification
 

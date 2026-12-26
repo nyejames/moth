@@ -6,9 +6,7 @@
 //! instead of depending on pass-order-specific accumulator fields.
 
 use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
-use crate::compiler_frontend::ast::ast_nodes::{
-    AstNode, Declaration, DeclarationShell, DeclarationValue,
-};
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
@@ -35,9 +33,11 @@ use crate::compiler_frontend::ast::{
     AstChoiceDefinition, AstImportedFunctionContract, AstImportedStructDefinition,
 };
 use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
-use crate::compiler_frontend::builtins::error_type::builtin_error_type_path;
+use crate::compiler_frontend::builtins::record_types::{
+    BUILTIN_RECORDS, builtin_record_fields, builtin_record_path,
+};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalTypeIdentity, GenericDeclarationOrigin, intern_canonical_builtin,
+    CanonicalTypeIdentity, GenericDeclarationOrigin, intern_canonical_builtin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -343,7 +343,6 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     /// which visible declarations are explicit compile-time constants. Sharing one set means
     /// none of those passes copies it per declaration.
     pub(crate) resolved_module_constants: Rc<ResolvedConstantSet>,
-    pub(crate) builtin_struct_ast_nodes: Vec<AstNode>,
 
     // Copy-on-write side tables shared with every environment-time `ScopeContext`.
     //
@@ -451,7 +450,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             warnings: DiagnosticBag::new(),
             declaration_table: Rc::new(TopLevelDeclarationTable::empty()),
             resolved_module_constants: Rc::new(ResolvedConstantSet::default()),
-            builtin_struct_ast_nodes: Vec::new(),
             resolved_struct_fields_by_path: Rc::new(FxHashMap::default()),
             choice_variant_shells_by_path: Rc::new(FxHashMap::default()),
             resolved_type_aliases_by_path: Rc::new(FxHashMap::default()),
@@ -544,12 +542,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             std::mem::take(&mut module_symbols.ordered_semantic_declarations);
         let compiler_owned_declarations =
             std::mem::take(&mut module_symbols.compiler_owned_declarations);
-        let builtin_struct_ast_nodes = std::mem::take(&mut module_symbols.builtin_struct_ast_nodes);
-        let resolved_struct_fields_by_path =
-            std::mem::take(&mut module_symbols.resolved_struct_fields_by_path);
         let nominal_source_by_path = std::mem::take(&mut module_symbols.nominal_source_by_path);
-        let folded_defaults_by_field_path =
-            std::mem::take(&mut module_symbols.folded_defaults_by_field_path);
         // Generic declaration kinds have one owner from here on. Import projection adds imported
         // generic nominals to it and every environment pass reads it, so taking it now keeps one
         // map behind one handle: the per-header scopes borrow it instead of copying it, and no
@@ -574,8 +567,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             self.path_fork,
         ))?;
         self.declaration_table = Rc::new(declaration_table);
-        self.builtin_struct_ast_nodes = builtin_struct_ast_nodes;
-        self.resolved_struct_fields_by_path = Rc::new(resolved_struct_fields_by_path);
         self.generic_declarations_by_path = Rc::new(generic_declarations_by_path);
         self.nominal_source_by_path = Rc::new(nominal_source_by_path);
 
@@ -588,10 +579,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // ------------------------------------
         //  Register builtin semantic types
         // ------------------------------------
-        prepare!(self.register_builtin_structs_in_type_environment(
-            &folded_defaults_by_field_path,
-            string_table,
-        ))?;
+        prepare!(self.register_builtin_records(string_table))?;
         prepare!(self.project_imported_nominal_declarations(string_table))?;
         prepare!(self.project_imported_alias_declarations())?;
         prepare!(self.resolve_root_receiver_types())?;
@@ -1045,7 +1033,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 imported_struct_definitions: self.imported_struct_definitions,
                 imported_choice_definitions: self.imported_choice_definitions,
                 resolved_module_constants: self.resolved_module_constants,
-                builtin_struct_ast_nodes: self.builtin_struct_ast_nodes,
 
                 resolved_struct_fields_by_path: self.resolved_struct_fields_by_path,
                 resolved_function_signatures_by_path: Rc::new(
@@ -1265,82 +1252,79 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         })
     }
 
-    /// Register builtin struct definitions in the TypeEnvironment and update their
-    /// declaration-table entries with real TypeIds.
+    /// Register each predefined record as an ordinary nominal and complete its declaration row.
     ///
-    /// WHAT: builtin structs are created programmatically during header parsing with
-    /// `TypeId(0)` placeholders. They must be canonicalised in `TypeEnvironment` before
-    /// any expression parsing that touches their fields (e.g. `error.message`).
-    /// WHY: body parsing queries `TypeEnvironment` via the `ScopeContext` environment;
-    /// unregistered builtins return empty field lists and break field access.
-    pub(crate) fn register_builtin_structs_in_type_environment(
+    /// Body parsing reads fields through the `TypeEnvironment`, so this runs before any expression
+    /// that can touch `error.message` or a file value.
+    fn register_builtin_records(
         &mut self,
-        folded_defaults_by_field_path: &FxHashMap<PathId, PublicFoldedValue>,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        let builtin_paths = [builtin_error_type_path(self.path_fork, string_table)];
-
-        for path in &builtin_paths {
-            let Some(mut fields) = self.resolved_struct_fields_by_path.get(path).cloned() else {
-                continue;
-            };
-
-            // Folded field defaults are materialised into this build's const store here, so
-            // body parsing sees the same `DeclarationValue::Default` as imported struct fields.
-            for field in &mut fields {
-                if let Some(folded) = folded_defaults_by_field_path.get(&field.id) {
-                    let default_id = self.project_imported_folded_value(
+        for builtin in BUILTIN_RECORDS {
+            let path = builtin_record_path(builtin, self.path_fork, string_table);
+            let mut fields = Vec::new();
+            for field in builtin_record_fields(builtin).unwrap_or_default() {
+                let type_id = self.intern_imported_canonical_type(&field.ty)?;
+                let value = match &field.default {
+                    Some(folded) => DeclarationValue::Default(self.project_imported_folded_value(
                         folded,
-                        field.type_id,
+                        type_id,
                         string_table,
-                        field.binding_span,
-                    )?;
-                    field.value = DeclarationValue::Default(default_id);
-                }
-            }
-
-            let field_definitions = field_definitions_from_declarations(&fields);
-            Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(*path, fields);
-
-            let (_, struct_type_id) =
-                self.type_environment
-                    .register_nominal_custom(CustomTypeDefinition {
-                        id: NominalTypeId(0),
-                        path: *path,
-                        generic_parameters: None,
-                        fields: field_definitions,
-                        variants: Box::new([]),
-                    });
-            self.type_environment.register_canonical_identity(
-                CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Error),
-                struct_type_id,
-            )?;
-            Rc::make_mut(&mut self.nominal_type_ids_by_path).insert(*path, struct_type_id);
-
-            // Build a synthetic placeholder declaration so the builtin struct is reachable
-            // through the declaration table during body parsing.
-
-            let declaration_id = self
-                .declaration_table
-                .declaration_id_by_path(path)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Builtin declaration was not registered before type resolution.",
-                    )
-                })?;
-            self.replace_declaration(
-                declaration_id,
-                Declaration {
-                    id: *path,
-                    type_id: struct_type_id,
+                        None,
+                    )?),
+                    None => DeclarationValue::Absent,
+                };
+                fields.push(Declaration {
+                    id: self
+                        .path_fork
+                        .try_intern_child(path, string_table.intern(field.name))
+                        .ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "a predefined field exhausted the path table",
+                            )
+                        })?,
+                    type_id,
                     type_syntax: None,
-                    value_mode: ValueMode::ImmutableReference,
-                    value: DeclarationValue::Shell(DeclarationShell::Custom),
+                    value_mode: ValueMode::ImmutableOwned,
+                    value,
                     binding_span: None,
                     config_contract: None,
-                },
-            )?;
+                });
+            }
+
+            let definition = CustomTypeDefinition {
+                id: NominalTypeId(0),
+                path,
+                generic_parameters: None,
+                fields: field_definitions_from_declarations(&fields),
+                variants: Box::new([]),
+            };
+            let declaration = self.declaration_table.declaration_id_by_path(&path);
+            let type_id = match declaration {
+                Some(_) => self.type_environment.register_nominal_custom(definition).1,
+                // Only a visible type has a declaration row. The metadata record is anonymous.
+                None => self.type_environment.register_inline_custom(definition),
+            };
+            self.type_environment
+                .register_canonical_identity(CanonicalTypeIdentity::Builtin(builtin), type_id)?;
+            Rc::make_mut(&mut self.resolved_struct_fields_by_path).insert(path, fields);
+            Rc::make_mut(&mut self.nominal_type_ids_by_path).insert(path, type_id);
+
+            if let Some(declaration_id) = declaration {
+                self.replace_declaration(
+                    declaration_id,
+                    Declaration {
+                        id: path,
+                        type_id,
+                        type_syntax: None,
+                        value_mode: ValueMode::ImmutableReference,
+                        value: DeclarationValue::Shell(DeclarationShell::Custom),
+                        binding_span: None,
+                        config_contract: None,
+                    },
+                )?;
+            }
         }
 
         Ok(())

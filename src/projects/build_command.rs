@@ -232,3 +232,7 @@ fn single_file_project_entry_dir(entry_path: &Path) -> Result<PathBuf, Infrastru
 #[cfg(test)]
 #[path = "tests/build_command_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/generated_site_tests.rs"]
+mod generated_site_tests;

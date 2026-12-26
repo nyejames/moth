@@ -1,16 +1,3 @@
-@error-values content as error_values
-@error-values-basic content as error_values_basic
-@error-returns content as error_returns
-@error-returns-basic content as error_returns_basic
-@propagation content as propagation
-@propagation-basic content as propagation_basic
-@catch-and-recovery content as catch_and_recovery
-@catch-and-recovery-basic content as catch_and_recovery_basic
-@options content as options
-@options-basic content as options_basic
-@assertions content as assertions
-@assertions-basic content as assertions_basic
-@runtime-failures-and-termination content as runtime_failures_and_termination
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -19,6 +6,20 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+error_values #= @error-values.mtf::Content
+error_values_basic #= @error-values-basic.mtf::Content
+error_returns #= @error-returns.mtf::Content
+error_returns_basic #= @error-returns-basic.mtf::Content
+propagation #= @propagation.mtf::Content
+propagation_basic #= @propagation-basic.mtf::Content
+catch_and_recovery #= @catch-and-recovery.mtf::Content
+catch_and_recovery_basic #= @catch-and-recovery-basic.mtf::Content
+options #= @options.mtf::Content
+options_basic #= @options-basic.mtf::Content
+assertions #= @assertions.mtf::Content
+assertions_basic #= @assertions-basic.mtf::Content
+runtime_failures_and_termination #= @runtime-failures-and-termination.mtf::Content
 
 [in title:["Errors, options and assertions"]]
 [in description:["Recoverable errors, optional values, local recovery and assertions in Moth."]]

@@ -22,7 +22,7 @@ Bare direct const inserts in `@entry.moth` set document metadata, without a `#` 
     [: <main>About this site</main>]
 ]
 
-HTML also accepts `description`, `lang`, `favicon`, `body_style` and `head`. Repeated scalar contributions concatenate. A supplied empty value differs from an absent slot. An absent title uses the route and then the project name with the configured prefix and postfix. Absent description emits nothing and the other values use builder defaults. The builder escapes title text and attribute values. Each stylesheet insert needs one tracked CSS resource. The builder keeps the first contribution for each resource origin and renders its URL relative to the output page.
+HTML also accepts `description`, `lang`, `favicon`, `body_style` and `head`. Repeated scalar contributions concatenate. A supplied empty value differs from an absent slot. An absent title uses the route and then the project name with the configured prefix and postfix. Absent description emits nothing and the other values use builder defaults. The builder escapes title text and attribute values. Each stylesheet insert needs one tracked CSS resource. The builder keeps the first contribution for each resource origin and renders its URL for the output page.
 
 `head` inserts raw HTML after built-in head content. Identical complete head contributions render once. Use slots to set metadata in both JavaScript and HTML-Wasm documents.
 

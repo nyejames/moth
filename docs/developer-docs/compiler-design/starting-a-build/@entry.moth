@@ -1,6 +1,7 @@
-@starting-a-build content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @starting-a-build.mtf::Content
 
 [in title:["03. Starting a build"]]
 [in description:["How command selection and project config prepare a Moth build."]]

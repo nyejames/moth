@@ -1,5 +1,3 @@
-@canvas-drawing content as canvas_advanced
-@canvas-drawing-basic content as canvas_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+canvas_advanced #= @canvas-drawing.mtf::Content
+canvas_basic #= @canvas-drawing-basic.mtf::Content
 
 [in title:["@builder/web/canvas"]]
 [in description:["2D canvas drawing as a builder binding-backed runtime package."]]

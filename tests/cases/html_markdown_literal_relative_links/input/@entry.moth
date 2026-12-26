@@ -1,5 +1,3 @@
-@docs/intro
-
-intro_content #String = intro.content
+intro_content #String = @docs/intro.md::Content
 
 io.line(intro_content)

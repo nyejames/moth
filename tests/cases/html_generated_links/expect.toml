@@ -1,0 +1,61 @@
+entry = "."
+
+# A checked link renders the address of its generated output. Its family starts at the module which
+# declares it, so an imported constant or helper keeps its own family.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_contains_exactly_once = [
+    "<p class=\"runtime\">/site/blog/hello-world/</p>",
+    "<p class=\"generic\">/site/blog/second/</p>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    "<a class=\"feed\" href=\"/site/blog/feed.xml\">",
+    "<a class=\"helper\" href=\"/site/blog/hello-world/\">",
+    "<a class=\"constant\" href=\"/site/blog/feed.xml\">",
+    "<p>@blog::missing</p>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain_in_order = [
+    "<a href=\"/site/blog/feed.xml\">Feed</a>",
+    "<a href=\"/site/blog/hello-world/\">hello-world</a>",
+    "<a href=\"/site/blog/second/\">second</a>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/hello-world/index.html"
+kind = "html"
+must_contain = [
+    "Next <a href=\"/site/blog/second/\">Second</a> or <a href=\"/site/v1.2/a.b/\">*Release*</a>.",
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/second/index.html"
+kind = "html"
+must_contain = [
+    "Back to /site/blog/hello-world/ and",
+    "<code>@::hello-world (Hello)</code>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "v1.2/index.html"
+kind = "html"
+must_contain_in_order = [
+    "<a href=\"/site/v1.2/a.b/\">a.b</a>",
+    "<a href=\"/site/v1.2/2024/\">2024</a>",
+    "<a href=\"/site/v1.2/%C3%A9t%C3%A9/\">été</a>",
+    "<a href=\"/site/v1.2/two%20words/\">two words</a>",
+    "<b>/site/v1.2/2024/</b>",
+]

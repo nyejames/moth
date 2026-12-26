@@ -9,14 +9,17 @@ use crate::build_system::utils::stable_content_hash;
 use crate::builder_surface::definition::damaged_package_set_report;
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::paths::file_references::ResourceSourceId;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::paths::file_references::{FileSnapshot, ResourceSourceId};
 use crate::compiler_frontend::paths::module_resources::ResourceSourceAssociation;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
 use rustc_hash::FxHashMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Preflight receipt for a complete compiler-produced origin/source association batch.
 ///
@@ -30,9 +33,9 @@ pub(crate) struct ResourceSourcePublication {
 
 /// The build-owned content state of one physical resource source.
 ///
-/// Stage 0 registers and watches sources without reading them. Output emission advances this state
-/// only for planned live sources. Hashing caches the source bytes so a later read can reuse the same
-/// filesystem result.
+/// Stage 0 registers and watches sources without advancing this state. Output emission advances it
+/// only for planned live sources. A selection that reads text or bytes caches the snapshot alone, so
+/// emission reuses that version without the read counting as output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResourceContentState {
     Unhashed,
@@ -72,7 +75,39 @@ pub(crate) struct ResourceInputRecord {
     /// Registration provenance that decides a read-failure report for this physical source.
     package_set_membership: PackageSetMembership,
     content: ResourceContentState,
-    bytes: Option<Vec<u8>>,
+    /// The one version of the file every value of it shares, once a consumer needed it.
+    snapshot: Option<FileSnapshot>,
+}
+
+impl ResourceInputRecord {
+    fn load_snapshot(&mut self) -> Result<&FileSnapshot, InfrastructureFailure> {
+        if self.snapshot.is_none() {
+            let source_path = &self.canonical_source_path;
+            let bytes = fs::read(source_path).map_err(|error| {
+                let mut reason = format!(
+                    "Failed to read resource source '{}': {error}",
+                    portable_path_text(source_path)
+                );
+                // Only a registration the compiler ships as part of its package set makes a
+                // failed read evidence of a damaged installation. The physical path and
+                // registration order never decide that lane.
+                if let Some(report) = damaged_package_set_report(self.package_set_membership) {
+                    reason.push_str(". ");
+                    reason.push_str(&report);
+                }
+                InfrastructureFailure::filesystem(
+                    CompilerStage::ProjectBuildAssembly,
+                    source_path,
+                    reason,
+                )
+            })?;
+            self.snapshot = Some(FileSnapshot::from_bytes(bytes));
+        }
+        Ok(self
+            .snapshot
+            .as_ref()
+            .expect("the snapshot was just loaded"))
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +127,7 @@ impl ResourceInputRecord {
 /// Physical sources are keyed by their registered spelling, so repeated authored references share
 /// one opaque `ResourceSourceId`. Stable semantic origins are attached explicitly after their
 /// owning module publishes them. Emission advances only sources named by the live output plan and
-/// caches their hash and bytes for the rest of the build. Installed alias spellings resolve to one
+/// caches their hash and snapshot for the rest of the build. Installed alias spellings resolve to one
 /// canonical read record at that first read boundary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ResourceInputRegistry {
@@ -106,6 +141,8 @@ pub(crate) struct ResourceInputRegistry {
     redirects: FxHashMap<ResourceSourceId, ResourceSourceId>,
     source_by_origin: FxHashMap<StableResourceOriginId, ResourceSourceId>,
     missing_watch_interests: Vec<ResourceWatchInterest>,
+    /// File names of each directory a pattern selected from, listed once per build.
+    directory_files: FxHashMap<PathBuf, Arc<[OsString]>>,
 }
 
 impl ResourceInputRegistry {
@@ -113,13 +150,8 @@ impl ResourceInputRegistry {
         Self::default()
     }
 
-    /// Register one existing canonical resource target, deduplicating its physical source.
-    ///
-    /// Ordinary registrations never carry compiler-shipped package-set provenance. A shipped
-    /// runtime asset whose path Stage 0 already proved canonical uses
-    /// [`Self::register_source_with_membership`]; a direct installed alias uses
-    /// [`Self::register_deferred_shipped_source`] so a later read failure can identify a damaged
-    /// installation.
+    /// Register one canonical project resource.
+    #[cfg(test)]
     pub(crate) fn register_source(&mut self, canonical_source_path: PathBuf) -> ResourceSourceId {
         self.register_source_with_membership(canonical_source_path, PackageSetMembership::Ordinary)
     }
@@ -151,7 +183,7 @@ impl ResourceInputRegistry {
             canonical_source_path: canonical_source_path.clone(),
             package_set_membership,
             content: ResourceContentState::Unhashed,
-            bytes: None,
+            snapshot: None,
         });
         self.by_canonical_path
             .insert(canonical_source_path, source_id);
@@ -180,7 +212,7 @@ impl ResourceInputRegistry {
             canonical_source_path: registered_source_path.clone(),
             package_set_membership: PackageSetMembership::CompilerShipped,
             content: ResourceContentState::Unhashed,
-            bytes: None,
+            snapshot: None,
         });
         self.by_canonical_path
             .insert(registered_source_path, source_id);
@@ -370,6 +402,47 @@ impl ResourceInputRegistry {
         }
     }
 
+    /// The name of everything in one directory except its subdirectories, in bytewise order.
+    ///
+    /// A link that leads nowhere stays listed, so a pattern reports it instead of hiding it.
+    pub(crate) fn directory_files(
+        &mut self,
+        canonical_directory: &Path,
+    ) -> Result<Arc<[OsString]>, InfrastructureFailure> {
+        if let Some(names) = self.directory_files.get(canonical_directory) {
+            return Ok(Arc::clone(names));
+        }
+        let list = || -> std::io::Result<Vec<OsString>> {
+            let mut names = Vec::new();
+            for entry in fs::read_dir(canonical_directory)? {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                let is_directory = file_type.is_dir()
+                    || (file_type.is_symlink()
+                        && fs::metadata(entry.path()).is_ok_and(|target| target.is_dir()));
+                if !is_directory {
+                    names.push(entry.file_name());
+                }
+            }
+            names.sort_unstable_by(|left, right| {
+                left.as_encoded_bytes().cmp(right.as_encoded_bytes())
+            });
+            Ok(names)
+        };
+        let names: Arc<[OsString]> = list()
+            .map_err(|error| {
+                InfrastructureFailure::filesystem(
+                    CompilerStage::ProjectBuildAssembly,
+                    canonical_directory,
+                    format!("Failed to list selected directory: {error}"),
+                )
+            })?
+            .into();
+        self.directory_files
+            .insert(canonical_directory.to_path_buf(), Arc::clone(&names));
+        Ok(names)
+    }
+
     /// Retain a watch interest for a target that did not canonicalize.
     ///
     /// A missing target cannot receive a physical source ID. Keeping its authored candidate
@@ -428,68 +501,70 @@ impl ResourceInputRegistry {
     }
 
     /// Hash the record that owns one physical byte source.
+    ///
+    /// The hash is an invalidation fact only. Resource identity and output placement stay keyed by
+    /// stable semantic origins and planned paths.
     fn hash_physical_source(
         &mut self,
         source_id: ResourceSourceId,
     ) -> Result<u64, InfrastructureFailure> {
-        let source_index = source_id.index();
-        let (content_state, source_path, package_set_membership) = self
-            .records
-            .get(source_index)
-            .map(|record| {
-                (
-                    record.content,
-                    &record.canonical_source_path,
-                    record.package_set_membership,
-                )
-            })
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
+        let record = self.physical_record(source_id)?;
+        if let ResourceContentState::Hashed { content_hash }
+        | ResourceContentState::Read { content_hash } = record.content
+        {
+            return Ok(content_hash);
+        }
+        let content_hash = stable_content_hash(record.load_snapshot()?.as_bytes());
+        record.content = ResourceContentState::Hashed { content_hash };
+        Ok(content_hash)
+    }
+
+    fn physical_record(
+        &mut self,
+        source_id: ResourceSourceId,
+    ) -> Result<&mut ResourceInputRecord, InfrastructureFailure> {
+        self.records.get_mut(source_id.index()).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::ProjectBuildAssembly,
+                format!(
                     "resource source ID {} is outside the source registry",
                     source_id.index()
-                ))
-            })?;
+                ),
+            )
+        })
+    }
 
-        match content_state {
-            ResourceContentState::Unhashed => {
-                // The filesystem read completes before the record below is borrowed mutably to
-                // store the cached result: the path is borrowed, never copied.
-                let bytes = fs::read(source_path).map_err(|error| {
-                    let mut reason = format!(
-                        "Failed to read resource source '{}': {error}",
-                        portable_path_text(source_path)
-                    );
-                    // Only a registration the compiler ships as part of its package set makes a
-                    // failed read evidence of a damaged installation. The physical path and
-                    // registration order never decide that lane.
-                    if let Some(report) = damaged_package_set_report(package_set_membership) {
-                        reason.push_str(". ");
-                        reason.push_str(&report);
-                    }
-                    InfrastructureFailure::filesystem(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, source_path, reason)
-                })?;
-                // An invalidation fact only. Resource identity and output placement stay keyed
-                // by stable semantic origins and planned paths.
-                let content_hash = stable_content_hash(&bytes);
-                let record = self.records.get_mut(source_index).ok_or_else(|| {
-                    InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                        "resource source ID {} disappeared while hashing",
-                        source_id.index()
-                    ))
-                })?;
-                record.bytes = Some(bytes);
-                record.content = ResourceContentState::Hashed { content_hash };
-                Ok(content_hash)
-            }
-            ResourceContentState::Hashed { content_hash }
-            | ResourceContentState::Read { content_hash } => Ok(content_hash),
+    /// Read one source for a compile-time value, without marking it as emitted.
+    pub(crate) fn read_snapshot(
+        &mut self,
+        source_id: ResourceSourceId,
+    ) -> Result<FileSnapshot, InfrastructureFailure> {
+        self.settle_deferred_sources();
+        let owner = self.physical_owner(source_id);
+        self.physical_record(owner)?.load_snapshot().cloned()
+    }
+
+    /// The version already read for a registered path.
+    pub(crate) fn snapshot_for_path(&self, canonical_path: &Path) -> Option<&FileSnapshot> {
+        let source_id = *self.by_canonical_path.get(canonical_path)?;
+        self.records[self.physical_owner(source_id).index()]
+            .snapshot
+            .as_ref()
+    }
+
+    /// Give a registered path the version another owner already read. An earlier version wins, and
+    /// an unregistered path retains nothing.
+    pub(crate) fn share_snapshot(&mut self, canonical_path: &Path, snapshot: FileSnapshot) {
+        if let Some(source_id) = self.by_canonical_path.get(canonical_path).copied() {
+            let owner = self.physical_owner(source_id);
+            self.records[owner.index()].snapshot.get_or_insert(snapshot);
         }
     }
 
     /// Read one live source's cached bytes, advancing it to the read state.
     ///
-    /// Hashing performs the sole filesystem read for a source. Repeated reads therefore borrow the
-    /// same cached bytes, allowing several planned origins to emit from one physical source even
+    /// A source is read from the filesystem at most once. Repeated reads therefore borrow the same
+    /// cached bytes, allowing several planned origins to emit from one physical source even
     /// when they registered different alias spellings.
     pub(crate) fn read_source(
         &mut self,
@@ -510,15 +585,19 @@ impl ResourceInputRegistry {
             record.content = ResourceContentState::Read { content_hash };
         }
 
-        record.bytes.as_deref().ok_or_else(|| {
-            InfrastructureFailure::internal(
+        record
+            .snapshot
+            .as_ref()
+            .map(FileSnapshot::as_bytes)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
                 crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
                 format!(
                     "resource source ID {} has no cached bytes after hashing",
                     owner.index()
                 ),
             )
-        })
+            })
     }
 
     /// Prove the registry's dense IDs and canonical-path index still agree at a boundary handoff.
@@ -572,7 +651,7 @@ impl ResourceInputRegistry {
                     owner_id.index()
                 )));
             }
-            if alias.content != ResourceContentState::Unhashed || alias.bytes.is_some() {
+            if alias.content != ResourceContentState::Unhashed || alias.snapshot.is_some() {
                 return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
                     "redirected resource source ID {} owns content state instead of its owner",
                     alias_id.index()

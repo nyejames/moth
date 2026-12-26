@@ -2693,6 +2693,7 @@ pub(super) fn prepare_source_package_check_only_jobs(
     style_directives: &StyleDirectiveRegistry,
     external_imports: &mut ExternalImportDiscoveryState<'_>,
     string_table: &mut StringTable,
+    resource_inputs: &mut ResourceInputRegistry,
 ) -> Result<(), BoundaryPremergeFailure> {
     for index in 0..inventories.len() {
         let inventory = &mut inventories[index];
@@ -2734,6 +2735,7 @@ pub(super) fn prepare_source_package_check_only_jobs(
             string_table,
             &inventory.path_interner,
             &mut selected_source_texts,
+            resource_inputs,
         );
         let _ = source_spans;
         let check_only_source_ids =
@@ -3425,7 +3427,13 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
 
         // All canonical project and source-package inventories are complete now. Prepare transient
         // jobs only after that global provider-discovery barrier so each job forks final canonical
-        // external package/cache/resolution state.
+        // external package/cache/resolution state. They share the file versions canonical discovery
+        // read, through a registry copy that keeps their own IDs and watches transient.
+        let mut check_only_resource_inputs = if mode.includes_check_only() {
+            resource_inputs.clone()
+        } else {
+            ResourceInputRegistry::new()
+        };
         if mode.includes_check_only()
             && let Err(failure) = prepare_source_package_check_only_jobs(
                 &mut source_package_inventories,
@@ -3433,6 +3441,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
                 style_directives,
                 &mut external_imports,
                 string_table,
+                &mut check_only_resource_inputs,
             )
         {
             return Err(
@@ -3472,6 +3481,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
                 string_table,
                 &project_path_interner,
                 &mut project_check_only_source_texts,
+                &mut check_only_resource_inputs,
             )
         } else {
             Ok(())

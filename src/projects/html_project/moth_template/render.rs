@@ -11,13 +11,16 @@
 use crate::build_system::output::parse_native_relative_path;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::{GeneratedLinkReason, PreparedFailure};
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
+use crate::projects::html_project::diagnostics::capture_html_diagnostic;
+use crate::projects::html_project::document_base::DocumentBase;
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceDiagnosticSite, ResourceUrlContext, ResourceUseKind,
+    HtmlResourceOutputPlan, ResourceDiagnosticSite, ResourceUseKind,
 };
+use crate::projects::html_project::site_links::{sites_of_target, unresolved_link_diagnostic};
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use std::path::{Path, PathBuf};
 
@@ -54,12 +57,32 @@ pub(super) fn render_structural_content(
     if needs_document_url_context {
         validate_document_url_context(document_path, source_path)?;
     }
-    let context = ResourceUrlContext::PageDocument(document_path.to_path_buf());
+    let base = DocumentBase::of_file(document_path);
 
     if let OwnedFoldedString::Pieces(pieces) = content {
         for piece in pieces {
-            let OwnedFoldedStringPiece::Resource(origin) = piece else {
-                continue;
+            let origin = match piece {
+                OwnedFoldedStringPiece::Resource(origin) => origin,
+                OwnedFoldedStringPiece::GeneratedLink(target) => {
+                    // One document belongs to no site, so no output can answer its link.
+                    let diagnostic = unresolved_link_diagnostic(
+                        GeneratedLinkReason::NoSite,
+                        target,
+                        None,
+                        sites_of_target(resources, target)
+                            .min_by_key(|site| site.key.is_none())
+                            .and_then(|site| site.span),
+                        None,
+                        diagnostic_strings,
+                    );
+                    return Err(capture_html_diagnostic(
+                        diagnostic,
+                        diagnostic_strings.strings(),
+                        None,
+                        || None,
+                    ));
+                }
+                OwnedFoldedStringPiece::Text(_) | OwnedFoldedStringPiece::SiteRoot => continue,
             };
             let Some(interned) = resources
                 .origins()
@@ -79,14 +102,13 @@ pub(super) fn render_structural_content(
                 interned
                     .first_authored_span
                     .map(ResourceDiagnosticSite::project),
-                context.clone(),
                 diagnostic_strings,
                 ResourceUseKind::Executable,
             )?;
         }
     }
 
-    let renderer = StructuralUrlRenderer::new(plan, &context, DIRECT_TEMPLATE_SITE_ORIGIN);
+    let renderer = StructuralUrlRenderer::new(plan, &base, DIRECT_TEMPLATE_SITE_ORIGIN);
 
     renderer
         .render_owned(content)

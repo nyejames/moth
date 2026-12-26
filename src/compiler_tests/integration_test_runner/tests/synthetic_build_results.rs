@@ -41,7 +41,7 @@ pub(super) fn build_result_with_output_files(files: Vec<(PathBuf, FileKind)>) ->
     BuildResult {
         project: Project {
             output_files,
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),

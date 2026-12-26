@@ -19,17 +19,20 @@
 
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterAnchorId, FormatterInput, FormatterInputPiece, FormatterOpaqueKind,
-    FormatterOpaquePiece, FormatterOutput, FormatterOutputPiece,
+    FormatterAnchorId, FormatterGeneratedLink, FormatterInput, FormatterInputPiece,
+    FormatterOpaqueKind, FormatterOpaquePiece, FormatterOutput, FormatterOutputPiece,
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::template::{
     Formatter, FormatterResult, TemplateFormatter,
 };
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
-use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::invalid_generated_link;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::invalid_template_structure;
+use crate::compiler_frontend::compiler_messages::{
+    GeneratedLinkReason, InvalidTemplateStructureReason,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::style_directives::StyleDirectiveArgumentValue;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -326,6 +329,14 @@ pub(super) fn invalid_section_marker(span: Option<SourceSpan>) -> TemplateError 
         InvalidTemplateStructureReason::InvalidMarkdownSectionMarker,
         span,
     ))
+}
+
+/// Builds the typed source error for a labelled link which can't name a generated output.
+pub(super) fn invalid_link_target(
+    reason: GeneratedLinkReason,
+    span: Option<SourceSpan>,
+) -> TemplateError {
+    TemplateError::Diagnostic(invalid_generated_link(reason, None, span))
 }
 
 /// Builds the typed source error for two markers on one Markdown block.

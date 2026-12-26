@@ -7,7 +7,6 @@
 //! MUST NOT: register visible names, enforce file-local collision policy, or validate export
 //! flags (those belong in the orchestration layer and `visible_names.rs`).
 
-use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
@@ -19,7 +18,7 @@ use crate::compiler_frontend::headers::module_symbols::PublicExportEntry;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::projects::settings::CONFIG_FILE_NAME;
+use crate::projects::settings::{CONFIG_FILE_NAME, LANGUAGE_SOURCE_SUFFIX};
 use rustc_hash::FxHashSet;
 
 /// Resolved target of a single dependency path.
@@ -243,11 +242,10 @@ enum DependencyPathMatch {
 
 /// Match a requested path against a set of candidate paths.
 ///
-/// WHAT: first tries exact component match (with optional source-file extensions), then tries
-/// suffix match with the same source-file extension rules.
-/// WHY: `@path/to/symbol` may match `@path/to/symbol.moth` or a generated content asset symbol
-/// such as `@path/to/file.mtf/content` or `@path/to/file.md/content` while user dependency syntax stays
-/// extensionless.
+/// WHAT: first tries an exact component match, then a suffix match. Both treat the `.moth`
+/// extension as optional.
+/// WHY: source syntax names `@path/to/symbol` while candidates keep their file names. Content files
+/// declare nothing, so their extensions never match.
 fn resolve_dependency_target_path(
     requested_path: &PathId,
     candidates: &FxHashSet<PathId>,
@@ -461,30 +459,21 @@ fn source_components_match(
         return false;
     }
 
-    let mut code_match = true;
-    let mut content_match = true;
-    for (&candidate, &requested) in candidate.iter().zip(requested) {
-        if candidate == requested {
-            continue;
-        }
-        let candidate = string_table.resolve(candidate);
-        let requested = string_table.resolve(requested);
-        // A config-named directory needs its full spelling; it is not a source file stem.
-        if candidate == CONFIG_FILE_NAME || requested == CONFIG_FILE_NAME {
-            return false;
-        }
-        let moth_suffix = SourceFileKind::Moth.extension_suffix();
-        code_match &= candidate.strip_suffix(moth_suffix) == Some(requested)
-            || requested.strip_suffix(moth_suffix) == Some(candidate);
-        content_match &= candidate.strip_suffix(SourceFileKind::MothTemplate.extension_suffix())
-            == Some(requested)
-            || candidate.strip_suffix(SourceFileKind::PlainMarkdown.extension_suffix())
-                == Some(requested);
-        if !code_match && !content_match {
-            return false;
-        }
-    }
-    true
+    candidate
+        .iter()
+        .zip(requested)
+        .all(|(&candidate, &requested)| {
+            if candidate == requested {
+                return true;
+            }
+            let candidate = string_table.resolve(candidate);
+            let requested = string_table.resolve(requested);
+            // A config-named directory needs its full spelling; it is not a source file stem.
+            candidate != CONFIG_FILE_NAME
+                && requested != CONFIG_FILE_NAME
+                && (candidate.strip_suffix(LANGUAGE_SOURCE_SUFFIX) == Some(requested)
+                    || requested.strip_suffix(LANGUAGE_SOURCE_SUFFIX) == Some(candidate))
+        })
 }
 
 // --------------------------

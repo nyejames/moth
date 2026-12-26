@@ -7,11 +7,15 @@
 //! AST interprets an already-resolved target and is given no filesystem resolver.
 //!
 //! Path syntax rows retain their exact source-qualified span. This table does not store resource
-//! identity, output placement, hashes or byte contents.
+//! identity, output placement or hashes. It shares the bytes of files whose text or bytes were
+//! requested, because the registry that read them does not outlive every module.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidCompileTimePathReason;
+use crate::compiler_frontend::paths::file_selection::{
+    FileSelection, FileView, wildcard_extension,
+};
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, explicit_extension,
@@ -20,6 +24,7 @@ use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 /// Shallow classification of one non-dependency path row.
 ///
@@ -29,10 +34,25 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PreparedFileReferenceClass {
     SiteRoot,
-    ContentSource,
-    ResourceFile,
+    /// A generated output, which has no input.
+    GeneratedLink,
+    /// A physical file and the values its authored selector requests from it.
+    File(FileSelection),
+    /// Every direct child with one extension, each giving the values the selector requests.
+    Files(FileSelection),
     SourceKindNoFileValue,
     Extensionless,
+}
+
+impl PreparedFileReferenceClass {
+    /// Whether the occurrence needs a prepared content source.
+    pub(crate) fn requests_content(self) -> bool {
+        matches!(
+            self,
+            Self::File(selection) | Self::Files(selection)
+                if selection.views().contains(FileView::Content)
+        )
+    }
 }
 
 /// One graph-active file-value path occurrence.
@@ -95,7 +115,7 @@ pub(crate) fn classify_prepared_file_references(
             source_file,
             path_syntax: path_id,
             span: SourceSpan::new(source_file, row.span),
-            class: classify_authored_path(row.root, path_fork, string_table),
+            class: classify_authored_path(row.root, path_syntax, path_id, path_fork, string_table),
         });
     }
 
@@ -104,9 +124,14 @@ pub(crate) fn classify_prepared_file_references(
 
 fn classify_authored_path(
     root: PathId,
+    path_syntax: &PathSyntaxTable,
+    path: PathSyntaxId,
     path_fork: &PathInternerFork,
     string_table: &StringTable,
 ) -> PreparedFileReferenceClass {
+    if path_syntax.generated_link(path).is_some() {
+        return PreparedFileReferenceClass::GeneratedLink;
+    }
     if root == PathId::ROOT {
         return PreparedFileReferenceClass::SiteRoot;
     }
@@ -116,10 +141,15 @@ fn classify_authored_path(
     };
     let name = string_table.resolve(component);
 
+    let selection = path_syntax
+        .file_selection(path)
+        .unwrap_or(FileSelection::Direct(FileView::Url));
     match explicit_extension(name) {
-        Some("mtf") | Some("md") => PreparedFileReferenceClass::ContentSource,
         Some("moth") => PreparedFileReferenceClass::SourceKindNoFileValue,
-        Some(_) => PreparedFileReferenceClass::ResourceFile,
+        Some(_) if wildcard_extension(name).is_some() => {
+            PreparedFileReferenceClass::Files(selection)
+        }
+        Some(_) => PreparedFileReferenceClass::File(selection),
         None => PreparedFileReferenceClass::Extensionless,
     }
 }
@@ -145,19 +175,52 @@ impl ResourceSourceId {
     }
 }
 
-/// Physical target Stage 0 resolved for one prepared file reference.
+/// The bytes of one physical input, read once and shared by every value taken from it.
 ///
-/// AST consumes this and never rediscovers the filesystem target.
+/// Valid UTF-8 keeps its decoded form, so text and byte values can never come from different
+/// versions of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ResolvedFileReferenceTarget {
-    ContentSource {
-        source: SourceId,
-    },
-    ResourceSource {
-        source: ResourceSourceId,
-        owner_relative_path: PortableResourcePath,
-    },
-    IdentifiedSourceKind,
+pub(crate) enum FileSnapshot {
+    Text(Arc<str>),
+    /// Keeps the buffer it was read into, because a download can be large.
+    Binary(Arc<Vec<u8>>),
+}
+
+impl FileSnapshot {
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::Text(text.into()),
+            Err(error) => Self::Binary(Arc::new(error.into_bytes())),
+        }
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Binary(bytes) => bytes,
+        }
+    }
+
+    pub(crate) fn text(&self) -> Option<&Arc<str>> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Binary(_) => None,
+        }
+    }
+}
+
+/// One file selected by a reference, with only the facts its selection requested.
+///
+/// `Content` names the prepared content: a source identity in an ordinary module, a physical path
+/// while a single-file closure is still open and the folded value in a captured generic body.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ResolvedFileMember<Content = SourceId> {
+    pub(crate) owner_relative_path: PortableResourcePath,
+    pub(crate) content: Option<Content>,
+    /// The publishable input behind a requested URL. A captured body has only the stable origin.
+    pub(crate) resource: Option<ResourceSourceId>,
+    /// Present when text or bytes were requested.
+    pub(crate) snapshot: Option<FileSnapshot>,
 }
 
 /// A user-authored failure retained for one file-reference occurrence.
@@ -178,11 +241,10 @@ pub(crate) enum ResolvedFileReferenceFailure {
         extension: StringId,
         span: SourceSpan,
     },
-    /// A content-spelled reference resolved to a canonical Moth source.
+    /// A path with another extension resolved to a canonical Moth source.
     ///
-    /// A visible alias can give a `.moth` file an authored content extension, but a Moth source
-    /// has no `content` file value. The physical resolver owns this canonical-target kind check so
-    /// AST never looks up a synthetic `content` declaration on a root file's ordinary scope.
+    /// An alias must not expose a declaration source through any view, so the physical resolver
+    /// refuses the canonical target before registering or reading it.
     MothTargetHasNoValue { span: SourceSpan },
 }
 
@@ -203,73 +265,120 @@ impl ResolvedFileReferenceFailure {
 /// syntax diagnostic remains primary. Infrastructure failures abort through the enclosing
 /// `Result` boundary instead of being represented as user diagnostics.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ResolvedFileReferenceOutcome {
-    /// The authored path is structural but has no physical input target (`@/` or an
-    /// extensionless path retained for AST's typed diagnostic).
+pub(crate) enum ResolvedFileReferenceOutcome<Content = SourceId> {
+    /// The authored path is structural but has no physical input target (`@/`, a
+    /// generated link or an extensionless path retained for AST's typed diagnostic).
     NoPhysicalTarget,
-    Target(ResolvedFileReferenceTarget),
+    IdentifiedSourceKind,
+    /// The selected files in their value order.
+    Files(Vec<ResolvedFileMember<Content>>),
     Diagnostic(ResolvedFileReferenceFailure),
 }
 
+impl<Content> ResolvedFileReferenceOutcome<Content> {
+    /// Rename the prepared content of every selected file.
+    pub(crate) fn try_map_content<Mapped, Error>(
+        self,
+        mut map: impl FnMut(Content) -> Result<Mapped, Error>,
+    ) -> Result<ResolvedFileReferenceOutcome<Mapped>, Error> {
+        Ok(match self {
+            Self::NoPhysicalTarget => ResolvedFileReferenceOutcome::NoPhysicalTarget,
+            Self::IdentifiedSourceKind => ResolvedFileReferenceOutcome::IdentifiedSourceKind,
+            Self::Diagnostic(failure) => ResolvedFileReferenceOutcome::Diagnostic(failure),
+            Self::Files(members) => ResolvedFileReferenceOutcome::Files(
+                members
+                    .into_iter()
+                    .map(|member| {
+                        Ok(ResolvedFileMember {
+                            owner_relative_path: member.owner_relative_path,
+                            content: member.content.map(&mut map).transpose()?,
+                            resource: member.resource,
+                            snapshot: member.snapshot,
+                        })
+                    })
+                    .collect::<Result<_, Error>>()?,
+            ),
+        })
+    }
+
+    /// The prepared content of every selected file that requested it.
+    pub(crate) fn content(&self) -> impl Iterator<Item = &Content> {
+        let members = match self {
+            Self::Files(members) => members.as_slice(),
+            _ => &[],
+        };
+        members.iter().filter_map(|member| member.content.as_ref())
+    }
+}
+
 /// Module-compilation table pairing prepared path rows with Stage 0 resolved targets.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ResolvedFileReferenceTable {
-    targets: Vec<ResolvedFileReference>,
+#[derive(Clone, Debug)]
+pub(crate) struct ResolvedFileReferenceTable<Content = SourceId> {
+    targets: Vec<ResolvedFileReference<Content>>,
     by_key: FxHashMap<(SourceId, PathSyntaxId), ResolvedFileReferenceId>,
+}
+
+impl<Content> Default for ResolvedFileReferenceTable<Content> {
+    fn default() -> Self {
+        Self {
+            targets: Vec::new(),
+            by_key: FxHashMap::default(),
+        }
+    }
 }
 
 /// One resolved file-value occurrence, keyed by the preparing file and its path-syntax handle.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResolvedFileReference {
+pub(crate) struct ResolvedFileReference<Content = SourceId> {
     pub(crate) source_file: SourceId,
     pub(crate) path_syntax: PathSyntaxId,
     pub(crate) class: PreparedFileReferenceClass,
-    pub(crate) outcome: ResolvedFileReferenceOutcome,
+    pub(crate) outcome: ResolvedFileReferenceOutcome<Content>,
 }
 
 /// True when a settled outcome is structurally compatible with the prepared class.
 ///
 /// Any diagnostic outcome is accepted for every class: an authoring mistake stays beside the
 /// path identity so a surrounding AST syntax diagnostic remains primary.
-fn class_accepts_outcome(
+fn class_accepts_outcome<Content>(
     class: PreparedFileReferenceClass,
-    outcome: &ResolvedFileReferenceOutcome,
+    outcome: &ResolvedFileReferenceOutcome<Content>,
 ) -> bool {
-    match class {
-        PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::Extensionless => {
-            matches!(
-                outcome,
-                ResolvedFileReferenceOutcome::NoPhysicalTarget
-                    | ResolvedFileReferenceOutcome::Diagnostic(_)
-            )
+    match (class, outcome) {
+        (_, ResolvedFileReferenceOutcome::Diagnostic(_))
+        | (
+            PreparedFileReferenceClass::SiteRoot
+            | PreparedFileReferenceClass::GeneratedLink
+            | PreparedFileReferenceClass::Extensionless,
+            ResolvedFileReferenceOutcome::NoPhysicalTarget,
+        )
+        | (
+            PreparedFileReferenceClass::SourceKindNoFileValue,
+            ResolvedFileReferenceOutcome::IdentifiedSourceKind,
+        ) => true,
+        (
+            PreparedFileReferenceClass::File(selection)
+            | PreparedFileReferenceClass::Files(selection),
+            ResolvedFileReferenceOutcome::Files(members),
+        ) => {
+            let views = selection.views();
+            // An exact path selects one file. A file's facts must be exactly those requested.
+            (members.len() == 1 || matches!(class, PreparedFileReferenceClass::Files(_)))
+                && members.iter().all(|member| {
+                    member.content.is_some() == views.contains(FileView::Content)
+                        && member.snapshot.is_some()
+                            == (views.contains(FileView::Utf8) || views.contains(FileView::Bytes))
+                        && (member.resource.is_none() || views.contains(FileView::Url))
+                })
         }
-        PreparedFileReferenceClass::ContentSource => matches!(
-            outcome,
-            ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource { .. })
-                | ResolvedFileReferenceOutcome::Diagnostic(_)
-        ),
-        PreparedFileReferenceClass::ResourceFile => matches!(
-            outcome,
-            ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ResourceSource { .. }
-            ) | ResolvedFileReferenceOutcome::Diagnostic(_)
-        ),
-        PreparedFileReferenceClass::SourceKindNoFileValue => matches!(
-            outcome,
-            ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::IdentifiedSourceKind)
-                | ResolvedFileReferenceOutcome::Diagnostic(_)
-        ),
+        _ => false,
     }
 }
 
-impl ResolvedFileReferenceTable {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
+impl<Content> ResolvedFileReferenceTable<Content> {
     pub(crate) fn push(
         &mut self,
-        reference: ResolvedFileReference,
+        reference: ResolvedFileReference<Content>,
     ) -> Result<ResolvedFileReferenceId, InfrastructureFailure> {
         let key = (reference.source_file, reference.path_syntax);
         if self.by_key.contains_key(&key) {
@@ -292,12 +401,12 @@ impl ResolvedFileReferenceTable {
         &self,
         source_file: SourceId,
         path_syntax: PathSyntaxId,
-    ) -> Option<&ResolvedFileReference> {
+    ) -> Option<&ResolvedFileReference<Content>> {
         let reference_id = self.by_key.get(&(source_file, path_syntax))?;
         self.targets.get(reference_id.0 as usize)
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &ResolvedFileReference> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &ResolvedFileReference<Content>> {
         self.targets.iter()
     }
 

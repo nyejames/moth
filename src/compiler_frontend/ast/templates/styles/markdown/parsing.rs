@@ -5,11 +5,16 @@
 //!      and makes the renderer's control flow easier to follow. Link and marker
 //!      candidates share one target/separator scan so the two spellings cannot drift.
 
+use super::ParsedLinkTarget;
 use super::{
     JoinedMarkdownAtoms, MarkdownAtomsRef, MarkdownInlineAtom, MarkdownLine, MarkdownListKind,
     MarkdownMarkerOrigin, ParsedMarkdownHeadingLine, ParsedMarkdownLink,
     ParsedMarkdownListItemLine, ParsedMarkdownMarker, ParsedMarkdownReference, atom_char,
 };
+use crate::compiler_frontend::ast::templates::formatter_contract::FormatterGeneratedLink;
+use crate::compiler_frontend::compiler_messages::GeneratedLinkReason;
+use crate::compiler_frontend::paths::generated_link::{is_generated_family, is_generated_key};
+use crate::compiler_frontend::source::SourceSpan;
 
 pub(super) fn parse_heading_line(line: &MarkdownLine) -> Option<ParsedMarkdownHeadingLine<'_>> {
     let atoms = MarkdownAtomsRef::whole(line);
@@ -181,6 +186,8 @@ fn target_char(atoms: &[MarkdownInlineAtom], index: usize) -> Option<char> {
 struct ReferenceCandidate {
     target_start: usize,
     target_end: usize,
+    /// Length of the family before `::` when the target names a generated output.
+    generated_family: Option<usize>,
     /// Present only when at least one separator and then `(` follow the target.
     label_open: Option<usize>,
 }
@@ -195,7 +202,7 @@ pub(super) fn try_parse_link_at_atoms(
     at_index: usize,
 ) -> Option<ParsedMarkdownLink> {
     let candidate = scan_reference_candidate(atoms, at_index)?;
-    parse_link_label(atoms, at_index, &candidate)
+    parse_link_label(atoms, at_index, &candidate, None)
 }
 
 /// Decides one `@` candidate as a labelled link, a bare section marker or literal text.
@@ -214,7 +221,26 @@ pub(super) fn try_parse_reference_at_atoms(
     };
 
     if candidate.label_open.is_some() {
-        return match parse_link_label(&atoms, at_index, &candidate) {
+        let span = candidate
+            .generated_family
+            .and_then(|_| atoms.source_span_for_atoms(at_index, candidate.target_end - at_index));
+        return match parse_link_label(&atoms, at_index, &candidate, span) {
+            Some(ParsedMarkdownLink {
+                target: ParsedLinkTarget::Generated(target),
+                ..
+            }) if !is_generated_family(&target.family) => {
+                ParsedMarkdownReference::InvalidGeneratedLink {
+                    reason: GeneratedLinkReason::InvalidFamily,
+                    span,
+                }
+            }
+            Some(ParsedMarkdownLink {
+                target: ParsedLinkTarget::Generated(target),
+                ..
+            }) if !is_generated_key(&target.key) => ParsedMarkdownReference::InvalidGeneratedLink {
+                reason: GeneratedLinkReason::InvalidKey,
+                span,
+            },
             Some(link) => ParsedMarkdownReference::Link(link),
             None => ParsedMarkdownReference::Literal,
         };
@@ -254,7 +280,12 @@ fn scan_reference_candidate(
     }
 
     let target_start = at_index + 1;
-    let mut cursor = target_start + target_prefix_length(atoms, target_start)?;
+    let generated_family = generated_family_length(atoms, target_start);
+    let prefix = match generated_family {
+        Some(family) => family + "::".len(),
+        None => target_prefix_length(atoms, target_start)?,
+    };
+    let mut cursor = target_start + prefix;
 
     while let Some(atom) = atoms.get(cursor) {
         match atom {
@@ -289,6 +320,7 @@ fn scan_reference_candidate(
     Some(ReferenceCandidate {
         target_start,
         target_end,
+        generated_family,
         label_open,
     })
 }
@@ -306,6 +338,7 @@ fn parse_link_label(
     atoms: &[MarkdownInlineAtom],
     at_index: usize,
     candidate: &ReferenceCandidate,
+    span: Option<SourceSpan>,
 ) -> Option<ParsedMarkdownLink> {
     let mut cursor = candidate.label_open? + 1;
     let label_start = cursor;
@@ -327,7 +360,19 @@ fn parse_link_label(
         return None;
     }
 
-    let target = collect_plain_chars(&atoms[candidate.target_start..candidate.target_end]);
+    let target_atoms = &atoms[candidate.target_start..candidate.target_end];
+    let target = match candidate.generated_family {
+        Some(length) => {
+            let family = collect_plain_chars(&target_atoms[..length]);
+            ParsedLinkTarget::Generated(FormatterGeneratedLink {
+                from_site_root: family.starts_with('/'),
+                family: family.trim_start_matches('/').to_owned(),
+                key: collect_plain_chars(&target_atoms[length + "::".len()..]),
+                span,
+            })
+        }
+        None => ParsedLinkTarget::Url(collect_plain_chars(target_atoms)),
+    };
 
     Some(ParsedMarkdownLink {
         target,
@@ -406,6 +451,28 @@ fn collect_plain_chars(atoms: &[MarkdownInlineAtom]) -> String {
             MarkdownInlineAtom::Opaque(_) => None,
         })
         .collect()
+}
+
+/// Returns the length of the family when `::` directly follows one.
+///
+/// A URL with a scheme, a host, a query or a fragment keeps any later `::`, and so does a relative
+/// path which starts with a dot. Every other spelling belongs to generated links.
+fn generated_family_length(atoms: &[MarkdownInlineAtom], start: usize) -> Option<usize> {
+    if ["//", "./", "../"]
+        .into_iter()
+        .any(|prefix| starts_with_chars(atoms, start, prefix))
+    {
+        return None;
+    }
+    let mut end = start;
+    while !starts_with_chars(atoms, end, "::") {
+        let character = target_char(atoms, end)?;
+        if character.is_whitespace() || matches!(character, ':' | '?' | '#') {
+            return None;
+        }
+        end += 1;
+    }
+    Some(end - start)
 }
 
 /// Returns the atom length of the scheme or path prefix that must open a link target.

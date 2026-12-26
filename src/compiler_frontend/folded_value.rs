@@ -70,6 +70,8 @@ pub(crate) enum OwnedFoldedStringPiece {
     Text(String),
     Resource(StableResourceOriginId),
     SiteRoot,
+    /// The canonical target of a generated output, such as `/blog::hello`.
+    GeneratedLink(String),
 }
 
 /// One owned folded string.
@@ -88,7 +90,7 @@ impl OwnedFoldedString {
     /// Move the final text of this string when every piece of it is already known.
     ///
     /// WHAT: returns the owned text for the plain fast path and for a piece list that carries only
-    /// text, concatenating those pieces in authored order. A `Resource` or `SiteRoot` piece has no
+    /// text, concatenating those pieces in authored order. Any other piece has no
     /// text until the build assigns URL contexts, so any value containing one returns `None`.
     /// WHY: this is the same availability rule that `require_concrete_text` applies inside the
     /// compiler, so both sides of the module boundary answer one question identically.
@@ -100,7 +102,9 @@ impl OwnedFoldedString {
                 for piece in pieces {
                     match piece {
                         OwnedFoldedStringPiece::Text(part) => text.push_str(&part),
-                        OwnedFoldedStringPiece::Resource(_) | OwnedFoldedStringPiece::SiteRoot => {
+                        OwnedFoldedStringPiece::Resource(_)
+                        | OwnedFoldedStringPiece::SiteRoot
+                        | OwnedFoldedStringPiece::GeneratedLink(_) => {
                             return None;
                         }
                     }
@@ -153,6 +157,9 @@ fn owned_folded_string_from_pieces(
                 OwnedFoldedStringPiece::Resource(resources.try_origin(*resource)?.origin.clone())
             }
             ConstStringPiece::SiteRoot => OwnedFoldedStringPiece::SiteRoot,
+            ConstStringPiece::GeneratedLink(target) => {
+                OwnedFoldedStringPiece::GeneratedLink(string_table.resolve(*target).to_owned())
+            }
         };
         public_pieces.push(public_piece);
     }

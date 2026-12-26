@@ -31,9 +31,11 @@ use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::builtins::casts::{BuiltinCastLiteral, apply_builtin_cast_policy};
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::GeneratedLinkReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidCastReason,
@@ -54,6 +56,7 @@ use crate::compiler_frontend::external_packages::{
 };
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::paths::generated_link::{generated_link_target, is_generated_key};
 use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -360,7 +363,9 @@ pub(crate) fn concrete_payload_text(
             for piece in pieces {
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
-                    ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
+                    ConstStringPiece::Resource(_)
+                    | ConstStringPiece::SiteRoot
+                    | ConstStringPiece::GeneratedLink(_) => {
                         return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
@@ -1274,6 +1279,28 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
             },
             _ => return Ok(None),
         };
+        if let (
+            BuiltinCastPolicyId::StringToGeneratedLink(family),
+            BuiltinCastLiteral::String(key),
+        ) = (policy, &literal)
+        {
+            if !is_generated_key(key) {
+                return Err(project_config::invalid_generated_link(
+                    GeneratedLinkReason::InvalidKey,
+                    None,
+                    source.span(),
+                )
+                .into());
+            }
+            let target = generated_link_target(self.strings.resolve(family), key);
+            let link = ConstStringPiece::GeneratedLink(self.strings.get_or_intern(target));
+            return self.publish_cast(
+                original,
+                facts,
+                value,
+                ConstValuePayload::String(ConstStringValue::Pieces(vec![link])),
+            );
+        }
         let literal = match apply_builtin_cast_policy(policy, &literal) {
             Ok(literal) => literal,
             Err(error) => {
@@ -1302,6 +1329,16 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
             }
             BuiltinCastLiteral::Error { .. } => return Ok(None),
         };
+        self.publish_cast(original, facts, value, payload)
+    }
+
+    fn publish_cast(
+        &mut self,
+        original: ExpressionView<'_>,
+        facts: &CastFacts,
+        value: ConstValueId,
+        payload: ConstValuePayload,
+    ) -> Result<Option<ConstValueId>, ConstantFoldError> {
         // The success value carries its source's provenance, as the baseline cast did. The
         // occurrence (for example a Catch that also names a handler) must not add members.
         let source_provenance = self
@@ -2358,6 +2395,7 @@ impl SubstituteWalk {
                         | ExpressionOperationView::LogicalNot { .. }
                         | ExpressionOperationView::LogicalBinary { .. }
                         | ExpressionOperationView::Compare { .. }
+                        | ExpressionOperationView::Cast { .. }
                         | ExpressionOperationView::Range { .. } => true,
                         _ => false,
                     };

@@ -1,11 +1,3 @@
-@numeric-types content as numeric_types
-@numeric-types-basic content as numeric_types_basic
-@numeric-literals content as numeric_literals
-@numeric-literals-basic content as numeric_literals_basic
-@operators content as operators
-@operators-basic content as operators_basic
-@checked-arithmetic content as checked_arithmetic
-@checked-arithmetic-basic content as checked_arithmetic_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -14,6 +6,15 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+numeric_types #= @numeric-types.mtf::Content
+numeric_types_basic #= @numeric-types-basic.mtf::Content
+numeric_literals #= @numeric-literals.mtf::Content
+numeric_literals_basic #= @numeric-literals-basic.mtf::Content
+operators #= @operators.mtf::Content
+operators_basic #= @operators-basic.mtf::Content
+checked_arithmetic #= @checked-arithmetic.mtf::Content
+checked_arithmetic_basic #= @checked-arithmetic-basic.mtf::Content
 
 [in title:["Numbers"]]
 [in description:["Numeric types, literals, operators and checked arithmetic in Moth."]]

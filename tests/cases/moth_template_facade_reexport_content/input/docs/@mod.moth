@@ -1,2 +1,2 @@
 $export
-@intro content as intro_content
+intro_content #= @intro.mtf::Content

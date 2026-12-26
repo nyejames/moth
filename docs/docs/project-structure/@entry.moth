@@ -1,21 +1,3 @@
-@project-layout content as project_layout
-@project-layout-basic content as project_layout_basic
-@project-config content as project_config
-@project-config-basic content as project_config_basic
-@module-roots content as module_roots
-@module-roots-basic content as module_roots_basic
-@public-api content as public_api
-@public-api-basic content as public_api_basic
-@entry-runtime-and-fragments content as entry_runtime_and_fragments
-@entry-runtime-and-fragments-basic content as entry_runtime_and_fragments_basic
-@html-routing-and-artifacts content as html_routing_and_artifacts
-@html-routing-and-artifacts-basic content as html_routing_and_artifacts_basic
-@build-inputs content as build_inputs
-@build-inputs-basic content as build_inputs_basic
-@entry-config content as entry_config
-@entry-config-basic content as entry_config_basic
-@project-package-facade content as project_package_facade
-@project-package-facade-basic content as project_package_facade_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -24,6 +6,25 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+project_layout #= @project-layout.mtf::Content
+project_layout_basic #= @project-layout-basic.mtf::Content
+project_config #= @project-config.mtf::Content
+project_config_basic #= @project-config-basic.mtf::Content
+module_roots #= @module-roots.mtf::Content
+module_roots_basic #= @module-roots-basic.mtf::Content
+public_api #= @public-api.mtf::Content
+public_api_basic #= @public-api-basic.mtf::Content
+entry_runtime_and_fragments #= @entry-runtime-and-fragments.mtf::Content
+entry_runtime_and_fragments_basic #= @entry-runtime-and-fragments-basic.mtf::Content
+html_routing_and_artifacts #= @html-routing-and-artifacts.mtf::Content
+html_routing_and_artifacts_basic #= @html-routing-and-artifacts-basic.mtf::Content
+build_inputs #= @build-inputs.mtf::Content
+build_inputs_basic #= @build-inputs-basic.mtf::Content
+entry_config #= @entry-config.mtf::Content
+entry_config_basic #= @entry-config-basic.mtf::Content
+project_package_facade #= @project-package-facade.mtf::Content
+project_package_facade_basic #= @project-package-facade-basic.mtf::Content
 
 [in title:["Project structure"]]
 [in description:["How Moth projects are structured, how modules are discovered and how the HTML builder emits pages."]]

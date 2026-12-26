@@ -1,0 +1,25 @@
+entry = "."
+
+# Only `@config.moth` chooses the build of a dependency.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0019"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0019"
+reason = "invalid_dependency_clause.build_qualifier_not_allowed"
+path = "input/@entry.moth"
+line = 1
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0019"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0019"
+reason = "invalid_dependency_clause.build_qualifier_not_allowed"
+path = "input/@entry.moth"
+line = 1

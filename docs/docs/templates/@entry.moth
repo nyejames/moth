@@ -1,13 +1,3 @@
-@template-basics content as template_basics
-@template-basics-basic content as template_basics_basic
-@template-slots content as template_slots
-@template-slots-basic content as template_slots_basic
-@slot-loops content as slot_loops
-@slot-loops-basic content as slot_loops_basic
-@template-control-flow content as template_control_flow
-@template-control-flow-basic content as template_control_flow_basic
-@markdown-formatting content as markdown_formatting
-@markdown-formatting-basic content as markdown_formatting_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -16,6 +6,17 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+template_basics #= @template-basics.mtf::Content
+template_basics_basic #= @template-basics-basic.mtf::Content
+template_slots #= @template-slots.mtf::Content
+template_slots_basic #= @template-slots-basic.mtf::Content
+slot_loops #= @slot-loops.mtf::Content
+slot_loops_basic #= @slot-loops-basic.mtf::Content
+template_control_flow #= @template-control-flow.mtf::Content
+template_control_flow_basic #= @template-control-flow-basic.mtf::Content
+markdown_formatting #= @markdown-formatting.mtf::Content
+markdown_formatting_basic #= @markdown-formatting-basic.mtf::Content
 
 [in title:["Templates"]]
 [in description:["Build text and other collections with template bodies, slots, slot loops and control flow."]]

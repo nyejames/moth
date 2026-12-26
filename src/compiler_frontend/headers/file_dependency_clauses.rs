@@ -56,9 +56,7 @@ impl ConfigDependencyValidation {
         path_syntax: &PathSyntaxTable,
         source: SourceId,
     ) -> Option<DiagnosticDraft> {
-        let (_, qualifier) = path_syntax
-            .build_qualifiers()
-            .get(self.declarations.len())?;
+        let (_, qualifier) = path_syntax.build_qualifier_at(self.declarations.len())?;
         Some(config_clause_error(
             InvalidDependencyClauseReason::BuildQualifierNotAllowed,
             SourceSpan::new(source, qualifier.span),
@@ -78,7 +76,7 @@ impl ConfigDependencyValidation {
     ) -> FileDependencyClauseResult<()> {
         let provider = parsed.provider;
         let source = provider.path_span.source();
-        let Some((path, qualifier)) = path_syntax.build_qualifiers().get(self.declarations.len())
+        let Some((path, qualifier)) = path_syntax.build_qualifier_at(self.declarations.len())
         else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
@@ -86,7 +84,7 @@ impl ConfigDependencyValidation {
             )
             .into());
         };
-        if *path != provider.path_syntax {
+        if path != provider.path_syntax {
             return Err(config_clause_error(
                 InvalidDependencyClauseReason::BuildQualifierNotAllowed,
                 SourceSpan::new(source, qualifier.span),
@@ -282,6 +280,23 @@ pub(super) fn parse_and_record_dependency(
             context.string_table,
         )?;
         return advance_dependency_cursor(cursor, next_index);
+    }
+
+    if path_syntax.selects_value(parsed.provider.path_syntax) {
+        // A build belongs to a config dependency, so a key which starts like one is that mistake.
+        let names_build = path_syntax
+            .generated_link(parsed.provider.path_syntax)
+            .and_then(|link| link.key.as_deref())
+            .is_some_and(|key| key.starts_with(|character: char| character.is_ascii_digit()));
+        return Err(config_clause_error(
+            if names_build {
+                InvalidDependencyClauseReason::BuildQualifierNotAllowed
+            } else {
+                InvalidDependencyClauseReason::FileSelectorNotAllowed
+            },
+            parsed.provider.path_span,
+        )
+        .into());
     }
 
     // Path validity is independent of the selected binding shape. Validate it first so an

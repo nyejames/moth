@@ -23,6 +23,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::paths::file_references::ResourceSourceId;
+use crate::compiler_frontend::paths::generated_link::GeneratedLinkSite;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::source::SourceSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -73,6 +74,7 @@ pub(crate) struct ModuleResourceTable {
     by_origin: FxHashMap<StableResourceOriginId, ResourceId>,
     source_association_keys: FxHashSet<(StableResourceOriginId, ResourceSourceId)>,
     source_associations: Vec<ResourceSourceAssociation>,
+    authored_links: Vec<GeneratedLinkSite>,
 }
 
 impl ModuleResourceTable {
@@ -146,6 +148,18 @@ impl ModuleResourceTable {
     /// Every explicit compiler-produced origin/source association, in interning order.
     pub(crate) fn resource_source_associations(&self) -> &[ResourceSourceAssociation] {
         &self.source_associations
+    }
+
+    /// Keep where the module writes a link to a generated output.
+    ///
+    /// A folded link has lost its authored site. The builder reads these rows only to report a
+    /// link without a target, so they are no evidence that a link is used.
+    pub(crate) fn record_authored_link(&mut self, site: GeneratedLinkSite) {
+        self.authored_links.push(site);
+    }
+
+    pub(crate) fn authored_links(&self) -> &[GeneratedLinkSite] {
+        &self.authored_links
     }
 
     /// Every resolved origin currently owned by this module, in interning order.

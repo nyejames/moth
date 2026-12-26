@@ -1,7 +1,8 @@
-@moth-language-cheatsheet content as cheatsheet_content
-@reserved-names-list content as reserved_names_list
 
 @docs_styles navbar, section, language_theme_head, sidebar, sync_navigation, sidebar_id
+
+cheatsheet_content #= @moth-language-cheatsheet.mtf::Content
+reserved_names_list #= @reserved-names-list.mtf::Content
 
 [in title:["Language cheatsheet"]]
 [in description:["Moth syntax at a glance, with examples and links to the language reference."]]

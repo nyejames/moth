@@ -1,0 +1,4 @@
+@renderer::2027.2
+
+[in project_name:test_project]
+[in package_libraries, ["packages"]]

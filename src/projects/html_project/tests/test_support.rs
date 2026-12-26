@@ -40,6 +40,7 @@ use crate::compiler_frontend::paths::resource_identity::{
     StableResourceOwnerId,
 };
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_tests::integration_test_runner::assertions::html_shell_violation;
@@ -118,6 +119,7 @@ pub(crate) fn create_test_module(entry_point: PathBuf, string_table: &mut String
             // typed presence when a test needs to verify artifact filtering.
             entry: Some(EntryRootMetadata {
                 entry_point,
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: vec![],
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity {
@@ -288,7 +290,7 @@ pub(crate) fn non_js_runtime_asset_import(
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling(logical_path)
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(&logical_path))
                 .expect("fixture foreign asset path should be valid"),
         ),
         canonical_source_path,

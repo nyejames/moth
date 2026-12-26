@@ -824,8 +824,11 @@ fn qualified_occurrence_in_moth_template_queues_same_module_helper_source() {
         "[in project_name:docs]\n",
     )
     .expect("should write config");
-    fs::write(src.join("@entry.moth"), "title #= @intro.mtf\n[:entry]\n")
-        .expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "title #= @intro.mtf::Content\n[:entry]\n",
+    )
+    .expect("should write entry");
     // The `.mtf` body selects a private same-module helper constant from a template head.
     fs::write(src.join("intro.mtf"), "# [@settings site_name]\n").expect("should write template");
     fs::write(src.join("settings.moth"), "site_name #= \"Moth\"\n").expect("should write helper");
@@ -838,8 +841,7 @@ fn qualified_occurrence_in_moth_template_queues_same_module_helper_source() {
         &style_directives,
     )
     .expect("config should parse");
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let (modules, _graph, _source_tree_index, _source_files, _string_table) =
         discover_modules_and_graph_for_test(&config, &resolver, &style_directives);
@@ -893,90 +895,6 @@ fn qualified_occurrence_in_moth_template_queues_same_module_helper_source() {
     assert!(
         target_name.ends_with("settings.moth"),
         "the `.mtf` occurrence must resolve to the helper source, found {target_name}"
-    );
-}
-
-#[test]
-fn qualified_occurrence_in_moth_source_queues_moth_template_content_source() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let src = root.join("src");
-    fs::create_dir_all(&src).expect("should create src");
-
-    fs::write(
-        root.join(settings::CONFIG_FILE_NAME),
-        "[in project_name:docs]\n",
-    )
-    .expect("should write config");
-    fs::write(
-        src.join("@entry.moth"),
-        "message = @intro content\n[:entry]\n",
-    )
-    .expect("should write entry");
-    fs::write(src.join("intro.mtf"), "hello\n").expect("should write template");
-
-    let mut config = Config::new(root.clone());
-    let style_directives = test_style_directives();
-    parse_project_config_for_test(
-        &mut config,
-        &root.join(settings::CONFIG_FILE_NAME),
-        &style_directives,
-    )
-    .expect("config should parse");
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
-
-    let (modules, _graph, _source_tree_index, _source_files, _string_table) =
-        discover_modules_and_graph_for_test(&config, &resolver, &style_directives);
-    let modules: Vec<_> = modules.waves().iter().flatten().collect();
-    assert_eq!(modules.len(), 1, "one entry module owns both sources");
-    assert_eq!(
-        module_prepared_source_names(modules[0]),
-        vec!["@entry.moth", "intro.mtf"],
-        "the `.mtf` provider is reachable only through the `.moth` occurrence"
-    );
-
-    let module = modules[0];
-    let module_symbols = &module
-        .prepared
-        .semantic
-        .prepared_header_syntax
-        .module_symbols;
-    let occurrence = module_symbols
-        .qualified_references_by_source
-        .values()
-        .flatten()
-        .next()
-        .expect("one authored occurrence is retained");
-    assert_eq!(
-        module
-            .prepared
-            .semantic
-            .string_table
-            .resolve(occurrence.selected),
-        "content"
-    );
-    let local_source_id = occurrence
-        .dependency
-        .local_source_id
-        .expect("same-module occurrence should own its resolved compiler SourceId");
-    let mut scratch = Vec::new();
-    let target_name = module_symbols
-        .source_paths_by_source_id
-        .iter()
-        .find_map(|(source_id, logical_path)| {
-            (*source_id == local_source_id).then(|| {
-                module.prepared.semantic.path_fork.render_portable(
-                    *logical_path,
-                    &module.prepared.semantic.string_table,
-                    &mut scratch,
-                )
-            })
-        })
-        .expect("the resolved occurrence target must be a prepared source identity");
-    assert!(
-        target_name.ends_with("intro.mtf"),
-        "the `.moth` occurrence must resolve to the template source, found {target_name}"
     );
 }
 
@@ -1245,7 +1163,7 @@ fn facade_content_constant_qualified_reference_orders_provider_first() {
     // The child facade re-exports its own `.mtf` content under a public name.
     fs::write(
         module_b.join("@mod.moth"),
-        "$export\n@intro content as intro\n",
+        "$export\nintro #= @intro.mtf::Content\n",
     )
     .expect("should write module_b root");
     fs::write(module_b.join("intro.mtf"), "hello from the child\n")
@@ -1259,8 +1177,7 @@ fn facade_content_constant_qualified_reference_orders_provider_first() {
         &style_directives,
     )
     .expect("config should parse");
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let (_modules, graph, source_tree_index, _source_files, _string_table) =
         discover_modules_and_graph_for_test(&config, &resolver, &style_directives);

@@ -29,6 +29,20 @@ pub(crate) struct CanonicalPageRoute {
     pub(crate) route_segment: Option<OsString>,
 }
 
+impl CanonicalPageRoute {
+    /// The route of a page named `key` directly below this one.
+    ///
+    /// A page is always folder-backed, so dots in the key never turn it into a file name.
+    pub(crate) fn child(&self, key: &str) -> Self {
+        let route_base = self.route_base.join(key);
+        Self {
+            logical_html_path: route_base.join("index.html"),
+            route_base,
+            route_segment: Some(OsString::from(key)),
+        }
+    }
+}
+
 /// A resolved output plan for one HTML route.
 ///
 /// `html_path` is the physical HTML file location on disk. Directory builds keep it equal to

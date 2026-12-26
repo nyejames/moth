@@ -1,5 +1,6 @@
-@ownership-and-drops content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @ownership-and-drops.mtf::Content
 
 [in title:["Affine ownership and drops"]]
 [in description:["Affine cleanup responsibility, the two-bit ownership ABI and conditional destruction."]]

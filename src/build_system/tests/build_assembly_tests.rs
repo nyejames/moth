@@ -78,6 +78,7 @@ use crate::compiler_frontend::semantic_identity::{
     OriginTypeCategory, OriginTypeId, PublicExportRoute, StableModuleOriginIdentity,
     StablePackageIdentity,
 };
+use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::{
@@ -89,7 +90,7 @@ fn assert_project_context_diagnostic(
     expected_reason: ProjectContextEscapeReason,
 ) {
     let mut string_table = StringTable::new();
-    let (failure, source) = error.into_prepared_failure(&mut string_table, None);
+    let (failure, source) = error.into_prepared_failure(&mut string_table);
     let PreparedFailure::Diagnosed(batch) = failure else {
         panic!("project-context assembly failure should retain its prepared diagnostic batch");
     };
@@ -146,7 +147,7 @@ fn resource(
 ) -> StableResourceOriginId {
     StableResourceOriginId::module_owned(
         module_origin.clone(),
-        PortableResourcePath::from_portable_spelling(logical_path.to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(&logical_path))
             .expect("synthetic resource path should be valid"),
     )
 }
@@ -269,6 +270,7 @@ fn synthetic_module(
         metadata: ModuleCompilerMetadata {
             entry: start_function.map(|_| EntryRootMetadata {
                 entry_point: PathBuf::from(entry_point),
+                entry_source: SourceId::from_index(0),
                 missing_required_slots: Vec::new(),
                 const_top_level_fragments: const_fragments
                     .into_iter()

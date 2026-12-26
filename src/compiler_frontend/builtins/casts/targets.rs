@@ -18,7 +18,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{BuiltinTypeKey, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -122,6 +122,11 @@ pub(crate) enum BuiltinCastPolicyId {
     /// Runtime view of a folded fixed collection's existing storage as a growable collection.
     /// This policy has no source cast evidence and does not copy the allocation.
     FoldedCollectionCapacityErasure,
+    /// The computed key of a link to a generated output, holding its canonical family.
+    ///
+    /// The key keeps every folding rule of a cast. No runtime form exists, because the build must
+    /// check the target.
+    StringToGeneratedLink(StringId),
 }
 
 impl BuiltinCastPolicyId {

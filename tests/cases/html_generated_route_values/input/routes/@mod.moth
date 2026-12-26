@@ -1,0 +1,9 @@
+@builder/web/site Route
+
+$export
+@builder/web/site Route
+
+$export
+about #{key String -> Route:
+    return Route::Page(path = key, body = [:<p>[key]</p>])
+}

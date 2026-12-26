@@ -4,26 +4,23 @@
 //! user-authored path mistakes. The lexical entry point also propagates token span infrastructure
 //! failures through the shared tokenizer result; component grammar helpers own only diagnostics.
 //!
-//! Path tokens are terminated by unquoted whitespace. Dependency selections are ordinary
-//! identifier and punctuation tokens parsed by the header-owned dependency-clause parser,
-//! never part of a path row.
+//! Path tokens are terminated by unquoted whitespace, after any attached `::` selector.
+//! Dependency selections are ordinary identifier and punctuation tokens parsed by the
+//! header-owned dependency-clause parser, never part of a path row.
 
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    project_config, token_lexical,
-};
-use crate::compiler_frontend::compiler_messages::{
-    CapacityResource, DependencyClauseKind, InvalidDependencyClauseReason, PathKind,
-};
-use crate::compiler_frontend::paths::path_syntax::PathBuildQualifierSyntax;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::{CapacityResource, PathKind};
+use crate::compiler_frontend::paths::path_syntax::PathSelectorSyntax;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::lexer::{
-    TokenizeResult, current_source_span, map_token_emit_error, source_span_for_bytes,
+    TokenizeResult, current_source_span, map_token_emit_error,
 };
 use crate::compiler_frontend::tokenizer::tokens::{TokenStream, TokenTag};
-use moth_lexical::is_line_break;
 
 mod components;
+pub(crate) use components::{is_portable_component, is_reserved_windows_name};
+mod selectors;
 type PathComponents = Vec<StringId>;
 
 #[derive(Debug)]
@@ -42,6 +39,7 @@ pub fn parse_file_path(
     // Canonical examples:
     // @path/to/file
     // @docs/"my file.md"
+    // @blog::hello-world
 
     // WHAT: Tokenize exact `@/` as the empty canonical path.
     // WHY: dependency position rejects `@/` with its own diagnostic, while expression position
@@ -50,19 +48,41 @@ pub fn parse_file_path(
         stream.next();
 
         match stream.peek().copied() {
-            None => return mint_path_token(stream, PathId::ROOT),
+            None => return mint_path_token(stream, PathId::ROOT, string_table, path_fork),
             Some(next) => {
+                if selectors::next_is_separator(stream) {
+                    return mint_generated_link(
+                        stream,
+                        true,
+                        PathId::ROOT,
+                        string_table,
+                        path_fork,
+                    );
+                }
                 if next.is_whitespace() || matches!(next, ':' | ']' | ')' | '}' | ',' | ';') {
-                    return mint_path_token(stream, PathId::ROOT);
+                    return mint_path_token(stream, PathId::ROOT, string_table, path_fork);
                 }
 
-                return Err(token_lexical::invalid_path(
+                // Only a generated link descends from the site root.
+                let not_a_link = token_lexical::invalid_path(
                     PathKind::OnlyRootSlashSupported,
                     Some(current_source_span(stream)?),
-                )
-                .into());
+                );
+                return match parse_path_prefix(stream, string_table) {
+                    Ok(family)
+                        if !family.ended_with_separator && selectors::next_is_separator(stream) =>
+                    {
+                        let family = intern_components(stream, &family.components, path_fork)?;
+                        mint_generated_link(stream, true, family, string_table, path_fork)
+                    }
+                    _ => Err(not_a_link.into()),
+                };
             }
         }
+    }
+
+    if selectors::next_is_separator(stream) {
+        return mint_generated_link(stream, false, PathId::ROOT, string_table, path_fork);
     }
 
     let parsed_prefix = parse_path_prefix(stream, string_table)?;
@@ -82,93 +102,58 @@ pub fn parse_file_path(
         )
         .into());
     }
-    let path_span = current_source_span(stream)?;
-    let root = path_fork
-        .try_intern_components(&parsed_prefix.components)
-        .ok_or_else(|| {
-            token_lexical::compiler_capacity_exceeded(CapacityResource::PathNodes, Some(path_span))
-        })?;
-    mint_path_token(stream, root)
+    let root = intern_components(stream, &parsed_prefix.components, path_fork)?;
+    mint_path_token(stream, root, string_table, path_fork)
 }
 
-/// Emit the canonical path token, extending its span only when config has a qualifier.
-fn mint_path_token(stream: &mut TokenStream<'_>, root: PathId) -> TokenizeResult<TokenTag> {
-    let qualifier = scan_build_qualifier(stream)?;
+fn intern_components(
+    stream: &mut TokenStream<'_>,
+    components: &[StringId],
+    path_fork: &mut PathInternerFork,
+) -> TokenizeResult<PathId> {
+    let span = current_source_span(stream)?;
+    path_fork.try_intern_components(components).ok_or_else(|| {
+        token_lexical::compiler_capacity_exceeded(CapacityResource::PathNodes, Some(span)).into()
+    })
+}
+
+/// Emit the canonical path token, whose span includes any selector.
+fn mint_path_token(
+    stream: &mut TokenStream<'_>,
+    root: PathId,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> TokenizeResult<TokenTag> {
+    let selector = selectors::scan_path_selector(stream, root, string_table, path_fork)?;
+    let root = match selector {
+        Some(PathSelectorSyntax::Generated(_)) => PathId::ROOT,
+        _ => root,
+    };
+    emit_path_token(stream, root, selector)
+}
+
+/// Emit the token of a link whose spelling already rules out a file, such as `@::key`.
+fn mint_generated_link(
+    stream: &mut TokenStream<'_>,
+    from_site_root: bool,
+    family: PathId,
+    string_table: &StringTable,
+    path_fork: &PathInternerFork,
+) -> TokenizeResult<TokenTag> {
+    let link =
+        selectors::scan_generated_key(stream, from_site_root, family, string_table, path_fork)?;
+    emit_path_token(stream, PathId::ROOT, Some(link))
+}
+
+fn emit_path_token(
+    stream: &mut TokenStream<'_>,
+    root: PathId,
+    selector: Option<PathSelectorSyntax>,
+) -> TokenizeResult<TokenTag> {
     let source = stream.file_id;
     stream
-        .emit_path(root, qualifier)
+        .emit_path(root, selector)
         .map_err(|error| map_token_emit_error(error, source))
-}
-
-fn scan_build_qualifier(
-    stream: &mut TokenStream<'_>,
-) -> TokenizeResult<Option<PathBuildQualifierSyntax>> {
-    let same_line_whitespace = |ch: char| ch.is_whitespace() && !is_line_break(ch);
-    if !stream
-        .peek()
-        .is_some_and(|&ch| ch == ':' || same_line_whitespace(ch))
-    {
-        return Ok(None);
-    }
-
-    // Check attached and spaced separators here, before their suffix can be lexed as code.
-    let mut lookahead = stream.chars.clone();
-    let mut separator_start = stream.byte_offset;
-    while let Some(&ch) = lookahead.peek()
-        && same_line_whitespace(ch)
-    {
-        separator_start += ch.len_utf8() as u32;
-        lookahead.next();
-    }
-    if lookahead.next() != Some(':') || lookahead.next() != Some(':') {
-        return Ok(None);
-    }
-
-    let reason = if !stream.allows_path_build_qualifiers {
-        Some(InvalidDependencyClauseReason::BuildQualifierNotAllowed)
-    } else if separator_start != stream.byte_offset
-        || !lookahead.next().is_some_and(|ch| ch.is_ascii_digit())
-    {
-        Some(InvalidDependencyClauseReason::ExpectedBuildQualifier)
-    } else {
-        None
-    };
-    if let Some(reason) = reason {
-        let separator_span = source_span_for_bytes(stream, separator_start, separator_start + 2)?;
-        return Err(project_config::invalid_dependency_clause(
-            DependencyClauseKind::Namespace,
-            reason,
-            Some(separator_span),
-        )
-        .into());
-    }
-
-    let path_span = current_source_span(stream)?.local();
-    stream.next();
-    stream.next();
-    let start = stream.byte_offset;
-    let mut spelling = String::new();
-    // Leave Moth delimiters and comments to the normal lexer. ObVer owns validation
-    // of everything else, including malformed Unicode anywhere in the spelling.
-    while let Some(ch) = stream.peek().copied() {
-        if ch.is_whitespace()
-            || matches!(
-                ch,
-                ':' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
-            )
-            || (ch == '-' && stream.chars.clone().nth(1) == Some('-'))
-        {
-            break;
-        }
-        spelling.push(ch);
-        stream.next();
-    }
-    let span = source_span_for_bytes(stream, start, stream.byte_offset)?.local();
-    Ok(Some(PathBuildQualifierSyntax {
-        spelling: spelling.into_boxed_str(),
-        span,
-        path_span,
-    }))
 }
 
 /// WHAT: Parses the path components of one path token.
@@ -213,6 +198,17 @@ fn parse_path_prefix(
                 .into());
             }
 
+            if next == '*' {
+                let has_parent = !components.is_empty();
+                let pattern =
+                    components::parse_pattern_component(stream, has_parent, string_table)?;
+                components.push(pattern);
+                return Ok(ParsedPathPrefix {
+                    components,
+                    ended_with_separator: false,
+                });
+            }
+
             let parsed_component = components::parse_component(stream, string_table)?;
             components::push_validated_component(
                 &mut components,
@@ -248,6 +244,15 @@ fn parse_path_prefix(
             expect_component = true;
             ended_with_separator = true;
             continue;
+        }
+
+        // A star attached to a name is an unsupported pattern, never multiplication.
+        if next == '*' {
+            return Err(token_lexical::invalid_path(
+                PathKind::InvalidPattern,
+                Some(current_source_span(stream)?),
+            )
+            .into());
         }
 
         // Any other character ends the path token: structural delimiters, old selection braces,

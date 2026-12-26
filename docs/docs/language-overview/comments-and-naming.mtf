@@ -159,6 +159,8 @@ therefore be reserved without naming a valid type.
 Moth predefines `String` as a transparent alias for `["[Char]"]`.
 A declaration, alias or import cannot shadow that name. The spelling
 is case-sensitive. You can name a value `string` or `_string`.
+The same rule covers `File`, the predefined type of a
+@../resources/#file-values (file value) with metadata.
 
 MON has no Moth type bindings. It permits `String`, `string` and `_string`
 as labels and qualifiers. `Int`, `Uint`, `Float` and `Number` are ordinary

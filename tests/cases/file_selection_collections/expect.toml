@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = " posts/a.mtf= <p>AA</p>; posts/b.mtf= <p>BB from helper</p>;\n (<p>AA</p>) (<p>BB from helper</p>)\n (AA) (BB [@helper label])\n 20 <p>BB from helper</p> 0\n (./posts/x.md)\n 000\n (k.txt) (z.txt)\n (<p>one</p>) (<p>two word</p>)"

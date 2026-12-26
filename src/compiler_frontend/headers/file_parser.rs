@@ -1412,9 +1412,9 @@ fn attach_structural_file_facts(
             output
                 .path_syntax
                 .table()
-                .build_qualifiers()
                 .iter()
-                .map(|(path, _)| *path),
+                .map(|(path, _)| path)
+                .filter(|path| output.path_syntax.table().build_qualifier(*path).is_some()),
         );
     }
     // A public export route is directive-owned namespace syntax. Its path row must never become

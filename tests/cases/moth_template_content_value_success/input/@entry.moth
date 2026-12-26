@@ -1,0 +1,4 @@
+intro_content #= @docs/intro.mtf::Content
+
+$runtime
+[:[intro_content]]

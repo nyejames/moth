@@ -28,10 +28,7 @@ use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnos
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticBag, PreparedFailure, SourceSpanCapacityResource,
 };
-use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
-};
+use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
@@ -57,9 +54,7 @@ use super::super::compiled_boundary::{
     CompiledGraphBoundary, ProjectDiagnosticBudget, ProjectFrontendCompilation,
 };
 use super::super::config_boundary;
-use super::super::file_reference_resolution::{
-    SingleFileReferenceOutcome, SingleFileResolvedReference,
-};
+use super::super::file_reference_resolution::SingleFileResolvedReference;
 use super::super::generated_store::BoundaryGeneratedFunctionStore;
 use super::super::module_artifact_store::ModuleArtifactStore;
 use super::super::module_identity::ModuleId;
@@ -392,7 +387,6 @@ fn compile_single_file_frontend_with_target(
         source_root.clone(),
         source_root.clone(),
         prepared_source_package_roots,
-        &builder_surface.source_file_kinds,
         module_roots,
     );
     let mut namespace_set = ModuleNamespaceSet::for_single_file(
@@ -500,6 +494,7 @@ fn compile_single_file_frontend_with_target(
                         style_directives,
                         &mut external_imports,
                         string_table,
+                        &mut resource_inputs.clone(),
                     )?;
                 }
                 finalize_source_package_inventories(&mut inventories)?;
@@ -857,68 +852,9 @@ fn attach_single_file_resolved_references(
     source_files: &SourceDatabase,
     references: Vec<SingleFileResolvedReference>,
 ) -> Result<(), InfrastructureFailure> {
-    let mut resolved_table = ResolvedFileReferenceTable::new();
-
+    let mut resolved_table = ResolvedFileReferenceTable::default();
     for reference in references {
-        let source_file = source_files
-            .get_by_canonical_path(&reference.source_path)
-            .map(|identity| identity.id)
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                    "synthetic file-reference owner {:?} is absent from the boundary source database",
-                    reference.source_path
-                ))
-            })?;
-
-        let outcome = match reference.outcome {
-            SingleFileReferenceOutcome::NoPhysicalTarget => {
-                ResolvedFileReferenceOutcome::NoPhysicalTarget
-            }
-            SingleFileReferenceOutcome::Diagnostic(diagnostic) => {
-                ResolvedFileReferenceOutcome::Diagnostic(diagnostic)
-            }
-            SingleFileReferenceOutcome::Resource {
-                source,
-                owner_relative_path,
-            } => {
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-                    source,
-                    owner_relative_path,
-                })
-            }
-            SingleFileReferenceOutcome::Source { canonical } => {
-                let target_file = source_files
-                    .get_by_canonical_path(&canonical)
-                    .map(|identity| identity.id)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                            "synthetic file-reference target {:?} is absent from the boundary source database",
-                            canonical
-                        ))
-                    })?;
-                if reference.class != PreparedFileReferenceClass::ContentSource {
-                    return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "synthetic physical file-reference outcome has an incompatible class"));
-                }
-                ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource {
-                    source: target_file,
-                })
-            }
-            SingleFileReferenceOutcome::IdentifiedSourceKind => {
-                if reference.class != PreparedFileReferenceClass::SourceKindNoFileValue {
-                    return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "synthetic identified-source outcome has an incompatible class"));
-                }
-                ResolvedFileReferenceOutcome::Target(
-                    ResolvedFileReferenceTarget::IdentifiedSourceKind,
-                )
-            }
-        };
-
-        resolved_table.push(ResolvedFileReference {
-            source_file,
-            path_syntax: reference.path_syntax,
-            class: reference.class,
-            outcome,
-        })?;
+        resolved_table.push(reference.into_final_identity(source_files)?)?;
     }
 
     prepared.semantic.resolved_file_references = resolved_table;

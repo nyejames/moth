@@ -72,7 +72,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [path_validation.rs](src/build_system/path_validation.rs): project path policy checks.
     - [utils.rs](src/build_system/utils.rs): shared builder helpers.
     - [create_project_modules](src/build_system/create_project_modules/): Stage 0 module/source discovery.
-        - [file_reference_resolution.rs](src/build_system/create_project_modules/file_reference_resolution.rs), [resource_inputs.rs](src/build_system/create_project_modules/resource_inputs.rs): shared directory/synthetic physical resolution for graph-active file-value paths, deterministic settled-target caching, byte-free resource source identity and missing-target watch interests.
+        - [file_reference_resolution.rs](src/build_system/create_project_modules/file_reference_resolution.rs), [resource_inputs.rs](src/build_system/create_project_modules/resource_inputs.rs): shared directory/synthetic physical resolution of selected file values, settled-target caching, the one retained version of each file and missing-target watch interests.
         - [module_preparation.rs](src/build_system/create_project_modules/module_preparation.rs): per-module preparation scheduling, serial/per-file/chunked parallel policy, module error-allowance truncation and deterministic string-table merging. Stops at prepared syntax.
         - [generated_store.rs](src/build_system/create_project_modules/generated_store.rs): boundary-local storage of completed generated records, duplicate prevention and transactional publication of one module's delta.
         - [module_inventory.rs](src/build_system/create_project_modules/module_inventory.rs), [source_discovery.rs](src/build_system/create_project_modules/source_discovery.rs), [source_preparation.rs](src/build_system/create_project_modules/source_preparation.rs), [prepared_source.rs](src/build_system/create_project_modules/prepared_source.rs), [prepared_module.rs](src/build_system/create_project_modules/prepared_module.rs): direct owned-`SourceId` loading, synthetic traversal with final-domain success/diagnosed publication, retained one-pass source preparation and source-kind handoff, and the Stage 0 record pairing compiler-owned prepared input with build-owned scheduling facts.
@@ -128,7 +128,9 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 - [symbols](src/compiler_frontend/symbols/): StringId, PathId, compiler symbols and compiler-local naming diagnostics over shared lexical policy.
   - [path_interner](src/compiler_frontend/symbols/path_interner/): four-byte `PathId` handles into one parent-linked table, embedded in the source database during registration and borrowed for lookup.
 - [paths](src/compiler_frontend/paths/): source-owned authored path syntax, path normalization, formatting and resolution. kw: PathSyntaxTable, dependency paths, source roots.
-  - [file_references.rs](src/compiler_frontend/paths/file_references.rs): prepared non-dependency path classification and the keyed, remappable Stage 0 resolved-reference handoff consumed by module semantics.
+  - [file_references.rs](src/compiler_frontend/paths/file_references.rs): prepared non-dependency path classification, file members and snapshots and the keyed Stage 0 resolved-reference handoff consumed by module semantics.
+  - [file_selection.rs](src/compiler_frontend/paths/file_selection.rs), [selectors.rs](src/compiler_frontend/paths/const_paths/selectors.rs): the requested views of a path and their attached `::` syntax. [file_value_resolution.rs](src/compiler_frontend/ast/file_value_resolution.rs) builds the typed constants. kw: `File`, `Content`, `Utf8`, `Bytes`.
+  - [generated_link.rs](src/compiler_frontend/paths/generated_link.rs): canonical family and key of a checked `@family::key` link and the names a key may take.
   - [resource_identity.rs](src/compiler_frontend/paths/resource_identity.rs): portable owner-relative resource paths and stable module/provider resource origins. kw: StableResourceOriginId, PortableResourcePath.
   - [module_resources.rs](src/compiler_frontend/paths/module_resources.rs): module-local dense resource origin table. kw: ResourceId, ModuleResourceOrigin.
 - [source_packages](src/compiler_frontend/source_packages/): package-root registration and public dependency boundaries.
@@ -310,6 +312,8 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
 ## HTML project
 
 - [BackendBuilder implementation](src/projects/html_project/html_project_builder.rs)
+- [site_plan.rs](src/projects/html_project/site_plan.rs): pages, generated `routes` outputs and slot meaning, shared by `check` and `build`. [resource_output_plan.rs](src/projects/html_project/resource_output_plan.rs): one producer per output path and resource placement.
+- [site_links.rs](src/projects/html_project/site_links.rs): checks live `@family::key` links against generated outputs. [document_base.rs](src/projects/html_project/document_base.rs): where the URLs of a page start.
 - [HTML document assembly](src/projects/html_project/output_plan.rs), [root-slot interpretation](src/projects/html_project/html_slot_plan.rs), [document_shell.rs](src/projects/html_project/document_shell.rs), [document_config.rs](src/projects/html_project/document_config.rs)
 - [compile_input.rs](src/projects/html_project/compile_input.rs), [diagnostics.rs](src/projects/html_project/diagnostics.rs), [js_path.rs](src/projects/html_project/js_path.rs), [path_policy.rs](src/projects/html_project/path_policy.rs): build inputs/policy.
 - [external_js](src/projects/html_project/external_js/): provider-backed JS imports, runtime modules/assets/glue.

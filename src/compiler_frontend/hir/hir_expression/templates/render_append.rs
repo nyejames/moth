@@ -1226,6 +1226,10 @@ impl<'a> HirBuilder<'a> {
                 ),
 
                 OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
+
+                OwnedFoldedStringPiece::GeneratedLink(target) => {
+                    ConstStringPiece::GeneratedLink(self.string_table.intern(target.as_str()))
+                }
             };
 
             hir_pieces.push(hir_piece);

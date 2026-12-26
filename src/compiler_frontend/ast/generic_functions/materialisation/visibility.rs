@@ -2,6 +2,7 @@
 use super::stable_types::{
     StableFunctionSignature, StableFunctionTarget, StableGenericParameter, StableReceiverKey,
 };
+use crate::compiler_frontend::builtins::record_types::visible_builtin_types;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
@@ -446,17 +447,13 @@ impl StableFileVisibility {
             materialise_bindings(&self.trait_names, &mut visibility.visible_trait_names);
         }
 
-        let error_path = crate::compiler_frontend::builtins::error_type::builtin_error_type_path(
-            path_fork,
-            string_table,
-        );
-        let error_name =
-            string_table.intern(crate::compiler_frontend::builtins::error_type::ERROR_TYPE_NAME);
-        visible_declaration_paths.insert(error_path);
+        for (name, path) in visible_builtin_types(path_fork, string_table) {
+            visible_declaration_paths.insert(path);
+            visibility
+                .visible_source_names
+                .insert(name, SourceDeclarationTarget::Local(path));
+        }
         visibility.visible_declaration_paths = Arc::new(visible_declaration_paths);
-        visibility
-            .visible_source_names
-            .insert(error_name, SourceDeclarationTarget::Local(error_path));
         for binding in &self.external_symbols {
             let symbol_id = external_package_registry
                 .resolve_canonical_symbol(&binding.identity)

@@ -10,7 +10,6 @@ fn duplicate_logical_identity_is_rejected_with_identity_and_physical_paths() {
     let classified_source = |canonical_path: &str| ClassifiedSource {
         canonical_path: PathBuf::from(canonical_path),
         classification: SourceClassification::CompilerSemantic(SourceFileKind::Moth),
-        supported: true,
         logical_identity: SourceLogicalIdentity::Unrooted(
             UnrootedSourceLogicalPath::from_portable("duplicate.moth".to_owned()),
         ),

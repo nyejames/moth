@@ -1,0 +1,44 @@
+@lib pick
+
+-- `File` as a variant name and `file` as a value stay ordinary names.
+Route = (
+    path String,
+:
+    Page = (title String),
+    File = (content String),
+)
+
+change {
+    -> String
+:
+    record ~= @b.dat::File(Bytes)
+    ~record.metadata.name = "changed"
+    values ~= @b.dat::Bytes
+    ~values.push(7)
+    total ~= 0
+    loop values |value| {
+        narrow U8 = cast value
+        wide I32 = cast narrow
+        ~total += wide
+    }
+    fresh = @b.dat::File(Bytes)
+    size String = if fresh.bytes is |bytes| then [:[bytes.length()]] else "none"
+    return [:[record.metadata.name]|[values.length()]|[total]|[fresh.metadata.name]|[size]]
+}
+
+files #= [@a.txt::File(Utf8), @b.dat::File()]
+file = @a.txt::Utf8
+authored #= File(metadata = (name = "n", stem = "s", extension = "e", path = "p"))
+first = files.get(0) catch {
+    then @b.dat::File()
+}
+route = Route::File("p", content = file)
+
+$runtime
+[:[change()]]
+$runtime
+[:[loop files |item|: ([item.metadata.name])]]
+$runtime
+[:[file] [route.path] [authored.metadata.stem]]
+$runtime
+[:[pick("z", first)]]

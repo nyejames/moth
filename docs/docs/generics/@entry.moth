@@ -1,13 +1,3 @@
-@generic-declarations content as generic_declarations
-@generic-declarations-basic content as generic_declarations_basic
-@type-application content as type_application
-@type-application-basic content as type_application_basic
-@generic-inference content as generic_inference
-@generic-inference-basic content as generic_inference_basic
-@generic-instances content as generic_instances
-@generic-instances-basic content as generic_instances_basic
-@generic-limits content as generic_limits
-@generic-limits-basic content as generic_limits_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -16,6 +6,17 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+generic_declarations #= @generic-declarations.mtf::Content
+generic_declarations_basic #= @generic-declarations-basic.mtf::Content
+type_application #= @type-application.mtf::Content
+type_application_basic #= @type-application-basic.mtf::Content
+generic_inference #= @generic-inference.mtf::Content
+generic_inference_basic #= @generic-inference-basic.mtf::Content
+generic_instances #= @generic-instances.mtf::Content
+generic_instances_basic #= @generic-instances-basic.mtf::Content
+generic_limits #= @generic-limits.mtf::Content
+generic_limits_basic #= @generic-limits-basic.mtf::Content
 
 [in title:["Generics"]]
 [in description:["Reusable generic declarations, type application and local inference in Moth."]]

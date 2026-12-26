@@ -1,0 +1,9 @@
+@builder/web/site Route
+
+keys #= ["hello", "computed"]
+
+[loop keys |key|:[@::(key)]]
+[$md:
+    See @::nowhere (Nowhere).
+]
+[in routes: [Route::Page(path = "hello", body = "Hello")]]

@@ -1,0 +1,14 @@
+@builder/web/site Route
+
+years #= [2024, 2025]
+
+render_archive #{year I32 -> String: return [:Archive [year]. See <a href="[@/blog::hello-world]">hello</a>.]}
+
+[:Notes]
+[in routes, loop years |year|:
+    [Route::Page(
+        path = cast year,
+        title = [:Archive for [year]],
+        body = render_archive(year)
+    )]
+]

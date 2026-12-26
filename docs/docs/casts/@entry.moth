@@ -1,11 +1,3 @@
-@cast-syntax content as cast_syntax
-@cast-syntax-basic content as cast_syntax_basic
-@cast-targets content as cast_targets
-@cast-targets-basic content as cast_targets_basic
-@fallible-casts content as fallible_casts
-@fallible-casts-basic content as fallible_casts_basic
-@cast-evidence content as cast_evidence
-@cast-evidence-basic content as cast_evidence_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -14,6 +6,15 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+cast_syntax #= @cast-syntax.mtf::Content
+cast_syntax_basic #= @cast-syntax-basic.mtf::Content
+cast_targets #= @cast-targets.mtf::Content
+cast_targets_basic #= @cast-targets-basic.mtf::Content
+fallible_casts #= @fallible-casts.mtf::Content
+fallible_casts_basic #= @fallible-casts-basic.mtf::Content
+cast_evidence #= @cast-evidence.mtf::Content
+cast_evidence_basic #= @cast-evidence-basic.mtf::Content
 
 [in title:["Casts"]]
 [in description:["Explicit cast syntax, target contexts, fallible conversion and cast evidence in Moth."]]

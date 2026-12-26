@@ -5,7 +5,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
-    pub(super) fn intern_imported_canonical_type(
+    pub(in crate::compiler_frontend::ast::module_ast::environment::builder) fn intern_imported_canonical_type(
         &mut self,
         identity: &CanonicalTypeIdentity,
     ) -> Result<TypeId, InfrastructureFailure> {
@@ -22,14 +22,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 &mut self.type_environment,
             ) {
                 Some(type_id) => type_id,
-                // `Error` is a source-declared nominal, so the consumer inherits the handle of
+                // A predefined record is an ordinary nominal, so the consumer inherits the handle of
                 // its own declaration instead of the seeded builtin layout.
                 None => self
                     .type_environment
                     .type_id_for_canonical_identity(identity)
                     .ok_or_else(|| {
                         InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "Imported canonical Error type has no consumer-local builtin declaration",
+                            "Imported predefined type has no consumer-local declaration",
                         )
                     })?,
             }

@@ -173,21 +173,21 @@ impl PreparedModuleInput {
         })
     }
 
-    /// The canonical path of the executable entry root, or `None` for an entryless module.
+    /// The executable entry root and its canonical path, or `None` for an entryless module.
     ///
-    /// WHY: an API-only or support-only module owns no dormant start, so it has no entry path.
+    /// WHY: an API-only or support-only module owns no dormant start, so it has no entry.
     ///      Consumers must observe that typed absence instead of receiving the preparation anchor.
-    pub(crate) fn entry_point_path<'a>(
+    pub(crate) fn entry_point<'a>(
         &self,
         source_files: &'a SourceDatabase,
-    ) -> Result<Option<&'a Path>, InfrastructureFailure> {
+    ) -> Result<Option<(SourceId, &'a Path)>, InfrastructureFailure> {
         let Some(entry_root) = self.entry_root_source() else {
             return Ok(None);
         };
         source_files
             .get(entry_root)
             .and_then(|identity| identity.canonical_os_path.as_deref())
-            .map(Some)
+            .map(|path| Some((entry_root, path)))
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::ProjectBuildAssembly,

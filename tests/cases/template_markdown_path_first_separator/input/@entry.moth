@@ -1,4 +1,4 @@
-@separator content as separator_content
+separator_content #= @separator.mtf::Content
 
 [$md:
 See @./#numeric-literals

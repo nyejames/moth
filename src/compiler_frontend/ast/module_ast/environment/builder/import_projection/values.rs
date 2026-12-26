@@ -397,6 +397,9 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_folded_string(
                         ConstStringPiece::Resource(intern_resource_origin(origin)?)
                     }
                     OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
+                    OwnedFoldedStringPiece::GeneratedLink(target) => {
+                        ConstStringPiece::GeneratedLink(string_table.intern(target))
+                    }
                 });
             }
             Ok(ConstStringValue::Pieces(projected))
@@ -1961,7 +1964,8 @@ fn charge_imported_string(
                 .saturating_mul(std::mem::size_of::<ConstStringPiece>()),
             |bytes, piece| {
                 bytes.saturating_add(match piece {
-                    OwnedFoldedStringPiece::Text(text) => text.len(),
+                    OwnedFoldedStringPiece::Text(text)
+                    | OwnedFoldedStringPiece::GeneratedLink(text) => text.len(),
                     OwnedFoldedStringPiece::Resource(_) | OwnedFoldedStringPiece::SiteRoot => 0,
                 })
             },

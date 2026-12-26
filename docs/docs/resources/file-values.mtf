@@ -145,7 +145,7 @@ cannot introduce their own deferred producers.
 
 ### URLs are rendered by the builder
 
-Resource identity, byte source, emitted output path and rendered URL are four separate facts. The builder chooses the output path, then chooses the artefact whose URL rules observe the rendered text, and renders a relative URL from there.
+Resource identity, byte source, emitted output path and rendered URL are four separate facts. The builder chooses the output path, then chooses the artefact whose URL rules observe the rendered text and renders a relative URL from its public address.
 
 [codeblock, $code "text":
     resource: assets/logo.svg
@@ -163,7 +163,7 @@ Resource identity, byte source, emitted output path and rendered URL are four se
 
 The URL context is the artefact whose URL resolution rules observe the string, not necessarily the file that contains the generated code. Page runtime code uses the active page document, standalone CSS uses the stylesheet, and inline CSS uses the page document.
 
-Project HTML origin configuration is never prepended to a resource URL. Resource URLs are relative to their context artefact.
+Resource URLs are relative to their context artefact, except on a page whose public address can't be known. That page uses paths from the configured origin. See @#file-paths (File paths) for the settings which cause this.
 
 Site navigation is the separate case. A route is not a file the build emits, so it cannot be written relative to a context artefact and does need the origin. `@/` is the origin-aware site-root string. See @#file-paths (File paths).
 

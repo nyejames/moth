@@ -310,6 +310,7 @@ fn formatted_markdown_root_summary_matches_recompute() {
         TemplateTirPhase::Parsed,
         TemplateViewContext::default(),
         &style,
+        None,
         &mut string_table,
     )
     .expect("markdown formatter should succeed")
@@ -381,6 +382,7 @@ fn nested_child_formatter_publishes_derived_version_and_updates_reference() {
         TemplateTirPhase::Parsed,
         TemplateViewContext::default(),
         &Style::default(),
+        None,
         &mut string_table,
     )
     .expect("parent format should write back the child");

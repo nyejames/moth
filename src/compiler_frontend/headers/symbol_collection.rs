@@ -6,8 +6,8 @@
 //! `prepare_header_syntax` stay orchestration-first and leaves dependency sorting as the owner of
 //! declaration ordering.
 
-use crate::compiler_frontend::builtins::error_type::{
-    is_reserved_builtin_symbol, register_builtin_error_types,
+use crate::compiler_frontend::builtins::record_types::{
+    declare_builtin_records, is_reserved_builtin_symbol,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -148,7 +148,9 @@ pub(super) fn build_module_symbols(
             })?;
     }
 
-    register_builtin_symbols(&mut module_symbols, string_table, path_fork);
+    // Builtins are merged once here so AST passes see them without a separate absorption step.
+    module_symbols.builtin_declarations =
+        declare_builtin_records(&mut module_symbols, path_fork, string_table);
 
     Ok(module_symbols)
 }
@@ -373,32 +375,6 @@ fn register_header_symbol(
             // dependency-bindable symbol; AST validates and records the relation after trait registration.
         }
     }
-}
-
-fn register_builtin_symbols(
-    module_symbols: &mut ModuleSymbols,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) {
-    // Builtins are merged once here so AST passes see them without a separate absorption step.
-    // Mutation: builtin error types register compiler-owned fixed symbols into the table.
-    let builtin_manifest = register_builtin_error_types(path_fork, string_table);
-    module_symbols
-        .builtin_visible_symbol_paths
-        .extend(builtin_manifest.visible_symbol_paths.iter().cloned());
-    module_symbols.builtin_declarations = builtin_manifest.declarations;
-    module_symbols
-        .resolved_struct_fields_by_path
-        .extend(builtin_manifest.resolved_struct_fields_by_path);
-    module_symbols
-        .nominal_source_by_path
-        .extend(builtin_manifest.nominal_source_by_path);
-    module_symbols
-        .folded_defaults_by_field_path
-        .extend(builtin_manifest.folded_defaults_by_field_path);
-    module_symbols
-        .builtin_struct_ast_nodes
-        .extend(builtin_manifest.ast_struct_nodes);
 }
 
 fn register_generic_declaration_kind(

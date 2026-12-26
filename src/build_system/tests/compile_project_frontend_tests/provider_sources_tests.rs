@@ -122,8 +122,10 @@ fn fixture_dummy_js_runtime_asset(canonical_source_path: PathBuf) -> RuntimeAsse
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling("_moth/js/fixture.js".to_owned())
-                .expect("fixture asset logical path should be valid"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                "_moth/js/fixture.js",
+            ))
+            .expect("fixture asset logical path should be valid"),
         ),
         canonical_source_path,
         package_set_membership:

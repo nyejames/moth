@@ -1,6 +1,7 @@
-@module-artefacts-and-reuse content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @module-artefacts-and-reuse.mtf::Content
 
 [in title:["14. Module artefacts and reuse"]]
 [in description:["How successful modules become immutable reusable artefacts."]]

@@ -1,6 +1,7 @@
-@moth-design-choices content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @moth-design-choices.mtf::Content
 
 [in title:["02. Why Moth makes different choices"]]
 [in description:["The design trade-offs behind Moth's language and compiler."]]

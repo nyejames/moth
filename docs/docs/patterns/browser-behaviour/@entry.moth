@@ -1,6 +1,7 @@
-@browser-behaviour-basic content as browser_basic
-@browser-behaviour content as browser_advanced
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager, sidebar, sync_navigation, sidebar_id
+
+browser_basic #= @browser-behaviour-basic.mtf::Content
+browser_advanced #= @browser-behaviour.mtf::Content
 
 [in title:Browser behaviour]
 [in description:Separate static HTML from runtime DOM operations and typed event delivery.]

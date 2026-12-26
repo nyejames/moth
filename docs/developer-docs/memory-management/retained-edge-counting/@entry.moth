@@ -1,5 +1,6 @@
-@retained-edge-counting content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @retained-edge-counting.mtf::Content
 
 [in title:["Retained Edge Counting"]]
 [in description:["The narrow counted strategy for runtime-many persistent retained edges."]]

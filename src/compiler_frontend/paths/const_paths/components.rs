@@ -6,7 +6,8 @@
 
 use crate::compiler_frontend::compiler_messages::PathKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::paths::file_selection::wildcard_extension;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeResult, current_source_span};
 use crate::compiler_frontend::tokenizer::tokens::TokenStream;
 
@@ -136,7 +137,7 @@ pub(super) fn parse_bare_component(
 /// WHAT: Characters that end one bare component and/or the whole path token.
 /// WHY: separators continue the path; whitespace and structural delimiters end it so the
 ///      consuming parser owns selections, operators and old brace syntax.
-fn is_component_terminator(character: char) -> bool {
+pub(super) fn is_component_terminator(character: char) -> bool {
     if character.is_whitespace() || matches!(character, '/' | '\\') {
         return true;
     }
@@ -145,6 +146,50 @@ fn is_component_terminator(character: char) -> bool {
         character,
         '[' | ']' | '{' | '}' | ',' | '(' | ')' | '<' | '>' | ':' | '"' | '|' | '?' | '*' | ';'
     )
+}
+
+/// Parse the final `*.ext` of a path that selects direct children.
+///
+/// No other component can contain `*`, so the retained name alone identifies a pattern.
+pub(super) fn parse_pattern_component(
+    stream: &mut TokenStream,
+    has_parent: bool,
+    string_table: &mut StringTable,
+) -> ComponentResult<StringId> {
+    let mut name = String::new();
+    name.extend(stream.next());
+    while let Some(&next) = stream.peek()
+        && !is_component_terminator(next)
+    {
+        name.push(next);
+        stream.next();
+    }
+
+    let names_one_extension = wildcard_extension(&name).is_some_and(|extension| {
+        !extension.contains('.')
+            && extension
+                .chars()
+                .all(|character| is_valid_component_char(character, false))
+    });
+    if !has_parent || !names_one_extension || matches!(stream.peek(), Some('*' | '/' | '\\' | '"'))
+    {
+        return Err(token_lexical::invalid_path(
+            PathKind::InvalidPattern,
+            Some(current_source_span(stream)?),
+        )
+        .into());
+    }
+    Ok(string_table.intern(&name))
+}
+
+/// Whether a file name could be written as one quoted path component.
+pub(crate) fn is_portable_component(name: &str) -> bool {
+    !name.is_empty()
+        && !name.ends_with('.')
+        && name
+            .chars()
+            .all(|character| is_valid_component_char(character, true))
+        && !is_reserved_windows_name(name)
 }
 
 /// WHAT: Validates and interns one parsed component.
@@ -277,8 +322,8 @@ fn is_valid_component_char(character: char, allow_spaces: bool) -> bool {
     )
 }
 
-fn is_reserved_windows_name(component: &str) -> bool {
-    let prefix = component.split('.').next().unwrap_or(component);
+pub(crate) fn is_reserved_windows_name(component: &str) -> bool {
+    let prefix = component.split('.').next().unwrap_or(component).trim_end();
 
     matches!(
         prefix.to_ascii_uppercase().as_str(),
@@ -304,5 +349,11 @@ fn is_reserved_windows_name(component: &str) -> bool {
             | "LPT7"
             | "LPT8"
             | "LPT9"
+            | "COM¹"
+            | "COM²"
+            | "COM³"
+            | "LPT¹"
+            | "LPT²"
+            | "LPT³"
     )
 }

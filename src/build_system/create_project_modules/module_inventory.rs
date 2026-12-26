@@ -535,7 +535,7 @@ impl ModuleCompilationSchedule {
     /// vessel conversion.
     #[allow(
         clippy::too_many_arguments,
-        reason = "check-only preparation keeps directives, mutable span builders and external-import state, resolver and dependency resolution, mutable string/path tables and selected source texts separate"
+        reason = "check-only preparation keeps directives, mutable span builders and external-import state, resolver and dependency resolution, mutable string/path tables, selected source texts and file inputs separate"
     )]
     pub(super) fn prepare_check_only_jobs(
         &mut self,
@@ -548,6 +548,7 @@ impl ModuleCompilationSchedule {
         string_table: &StringTable,
         path_interner: &PathInternerBuilder,
         selected_source_texts: &mut SelectedSourceTextMap,
+        resource_inputs: &mut ResourceInputRegistry,
     ) -> Result<(), PreparedFailure> {
         let specs = std::mem::take(&mut self.check_only_specs);
         if specs.is_empty() {
@@ -591,6 +592,7 @@ impl ModuleCompilationSchedule {
                 &fork_source,
                 &path_fork_source,
                 selected_source_texts,
+                resource_inputs,
             )?;
             self.check_only_jobs.push(job);
             let remaining = remaining_jobs_by_owner
@@ -972,11 +974,11 @@ fn finalize_owned_module_source_spans(
 /// resolution uses the same module-root and ownership rules as a canonical module. The requested
 /// source and every same-module source it reaches, Moth helper or content file, are prepared and
 /// retained in this job, while no target becomes another module root. Provider clauses, external
-/// package discovery and resolution rows are all job-local; file references use a fresh resource
-/// registry whose IDs die with the job.
+/// package discovery and resolution rows are all job-local. File references use the check-only
+/// lane's resource registry, whose IDs and watches never reach the canonical one.
 #[allow(
     clippy::too_many_arguments,
-    reason = "transient module preparation keeps owner and source identities, candidate sources and source-tree lookup, directives and preparation context, mutable spans/imports/selected texts, resolver and dependency resolution, origin data and string/path fork sources separate"
+    reason = "transient module preparation keeps owner and source identities, candidate sources and source-tree lookup, directives and preparation context, mutable spans/imports/selected texts/file inputs, resolver and dependency resolution, origin data and string/path fork sources separate"
 )]
 fn prepare_check_only_module(
     owner_module_id: ModuleId,
@@ -995,6 +997,7 @@ fn prepare_check_only_module(
     fork_source: &StringTableForkSource,
     path_fork_source: &PathInternerForkSource,
     selected_source_texts: &mut SelectedSourceTextMap,
+    resource_inputs: &mut ResourceInputRegistry,
 ) -> Result<CheckOnlyModuleCompilationJob, PreparedFailure> {
     let candidate_source_ids = compiler_source_ids_for_indices(
         candidate_source_indices,
@@ -1069,12 +1072,10 @@ fn prepare_check_only_module(
     let mut queued_sources = BTreeSet::from([source_index]);
     let mut staged_sources = VecDeque::new();
     let mut discovered_sources = Vec::new();
-    // Resolve file-value paths against a job-local resource registry. The prepared payload retains
-    // the settled occurrence table, while physical source IDs and missing watches are discarded
-    // with this resolver instead of entering the canonical resource registry.
-    let mut transient_resource_inputs = ResourceInputRegistry::new();
+    // The registry is the check-only lane's own copy, so physical source IDs and missing watches
+    // never enter the canonical one while every value still shares the version already read.
     let mut file_reference_resolver =
-        FileReferenceResolver::new(source_tree_index, &mut transient_resource_inputs);
+        FileReferenceResolver::new(source_tree_index, resource_inputs);
 
     // Same-module clauses form a source closure inside the transient job. Every reached source,
     // Moth or content, is prepared into the one module-local header set, while cross-module and

@@ -370,7 +370,7 @@ impl BackendBuilder for ProjectBuilderAdapter<'_> {
         match self.builder.build(&compiled_project, &mut context) {
             Ok(artifacts) => Ok(Project {
                 output_files: artifacts.into_output_files(),
-                entry_page_rel: None,
+                entry_pages: Vec::new(),
                 // Recorded artefacts are `FileKind::Bytes`, which the central writer always
                 // tracks, so the policy declares no extension-managed paths. The manifest still
                 // records the builder identity, profile and emitted path list.

@@ -155,9 +155,7 @@ define_stable_reason_keys! {
         &InvalidConfigCode::DependencySettingUnsupported => "invalid_config.dependency_setting_unsupported",
         &InvalidConfigCode::SettingBindingUnsupported => "invalid_config.setting_binding_unsupported",
         &InvalidConfigCode::InvalidProjectSettingValue => "invalid_config.invalid_project_setting_value",
-        &InvalidConfigCode::DuplicateHtmlOutputPath => "invalid_config.duplicate_html_output_path",
-        &InvalidConfigCode::ResourceOutputPathCollision => "invalid_config.resource_output_path_collision",
-        &InvalidConfigCode::ResourceOutputPathReserved => "invalid_config.resource_output_path_reserved",
+        &InvalidConfigCode::OutputPathConflict => "invalid_config.output_path_conflict",
         &InvalidConfigCode::EntryRootPackagePrefixCollision => "invalid_config.entry_root_package_prefix_collision",
         &InvalidConfigCode::ProjectPackagePrefixCollision => "invalid_config.project_package_prefix_collision",
         &InvalidConfigCode::ReservedPackageNamespaceRootClaim => "invalid_config.reserved_package_namespace_root_claim",
@@ -302,6 +300,7 @@ define_stable_reason_keys! {
     &InvalidDependencyClauseReason::ProviderRequiresBinding => "invalid_dependency_clause.provider_requires_binding",
     &InvalidDependencyClauseReason::ContinuationEnteredStatement => "invalid_dependency_clause.continuation_entered_statement",
     &InvalidDependencyClauseReason::BuildQualifierNotAllowed => "invalid_dependency_clause.build_qualifier_not_allowed",
+    &InvalidDependencyClauseReason::FileSelectorNotAllowed => "invalid_dependency_clause.file_selector_not_allowed",
     &InvalidDependencyClauseReason::ExpectedBuildQualifier => "invalid_dependency_clause.expected_build_qualifier",
     &InvalidDependencyClauseReason::ExternalPackageNameRequired => "invalid_dependency_clause.external_package_name_required",
     &InvalidDependencyClauseReason::ExternalPackageSelectionsNotAllowed => "invalid_dependency_clause.external_package_selections_not_allowed",
@@ -333,6 +332,7 @@ define_stable_reason_keys! {
         &InvalidImportPathCode::CaseMismatch => "invalid_import_path.case_mismatch",
         &InvalidImportPathCode::HiddenDirectory => "invalid_import_path.hidden_directory",
         &InvalidImportPathCode::ImplicitPackage => "invalid_import_path.implicit_package",
+        &InvalidImportPathCode::FilePattern => "invalid_import_path.file_pattern",
     },
     InvalidExternalModuleReason => {
         @delegate(reason => InvalidExternalModuleCode::of(reason).stable_reason_key());
@@ -364,7 +364,11 @@ define_stable_reason_keys! {
         &InvalidCompileTimePathCode::EscapesProjectRoot => "invalid_compile_time_path.escapes_project_root",
         &InvalidCompileTimePathCode::HiddenPath => "invalid_compile_time_path.hidden_path",
         &InvalidCompileTimePathCode::ReservedConfigFile => "invalid_compile_time_path.reserved_config_file",
-        &InvalidCompileTimePathCode::ProviderOwnedContentTarget => "invalid_compile_time_path.provider_owned_content_target",
+        &InvalidCompileTimePathCode::ContentKindMismatch => "invalid_compile_time_path.content_kind_mismatch",
+        &InvalidCompileTimePathCode::ExcludedDirectory => "invalid_compile_time_path.excluded_directory",
+        &InvalidCompileTimePathCode::TargetNotDirectory => "invalid_compile_time_path.target_not_directory",
+        &InvalidCompileTimePathCode::UnportableFileName => "invalid_compile_time_path.unportable_file_name",
+        &InvalidCompileTimePathCode::InvalidUtf8 => "invalid_compile_time_path.invalid_utf8",
         &InvalidCompileTimePathCode::PackageLibraryPath => "invalid_compile_time_path.package_library_path",
     },
 
@@ -637,6 +641,18 @@ define_stable_reason_keys! {
     &InvalidChoiceVariantReason::AliasConstructor => "invalid_choice_variant.alias_constructor",
     &InvalidChoiceVariantReason::UnreceivedVariant => "invalid_choice_variant.unreceived_variant",
     &InvalidChoiceVariantReason::VariantMissingParentheses => "invalid_choice_variant.variant_missing_parentheses",
+    },
+
+    InvalidFileSelectorReason => {
+        &InvalidFileSelectorReason::Detached => "invalid_file_selector.detached",
+        &InvalidFileSelectorReason::UnknownSelector => "invalid_file_selector.unknown_selector",
+        &InvalidFileSelectorReason::UrlNeedsRecord => "invalid_file_selector.url_needs_record",
+        &InvalidFileSelectorReason::RecordNeedsParentheses => "invalid_file_selector.record_needs_parentheses",
+        &InvalidFileSelectorReason::ArgumentsNotAllowed => "invalid_file_selector.arguments_not_allowed",
+        &InvalidFileSelectorReason::UnknownRepresentation => "invalid_file_selector.unknown_representation",
+        &InvalidFileSelectorReason::DuplicateRepresentation => "invalid_file_selector.duplicate_representation",
+        &InvalidFileSelectorReason::ExpectedCommaOrClose => "invalid_file_selector.expected_comma_or_close",
+        &InvalidFileSelectorReason::Chained => "invalid_file_selector.chained",
     },
 
     InvalidScopeLayoutReason => {
@@ -1080,6 +1096,22 @@ define_stable_reason_keys! {
     &InvalidHtmlSlotContributionReason::MultipleResources => "invalid_html_slot_contribution.multiple_resources",
     &InvalidHtmlSlotContributionReason::SiteRoot => "invalid_html_slot_contribution.site_root",
     &InvalidHtmlSlotContributionReason::NonCssResource => "invalid_html_slot_contribution.non_css_resource",
+    &InvalidHtmlSlotContributionReason::NeedsDirectoryBuild => "invalid_html_slot_contribution.needs_directory_build",
+    &InvalidHtmlSlotContributionReason::UnresolvedRoutePath => "invalid_html_slot_contribution.unresolved_route_path",
+    &InvalidHtmlSlotContributionReason::InvalidRoutePath => "invalid_html_slot_contribution.invalid_route_path",
+    &InvalidHtmlSlotContributionReason::RouteFileWithoutExtension => "invalid_html_slot_contribution.route_file_without_extension",
+    },
+
+    GeneratedLinkReason => {
+    &GeneratedLinkReason::InvalidKey => "generated_link.invalid_key",
+    &GeneratedLinkReason::InvalidFamily => "generated_link.invalid_family",
+    &GeneratedLinkReason::NeedsProjectModule => "generated_link.needs_project_module",
+    &GeneratedLinkReason::RuntimeKey => "generated_link.runtime_key",
+    &GeneratedLinkReason::NoSite => "generated_link.no_site",
+    &GeneratedLinkReason::MissingFamily => "generated_link.missing_family",
+    &GeneratedLinkReason::MissingKey => "generated_link.missing_key",
+    &GeneratedLinkReason::AuthoredPage => "generated_link.authored_page",
+    &GeneratedLinkReason::CaseMismatch => "generated_link.case_mismatch",
     },
 
     InvalidLoopOperandReason => {

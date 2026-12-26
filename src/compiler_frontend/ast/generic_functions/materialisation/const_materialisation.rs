@@ -817,7 +817,9 @@ fn install_materialised_const_executables(
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), ExpressionParseError> {
     for materialised in &closure.rows {
+        let first_value = target.const_values.value_count();
         let mut executable = materialise_const_executable(context, materialised, &closure, target)?;
+        target.const_values.forget_imported_spans(first_value);
         executable.set_donor_identity(materialised.row.body.frozen_identity_handle.clone());
         let function_path = materialised.row.function_path;
         target

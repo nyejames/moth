@@ -13,7 +13,6 @@
 mod alias_projection;
 mod artefact_emit;
 mod const_materialisation;
-mod frozen_file_references;
 mod frozen_syntax;
 mod nominal_blueprints;
 mod preparation_freeze;

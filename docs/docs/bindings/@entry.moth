@@ -1,13 +1,3 @@
-@bindings content as bindings
-@bindings-basic content as bindings_basic
-@mutable-bindings content as mutable_bindings
-@mutable-bindings-basic content as mutable_bindings_basic
-@shared-access content as shared_access
-@shared-access-basic content as shared_access_basic
-@explicit-copies content as explicit_copies
-@explicit-copies-basic content as explicit_copies_basic
-@shadowing content as shadowing
-@shadowing-basic content as shadowing_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -16,6 +6,17 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+bindings #= @bindings.mtf::Content
+bindings_basic #= @bindings-basic.mtf::Content
+mutable_bindings #= @mutable-bindings.mtf::Content
+mutable_bindings_basic #= @mutable-bindings-basic.mtf::Content
+shared_access #= @shared-access.mtf::Content
+shared_access_basic #= @shared-access-basic.mtf::Content
+explicit_copies #= @explicit-copies.mtf::Content
+explicit_copies_basic #= @explicit-copies-basic.mtf::Content
+shadowing #= @shadowing.mtf::Content
+shadowing_basic #= @shadowing-basic.mtf::Content
 
 [in title:["Values and bindings"]]
 [in description:["Bindings, mutability, shared access, explicit copies and shadowing in Moth."]]

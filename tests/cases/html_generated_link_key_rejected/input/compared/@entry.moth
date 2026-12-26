@@ -1,0 +1,4 @@
+link #= @::hello
+same #= link is "/hello/"
+
+[:[same]]

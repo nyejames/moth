@@ -7,7 +7,7 @@
 //! Binding canonicalizes or drops dependency-spelled hints; Stage 3 resolves retained local hints
 //! into sortable graph edges.
 
-use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
+use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
@@ -33,9 +33,7 @@ use crate::compiler_frontend::headers::types::{
     DependencySelection, Header, HeaderBuildContext, HeaderParseFailure,
     LocalDeclarationOrderingHint, OrderingFact,
 };
-use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, PreparedFileReferenceTable,
-};
+use crate::compiler_frontend::paths::file_references::PreparedFileReferenceTable;
 use crate::compiler_frontend::paths::path_syntax::{PathSyntaxId, PathSyntaxTable};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -502,7 +500,7 @@ pub(super) fn collect_content_source_ordering_hints(
     Ok(())
 }
 
-/// Map every content-class path row to its synthetic content constant hint target.
+/// Map every path row that requests content to its synthetic content constant hint target.
 ///
 /// WHY: one lookup keyed by the authored path token's handle keeps the per-shell scan allocation
 /// free; rows consumed by dependency clauses never reach the table, so a clause-consumed
@@ -515,7 +513,7 @@ fn content_source_targets(
 ) -> Result<FxHashMap<PathSyntaxId, LocalDeclarationOrderingHint>, InfrastructureFailure> {
     let mut targets = FxHashMap::default();
     for reference in file_references.iter() {
-        if reference.class != PreparedFileReferenceClass::ContentSource {
+        if !reference.class.requests_content() {
             continue;
         }
 

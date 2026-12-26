@@ -13,6 +13,7 @@ use super::super::stable_types::{
 };
 use super::super::visibility::StableFileVisibility;
 use super::ModuleMaterialisationContext;
+use crate::compiler_frontend::ast::Stage0ResolutionFacts;
 use crate::compiler_frontend::execution_constraints::ConstraintObligations;
 use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
 use crate::compiler_frontend::source::FrozenIdentityHandle;
@@ -46,7 +47,7 @@ fn empty_body_for_test(frozen_identity_handle: &FrozenIdentityHandle) -> StableB
         source_path_table: None,
         source_string_table: None,
         construction_facts: None,
-        resolved_file_references: Box::new([]),
+        resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
         qualified_references: Box::new([]),
     }
 }

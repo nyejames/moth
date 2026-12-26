@@ -1,0 +1,17 @@
+@builder/web/site Route
+
+posts #= @posts/*.mtf::File(Content)
+show_draft #= false
+
+[:<a href="[@::feed.xml]">Feed</a>]
+[loop posts |post|:<a href="[@::(post.metadata.stem)]">[post.metadata.stem]</a>]
+[if show_draft: [@::draft]]
+
+[in routes, loop posts |post|:
+    [if post.content is |article|:
+        [Route::Page(path = post.metadata.stem, body = article)]
+    ]
+]
+[in routes:
+    [Route::File(path = "feed.xml", content = [:<link>[@::hello-world]</link>])]
+]

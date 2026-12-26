@@ -1,0 +1,33 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-CONFIG-0001"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+reason = "invalid_config.output_path_conflict"
+path = "input/blog/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/blog/archive/@entry.moth"
+line = 1
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-CONFIG-0001"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-CONFIG-0001"
+reason = "invalid_config.output_path_conflict"
+path = "input/blog/@entry.moth"
+line = 3
+
+[[backends.html_wasm.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/blog/archive/@entry.moth"
+line = 1

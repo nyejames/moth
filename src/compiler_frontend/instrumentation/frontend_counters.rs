@@ -51,9 +51,6 @@ pub(crate) enum FrontendCounter {
     FilePreparationIdentityRemapCount,
     FilePreparationNonIdentityRemapCount,
     Stage0SourceCacheHitCount,
-    Stage0SourceCacheMissCount,
-    Stage0ParallelSourceLoadCount,
-    Stage0SerialSourceLoadCount,
     Stage0SourceBytesLoaded,
 
     // Dependency sorting volume.
@@ -556,9 +553,6 @@ mod detailed {
     static FILE_PREPARATION_IDENTITY_REMAP_COUNT: AtomicUsize = AtomicUsize::new(0);
     static FILE_PREPARATION_NON_IDENTITY_REMAP_COUNT: AtomicUsize = AtomicUsize::new(0);
     static STAGE0_SOURCE_CACHE_HIT_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static STAGE0_SOURCE_CACHE_MISS_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static STAGE0_PARALLEL_SOURCE_LOAD_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static STAGE0_SERIAL_SOURCE_LOAD_COUNT: AtomicUsize = AtomicUsize::new(0);
     static STAGE0_SOURCE_BYTES_LOADED: AtomicUsize = AtomicUsize::new(0);
     static DEPENDENCY_HEADER_COUNT: AtomicUsize = AtomicUsize::new(0);
     static DEPENDENCY_EDGE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -933,9 +927,6 @@ mod detailed {
             FrontendCounter::FilePreparationIdentityRemapCount,
             FrontendCounter::FilePreparationNonIdentityRemapCount,
             FrontendCounter::Stage0SourceCacheHitCount,
-            FrontendCounter::Stage0SourceCacheMissCount,
-            FrontendCounter::Stage0ParallelSourceLoadCount,
-            FrontendCounter::Stage0SerialSourceLoadCount,
             FrontendCounter::Stage0SourceBytesLoaded,
             FrontendCounter::DependencyHeaderCount,
             FrontendCounter::DependencyEdgeCount,
@@ -1281,12 +1272,6 @@ mod detailed {
             }
 
             FrontendCounter::Stage0SourceCacheHitCount => &STAGE0_SOURCE_CACHE_HIT_COUNT,
-
-            FrontendCounter::Stage0SourceCacheMissCount => &STAGE0_SOURCE_CACHE_MISS_COUNT,
-
-            FrontendCounter::Stage0ParallelSourceLoadCount => &STAGE0_PARALLEL_SOURCE_LOAD_COUNT,
-
-            FrontendCounter::Stage0SerialSourceLoadCount => &STAGE0_SERIAL_SOURCE_LOAD_COUNT,
 
             FrontendCounter::Stage0SourceBytesLoaded => &STAGE0_SOURCE_BYTES_LOADED,
 
@@ -1844,12 +1829,6 @@ mod detailed {
             }
 
             FrontendCounter::Stage0SourceCacheHitCount => "stage0_source_cache_hit_count",
-
-            FrontendCounter::Stage0SourceCacheMissCount => "stage0_source_cache_miss_count",
-
-            FrontendCounter::Stage0ParallelSourceLoadCount => "stage0_parallel_source_load_count",
-
-            FrontendCounter::Stage0SerialSourceLoadCount => "stage0_serial_source_load_count",
 
             FrontendCounter::Stage0SourceBytesLoaded => "stage0_source_bytes_loaded",
 

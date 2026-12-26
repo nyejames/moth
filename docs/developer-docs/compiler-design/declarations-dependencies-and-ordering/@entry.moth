@@ -1,6 +1,7 @@
-@declarations-dependencies-and-ordering content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @declarations-dependencies-and-ordering.mtf::Content
 
 [in title:["06. Declarations, dependencies and ordering"]]
 [in description:["How retained syntax becomes bound visibility and ordered declarations."]]

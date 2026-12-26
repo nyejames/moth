@@ -470,18 +470,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             None
         };
 
-        // ----------------------------
-        //  Merge builtin AST nodes
-        // ----------------------------
-        // Generic capture projects nominal inputs from resolved facts, not builtin AST nodes.
-        // The builtin node table serves executable AST lookup, so these definitions are moved
-        // directly before every authored node.
-        if !owned_lookups.builtin_struct_ast_nodes.is_empty() {
-            let mut ast_nodes = owned_lookups.builtin_struct_ast_nodes;
-            ast_nodes.extend(emitted.ast);
-            emitted.ast = ast_nodes;
-        }
-
         #[cfg(feature = "benchmark_counters")]
         super::expression_census::record_published_expression_census(
             &self.context.expression_builder,

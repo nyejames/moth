@@ -1,0 +1,21 @@
+@builder/web/site Route
+
+post #= @hello.mtf::File(Content)
+
+[in stylesheets: [@art/site.css]]
+[in favicon:[@art/dot.svg]]
+[if post.content is |article|:[article]]
+
+picture {-> String:
+    return [:dot=[@art/dot.svg] feed=[@::feed.xml]]
+}
+
+$runtime
+[:<p class="runtime">[picture()]</p>]
+
+[in routes:
+    [if post.content is |article|:
+        [Route::Page(path = post.metadata.stem, body = article)]
+    ]
+    [Route::File(path = "feed.xml", content = [:<feed>[@art/dot.svg]</feed>])]
+]

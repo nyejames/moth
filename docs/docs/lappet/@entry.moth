@@ -1,5 +1,6 @@
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
-@lappet content as lappet_content
+
+lappet_content #= @lappet.mtf::Content
 
 [in title:["Lappet"]]
 [in description:["Run Moth in a native application and expose Rust host functions."]]

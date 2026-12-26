@@ -204,7 +204,7 @@ Project settings and builder slot values are separate destination sets. Their ex
 
 HTML document metadata is not a root directive. The active builder registers a read-only set of named destinations. Each registration gives the destination's type, whether it collects content or takes one value and whether a selected entry must supply it. A direct top-level `[in name: ...]` or `[in name, value]` in `@entry.moth` is const-required and contributes to one registered destination. The compiler validates the name, checks the contribution against that type and records the destination, authored span, folded value and runtime insertion index in the existing fragment handoff. Text stays structural and other types arrive as owned folded values. Other bare direct `[...]` templates must likewise fold into static body fragments. Only a parameterless source `$runtime` directive on the preceding line makes a direct template a runtime body fragment, even when foldable. It uses ordinary source-directive attachment and cannot annotate a named builder `in` contribution. The removed direct `#[...]` and `~[...]` spellings have no aliases. The builder does not interpret source annotations or know their compiler-owned documentation identity. Nested or aliased inserts remain ordinary template composition.
 
-The HTML body and the HTML builder's registered destinations require `String`. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
+The HTML body and the HTML builder's document destinations require `String`. The `routes` destination collects the nominal `Route` type of the site package. Emit a completed text value as `[..page]`. An ordinary `[page]` builds `[String]` and `[42]` supplies an integer where a character is required. Use `[:[42]]` to format it in a text body. The receiver cannot concatenate head values or stringify them. A package-defined node needs an explicit rendering call returning `String`. A nested slot never receives the root destination implicitly, including inside a plain scope. The `.mtf` adapter fixes its output as `String` independently of the importer.
 
 The HTML builder interprets `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and `head`; the default body destination stays on the ordinary fragment lane. Scalar contributions concatenate in source order, and an explicit empty value counts as supplied. An absent title falls back through the route and then the project name with the configured prefix and postfix. An absent description emits no element, while absent language, favicon and body style use builder settings. Title text and attribute values are escaped. Each `stylesheets` contribution must identify exactly one tracked CSS origin, and the builder keeps the first contribution for each stable origin. Complete `head` contributions deduplicate after URL rendering and are inserted after built-in head content. Direct top-level templates annotated with source `$runtime` contribute only to the body; runtime named builder slots remain unsupported.
 
@@ -254,7 +254,7 @@ Project-local support packages are structural facades, not library entries. A su
 
 `SemanticSourceSet` contains the root, owned `.moth` files reachable through source clauses, reachable supported content-source assets and other inputs explicitly classified as semantic by the selected builder.
 
-A content asset reached through a dependency clause or an expression-position structural reference has the same membership and preparation. A qualified expression's provider target follows the same provider-discovery, visibility and registration contract as an authored direct selection. It adds the provider to the graph without adding a file-local binding. Only this set contributes canonical module declarations, HIR, interfaces and link facts. Its contents determine the semantic source fingerprint.
+A content view selected in an expression gives its source semantic membership and one preparation. No dependency clause does. A qualified expression's provider target follows the same provider-discovery, visibility and registration contract as an authored direct selection. It adds the provider to the graph without adding a file-local binding. Only this set contributes canonical module declarations, HIR, interfaces and link facts. Its contents determine the semantic source fingerprint.
 
 Provider-backed explicit-extension files follow their provider's ownership contract. They produce binding interfaces and runtime facts, not ordinary module declarations.
 
@@ -297,13 +297,17 @@ These source ownership rules come from the data-layout authority. Direct-templat
 
 ### Physical reference resolution
 
-Every retained physical-target-bearing reference receives one filesystem resolution under ownership/containment rules. A `.mtf`/`.md` reference adds the content source to the semantic set through its normal adapter before AST. An ordinary resource creates an input/watch interest and may register an unhashed byte source.
+Every retained physical-target-bearing reference receives one filesystem resolution under ownership/containment rules. A requested content view adds the content source to the semantic set through its normal adapter before AST. Every other view creates an input/watch interest and may register an unhashed byte source, whatever the file's extension.
 
-Stage 0 may inspect filesystem metadata needed to resolve and validate targets. It neither reads resource contents nor hashes unused bytes, chooses output paths, renders URLs or decides output liveness. AST receives the resolved outcome and has no filesystem resolver.
+A pattern resolves its parent directory under the same rules, then admits each matching name as an exact path. The build lists a directory once and every pattern shares that listing, while admission stays with the declaring module. An unsafe, missing or unportable member is a diagnostic, never a gap in the collection.
 
-SiteRoot, extensionless non-dependency paths and `SourceKindNoFileValue` do not enter physical resolution. They create no source membership, byte-source record or watch interest. The compiler owns their value/diagnostic meaning.
+Stage 0 may inspect filesystem metadata needed to resolve and validate targets. It checks the authored and canonical file kinds before any read, so an alias cannot expose Moth source. It reads a file only for a requested content, text or byte view, so metadata and URL selections read nothing. It never hashes unused bytes, chooses output paths, renders URLs or decides output liveness. AST receives the resolved outcome and has no filesystem resolver.
+
+SiteRoot, checked links, extensionless non-dependency paths and `SourceKindNoFileValue` do not enter physical resolution. They create no source membership, byte-source record or watch interest. The compiler owns their value/diagnostic meaning.
 
 A resource input records canonical physical source, owning root, validated logical target and watch interest. AST later creates stable semantic origin and authored-use facts. Association with the byte source publishes only with a successful module. Missing-target watch interests have no manufactured semantic origin. One physical file may back several origins, while equal origins must agree on byte-source facts.
+
+Content preparation, text and byte views, copied output and check-only preparation share the first version read of each canonical file, so their values cannot mix two edits. A registered external import provider still reads its own input. Reading a file for a compile-time value is not publication: only a live URL makes it an output.
 
 Ordinary static `if` excludes no references from discovery. Executable folding cannot retract established graph/input validity. Structural feature selection, where defined, precedes publication of these references instead.
 
@@ -401,7 +405,7 @@ A registered project-local source package prefix must differ from the configured
 
 ### Namespace and collision policy
 
-Dependency resolution has no precedence, nearest-match shadowing or ordered fallback. Reject overlapping visible identities among project globals, support packages, child modules, extensionless files, internal directory segments, external project package name, Core/Builder roots and dependency aliases, including case-only variants.
+Dependency resolution has no precedence, nearest-match shadowing or ordered fallback. Reject overlapping visible identities among project globals, support packages, child modules, `.moth` files, internal directory segments, external project package name, Core/Builder roots and dependency aliases, including case-only variants.
 
 Stage 0 registers each declared public export route as a namespace identity beneath its publishing facade. A route entry carries the owned exact spelling and the facade surface it names. Distinct names merge into one route, and a route keeps exactly the visibility of its facade. It creates no module, package, registration, graph node or artefact and never renames a leaf. A bare route dependency binds a shallow record of that route's direct members. A parent facade keeps exposing only root members, so it never gains a routed member or a recursive path such as `html.tables.cells`.
 
@@ -417,7 +421,7 @@ Two facades that share one visible key create an ambiguous base. Stage 0 marks t
 
 An exact declared route resolves before the hidden-directory guard and only to its facade surface. A route entry never acts as a bypass prefix: a deeper undeclared suffix, a route miss or a private path below the facade never falls through to physical source lookup. Under a registered prefix, an external consumer selects only `@<exact prefix>/<declared root support-facade route>`. Package-internal child-facade routes stay inside that boundary and never become external registrations.
 
-Recognised extensionless source kinds share a namespace. `docs.moth`, `docs.mtf`, `docs.md` and `docs/` cannot coexist where each means `@docs`. An explicit-extension provider file may share a stem with a directory only when syntax stays unambiguous. Diagnostics identify every conflicting declaration and the overlapping scope.
+Only Moth source declares dependency names. `docs.moth` and `docs/` cannot coexist where each means `@docs`. `docs.mtf`, `docs.md` and other files with an explicit extension claim no name, so they may share a stem with either. Diagnostics identify every conflicting declaration and the overlapping scope.
 
 ### Package classification
 
@@ -665,8 +669,8 @@ A runtime report does not change global build success, block other entries or gi
 
 Each development build uses a fresh worker. Compilation, output writing, finalization and report freezing run without a `DevServerState` lock. The worker writes outputs only after successful compilation and returns only after output finalization. After a successful worker returns, the host snapshots served artifact bytes from the output directory outside the lock. It publishes that snapshot together with success metadata under one short lock; HTTP captures metadata and response bytes from the same immutable snapshot while holding the lock, then sends the response after releasing it. A failed compile leaves the output directory untouched. A failed output write can leave partial files on disk, but it cannot publish them: the previous snapshot and associated served metadata remain the last-known-good generation while the host publishes the failure page/version. Compiler bugs also publish a failure page without replacing the snapshot; the watcher remains active and the next build gets a fresh worker. There is no staging output directory; an output writer or snapshot failure publishes a failure state, never a successful generation.
 
-On failed builds, all HTML responses, including exact `.html` asset routes, use the current failure
-page and failed build version; non-HTML assets remain available from the last-known-good snapshot.
+On failed builds, page responses use the current failure page and failed build version. Files and
+generated HTML files remain available from the last-known-good snapshot.
 
 The shipped `moth` binary includes this host, so root `[profile.release]` and `[profile.profiling]`
 use `panic = "unwind"`; debug/test policy remains unchanged. The unwind policy lets the owning worker
@@ -689,7 +693,7 @@ Unknown faults remain unknown startup faults. Normal typed errors use explicit r
 
 A module that is not selected as an entry emits no independent page, but its reachable declarations, resources and runtime requirements may contribute to another entry/package.
 
-The canonical entry-config and HTML-routing references own document defaults and the builder slot contract. A present title contribution overrides the route/project fallback and receives the initial builder prefix/postfix. Absent fields use documented defaults and an explicitly empty contribution differs from an absent slot. Escape title text and attribute values in their output contexts. Each `stylesheets` contribution must identify exactly one tracked CSS origin; the builder keeps the first occurrence of each stable origin and renders its URL relative to the output page. Complete `head` contributions deduplicate after URL rendering, and authored `head` HTML follows built-in head content without escaping or whitespace flattening. These rules do not form a generic schema merge system.
+The canonical entry-config and HTML-routing references own document defaults and the builder slot contract. A present title contribution overrides the route/project fallback and receives the initial builder prefix/postfix. Absent fields use documented defaults and an explicitly empty contribution differs from an absent slot. Escape title text and attribute values in their output contexts. Each `stylesheets` contribution must identify exactly one tracked CSS origin; the builder keeps the first occurrence of each stable origin and renders its URL for the output page. Complete `head` contributions deduplicate after URL rendering, and authored `head` HTML follows built-in head content without escaping or whitespace flattening. These rules do not form a generic schema merge system.
 
 Runtime `io.set_title` sets the title of the current user-facing host surface and requires an advertised title capability. HTML-JS advertises it and realises it as the live document title. The call changes live title text without reapplying initial prefix/postfix, changing routes, mutating builder slot metadata or rewriting static outputs. A JavaScript host that doesn't advertise the capability receives the same explicit capability rejection as another unsupported target, never a silent no-op.
 
@@ -823,7 +827,7 @@ A standalone JavaScript request may explicitly select all HIR functions. The sta
 
 Build-wide provider emission deduplicates runtime assets, module specifiers and shared provider files. Entry-level glue contains only wrappers, import preambles and import-map entries required by the selected JavaScript bundle.
 
-Each glue module is named by a stable hash of its final source and emitted under `_moth/js/glue/`. Entries whose glue is byte-identical share that one file, and each page imports it through its own relative URL. Different bytes under one hash-derived path are an internal failure, never a silent choice. Only generated glue shares paths this way. Other repeated builder outputs keep the strict duplicate-path diagnostic.
+Each glue module is named by a stable hash of its final source and emitted under `_moth/js/glue/`. Entries whose glue is byte-identical share that one file, and each page imports it through a URL rendered for its own address. Different bytes under one hash-derived path are an internal failure, never a silent choice. Only generated glue shares paths this way. Other repeated builder outputs keep the strict duplicate-path diagnostic.
 
 Direct builder bindings and provider-created bindings share stable binding identity and runtime asset policy. No per-entry scan recreates source dependencies.
 
@@ -841,9 +845,9 @@ The HTML builder assigns URL contexts, plans exact resource outputs, deduplicate
 
 ### Graph activity versus emission
 
-Prepared-source orchestration registers graph-active inputs and watch interests before reachability. A resource unused by any selected output remains watchable but is never read, hashed or emitted. Content-source compilation and ordinary resource-byte IO are different operations.
+Prepared-source orchestration registers graph-active inputs and watch interests before reachability. A resource unused by any selected output remains watchable but is never read for publication, hashed or emitted. Content-source compilation and ordinary resource-byte IO are different operations.
 
-SiteRoot is a structural string piece, not a resource. It has no origin, byte source, filesystem target, watch record or resource-union membership. Builders render it from the final consuming artefact's project-origin policy, including when it arrives in a dependency's exported constant. They never prepend that origin to ordinary resource URLs.
+SiteRoot is a structural string piece, not a resource. It has no origin, byte source, filesystem target, watch record or resource-union membership. Builders render it from the final consuming artefact's project-origin policy, including when it arrives in a dependency's exported constant. Resource URLs carry that origin only for a page which answers at two depths.
 
 A reachable site-root use requires an explicit policy or target rejection. The backend never guesses `/`. Separate site-root-use facts from functions and metadata drive capability checks, physical specialisation and static rerendering. Changing origin policy invalidates affected physical/output variants, not public semantic interfaces.
 
@@ -871,7 +875,9 @@ One encoder owns package prefixes. Injective means distinct stable package origi
 
 A URL context is the artefact whose resolution rules observe the string, not necessarily the JavaScript or Wasm file containing its generated code. Page HTML, inline CSS and ordinary page runtime strings use the page document. Standalone CSS uses its stylesheet. Other sinks/builders need explicit policies.
 
-A reachable use without an assignable context is rejected before lowering. URL rendering uses the validated output path, computes a lexical relative path from the context artefact's parent, uses `/`, percent-encodes UTF-8 segments and prefixes same/descendant paths with `./`. Parent-relative `../` remains valid in output URLs. Project HTML origin is never prepended.
+A reachable use without an assignable context is rejected before lowering. URL rendering uses the validated output path, computes a lexical relative path from the context's base directory, uses `/`, percent-encodes UTF-8 segments and prefixes same/descendant paths with `./`. Parent-relative `../` remains valid in output URLs.
+
+The base of an ordinary artefact is its parent. An HTML page starts at its public address instead: the page directory with a trailing slash, or that directory's parent for a slashless page whose index alias redirects. A page below the site root which answers at two depths has no relative base, so its URLs start at the project origin. Companion scripts, import maps and Wasm use the same base.
 
 Functions constructing structural `String` values at runtime may therefore lower differently by entry context. Their normalised URL maps participate in physical variant identity, not canonical HIR, public type identity or source legality. Static fragments use the same placement authority.
 
@@ -879,13 +885,17 @@ Functions constructing structural `String` values at runtime may therefore lower
 
 An origin used by several entries emits once where output placement matches. Equal output path and equal origin deduplicate. Equal output path with different origins fails, even when bytes happen to match, with both useful use locations.
 
+A builder plans one claim per output path. Pages, generated outputs, companions, resources and provider assets share that table with the paths the toolchain keeps for its manifest and development server. Comparison ignores ASCII case, and outputs may share a directory only under one spelling. A claim also fails when one output needs a directory where another writes a file. Glue named by a digest of its own source may be shared by the entries which select it.
+
+A builder can offer the part of this plan which needs no backend choice to `check`. It covers routes, builder slot content, generated outputs and live resources. `build` runs the same plan, then adds the companions and provider outputs of its selected backend. `check` never lowers, renders a document, reads a file for publication or probes an output folder. It still reads the bytes and text which a selection folds. A builder without such a plan keeps the frontend's own guarantees.
+
 Resources participate in the same conflict checks as HTML, CSS, JavaScript, Wasm, manifests and provider outputs. An unchanged provider use and an ordinary resource use deduplicate only when origin and path both agree. Transformed/generated outputs have distinct identity.
 
 All output paths/conflicts validate before content hashing, emission-time metadata checks and byte reads. Diagnostics use semantic origins and authored uses, never reconstructed rendered strings. Read each physical source once per build state and hash reachable bytes once. One read may feed several distinct output records.
 
 ### Invalidation
 
-Stable-origin changes follow semantic fingerprint rules. Byte-only changes invalidate content/output and affected provider transforms without recompiling semantic consumers. Output-route, output-root, origin-policy and URL-context changes replan affected physical/output facts without reopening source legality.
+Stable-origin changes follow semantic fingerprint rules. Changed bytes behind a URL invalidate content/output and affected provider transforms without recompiling semantic consumers. A `Content`, `Utf8` or `Bytes` selection folds the bytes into a value, so its module changes with them. Output-route, output-root, origin-policy and URL-context changes replan affected physical/output facts without reopening source legality.
 
 ## Output ownership
 

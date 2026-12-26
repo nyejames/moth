@@ -604,13 +604,13 @@ fn donor_predicate_or_resource_edits_change_the_interface_and_consumer_output() 
 fn qualified_private_helper_edit_changes_only_the_dependent_folded_content() {
     let before = compile_template_fixture(&[
         ("src/@mod.moth", "$export\nunrelated #= 1\n"),
-        ("src/@entry.moth", "[: [@intro content] ]\n"),
+        ("src/@entry.moth", "[: [@intro.mtf::Content] ]\n"),
         ("src/intro.mtf", "[@settings site_name]\n"),
         ("src/settings.moth", "site_name #= \"Moth Site\"\n"),
         ("src/other/@mod.moth", "$export\nstable #= 1\n"),
     ]);
     let after = compile_template_fixture(&[
-        ("src/@entry.moth", "[: [@intro content] ]\n"),
+        ("src/@entry.moth", "[: [@intro.mtf::Content] ]\n"),
         ("src/settings.moth", "site_name #= \"Changed Site\"\n"),
         ("src/intro.mtf", "[@settings site_name]\n"),
         ("src/other/@mod.moth", "$export\nstable #= 1\n"),
@@ -675,11 +675,11 @@ fn compiler_supported_mtf_file_value_and_qualified_content_fold_identically() {
         ),
         (
             "src/content/@mod.moth",
-            "$export\nfile_value #= @intro.mtf\n$export\nqualified #= @intro content\n",
+            "$export\nfile_value #= @intro.mtf::Content\n$export\nqualified #= @intro.mtf::Content\n",
         ),
         (
             "src/content/intro.mtf",
-            "intro body [: [p: nested [@nested.mtf] ] ]\n",
+            "intro body [: [p: nested [@nested.mtf::Content] ] ]\n",
         ),
         ("src/content/nested.mtf", "nested body\n"),
     ]);
@@ -1621,7 +1621,10 @@ fn qualified_reference_builds_are_deterministic_across_source_creation_order() {
     let files = [
         ("src/@mod.moth", "$export\nunrelated #= 1\n"),
         ("src/@entry.moth", "page #= @child intro\n[: [page] ]\n"),
-        ("src/child/@mod.moth", "$export\n@intro content as intro\n"),
+        (
+            "src/child/@mod.moth",
+            "$export\nintro #= @intro.mtf::Content\n",
+        ),
         ("src/child/intro.mtf", "[@settings site_name]\n"),
         ("src/child/settings.moth", "site_name #= \"stable\"\n"),
         ("src/other/@mod.moth", "$export\nstable #= 1\n"),
@@ -1729,7 +1732,7 @@ fn qualified_cycle_diagnostics_are_deterministic_across_repeated_compiles() {
             "src/@entry.moth",
             "@settings title\n[: [@settings title] ]\n",
         ),
-        ("src/settings.moth", "title #= @intro.mtf\n"),
+        ("src/settings.moth", "title #= @intro.mtf::Content\n"),
         ("src/intro.mtf", "[@settings title]\n"),
     ];
     let mut reversed = files.to_vec();

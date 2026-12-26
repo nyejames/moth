@@ -1,0 +1,6 @@
+link {key String -> String:
+    return @::(key)
+}
+
+$runtime
+[:[link("hello")]]

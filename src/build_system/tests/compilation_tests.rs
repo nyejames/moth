@@ -111,8 +111,10 @@ fn resource_association(
     ResourceSourceAssociation {
         origin: StableResourceOriginId::module_owned(
             module_origin.clone(),
-            PortableResourcePath::from_portable_spelling("assets/compiler-owned.svg".to_owned())
-                .expect("test resource path should be valid"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                "assets/compiler-owned.svg",
+            ))
+            .expect("test resource path should be valid"),
         ),
         source,
     }
@@ -2002,6 +2004,7 @@ fn publish_generated_sidecar_boundary(
         compiled.module.metadata.entry = Some(
             crate::compiler_frontend::module_compilation::artefact::EntryRootMetadata {
                 entry_point: PathBuf::from(module_path),
+                entry_source: SourceId::from_index(0),
                 const_top_level_fragments: Vec::new(),
                 missing_required_slots: Vec::new(),
                 root_activity: ModuleRootActivity::default(),

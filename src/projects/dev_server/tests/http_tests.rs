@@ -47,6 +47,11 @@ fn configure_build_state(
         crate::projects::dev_server::static_files::validated_html_entries(
             output_dir,
             &build_state.served_artifacts,
+            &build_state
+                .served_artifacts
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
         );
     build_state
 }

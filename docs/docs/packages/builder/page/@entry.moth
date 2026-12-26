@@ -1,5 +1,3 @@
-@page content as page_advanced
-@page-basic content as page_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+page_advanced #= @page.mtf::Content
+page_basic #= @page-basic.mtf::Content
 
 [in title:["@builder/web/page"]]
 [in description:["Live browser state and navigation from the HTML builder."]]

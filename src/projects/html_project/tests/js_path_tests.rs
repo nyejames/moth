@@ -13,17 +13,18 @@ use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::html_project::document_base::DocumentBase;
 use crate::projects::html_project::html_slot_plan::HtmlSlotPlan;
 use crate::projects::html_project::output_plan::derive_logical_html_path;
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceUrlContext, ResourceUseKind,
+    HtmlResourceOutputPlan, ResourceUseKind,
 };
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::projects::html_project::tests::test_support::{
     create_test_hir_module, create_test_module,
 };
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[test]
 fn bootstrap_script_calls_start_once_and_inserts_slots() {
@@ -68,7 +69,7 @@ fn bootstrap_script_calls_start_once_and_inserts_slots() {
 #[test]
 fn render_entry_fragments_preserves_runtime_slot_order() {
     let plan = HtmlResourceOutputPlan::new("js-path-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
+    let context = DocumentBase::of_file(Path::new("index.html"));
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let (body_html, slot_ids) =
         render_entry_fragments(&[], 2, &renderer).expect("plain runtime slots should render");
@@ -105,7 +106,7 @@ fn fixture_resource_origin() -> StableResourceOriginId {
 #[test]
 fn render_entry_fragments_ignores_named_builder_fragments() {
     let plan = HtmlResourceOutputPlan::new("js-path-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
+    let context = DocumentBase::of_file(Path::new("index.html"));
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let fragments = vec![
         ResolvedConstFragment {
@@ -194,7 +195,7 @@ fn render_entry_fragments_preserves_text_and_all_text_piece_bytes() {
     ];
 
     let plan = HtmlResourceOutputPlan::new("js-path-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("index.html"));
+    let context = DocumentBase::of_file(Path::new("index.html"));
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let (text_html, text_slot_ids) = render_entry_fragments(&text_fragments, 2, &renderer)
         .expect("text fragments should render");
@@ -221,11 +222,10 @@ fn render_entry_fragments_renders_resource_piece_at_builder_boundary() {
     let origin = fixture_resource_origin();
     let mut string_table = StringTable::new();
     let mut plan = HtmlResourceOutputPlan::new("js-path-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
+    let context = DocumentBase::of_file(Path::new("docs/index.html"));
     plan.plan_origin(
         origin.clone(),
         None,
-        context.clone(),
         &mut DiagnosticStringBuilder::new(&mut string_table),
         ResourceUseKind::Metadata,
     )
@@ -252,7 +252,7 @@ fn render_entry_fragments_renders_resource_piece_at_builder_boundary() {
 #[test]
 fn render_entry_fragments_renders_site_root_piece_at_builder_boundary() {
     let plan = HtmlResourceOutputPlan::new("js-path-tests");
-    let context = ResourceUrlContext::PageDocument(PathBuf::from("docs/index.html"));
+    let context = DocumentBase::of_file(Path::new("docs/index.html"));
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/moth");
     let fragments = vec![ResolvedConstFragment {
         runtime_insertion_index: 0,
@@ -288,7 +288,7 @@ fn no_runtime_fragments_still_emits_start_call() {
     let route = derive_logical_html_path(Path::new("@entry.moth"), None)
         .expect("root route should resolve");
     let plan = HtmlResourceOutputPlan::new("");
-    let context = ResourceUrlContext::PageDocument(route.logical_html_path.clone());
+    let context = DocumentBase::of_file(&route.logical_html_path);
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let slot_plan = HtmlSlotPlan::default();
     let html = render_html_document(
@@ -370,7 +370,7 @@ fn inline_js_bundle_with_closing_script_tag_is_escaped_in_html() {
     let route = derive_logical_html_path(Path::new("@entry.moth"), None)
         .expect("root route should resolve");
     let plan = HtmlResourceOutputPlan::new("");
-    let context = ResourceUrlContext::PageDocument(route.logical_html_path.clone());
+    let context = DocumentBase::of_file(&route.logical_html_path);
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let slot_plan = HtmlSlotPlan::default();
     let html = render_html_document(
@@ -430,7 +430,7 @@ fn module_script_places_escaped_import_preamble_before_the_bundle() {
     let route = derive_logical_html_path(Path::new("@entry.moth"), None)
         .expect("root route should resolve");
     let plan = HtmlResourceOutputPlan::new("");
-    let context = ResourceUrlContext::PageDocument(route.logical_html_path.clone());
+    let context = DocumentBase::of_file(&route.logical_html_path);
     let renderer = StructuralUrlRenderer::new(&plan, &context, "/");
     let slot_plan = HtmlSlotPlan::default();
     let html = render_html_document(

@@ -78,3 +78,4 @@ pub(crate) mod error_codes;
 pub(crate) mod error_type;
 pub mod maps;
 pub(crate) mod member_rules;
+pub(crate) mod record_types;

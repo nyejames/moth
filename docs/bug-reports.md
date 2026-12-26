@@ -430,3 +430,24 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Where: not located. Generic materialisation is the first place to look.
 - Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
 - Investigate: which stage repeats work over every other template or instance. The roadmap schedules this after structural matching and reusable generics, so don't optimise the Alpha generic paths for it.
+
+### A runtime body refuses a constant loop whose arithmetic can fail
+
+- Found: 2026-12 file selection prerequisites. It predates that plan.
+- Where: loop folding in `src/compiler_frontend/ast/templates/tir/fold/reducer.rs`, admitted by `expression_constness.rs`.
+- Observed: `make {-> [W], Error!: return [loop [1, 2147483647] |n|:[W(v = n + 1)]]}` reports `MOTH-SYNTAX-0022`, though `make() catch` could recover. A fallible cast in the same place keeps its runtime path. In a constant, that cast is refused even when every value converts.
+- Investigate: let a speculative fold that fails keep the runtime loop, and a required one report the failing operation. Fallible casts could then fold too.
+
+### An inferred binding refuses a text template in an option capture
+
+- Found: 2026-12 file selection. It predates that plan.
+- Where: value-producing `if` arms, `src/compiler_frontend/ast`. Not located further.
+- Observed: `size = if xs is |b| then [: [b.length()]] else "none"` for an optional `[Byte]` reports "expected [I32], found String". `size String = ...` accepts the same source.
+- Investigate: why the first arm of an inferred receiver builds a collection instead of using its marked text body.
+
+### A directory renamed only by case keeps its old output spelling
+
+- Found: 2026-12 file selection integration audit. It predates that plan.
+- Where: `prepare_one_destination` in `src/build_system/output/writer.rs` takes the spelling of a destination from the disk.
+- Observed: on a filesystem which ignores case, rename `blog/posts/fourth.mtf` to `Fourth.mtf` and rebuild into the same folder. Links say `/blog/Fourth/` while the folder and the manifest keep `fourth`, so `moth dev` answers 404 for the new address. An authored `notes/` renamed to `Notes/` does the same. A clean build is right.
+- Investigate: rename a managed directory to the planned spelling before writing, without touching unmanaged files inside it.

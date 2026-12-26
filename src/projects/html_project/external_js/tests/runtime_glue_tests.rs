@@ -1,7 +1,6 @@
 //! Tests for generated HTML JS glue and runtime module resolution.
 
 use super::import_map::build_import_map_html;
-use super::paths::relative_url_path;
 use super::runtime_modules::emit_build_runtime_modules;
 use super::source::{
     generate_fallible_wrapper, generate_infallible_wrapper, generate_never_wrapper,
@@ -17,6 +16,7 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::external_packages::{external_never, external_returns};
 use crate::compiler_frontend::module_compilation::Module;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::html_project::document_base::DocumentBase;
 use crate::projects::html_project::external_js::runtime_emission_plan::HtmlExternalRuntimeEmissionPlan;
 use crate::projects::html_project::external_js::runtime_module_registry::{
     CoreJsRuntimeModule, RUNTIME_ERROR_CODE_EXPORTS,
@@ -28,92 +28,6 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-#[test]
-fn relative_url_path_from_site_root() {
-    let asset = PathBuf::from("_moth/js/glue/module.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new(""), &asset),
-        "./_moth/js/glue/module.js"
-    );
-}
-
-#[test]
-fn relative_url_path_one_level_deep() {
-    let asset = PathBuf::from("_moth/js/glue/module.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new("about"), &asset),
-        "../_moth/js/glue/module.js"
-    );
-}
-
-#[test]
-fn relative_url_path_two_levels_deep() {
-    let asset = PathBuf::from("_moth/js/runtime/moth-runtime.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new("a/b"), &asset),
-        "../../_moth/js/runtime/moth-runtime.js"
-    );
-}
-
-#[test]
-fn relative_url_path_shared_prefix() {
-    let asset = PathBuf::from("docs/assets/file.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new("docs"), &asset),
-        "./assets/file.js"
-    );
-}
-
-#[test]
-fn relative_url_path_percent_encodes_reserved_characters_and_unicode() {
-    let asset = PathBuf::from("_moth/js/assets/café #1 50% & 'quoted'.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new("_moth/js"), &asset),
-        "./assets/caf%C3%A9%20%231%2050%25%20%26%20%27quoted%27.js"
-    );
-}
-
-#[test]
-fn relative_url_path_keeps_parent_segments_before_encoded_components() {
-    let asset = PathBuf::from("_moth/js/café #1.js");
-    assert_eq!(
-        rendered_url_specifier(Path::new("_moth/js/glue"), &asset),
-        "../caf%C3%A9%20%231.js"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn relative_url_path_rejects_non_utf8_components_without_lossy_replacement() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    let asset = Path::new("_moth/js").join(OsString::from_vec(b"bad-\xFF.js".to_vec()));
-    let error = relative_url_path(Path::new("_moth/js/glue"), &asset)
-        .expect_err("non-UTF-8 output components must not be replaced");
-
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert!(
-        error.message.contains("non-UTF-8"),
-        "expected a non-UTF-8 contract breach, got: {}",
-        error.message
-    );
-}
-
-#[test]
-fn relative_url_path_rejects_an_asset_path_that_names_no_file() {
-    let directory = Path::new("_moth/js/glue");
-    let error = relative_url_path(directory, directory)
-        .expect_err("a directory is not an importable emitted asset");
-
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert!(
-        error.message.contains("no component below"),
-        "expected a no-asset-component contract breach, got: {}",
-        error.message
-    );
-}
 
 #[test]
 fn package_asset_import_specifiers_encode_the_emitted_file_name() {
@@ -155,7 +69,7 @@ fn generate_module_glue_returns_empty_when_no_external_exports() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("index.html"),
+        &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
     .expect("empty glue generation should succeed");
@@ -191,7 +105,7 @@ fn generate_module_glue_empty_when_export_registered_but_not_referenced() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("index.html"),
+        &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
     .expect("glue generation should succeed");
@@ -218,7 +132,7 @@ fn generate_module_glue_rejects_unknown_functions_in_deterministic_order() {
             &[],
             &HashSet::from(function_ids),
             &registry,
-            Path::new("index.html"),
+            &DocumentBase::of_file(Path::new("index.html")),
             false,
         )
         .err()
@@ -273,7 +187,7 @@ fn generate_module_glue_rejects_missing_js_lowering_but_accepts_nonmodule_loweri
             &[],
             &HashSet::from([function_id]),
             &registry,
-            Path::new("index.html"),
+            &DocumentBase::of_file(Path::new("index.html")),
             false,
         );
         if needs_lowering {
@@ -349,7 +263,7 @@ fn generate_module_glue_rejects_incomplete_selected_runtime_metadata() {
             &external_imports,
             &HashSet::from([function_id]),
             &registry,
-            Path::new("index.html"),
+            &DocumentBase::of_file(Path::new("index.html")),
             false,
         )
         .err()
@@ -404,7 +318,7 @@ fn generate_module_glue_emits_glue_file_for_referenced_export() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("index.html"),
+        &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
     .expect("glue generation should succeed");
@@ -457,7 +371,7 @@ fn generate_module_glue_nested_html_output_path() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("a/b/index.html"),
+        &DocumentBase::of_file(Path::new("a/b/index.html")),
         false,
     )
     .expect("glue generation should succeed");
@@ -494,7 +408,7 @@ fn generate_module_glue_asset_import_relative_to_glue_module() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("index.html"),
+        &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
     .expect("glue generation should succeed");
@@ -647,7 +561,7 @@ fn generate_module_glue_projects_never_external_exports() {
         &module.link_facts.external_import_candidates,
         &referenced,
         &registry,
-        &PathBuf::from("index.html"),
+        &DocumentBase::of_file(Path::new("index.html")),
         false,
     )
     .expect("Never external export glue should succeed");
@@ -1514,9 +1428,7 @@ fn emit_build_runtime_modules_dedupes_by_specifier() {
         module_a.link_facts.external_import_candidates.as_slice(),
         module_b.link_facts.external_import_candidates.as_slice(),
     ]);
-    let mut occupied = HashSet::new();
-    let files = emit_build_runtime_modules(&plan, &mut occupied)
-        .expect("runtime module emission should succeed");
+    let files = emit_build_runtime_modules(&plan).expect("runtime module emission should succeed");
 
     // Only one runtime module emitted despite two modules requiring it.
     assert_eq!(files.len(), 1);
@@ -1533,8 +1445,7 @@ fn emit_build_runtime_modules_rejects_unregistered_specifier() {
         .link_facts
         .external_import_candidates
         .as_slice()]);
-    let mut occupied = HashSet::new();
-    let error = match emit_build_runtime_modules(&plan, &mut occupied) {
+    let error = match emit_build_runtime_modules(&plan) {
         Ok(_) => panic!("unregistered runtime module should fail"),
         Err(error) => error,
     };
@@ -1547,9 +1458,12 @@ fn emit_build_runtime_modules_rejects_unregistered_specifier() {
 #[test]
 fn build_import_map_html_includes_moth_runtime() {
     let module = create_module_with_runtime_requirement();
-    let map = build_import_map_html(&module.link_facts.external_import_candidates, Path::new(""))
-        .expect("validated runtime module paths must render a specifier")
-        .expect("@moth/runtime should produce an import-map entry");
+    let map = build_import_map_html(
+        &module.link_facts.external_import_candidates,
+        &DocumentBase::of_file(Path::new("index.html")),
+    )
+    .expect("validated runtime module paths must render a specifier")
+    .expect("@moth/runtime should produce an import-map entry");
 
     assert!(map.contains("<script type=\"importmap\">"));
     assert!(map.contains("@moth/runtime"));
@@ -1572,23 +1486,18 @@ fn build_import_map_html_deduplicates_by_specifier() {
         },
     );
 
-    let map = build_import_map_html(&module.link_facts.external_import_candidates, Path::new(""))
-        .expect("validated runtime module paths must render a specifier")
-        .expect("@moth/runtime should produce an import-map entry");
+    let map = build_import_map_html(
+        &module.link_facts.external_import_candidates,
+        &DocumentBase::of_file(Path::new("index.html")),
+    )
+    .expect("validated runtime module paths must render a specifier")
+    .expect("@moth/runtime should produce an import-map entry");
 
     let occurrences = map.matches("@moth/runtime").count();
     assert_eq!(
         occurrences, 1,
         "expected exactly one @moth/runtime entry, got:\n{map}"
     );
-}
-
-// Test helpers
-
-#[track_caller]
-fn rendered_url_specifier(from_directory: &Path, to_asset: &Path) -> String {
-    relative_url_path(from_directory, to_asset)
-        .expect("validated output components must render a browser specifier")
 }
 
 fn create_module_with_runtime_requirement() -> Module {

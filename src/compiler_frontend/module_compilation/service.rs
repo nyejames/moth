@@ -131,7 +131,7 @@ pub(crate) fn compile_module(
         .preparation_anchor_path(context.source_files)?
         .to_path_buf();
     let module_anchor_path = module_anchor_path.as_path();
-    let entry_point_path = prepared.entry_point_path(context.source_files)?;
+    let entry_point = prepared.entry_point(context.source_files)?;
     let synthesizes_entry_start = prepared.synthesizes_entry_start();
     let preparation_anchor = prepared.preparation_anchor()?;
     let facade_surface_roots = prepared.facade_surface_roots();
@@ -185,7 +185,7 @@ pub(crate) fn compile_module(
             preparation_anchor,
             module_origin,
             module_anchor_path,
-            entry_point_path,
+            entry_point,
             synthesizes_entry_start,
             source_file_count,
             source_byte_count,
@@ -257,7 +257,7 @@ pub(crate) fn compile_module_for_boracle(
         .preparation_anchor_path(context.source_files)?
         .to_path_buf();
     let module_anchor_path = module_anchor_path.as_path();
-    let entry_point_path = prepared.entry_point_path(context.source_files)?;
+    let entry_point = prepared.entry_point(context.source_files)?;
     let synthesizes_entry_start = prepared.synthesizes_entry_start();
     let preparation_anchor = prepared.preparation_anchor()?;
     let facade_surface_roots = prepared.facade_surface_roots();
@@ -304,7 +304,7 @@ pub(crate) fn compile_module_for_boracle(
             preparation_anchor,
             module_origin,
             module_anchor_path,
-            entry_point_path,
+            entry_point,
             synthesizes_entry_start,
             source_file_count,
             source_byte_count,
@@ -348,8 +348,8 @@ struct SemanticStageInputs<'a> {
     module_origin: StableModuleOriginIdentity,
     /// The preparation-anchor path, used only to locate the module's AST entry directory.
     module_anchor_path: &'a Path,
-    /// The executable entry-root path, or a typed absence for an entryless module.
-    entry_point_path: Option<&'a Path>,
+    /// The executable entry root, or a typed absence for an entryless module.
+    entry_point: Option<(SourceId, &'a Path)>,
     /// Whether preparation synthesized the compiler-owned `start` body.
     synthesizes_entry_start: bool,
     source_file_count: usize,
@@ -407,7 +407,7 @@ fn run_semantic_stages(
         preparation_anchor,
         module_origin,
         module_anchor_path,
-        entry_point_path,
+        entry_point,
         synthesizes_entry_start,
         source_file_count,
         source_byte_count,
@@ -896,9 +896,10 @@ fn run_semantic_stages(
     };
     // Entry metadata exists exactly when the module has a start-bearing root. An entryless
     // module must not carry a dormant start, an entry fragment schedule or root activity facts.
-    let entry_metadata = match entry_point_path {
-        Some(entry_point_path) => Some(EntryRootMetadata {
-            entry_point: entry_point_path.to_path_buf(),
+    let entry_metadata = match entry_point {
+        Some((entry_source, entry_point)) => Some(EntryRootMetadata {
+            entry_point: entry_point.to_path_buf(),
+            entry_source,
             missing_required_slots: context.builder_root_slots.map_or_else(Vec::new, |slots| {
                 slots.missing_required(
                     const_top_level_fragments

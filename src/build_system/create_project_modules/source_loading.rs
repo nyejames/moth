@@ -12,6 +12,7 @@ use crate::compiler_frontend::compiler_messages::compiler_errors::{
     InfrastructureDetail, InfrastructureFailure,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::paths::file_references::FileSnapshot;
 use crate::compiler_frontend::source::{
     SourceCapacityError, SourceDatabase, SourceDatabaseBuilder, SourceDatabaseError, SourceId,
 };
@@ -21,6 +22,7 @@ use std::collections::BTreeMap;
 #[cfg(not(test))]
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 // -------------------------
 //  Source Extraction
@@ -46,8 +48,7 @@ const SOURCE_READER: SourceReader = super::source_loading_test_support::read_sou
 ///
 /// WHAT: exposes the filesystem operation separately from classification and diagnostic
 ///       construction.
-/// WHY: missing-source loads read in Rayon workers, then classify each result on the serial
-///      boundary, where a registered source can name invalid UTF-8 by its logical path.
+/// WHY: a selected read classifies its failure with the owning boundary's installation facts.
 pub(crate) fn read_source_code(file_path: &Path) -> Result<String, std::io::Error> {
     SOURCE_READER(file_path)
 }
@@ -68,8 +69,7 @@ pub(crate) enum SourceReadError {
 ///
 /// WHAT: `InvalidData` is how `read_to_string` reports bytes that are not UTF-8; every other
 ///       failure is a filesystem infrastructure fact that names the host path.
-/// WHY: the parallel missing-source loader returns raw `io::Error`s, so the serial boundary needs
-///      the same classification that `extract_source_code` applies.
+/// WHY: selected reads and `extract_source_code` share one classification.
 pub(crate) fn classify_source_read_error(
     file_path: &Path,
     error: std::io::Error,
@@ -128,35 +128,22 @@ pub(crate) fn retained_source_error(
     }
 }
 
-/// Reads a registered source's text, naming its logical path when the bytes are not UTF-8.
+/// Reads a registered source through the selected texts, naming its logical path when the bytes are
+/// not UTF-8.
 ///
-/// WHAT: classifies the read failure once. Invalid UTF-8 becomes a `NON_UTF8_SOURCE` diagnostic
-///       through `registered_source_read_error` and moves the slot to `NonUtf8`; an infrastructure
-///       failure fails the slot and passes through typed.
-/// WHY: discovery registers a source before reading it, so every read failure can name the
-///      portable logical path, and the database records the terminal state of the slot.
+/// Discovery registers a source before reading it, so a read failure can name the portable logical
+/// path and settle the slot.
 pub(crate) fn read_registered_source(
     file_path: &Path,
     source_id: SourceId,
     source_files: &mut SourceDatabase,
+    source_texts: &mut SelectedSourceTextMap,
     path_fork: &mut PathInternerFork,
-) -> Result<String, SourceDiscoveryError> {
-    match extract_source_code(file_path) {
-        Ok(source) => Ok(source),
-        Err(SourceReadError::NonUtf8) => {
-            source_files.record_source_non_utf8(source_id)?;
-            Err(registered_source_read_error(
-                SourceReadError::NonUtf8,
-                source_id,
-                source_files,
-                path_fork,
-            ))
-        }
-        Err(SourceReadError::Infrastructure(failure)) => {
-            source_files.record_source_load_error(source_id, failure.clone())?;
-            Err(SourceDiscoveryError::Infrastructure(failure))
-        }
-    }
+) -> Result<Arc<str>, SourceDiscoveryError> {
+    source_texts
+        .load(file_path)
+        .cloned()
+        .map_err(|error| registered_source_read_error(error, source_id, source_files, path_fork))
 }
 
 /// Source snapshots selected by the directory module-discovery walk.
@@ -173,7 +160,7 @@ pub(crate) fn read_registered_source(
 /// ordinary package reads keep their operational error unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct SelectedSourceTextMap {
-    entries: BTreeMap<PathBuf, Result<String, SourceReadError>>,
+    entries: BTreeMap<PathBuf, Result<Arc<str>, SourceReadError>>,
     damaged_source_set: Option<DamagedSourceSet>,
     capacity_rejected_source_ids: Vec<SourceId>,
 }
@@ -212,7 +199,7 @@ impl SelectedSourceTextMap {
     /// A failed read is cached as well, so a repeated selection reports the same classified
     /// failure without issuing another filesystem read. Invalid UTF-8 is a terminal `NonUtf8`
     /// outcome; the caller builds the path-named diagnostic from the registered slot.
-    pub(crate) fn load(&mut self, canonical_path: &Path) -> Result<&str, SourceReadError> {
+    pub(crate) fn load(&mut self, canonical_path: &Path) -> Result<&Arc<str>, SourceReadError> {
         let Self {
             entries,
             damaged_source_set,
@@ -221,16 +208,18 @@ impl SelectedSourceTextMap {
         let entry = entries
             .entry(canonical_path.to_path_buf())
             .or_insert_with(|| {
-                read_source_code(canonical_path).map_err(|error| {
-                    classify_selected_source_read(
-                        canonical_path,
-                        error,
-                        damaged_source_set.as_ref(),
-                    )
-                })
+                read_source_code(canonical_path)
+                    .map(Arc::from)
+                    .map_err(|error| {
+                        classify_selected_source_read(
+                            canonical_path,
+                            error,
+                            damaged_source_set.as_ref(),
+                        )
+                    })
             });
         match entry {
-            Ok(source) => Ok(source.as_str()),
+            Ok(source) => Ok(source),
             Err(error) => Err(error.clone()),
         }
     }
@@ -250,7 +239,23 @@ impl SelectedSourceTextMap {
     pub(crate) fn retain_provider_text(&mut self, canonical_path: &Path, source: String) {
         self.entries
             .entry(canonical_path.to_path_buf())
-            .or_insert(Ok(source));
+            .or_insert_with(|| Ok(source.into()));
+    }
+
+    /// The selected text already held for one source.
+    pub(crate) fn snapshot(&self, canonical_path: &Path) -> Option<&Arc<str>> {
+        self.entries.get(canonical_path)?.as_ref().ok()
+    }
+
+    /// Select a source whose bytes another owner already read. Bytes that are not text take the
+    /// same outcome as a selected read of them.
+    pub(crate) fn retain_snapshot(&mut self, canonical_path: &Path, snapshot: &FileSnapshot) {
+        self.entries
+            .entry(canonical_path.to_path_buf())
+            .or_insert_with(|| match snapshot {
+                FileSnapshot::Text(text) => Ok(Arc::clone(text)),
+                FileSnapshot::Binary(_) => Err(SourceReadError::NonUtf8),
+            });
     }
 
     /// Source identities whose cached reads succeeded and will become loaded records.

@@ -3681,13 +3681,6 @@ mod owned_source_inventory_tests {
             vec!["@entry.moth", "content.md", "page.mtf"],
             "recognized source kinds remain indexed while unknown extensions stay excluded"
         );
-        let unsupported_paths = index
-            .owned_source_indices(entry_id)
-            .iter()
-            .filter(|source_id| !index.source(**source_id).supported())
-            .map(|source_id| owned_relative_path(&index, *source_id))
-            .collect::<Vec<_>>();
-        assert_eq!(unsupported_paths, vec!["content.md"]);
         assert!(
             index.unrooted_source_indices().is_empty(),
             "excluded files are not unrooted facts"

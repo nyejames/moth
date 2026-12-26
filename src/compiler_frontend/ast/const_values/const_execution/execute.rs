@@ -159,6 +159,10 @@ impl ConstInterpreter<'_> {
         // so enter the callee's source now and restore the caller's span on unwind. Otherwise a
         // refusal on entry or after return pairs one body's span with the other body's donor.
         let saved_span = self.budget.span;
+        // The outermost imported call clears the rows of everything it called.
+        let first_imported_value = (executable.donor_identity.is_some()
+            && self.body_donor_identity(saved_body).is_none())
+        .then(|| self.constants.value_count());
         self.budget.span = executable
             .instructions
             .first()
@@ -174,6 +178,9 @@ impl ConstInterpreter<'_> {
         let body_selection =
             std::mem::replace(&mut self.state.selection_provenance, saved_selection);
         self.budget.span = saved_span;
+        if let Some(first) = first_imported_value {
+            self.constants.forget_imported_spans(first);
+        }
         let result = result
             .map_err(|error| attach_donor_identity(error, executable.donor_identity.as_ref()))?;
         match result {

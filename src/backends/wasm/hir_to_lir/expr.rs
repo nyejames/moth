@@ -566,6 +566,14 @@ fn render_structural_string(
                 };
                 rendered.push_str(url);
             }
+            ConstStringPiece::GeneratedLink(target) => {
+                let Some(url) = url_map.generated_urls.get(target) else {
+                    return Err(InfrastructureFailure::lir_transformation(
+                        "Wasm lowering has no rendered URL for a generated link",
+                    ));
+                };
+                rendered.push_str(url);
+            }
         }
     }
 

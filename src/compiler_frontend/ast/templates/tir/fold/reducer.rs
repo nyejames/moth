@@ -68,6 +68,7 @@ use crate::compiler_frontend::instrumentation::{
 use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::type_coercion::string::{
@@ -236,6 +237,7 @@ pub(crate) enum FoldedConstTemplatePiece {
     Provenance(SyntheticInterfaceProvenance),
     Resource(ResourceId),
     SiteRoot,
+    GeneratedLink(StringId),
     Slot {
         source: TemplateIrNodeId,
         selected_default: bool,
@@ -333,6 +335,7 @@ impl ProjectedOutput {
                 | Piece::Text(_)
                 | Piece::Resource(_)
                 | Piece::SiteRoot
+                | Piece::GeneratedLink(_)
                 | Piece::InsertValue { .. }
                 | Piece::LoopIndex { .. } => Self::Settled,
             });
@@ -814,6 +817,9 @@ impl FoldOutputState {
                     FoldedConstTemplatePiece::Resource(*resource)
                 }
                 ConstStringPiece::SiteRoot => FoldedConstTemplatePiece::SiteRoot,
+                ConstStringPiece::GeneratedLink(target) => {
+                    FoldedConstTemplatePiece::GeneratedLink(*target)
+                }
             };
             if let FoldedConstTemplatePiece::Text(text) = &projected {
                 self.charge_text(text.len())?;
@@ -848,7 +854,9 @@ impl FoldOutputState {
                         ConstStringPiece::Text(text) => {
                             self.output_buffer.push_str(string_table.resolve(*text));
                         }
-                        ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
+                        ConstStringPiece::Resource(_)
+                        | ConstStringPiece::SiteRoot
+                        | ConstStringPiece::GeneratedLink(_) => {
                             self.start_structural_output(string_table);
                             self.flush_structural_text(string_table);
                             if let Some(structural_pieces) = &mut self.structural_pieces {
@@ -1895,6 +1903,11 @@ fn append_const_value_projection_pieces(
                             pieces.push(FoldedConstTemplatePiece::SiteRoot);
                         }
                     }
+                    ConstStringPiece::GeneratedLink(target) => {
+                        if let Some(pieces) = &mut output_state.projection_pieces {
+                            pieces.push(FoldedConstTemplatePiece::GeneratedLink(*target));
+                        }
+                    }
                 }
             }
         }
@@ -2553,7 +2566,9 @@ fn fold_tir_dynamic_expression(
                 ConstStringPiece::Text(text) => {
                     output_state.append_text(fold_context.string_table.resolve(*text))?;
                 }
-                ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
+                ConstStringPiece::Resource(_)
+                | ConstStringPiece::SiteRoot
+                | ConstStringPiece::GeneratedLink(_) => {
                     output_state.append_structural_piece(piece, fold_context.string_table)?;
                 }
             }

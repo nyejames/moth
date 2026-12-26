@@ -28,6 +28,7 @@ use crate::compiler_frontend::hir::terminators::{
     HirAssertionMessageEvaluation, HirFallibleOperation, HirTerminator,
 };
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceProvenance,
 };
@@ -106,6 +107,7 @@ pub(crate) struct HirReachability {
     pub(crate) reachable_map_uses: Vec<ReachableMapUse>,
     pub(crate) reachable_resource_uses: Vec<ReachableResourceUse>,
     pub(crate) reachable_site_root_uses: Vec<ReachableSiteRootUse>,
+    pub(crate) reachable_generated_links: Vec<ReachableGeneratedLink>,
     pub(crate) reachable_runtime_casts: Vec<ReachableRuntimeCastUse>,
     pub(crate) reachable_numeric_ops: Vec<ReachableNumericOpUse>,
     pub(crate) reachable_fast_store_conversions: Vec<ReachableFastStoreConversionUse>,
@@ -174,6 +176,7 @@ struct HirBlockRuntimeFacts {
     reachable_map_uses: Vec<ReachableMapUse>,
     reachable_resource_uses: Vec<ReachableResourceUse>,
     reachable_site_root_uses: Vec<ReachableSiteRootUse>,
+    reachable_generated_links: Vec<ReachableGeneratedLink>,
     reachable_runtime_casts: Vec<ReachableRuntimeCastUse>,
     reachable_numeric_ops: Vec<ReachableNumericOpUse>,
     reachable_fast_store_conversions: Vec<ReachableFastStoreConversionUse>,
@@ -199,6 +202,15 @@ impl HirModuleLinkFacts {
 
     /// Borrow every retained executable external call in deterministic block and call-site order.
     ///
+    /// A link target is the only interned name in these facts. The HIR it came from remaps alike.
+    pub(crate) fn remap_string_ids(&mut self, remap: &StringIdRemap) {
+        for block in &mut self.blocks {
+            for link in &mut block.direct_facts.reachable_generated_links {
+                link.target = remap.get(link.target);
+            }
+        }
+    }
+
     /// Candidate metadata needs all functions' direct demand, without selecting entry roots or
     /// rescanning HIR. Repeated calls remain distinct so their source provenance is preserved.
     pub(crate) fn direct_external_calls(&self) -> impl Iterator<Item = &ReachableExternalCall> {
@@ -442,6 +454,13 @@ pub(crate) struct ReachableResourceUse {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReachableSiteRootUse {
     pub(crate) owner: FunctionId,
+    pub(crate) span: Option<SourceSpan>,
+}
+
+/// A reachable link to a generated output. The builder checks each one and supplies its URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReachableGeneratedLink {
+    pub(crate) target: StringId,
     pub(crate) span: Option<SourceSpan>,
 }
 
@@ -755,6 +774,8 @@ impl HirReachability {
             .extend(direct.reachable_resource_uses.iter().cloned());
         self.reachable_site_root_uses
             .extend(direct.reachable_site_root_uses.iter().cloned());
+        self.reachable_generated_links
+            .extend_from_slice(&direct.reachable_generated_links);
         self.reachable_runtime_casts
             .extend(direct.reachable_runtime_casts.iter().cloned());
         self.reachable_numeric_ops
@@ -1310,6 +1331,12 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
                                     span: expression_span,
                                 });
                         }
+                        ConstStringPiece::GeneratedLink(target) => direct_facts
+                            .reachable_generated_links
+                            .push(ReachableGeneratedLink {
+                                target: *target,
+                                span: expression_span,
+                            }),
                     }
                 }
             }

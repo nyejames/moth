@@ -92,11 +92,8 @@ use route_publication::{
 /// ordered fallback.
 #[derive(Clone, Debug)]
 enum NamespaceEntry {
-    /// A source file owned by the same module, addressed by its Stage 0 row.
-    SameModuleSource {
-        source_index: SourceRecordIndex,
-        source_kind: SourceFileKind,
-    },
+    /// A Moth source owned by the same module, addressed by its Stage 0 row.
+    SameModuleSource { source_index: SourceRecordIndex },
     /// An explicit provider-owned file in the same module, keyed by its path with extension.
     SameModuleProvider { source_index: SourceRecordIndex },
     /// A child normal module or visible support package, resolved by boundary-local `ModuleId`
@@ -1023,11 +1020,11 @@ impl ModuleNamespaceSet {
             )?;
             return resolve_entry(
                 entry,
+                #[cfg(test)]
                 source_tree_index,
                 consumer_module_id,
                 dependency_path,
                 dependency_span,
-                string_table,
             );
         }
 
@@ -1044,11 +1041,11 @@ impl ModuleNamespaceSet {
         if let Some(entry @ NamespaceEntry::PublicRoute { .. }) = namespace.entries.get(&key) {
             return resolve_entry(
                 entry,
+                #[cfg(test)]
                 source_tree_index,
                 consumer_module_id,
                 dependency_path,
                 dependency_span,
-                string_table,
             );
         }
 
@@ -1083,11 +1080,11 @@ impl ModuleNamespaceSet {
         if let Some(entry) = namespace.entries.get(&key) {
             return resolve_entry(
                 entry,
+                #[cfg(test)]
                 source_tree_index,
                 consumer_module_id,
                 dependency_path,
                 dependency_span,
-                string_table,
             );
         }
 
@@ -1609,13 +1606,16 @@ fn populate_same_module_entries(
         }
 
         match record.classification() {
-            SourceClassification::CompilerSemantic(source_kind) => namespace.insert(
+            SourceClassification::CompilerSemantic(SourceFileKind::Moth) => namespace.insert(
                 extensionless_portable_path(relative_path),
                 NamespaceEntry::SameModuleSource {
                     source_index: *source_index,
-                    source_kind: *source_kind,
                 },
             ),
+            // Content sources declare nothing. A file value selects them by complete name.
+            SourceClassification::CompilerSemantic(
+                SourceFileKind::MothTemplate | SourceFileKind::PlainMarkdown,
+            ) => {}
             SourceClassification::ProviderOwned(_) => namespace.insert(
                 relative_path.to_owned(),
                 NamespaceEntry::SameModuleProvider {
@@ -1764,33 +1764,15 @@ fn support_package_key(identities: &ModuleIdentityTable, support_id: ModuleId) -
 
 /// Resolve a namespace entry to a `ResolvedDependency`, looking up the canonical path and root file
 /// from the owning boundary's `SourceTreeIndex`.
-///
-/// For a same-module source, the source record's `supported` flag is checked so a recognized-but-
-/// unsupported extension (for example `.md` without builder selection) produces the
-/// `UnsupportedSourceFileKind` diagnostic without a filesystem probe.
 fn resolve_entry(
     entry: &NamespaceEntry,
-    index: &SourceTreeIndex,
+    #[cfg(test)] index: &SourceTreeIndex,
     consumer_module_id: ModuleId,
     dependency_path: PathId,
     dependency_span: Option<SourceSpan>,
-    string_table: &mut StringTable,
 ) -> Result<ResolvedDependency, DiagnosticDraft> {
     match entry {
-        NamespaceEntry::SameModuleSource {
-            source_index,
-            source_kind,
-        } => {
-            let record = index.source(*source_index);
-            if !record.supported() {
-                let mut diagnostic_strings = DiagnosticStringBuilder::new(string_table);
-                let extension_id = diagnostic_strings.intern(source_kind.extension());
-                return Err(imports::unsupported_source_file_kind(
-                    dependency_path,
-                    extension_id,
-                    dependency_span,
-                ));
-            }
+        NamespaceEntry::SameModuleSource { source_index } => {
             Ok(ResolvedDependency::SameModuleSource {
                 source_index: *source_index,
                 consumer_module_id,

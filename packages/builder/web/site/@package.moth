@@ -4,3 +4,10 @@ $export
 root #String = @/
 $export
 url #String = [:[root][from]]
+$export
+Route = (
+    path String,
+:
+    Page = (body String, title String? = none),
+    File = (content String),
+)

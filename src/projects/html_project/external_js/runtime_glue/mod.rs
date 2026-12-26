@@ -21,6 +21,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalFunctionId, ExternalPackageId, ExternalPackageRegistry,
 };
 use crate::compiler_frontend::module_compilation::{Module, ModuleExternalImport};
+use crate::projects::html_project::document_base::{DocumentBase, relative_url};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -51,7 +52,7 @@ pub(crate) fn generate_module_glue(
     external_imports: &[ModuleExternalImport],
     referenced_external_functions: &HashSet<ExternalFunctionId>,
     registry: &ExternalPackageRegistry,
-    html_output_path: &Path,
+    page_base: &DocumentBase,
     release_build: bool,
 ) -> Result<ModuleGlueResult, InfrastructureFailure> {
     let referenced_exports = exports::collect_referenced_exports(
@@ -83,8 +84,7 @@ pub(crate) fn generate_module_glue(
 
     let glue_output_file = OutputFile::new(glue_output_path.clone(), FileKind::Js(glue_source));
 
-    let html_output_directory = html_output_path.parent().unwrap_or(Path::new(""));
-    let glue_import_path = paths::relative_url_path(html_output_directory, &glue_output_path)?;
+    let glue_import_path = page_base.url_to(&glue_output_path)?;
     let glue_names: Vec<String> = referenced_exports
         .iter()
         .map(|exp| external_module_export_glue_function_name(exp.function_id))
@@ -96,8 +96,7 @@ pub(crate) fn generate_module_glue(
         glue_import_path
     );
 
-    let import_map_html =
-        import_map::build_import_map_html(external_imports, html_output_directory)?;
+    let import_map_html = import_map::build_import_map_html(external_imports, page_base)?;
 
     Ok(ModuleGlueResult {
         glue_output_files: vec![glue_output_file],
@@ -126,7 +125,7 @@ fn build_package_asset_path_map(
             continue;
         }
         let output_path = Path::new(asset.origin.logical_path().as_str());
-        let relative = paths::relative_url_path(glue_directory, output_path)?;
+        let relative = relative_url(glue_directory, output_path)?;
         map.insert(external_import.package_id, relative);
     }
 

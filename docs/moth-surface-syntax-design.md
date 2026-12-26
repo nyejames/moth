@@ -41,11 +41,16 @@ transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
 | `$region scratch` before an eligible statement | Declared lifetime regions for that statement's directly owned bodies |
 | `Name = (fields : variants)` | Custom Type declaration |
 | `f(...)`, `Type(...)`, `Type::Variant(...)` | Call or named construction |
+| `::Variant(...)` | Variant construction under a known receiver |
+| `@file.ext::View`, `@dir/*.ext::View` | File selection with an attached representation |
+| `@family::key` | Checked link to a generated output |
 | `(field = value)` | Const anonymous value or runtime construction under an established anonymous receiver |
 | `[T]`, `[N T]`, `[K = V]` | Sequence and map types |
 | `[...]`, `[head: body]` | Collection or map construction under its receiving contract |
 | `if { ... }` | Ordered predicates with `case` or fair channel readiness with `when` |
 | `\|names\|` | Contextual loop, pattern or catch captures |
+
+`::` always selects within the domain on its left. A type gives a variant, a path with an extension gives a file representation and any other path gives a generated output. The receiving type never changes that choice.
 
 Braces enclose executable scopes or signatures. Control headers precede their bodies, and plain scopes contain statements directly. A callable places its head inside braces and separates that head from its implementation with a colon, even when either is empty. Callback signatures and trait requirement lists have no implementation separator. Colon presence alone does not classify a brace pair.
 

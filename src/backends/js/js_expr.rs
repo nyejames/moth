@@ -197,6 +197,15 @@ impl<'hir> JsEmitter<'hir> {
                     };
                     rendered.push_str(url);
                 }
+                ConstStringPiece::GeneratedLink(target) => {
+                    let Some(url) = url_map.generated_urls.get(target) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::BackendLowering,
+                            "JavaScript lowering has no rendered URL for a generated link",
+                        ));
+                    };
+                    rendered.push_str(url);
+                }
             }
         }
 
@@ -695,6 +704,10 @@ pub(super) fn js_cast_expression_for_policy(
         BuiltinCastPolicyId::ByteToU8 | BuiltinCastPolicyId::U8ToByte => Ok(value.to_owned()),
         // The fixed carrier owns this array. Selecting it preserves sharing across views.
         BuiltinCastPolicyId::FoldedCollectionCapacityErasure => Ok(format!("({value}).items")),
+        BuiltinCastPolicyId::StringToGeneratedLink(_) => Err(InfrastructureFailure::internal(
+            CompilerStage::BackendLowering,
+            "a computed generated link reached JavaScript lowering",
+        )),
         BuiltinCastPolicyId::NumericToString(NumericScalar::Number(scale)) => {
             Ok(format!("__moth_format_number({value}, {})", scale.get()))
         }

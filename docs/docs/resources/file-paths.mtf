@@ -38,7 +38,7 @@ A tracked favicon remains a resource-bearing `String`:
 ]
 
 The path resolves from the owning module root, enters the normal resource
-pipeline and renders relative to the output artefact that observes it.
+pipeline and renders as a URL that works in the output that uses it.
 
 ### Selecting a directory's files
 
@@ -131,7 +131,7 @@ Bare `@/` is the site-root URL. It is a `String` and it names no file.
     docs #= [$html:<a href="[@/]docs/">Docs</a>]
 ]
 
-A resource URL and a site-root URL answer different questions. A resource URL is written relative to the artefact that observes it and never carries the project origin. A site-root URL is absolute and always carries it, because it addresses a route rather than a file the build emits.
+A resource URL and a site-root URL answer different questions. A resource URL reaches a file from the public address of the page that uses it. It is relative when that page has one address. With `page_url_style` set to `ignore`, or with slashless pages whose `index.html` is also served, a page below the site root answers at two depths. Its resource URLs then start at the project origin. A site-root URL is absolute and always carries the origin, because it addresses a route rather than a file the build emits.
 
 `@/` renders the project's configured `origin`, so a site served from a subpath keeps working without repeating that setting in every link. With no origin configured it renders `/`.
 

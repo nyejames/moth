@@ -382,7 +382,7 @@ mod built_outputs_tests {
                 .into_iter()
                 .map(|(path, kind)| OutputFile::new(PathBuf::from(path), kind))
                 .collect(),
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -818,8 +818,10 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
                         &format!("@html-js/{logical_path}"),
                     ),
                 )),
-                PortableResourcePath::from_portable_spelling(format!("_moth/js/{logical_path}"))
-                    .expect("the fixture output is a portable resource path"),
+                PortableResourcePath::from_relative_logical_path(std::path::Path::new(&format!(
+                    "_moth/js/{logical_path}"
+                )))
+                .expect("the fixture output is a portable resource path"),
             );
             let imports = entries[0]
                 .external_imports

@@ -1,0 +1,20 @@
+-- Every link here starts at this module, wherever it is used.
+second #= "second"
+
+$export
+feed_link #= @::feed.xml
+
+$export
+post_link #{key String -> String:
+    return @::(key)
+}
+
+$export
+runtime_link {-> String:
+    return @::hello-world
+}
+
+$export
+wrapped_link type T {value T -> String:
+    return [:[@::(second)]]
+}

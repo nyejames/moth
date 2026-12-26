@@ -50,7 +50,7 @@ The builder keeps const and runtime fragments in source order. Only the runtime 
 
 A builder can register named destinations for direct top-level const inserts.
 The HTML builder registers `title`, `description`, `lang`, `favicon`,
-`body_style`, `stylesheets` and `head`. Ordinary direct const fragments still
+`body_style`, `stylesheets`, `head` and `routes`. Ordinary direct const fragments still
 render into the body. A metadata-only `@entry.moth` still produces a complete page.
 
 [codeblock, $code "moth":
@@ -97,7 +97,7 @@ Each `stylesheets` contribution must contain exactly one tracked local CSS
 resource. Plain paths, external URLs, site-root values, non-CSS files and
 combined resources are invalid. Use `head` for an external stylesheet. The
 builder keeps the first contribution for each stable resource origin and renders
-the link relative to each output page. `head` is raw HTML emitted after the
+the link for each output page. `head` is raw HTML emitted after the
 builder's dedicated head content and deduplicated only when complete
 contributions render identically in the page URL context. It never replaces or
 bypasses scalar escaping.

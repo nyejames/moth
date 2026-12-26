@@ -1,5 +1,5 @@
 render type T {name T  -> String:
-    return [: generic body content [@docs/intro.mtf] ]
+    return [: generic body content [@docs/intro.mtf::Content] ]
 }
 
 value = render("x")

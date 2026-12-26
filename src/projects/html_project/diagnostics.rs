@@ -19,78 +19,36 @@ use crate::projects::html_project::resource_output_plan::ResourceDiagnosticSite;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) fn duplicate_html_output_path_diagnostic(
-    duplicate_entry_point: &Path,
-    existing_entry_point: &Path,
-    output_path: &Path,
-    string_table: &mut DiagnosticStringBuilder,
-) -> DiagnosticDraft {
-    html_config_diagnostic(
-        |string_table| InvalidConfigReason::DuplicateHtmlOutputPath {
-            output_path: string_table.intern_path(output_path),
-            entry_point: string_table.intern_path(duplicate_entry_point),
-            existing_entry_point: string_table.intern_path(existing_entry_point),
-        },
-        string_table,
-    )
-}
+/// One side of an output conflict: its path, what produces it and where it was authored.
+type ConflictingOutput<'a> = (&'a Path, &'a str, Option<&'a ResourceDiagnosticSite>);
 
-/// Build a typed diagnostic for two resource origins claiming one output path.
+/// Build a typed diagnostic for two outputs which can't both be written.
 ///
-/// The conflicting origin is primary because it is the source that made the output path
-/// ambiguous. The existing origin remains attached as a secondary previous-declaration label.
-pub(crate) fn resource_output_path_collision_diagnostic(
-    output_path: &Path,
-    existing_origin: &str,
-    existing_span: Option<ResourceDiagnosticSite>,
-    conflicting_origin: &str,
-    conflicting_span: Option<ResourceDiagnosticSite>,
+/// The later claim is primary because it made the path ambiguous. The existing claim stays
+/// attached as a secondary previous-declaration label.
+pub(crate) fn output_path_conflict_diagnostic(
+    (output_path, producer, site): ConflictingOutput<'_>,
+    (existing_path, existing_producer, existing_site): ConflictingOutput<'_>,
     string_table: &mut DiagnosticStringBuilder,
 ) -> DiagnosticDraft {
-    let reason = InvalidConfigReason::ResourceOutputPathCollision {
+    let reason = InvalidConfigReason::OutputPathConflict {
         output_path: string_table.intern_path(output_path),
-        existing_origin: string_table.intern(existing_origin),
-        conflicting_origin: string_table.intern(conflicting_origin),
+        producer: string_table.intern(producer),
+        existing_path: string_table.intern_path(existing_path),
+        existing_producer: string_table.intern(existing_producer),
     };
-    let mut diagnostic = project_config::invalid_config_reason(
-        None,
-        reason,
-        conflicting_span.as_ref().map(|site| site.span),
-    );
-    if let Some(domain) = conflicting_span
-        .as_ref()
-        .and_then(|site| site.source_domain.clone())
-    {
-        diagnostic = diagnostic
-            .with_primary_frozen_identity_handle(FrozenIdentityHandle::for_domain(domain));
-    }
-
-    let existing_site = existing_span.as_ref();
-    let mut diagnostic = diagnostic.with_label(
-        existing_site.map(|site| site.span),
-        Some(LabelDraftMessage::PreviousDeclaration),
-    );
-    if let Some(domain) = existing_site.and_then(|site| site.source_domain.clone()) {
-        diagnostic = diagnostic
-            .with_label_frozen_identity_handle(0, FrozenIdentityHandle::for_domain(domain));
+    let mut diagnostic = span_config_diagnostic(reason, site.cloned());
+    if let Some(site) = existing_site {
+        diagnostic = diagnostic.with_label(
+            Some(site.span),
+            Some(LabelDraftMessage::PreviousDeclaration),
+        );
+        if let Some(domain) = site.source_domain.clone() {
+            diagnostic = diagnostic
+                .with_label_frozen_identity_handle(0, FrozenIdentityHandle::for_domain(domain));
+        }
     }
     diagnostic
-}
-
-/// Build a typed diagnostic for a resource claiming a builder-owned artefact path.
-pub(crate) fn resource_output_path_reserved_diagnostic(
-    output_path: &Path,
-    origin: &str,
-    artefact_kind: &str,
-    span: Option<ResourceDiagnosticSite>,
-    string_table: &mut DiagnosticStringBuilder,
-) -> DiagnosticDraft {
-    let reason = InvalidConfigReason::ResourceOutputPathReserved {
-        output_path: string_table.intern_path(output_path),
-        origin: string_table.intern(origin),
-        artefact_kind: string_table.intern(artefact_kind),
-    };
-    span_config_diagnostic(reason, span)
 }
 
 /// Build a typed diagnostic for an authored artefact whose output path is not portable.
@@ -156,13 +114,13 @@ pub(crate) fn no_entry_root_diagnostic(
 }
 
 pub(crate) fn capture_html_diagnostic(
-    diagnostic: DiagnosticDraft,
+    diagnostics: impl Into<DiagnosticBag>,
     root_string_table: &StringTable,
     environment: Option<&TypeEnvironment>,
     path_table: impl FnOnce() -> Option<Arc<PathTable>>,
 ) -> PreparedFailure {
     PreparedDiagnosticBatch::capture_from_root_string_table(
-        DiagnosticBag::from(diagnostic),
+        diagnostics.into(),
         root_string_table,
         environment,
         path_table,

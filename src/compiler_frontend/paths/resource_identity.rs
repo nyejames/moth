@@ -74,13 +74,18 @@ impl PortableResourcePath {
         &self.spelling
     }
 
-    /// Rebuild a resource path from its already-portable forward-slash spelling.
-    ///
-    /// Persistent generic materialisation has no filesystem path to pass back through the
-    /// resolver. Reusing the canonical relative-path validation keeps the rebuilt identity subject
-    /// to the same component and extension invariants as Stage 0.
-    pub(crate) fn from_portable_spelling(spelling: String) -> Result<Self, InfrastructureFailure> {
-        Self::from_relative_logical_path(Path::new(&spelling))
+    /// The final component with its extension.
+    pub(crate) fn file_name(&self) -> &str {
+        self.spelling
+            .rsplit_once('/')
+            .map_or(self.spelling.as_str(), |(_, name)| name)
+    }
+
+    /// The final component split at its last dot into a stem and an extension.
+    pub(crate) fn stem_and_extension(&self) -> (&str, &str) {
+        self.file_name()
+            .rsplit_once('.')
+            .expect("construction requires an explicit extension")
     }
 }
 

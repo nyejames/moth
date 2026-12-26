@@ -331,9 +331,6 @@ fn frontend_counters_record_scheduling_and_path_ownership_metrics_when_stdout_is
     add_frontend_counter(FrontendCounter::FilePreparationIdentityRemapCount, 13);
     add_frontend_counter(FrontendCounter::FilePreparationNonIdentityRemapCount, 14);
     add_frontend_counter(FrontendCounter::Stage0SourceCacheHitCount, 15);
-    add_frontend_counter(FrontendCounter::Stage0SourceCacheMissCount, 16);
-    add_frontend_counter(FrontendCounter::Stage0ParallelSourceLoadCount, 17);
-    add_frontend_counter(FrontendCounter::Stage0SerialSourceLoadCount, 18);
     add_frontend_counter(FrontendCounter::Stage0SourceBytesLoaded, 19);
     add_frontend_counter(
         FrontendCounter::AlreadyGlobalPreparedOutputRemapSkipCount,
@@ -418,21 +415,6 @@ fn frontend_counters_record_scheduling_and_path_ownership_metrics_when_stdout_is
         &observations.counters,
         "stage0_source_cache_hit_count",
         15.0,
-    );
-    assert_counter_value(
-        &observations.counters,
-        "stage0_source_cache_miss_count",
-        16.0,
-    );
-    assert_counter_value(
-        &observations.counters,
-        "stage0_parallel_source_load_count",
-        17.0,
-    );
-    assert_counter_value(
-        &observations.counters,
-        "stage0_serial_source_load_count",
-        18.0,
     );
     assert_counter_value(&observations.counters, "stage0_source_bytes_loaded", 19.0);
     assert_counter_value(

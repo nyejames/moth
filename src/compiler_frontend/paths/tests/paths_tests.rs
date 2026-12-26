@@ -284,6 +284,25 @@ fn path_rejects_whitespace_after_introducer_or_separator() {
 
 #[test]
 fn path_errors_remain_structured() {
+    for (source, expected) in [
+        ("@/child", PathKind::OnlyRootSlashSupported),
+        ("@*.mtf", PathKind::InvalidPattern),
+        ("@posts/*", PathKind::InvalidPattern),
+        ("@posts/**", PathKind::InvalidPattern),
+        ("@posts/*.", PathKind::InvalidPattern),
+        ("@posts/*.en.mtf", PathKind::InvalidPattern),
+        ("@posts/*.*", PathKind::InvalidPattern),
+        ("@posts/a*.mtf", PathKind::InvalidPattern),
+        ("@posts/*a.mtf", PathKind::InvalidPattern),
+        ("@posts/*.d/a.mtf", PathKind::InvalidPattern),
+        ("@posts/\"a\"*.mtf", PathKind::InvalidPattern),
+        ("@posts/\"*.mtf\"", PathKind::InvalidComponent),
+    ] {
+        assert_eq!(rejected_path_kind(source), expected, "{source}");
+    }
+}
+
+fn rejected_path_kind(source: &str) -> PathKind {
     let mut strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let source_path = path_fork
@@ -291,7 +310,7 @@ fn path_errors_remain_structured() {
         .expect("test path fits");
     let mut span_builder = ExtendedSpanBuilder::new();
     let error = match tokenize(
-        "@/child",
+        source,
         source_path,
         TokenizerEntryMode::SourceFile,
         &StyleDirectiveRegistry::built_ins(),
@@ -300,22 +319,19 @@ fn path_errors_remain_structured() {
         SourceId::COMPILATION_ROOT,
         &mut span_builder,
     ) {
-        Ok(_) => panic!("public root suffix should fail"),
+        Ok(_) => panic!("{source} should fail"),
         Err(TokenizeFailure::Diagnosed(diagnostic)) => diagnostic,
         Err(TokenizeFailure::Infrastructure(error)) => {
             panic!("path fixture tokenization encountered infrastructure failure: {error:?}")
         }
     };
     let diagnostics = compact_bag_for_test(DiagnosticBag::from(error), None);
-    assert_eq!(
-        diagnostics
-            .first()
-            .expect("the diagnostic bag contains one record")
-            .family_view::<InvalidPathView>()
-            .expect("the diagnostic is an invalid path")
-            .path_kind,
-        PathKind::OnlyRootSlashSupported,
-    );
+    diagnostics
+        .first()
+        .expect("the diagnostic bag contains one record")
+        .family_view::<InvalidPathView>()
+        .expect("the diagnostic is an invalid path")
+        .path_kind
 }
 
 /// Long path rows retain the token's single source-owned encoding.

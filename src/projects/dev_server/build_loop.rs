@@ -4,7 +4,7 @@
 //! build outcomes into dev-server state updates and SSE reload broadcasts.
 
 use crate::build_system::BuildProfile;
-use crate::build_system::build::{self, BuildResult, BuilderSelection};
+use crate::build_system::build::{self, BuildResult, BuilderSelection, FileKind};
 use crate::build_system::output::{
     OutputPlan, OutputWriteSummary, SingleFileOutputPlan, WriteMode, WriteOptions,
     write_project_outputs,
@@ -27,6 +27,9 @@ use crate::projects::dev_server::error_page::{
 };
 use crate::projects::dev_server::sse;
 use crate::projects::dev_server::state::{DevServerState, ServedArtifactSnapshot};
+use crate::projects::dev_server::static_files::{
+    content_type_for_path, is_html_content_type, validated_html_entries,
+};
 use crate::projects::dev_server::watch;
 use crate::projects::routing::{HtmlSiteConfig, parse_html_site_config};
 #[cfg(feature = "detailed_timers")]
@@ -239,7 +242,8 @@ impl DevBuildWorker for ProjectBuildWorker {
 
 enum BuildOutcomeKind {
     Success {
-        entry_page_rel: PathBuf,
+        entry_pages: Vec<PathBuf>,
+        generated_html: HashSet<PathBuf>,
         html_site_config: HtmlSiteConfig,
         success_messages: Option<DiagnosticReportSet>,
         output_warnings: Vec<String>,
@@ -338,7 +342,7 @@ fn build_once(worker: &mut dyn DevBuildWorker, compilation: DevBuildCompilation)
         }
     };
 
-    let Some(entry_page_rel) = build_result.project.entry_page_rel.clone() else {
+    if build_result.project.entry_pages.is_empty() {
         let error = InfrastructureFailure::internal(
             CompilerStage::DevelopmentServer,
             "Build completed, but the project builder did not declare a dev entry page.",
@@ -348,7 +352,18 @@ fn build_once(worker: &mut dyn DevBuildWorker, compilation: DevBuildCompilation)
             discovery_stops,
             watch_scope,
         );
-    };
+    }
+    let entry_pages = std::mem::take(&mut build_result.project.entry_pages);
+    // The HTML builder writes its own pages as text, so only a generated file has raw bytes here.
+    let generated_html = build_result
+        .project
+        .output_files
+        .iter()
+        .filter(|output| matches!(output.file_kind(), FileKind::Bytes(_)))
+        .map(|output| output.relative_output_path())
+        .filter(|path| is_html_content_type(content_type_for_path(path)))
+        .map(Path::to_path_buf)
+        .collect();
 
     let warnings = match build_result.finish_output(Ok(())) {
         Ok(CompilationOutcome::Success { value, warnings }) => {
@@ -369,7 +384,8 @@ fn build_once(worker: &mut dyn DevBuildWorker, compilation: DevBuildCompilation)
 
     BuildOutcome {
         kind: BuildOutcomeKind::Success {
-            entry_page_rel,
+            entry_pages,
+            generated_html,
             html_site_config,
             success_messages: warnings,
             output_warnings,
@@ -496,13 +512,12 @@ fn publish_build_outcome(
     } else {
         None
     };
-    let served_html_entries = served_artifacts.as_ref().map(|artifacts| {
-        let output_root = outcome
-            .output_dir
-            .as_deref()
-            .expect("successful artifact snapshot has an output root");
-        crate::projects::dev_server::static_files::validated_html_entries(output_root, artifacts)
-    });
+    let served_html_entries = match (&outcome.kind, &served_artifacts, &outcome.output_dir) {
+        (BuildOutcomeKind::Success { entry_pages, .. }, Some(artifacts), Some(output_root)) => {
+            Some(validated_html_entries(output_root, artifacts, entry_pages))
+        }
+        _ => None,
+    };
 
     let build_duration =
         crate::capture_command_duration!(crate::timing::TimingMetric::CommandDevBuildWrite, start,);
@@ -531,7 +546,8 @@ fn publish_build_outcome(
         error_html,
     ) = match outcome.kind {
         BuildOutcomeKind::Success {
-            entry_page_rel,
+            entry_pages,
+            generated_html,
             html_site_config,
             success_messages,
             output_warnings,
@@ -559,7 +575,7 @@ fn publish_build_outcome(
                 diagnostics_summary,
                 success_messages,
                 output_warnings,
-                Some((entry_page_rel, html_site_config)),
+                Some((entry_pages, generated_html, html_site_config)),
                 None,
             )
         }
@@ -610,8 +626,9 @@ fn publish_build_outcome(
     build_state.last_build_messages_summary = diagnostics_summary;
     if build_ok {
         build_state.last_error_html = None;
-        if let Some((entry_page_rel, html_site_config)) = success_metadata {
-            build_state.entry_page_rel = Some(entry_page_rel);
+        if let Some((entry_pages, generated_html, html_site_config)) = success_metadata {
+            build_state.entry_page_rel = entry_pages.into_iter().next();
+            build_state.served_generated_html = Arc::new(generated_html);
             build_state.html_site_config = html_site_config;
         }
         if let Some(output_dir) = output_dir {

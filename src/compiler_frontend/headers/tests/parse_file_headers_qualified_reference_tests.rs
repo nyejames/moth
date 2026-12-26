@@ -13,7 +13,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::headers::qualified_references::{
     HeaderExpressionDemand, QualifiedReferenceOccurrence,
 };
-use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
+use crate::compiler_frontend::tests::parse_support::URL_FILE;
 
 fn occurrences(output: &FileFrontendPrepareOutput) -> &[QualifiedReferenceOccurrence] {
     &output.qualified_references
@@ -173,12 +173,9 @@ fn content_source_file_value_without_a_selected_symbol_is_unchanged() {
     assert_eq!(
         references.len(),
         1,
-        "a bare content path stays one prepared file value"
+        "a bare path stays one prepared file value"
     );
-    assert_eq!(
-        references[0].class,
-        PreparedFileReferenceClass::ContentSource
-    );
+    assert_eq!(references[0].class, URL_FILE);
 }
 
 #[test]

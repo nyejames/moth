@@ -1,0 +1,11 @@
+@blog feed_link, post_link, runtime_link, wrapped_link
+
+[:<a class="feed" href="[@/blog::feed.xml]">Feed</a>]
+[:<a class="helper" href="[post_link("hello-world")]">Hello</a>]
+[:<a class="constant" href="[feed_link]">Feed</a>]
+[:<p>["@blog::missing"]</p>]
+
+$runtime
+[:<p class="runtime">[runtime_link()]</p>]
+$runtime
+[:<p class="generic">[wrapped_link(1)]</p>]

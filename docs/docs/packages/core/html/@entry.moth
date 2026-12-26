@@ -1,5 +1,3 @@
-@html-helpers content as html_advanced
-@html-helpers-basic content as html_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+html_advanced #= @html-helpers.mtf::Content
+html_basic #= @html-helpers-basic.mtf::Content
 
 [in title:["@core/html"]]
 [in description:["Compile-time HTML markup helpers from the universal Core source package."]]

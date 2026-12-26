@@ -16,7 +16,6 @@ use crate::builder_surface::external_import_providers::resolution_table::Externa
 use crate::builder_surface::package_metadata::{
     PackageSetMembership, reserved_package_namespace_claim_root,
 };
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
 use crate::compiler_frontend::compiler_messages::SourceSpanCapacityResource;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
@@ -120,19 +119,12 @@ impl<'a, 'b> DependencyPolicy<'a, 'b> {
     }
 }
 
-/// Read and preparation accounting for a synthetic Moth source or template.
+/// Register, read and prepare one reached source into the traversal cache.
 ///
-/// The complete `PreparedDiscoverySource` remains in `local_source_cache`; this result deliberately
-/// carries no detached clause vector because a retained clause range is meaningful only with its
-/// owning file selection table.
-struct ScannedSource {
-    fresh_read: bool,
-    source_byte_count: usize,
-}
-
+/// Registration precedes the read so a failed read can name the source's logical path.
 #[allow(
     clippy::too_many_arguments,
-    reason = "scanning keeps the canonical file, directives, resolver, entry path, and mutable database/path/cache/string state as separate borrows"
+    reason = "scanning keeps the source, directives, resolver, entry path, and mutable database/text/path/cache/string state as separate borrows"
 )]
 fn scan_and_cache_local_source(
     source_file: &ReachableSourceFile,
@@ -140,28 +132,35 @@ fn scan_and_cache_local_source(
     project_path_resolver: &ProjectPathResolver,
     entry_file_path: &Path,
     source_files: &mut SourceDatabase,
+    source_texts: &mut SelectedSourceTextMap,
     path_fork: &mut PathInternerFork,
-    local_source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
+    local_source_cache: &mut FxHashMap<PathBuf, SourcePreparationDelta>,
     string_table: &mut StringTable,
-) -> Result<ScannedSource, SourceDiscoveryError> {
+) -> Result<(), SourceDiscoveryError> {
     let canonical_file = &source_file.path;
     if local_source_cache.contains_key(canonical_file) {
-        return Ok(ScannedSource {
-            fresh_read: false,
-            source_byte_count: 0,
-        });
+        return Ok(());
     }
 
-    let prepare_source = match source_file.kind {
-        SourceFileKind::Moth => prepare_discovery_source,
-        SourceFileKind::MothTemplate => prepare_discovery_template_source,
-        SourceFileKind::PlainMarkdown => crate::compiler_bug!(
-            CompilerStage::ProjectBuildAssembly,
-            "PlainMarkdown sources continue before scan dispatch; scan_and_cache is only for Moth and MothTemplate"
-        ),
-    };
-    let scanned = prepare_source(
+    let source_id = source_files.insert(
+        canonical_file.to_path_buf(),
+        SourceKind::Compiler(source_file.kind),
+        entry_file_path,
+        Some(project_path_resolver),
+        string_table,
+    )?;
+    let source = read_registered_source(
         canonical_file,
+        source_id,
+        source_files,
+        source_texts,
+        path_fork,
+    )?;
+    add_frontend_counter(FrontendCounter::Stage0SourceBytesLoaded, source.len());
+    let prepared = prepare_discovery_source(
+        source_id,
+        source_file.kind,
+        &source,
         style_directives,
         project_path_resolver,
         entry_file_path,
@@ -169,13 +168,8 @@ fn scan_and_cache_local_source(
         path_fork,
         string_table,
     )?;
-    let source_byte_count = scanned.source_byte_len;
-    local_source_cache.insert(canonical_file.to_path_buf(), scanned);
-
-    Ok(ScannedSource {
-        fresh_read: true,
-        source_byte_count,
-    })
+    local_source_cache.insert(canonical_file.to_path_buf(), prepared);
+    Ok(())
 }
 
 /// BFS over the synthetic single-file compilation's dependency clauses.
@@ -230,11 +224,11 @@ fn traverse_reachable_source_files(
         source_file_kinds,
         resource_inputs,
     );
+    file_reference_resolver.protect_moth_entry(canonical_entry_path.clone());
     let context = DiscoveryWalkContext {
         canonical_entry_path: &canonical_entry_path,
         project_path_resolver,
         style_directives,
-        source_file_kinds,
     };
     let mut inventory = ReachableSourceInventory {
         reachable: BTreeSet::new(),
@@ -282,6 +276,7 @@ fn traverse_reachable_source_files(
     let (source_files, input_files) = finalize_reachable_files(
         reachable.into_iter().collect(),
         local_source_cache,
+        file_reference_resolver.into_source_texts(),
         &canonical_entry_path,
         project_path_resolver,
         string_table,
@@ -327,7 +322,6 @@ fn walk_reachable_sources(
         canonical_entry_path,
         project_path_resolver,
         style_directives,
-        source_file_kinds,
     } = *context;
     #[cfg(all(feature = "timers", feature = "benchmark_counters"))]
     let mut dependency_clauses_scanned: usize = 0;
@@ -348,34 +342,21 @@ fn walk_reachable_sources(
             continue;
         }
 
-        if next_file.kind == SourceFileKind::PlainMarkdown {
-            // Markdown files are importless content assets. They are carried forward for
-            // header-stage preparation but are never scanned for dependencies.
-            continue;
-        }
-
-        let scanned = scan_and_cache_local_source(
+        scan_and_cache_local_source(
             &reachable_file,
             style_directives,
             project_path_resolver,
             canonical_entry_path,
             traversal_source_files,
+            file_reference_resolver.source_texts(),
             path_fork,
             local_source_cache,
             string_table,
         )?;
 
-        if scanned.fresh_read {
-            add_frontend_counter(
-                FrontendCounter::Stage0SourceBytesLoaded,
-                scanned.source_byte_count,
-            );
-        }
-
         let prepared = &local_source_cache
             .get(&canonical_file)
             .expect("scanned source remains owned by traversal")
-            .prepared_output
             .result;
         let Ok(prepared) = prepared else {
             return Ok(DiscoveryWalkOutcome::PreparationFailed);
@@ -435,25 +416,10 @@ fn walk_reachable_sources(
                     path_fork,
                 )
                 .map_err(SourceDiscoveryError::from)?;
-            if let SingleFileReferenceOutcome::Source { canonical } = &resolved.outcome
-                && resolved.class == PreparedFileReferenceClass::ContentSource
-            {
-                let extension = canonical
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .unwrap_or_default();
-                let Some(kind) = source_file_kinds.kind_for_extension(extension) else {
-                    // A symlinked reference can resolve to a target whose extension names no
-                    // source kind, so this is project layout, not a compiler invariant.
-                    return Err(SourceDiscoveryError::from(InfrastructureFailure::filesystem(
-                        crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                        canonical,
-                        "content reference resolves to a file whose extension has no supported source kind",
-                    )));
-                };
+            for content in resolved.outcome.content() {
                 let content_file = ReachableSourceFile {
-                    path: canonical.clone(),
-                    kind,
+                    path: content.path.clone(),
+                    kind: content.kind,
                 };
                 if !reachable.contains(&content_file) {
                     queue.push_back(content_file);
@@ -732,8 +698,7 @@ fn resolve_via_filesystem(
         }
     };
 
-    // Extensionless source clauses bind to a resolved source file in the synthetic traversal.
-    Ok(resolved_source_file(&resolved.path, resolved.kind))
+    Ok(resolved_source_file(&resolved, SourceFileKind::Moth))
 }
 
 /// Resolve a bare dependency from the retained module-root topology before entry-root lookup.
@@ -751,7 +716,7 @@ fn resolve_module_root_bare_dependency(
     canonical_file: &Path,
     project_path_resolver: &ProjectPathResolver,
     string_table: &mut StringTable,
-) -> Result<Option<ResolvedDependencyFile>, SourceDiscoveryError> {
+) -> Result<Option<PathBuf>, SourceDiscoveryError> {
     let Some(first_component) = path_fork.component(provider) else {
         return Ok(None);
     };
@@ -780,10 +745,7 @@ fn resolve_module_root_bare_dependency(
         {
             return Err(imports::direct_special_file_import(provider, None).into());
         }
-        return Ok(Some(ResolvedDependencyFile {
-            path: root_file,
-            kind: SourceFileKind::Moth,
-        }));
+        return Ok(Some(root_file));
     }
 
     if module_root == project_path_resolver.entry_root() {

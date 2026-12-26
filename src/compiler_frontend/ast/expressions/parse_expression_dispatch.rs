@@ -14,7 +14,9 @@ use super::error::ExpressionParseError;
 use super::eval_expression::evaluate_expression;
 use super::expression_kind::Operator;
 use super::expression_rpn::{ExpressionRpnItem, trailing_operand_start};
+use super::expression_store::CastFacts;
 use super::expression_store::{AstExpressionBuilder, OwnedExpr};
+use super::expression_types::{CastHandling, ResolvedCastEvidence};
 use super::option_propagation::parse_option_propagation_suffix_for_expression;
 use super::parse_expression::{
     create_expression_until, create_expression_with_trailing_newline_policy,
@@ -32,19 +34,30 @@ use super::parse_expression_places::{
 };
 use super::parse_expression_qualified_references::try_parse_qualified_reference_primary;
 use super::parse_expression_templates::parse_template_expression;
+use crate::compiler_frontend::ast::const_eval::{
+    ExplicitConstantPayload, explicit_constant_operand,
+};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
+use crate::compiler_frontend::ast::file_value_resolution::{
+    authored_generated_link, generated_link_has_computed_key,
+};
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastPolicyId,
+};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::type_mismatch;
 use crate::compiler_frontend::datatypes::environment::CopyRestriction;
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
+use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 use crate::ast_log;
 use crate::compiler_frontend::ast::cursor::AstCursor;
-use crate::compiler_frontend::ast::expressions::expression_types::CastHandling;
 use crate::compiler_frontend::ast::field_access::{
     ParsedPostfixExpression, PostfixChainAccess, ReceiverAccessMode, RetainedOperandInput,
     StoredTemplateUse, grouped_evaluation_expected, parse_postfix_chain_expression,
@@ -1001,6 +1014,36 @@ fn dispatch_non_group_expression_token(
             )? {
                 return Ok(ExpressionTokenStep::Continue);
             }
+            if generated_link_has_computed_key(token_stream, path_syntax)? {
+                let link = parse_computed_generated_link(
+                    path_syntax,
+                    token_stream,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    state.value_mode,
+                    string_table,
+                    path_fork,
+                )?;
+                push_expression_operand_with_span(
+                    token_stream,
+                    context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    state.expression,
+                    state.allow_boundary_catch,
+                    ExpressionOperandInput {
+                        stored_template_use: state.stored_template_use,
+                        operand: link,
+                        wrapper_span: path_span,
+                    },
+                    path_fork,
+                )?;
+                return Ok(ExpressionTokenStep::Continue);
+            }
             let operand = resolve_file_value(
                 path_syntax,
                 token_stream,
@@ -1702,6 +1745,101 @@ fn dispatch_parenthesized_expression(
         .push(ExpressionRpnItem::GroupOpen { anchor_span: None });
     *state.expected_type = grouped_evaluation_expected(*state.expected_type);
     Ok(ExpressionTokenStep::Advance)
+}
+
+/// Parse `@family::(key)` as a cast of its key.
+///
+/// The cast gives a computed key the folding rules of every other constant, including keys which
+/// depend on the bindings of a compile-time loop or function.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the path syntax and value mode are extra inputs beside the parser borrows"
+)]
+#[inline(never)]
+fn parse_computed_generated_link(
+    path_syntax: PathSyntaxId,
+    token_stream: &mut AstCursor,
+    context: &ScopeContext,
+    type_interner: &mut AstTypeInterner<'_>,
+    expression_builder: &mut AstExpressionBuilder,
+    const_values: &mut ConstValueStore,
+    value_mode: &ValueMode,
+    string_table: &mut StringTable,
+    path_fork: &mut PathInternerFork,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let services = context
+        .shared
+        .file_value_resolution
+        .as_ref()
+        .ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "generated link reached AST without value services",
+            )
+        })?;
+    let link = authored_generated_link(path_syntax, token_stream, services)?;
+    let family = string_table.get_or_intern(link.family);
+    let string = builtin_type_ids::STRING;
+    token_stream.advance();
+    token_stream.advance();
+    let key = create_expression_with_trailing_newline_policy(
+        ExpressionParseInput::without_boundary_catch(
+            ExpressionParseResources {
+                token_stream,
+                scope_context: context,
+                type_interner,
+                expression_builder,
+                const_values,
+                expected_type: &mut ExpectedType::Known(string),
+                cast_target_context: &mut CastTargetContext::None,
+                value_mode: &ValueMode::ImmutableOwned,
+                string_table,
+                path_fork,
+            },
+            true,
+        ),
+    )?;
+    let (key_type, key_span) = {
+        let key = expression_builder.view_owned(key)?;
+        (key.value_type_id()?, key.span())
+    };
+    if key_type != string {
+        return Err(type_mismatch(string, key_type, TypeMismatchContext::General, key_span).into());
+    }
+    let cast = CastFacts {
+        source_type_id: string,
+        target_type_id: string,
+        requires_optional_wrap_after_cast: false,
+        evidence: ResolvedCastEvidence::Builtin {
+            policy: BuiltinCastPolicyId::StringToGeneratedLink(family),
+        },
+        fallibility: BuiltinCastFallibility::Infallible,
+        handling: CastHandling::Implicit,
+        span: link.span,
+    };
+    // A runtime body reads an explicit constant as its value, as an operator operand does.
+    let key = explicit_constant_operand(
+        key,
+        ExplicitConstantPayload::Text,
+        context,
+        path_fork,
+        expression_builder,
+        const_values,
+    )?
+    .unwrap_or(key);
+    let cast = expression_builder.cast(key, cast, string)?;
+    Ok(evaluate_expression(
+        context,
+        vec![ExpressionRpnItem::Operand(cast.id())],
+        type_interner,
+        expression_builder,
+        const_values,
+        &mut ExpectedType::Infer,
+        TypeMismatchContext::General,
+        value_mode,
+        string_table,
+        path_fork,
+    )?)
 }
 
 /// Only the expression's receiving boundary contributes a target. Earlier operands,

@@ -171,7 +171,7 @@ fn write_project_outputs(
 ) -> CompilationResult<OutputWriteSummary> {
     let mut project = Project {
         output_files: project.output_files.clone(),
-        entry_page_rel: project.entry_page_rel.clone(),
+        entry_pages: project.entry_pages.clone(),
         cleanup_policy: project.cleanup_policy.clone(),
         deferred_resources: project.deferred_resources.clone(),
         resource_inputs: project.resource_inputs.clone(),
@@ -255,10 +255,10 @@ fn test_output_plan(
     })
 }
 
-fn html_project(output_files: Vec<OutputFile>, entry_page_rel: Option<PathBuf>) -> Project {
+fn html_project(output_files: Vec<OutputFile>, entry_pages: Vec<PathBuf>) -> Project {
     Project {
         output_files,
-        entry_page_rel,
+        entry_pages,
         cleanup_policy: html_cleanup_policy(),
         deferred_resources: Vec::new(),
         resource_inputs: ResourceInputRegistry::new(),
@@ -342,7 +342,7 @@ impl BackendBuilder for EntryTrackingBuilder {
 
         Ok(Project {
             output_files: vec![],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: CleanupPolicy::generic(Vec::<&str>::new()),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -375,7 +375,7 @@ impl BackendBuilder for ValidationTrackingBuilder {
         self.built.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(Project {
             output_files: vec![],
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: CleanupPolicy::generic(Vec::<&str>::new()),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -483,7 +483,7 @@ impl BackendBuilder for MinimalBuilder {
                 PathBuf::from("index.html"),
                 FileKind::Html(rendered),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::generic([".html"]),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),

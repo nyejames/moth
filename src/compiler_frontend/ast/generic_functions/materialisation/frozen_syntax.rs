@@ -5,12 +5,17 @@
 //! parsers consume checked ranges and sequences from the retained canonical owner.
 
 use super::super::{GenericFunctionBody, MaterialisedDonorContext};
-use super::frozen_file_references::StableResolvedFileReference;
 use crate::compiler_frontend::ast::generic_functions::construction_facts::GenericConstructionFacts;
-use crate::compiler_frontend::ast::module_ast::scope_context::Stage0ResolutionFacts;
+use crate::compiler_frontend::ast::module_ast::scope_context::{
+    Stage0FileReference, Stage0ResolutionFacts,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
+use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::headers::binding_environment::ResolvedQualifiedReference;
+use crate::compiler_frontend::paths::file_references::{
+    ResolvedFileReference, ResolvedFileReferenceOutcome, ResolvedFileReferenceTable,
+};
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId};
 use crate::compiler_frontend::symbols::path_interner::{
@@ -67,7 +72,8 @@ pub(super) struct StableBodySyntax {
     /// strings for a donor body. `(Some, None)` is rejected at the materialisation boundary.
     pub(super) source_string_table: Option<Arc<FrozenStringTable>>,
     pub(super) construction_facts: Option<Arc<GenericConstructionFacts>>,
-    pub(super) resolved_file_references: Box<[StableResolvedFileReference]>,
+    /// File references captured with their folded content, shared by every materialisation.
+    pub(super) resolution_facts: Arc<Stage0ResolutionFacts>,
     /// Qualified-reference targets authored in this body, keyed by authored path row in source
     /// order.
     pub(super) qualified_references: Box<[(PathSyntaxId, ResolvedQualifiedReference)]>,
@@ -89,7 +95,7 @@ impl Clone for StableBodySyntax {
             source_path_table: self.source_path_table.clone(),
             source_string_table: self.source_string_table.clone(),
             construction_facts: self.construction_facts.clone(),
-            resolved_file_references: self.resolved_file_references.clone(),
+            resolution_facts: Arc::clone(&self.resolution_facts),
             qualified_references: self.qualified_references.clone(),
         }
     }
@@ -102,6 +108,52 @@ impl Drop for StableBodySyntax {
             &self.source_owner.source_tokens,
         );
     }
+}
+
+/// Replace the donor-local parts of one settled file reference with portable facts.
+fn capture_file_reference(
+    reference: Stage0FileReference<'_>,
+    content_value_at_path: &impl Fn(&PathId) -> Result<PublicFoldedValue, PreparedFailure>,
+) -> Result<ResolvedFileReference<PublicFoldedValue>, PreparedFailure> {
+    let (reference, source_files) = match reference {
+        Stage0FileReference::Ordinary {
+            reference,
+            source_files,
+        } => (reference, source_files),
+        Stage0FileReference::Frozen(reference) => return Ok(reference.clone()),
+    };
+    let mut outcome = reference.outcome.clone().try_map_content(|source| {
+        let source = source_files.get(source).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "content file reference target was absent from the source identity table",
+            )
+        })?;
+        content_value_at_path(&source.logical_path)
+    })?;
+    match &mut outcome {
+        ResolvedFileReferenceOutcome::Files(members) => {
+            // The stable origin is enough in a requester, whose registry has other source IDs.
+            for member in members {
+                member.resource = None;
+            }
+        }
+        ResolvedFileReferenceOutcome::Diagnostic(_) => {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "persistent generic body retained a diagnosed file reference; generic body validation must report it before capture",
+            )
+            .into());
+        }
+        ResolvedFileReferenceOutcome::NoPhysicalTarget
+        | ResolvedFileReferenceOutcome::IdentifiedSourceKind => {}
+    }
+    Ok(ResolvedFileReference {
+        source_file: reference.source_file,
+        path_syntax: reference.path_syntax,
+        class: reference.class,
+        outcome,
+    })
 }
 
 /// Canonical owner retained by durable generic body syntax.
@@ -198,12 +250,7 @@ impl StableBodySyntax {
         path_fork: &PathInternerFork,
         donor_identity: Option<&SharedDonorIdentity>,
         facts: StableBodyCaptureFacts<'_>,
-        content_value_at_path: &impl Fn(
-            &PathId,
-        ) -> Result<
-            crate::compiler_frontend::folded_value::PublicFoldedValue,
-            PreparedFailure,
-        >,
+        content_value_at_path: &impl Fn(&PathId) -> Result<PublicFoldedValue, PreparedFailure>,
     ) -> Result<Self, PreparedFailure> {
         let StableBodyCaptureFacts {
             qualified_references,
@@ -260,7 +307,7 @@ impl StableBodySyntax {
             "generic body capture",
         )?;
         let mut seen_paths = rustc_hash::FxHashSet::default();
-        let mut resolved_file_references = Vec::new();
+        let mut resolved_file_references = ResolvedFileReferenceTable::default();
         while let Some(token) = cursor.advance() {
             let is_eof = token.is_eof();
             if let Some(source_path_id) = token.path_syntax_id() {
@@ -280,18 +327,15 @@ impl StableBodySyntax {
                         )
                     })?;
                     let resolved = facts
-                        .lookup(donor_file_id, source_path_id)?
+                        .lookup(donor_file_id, source_path_id)
                         .ok_or_else(|| {
                             InfrastructureFailure::internal(CompilerStage::GenericMaterialisation, format!(
                                 "persistent generic body path handle {:?} had no matching Stage 0 resolved-reference row",
                                 source_path_id
                             ))
                         })?;
-                    resolved_file_references.push(StableResolvedFileReference::capture(
-                        source_path_id,
-                        resolved,
-                        content_value_at_path,
-                    )?);
+                    resolved_file_references
+                        .push(capture_file_reference(resolved, content_value_at_path)?)?;
                 }
             }
             if is_eof {
@@ -319,7 +363,9 @@ impl StableBodySyntax {
             source_path_table,
             source_string_table,
             construction_facts: body.construction_facts().cloned(),
-            resolved_file_references: resolved_file_references.into_boxed_slice(),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(
+                resolved_file_references,
+            )),
             qualified_references: qualified_references.to_vec().into_boxed_slice(),
         })
     }
@@ -344,11 +390,6 @@ impl StableBodySyntax {
             ));
         }
 
-        let resolved_file_references = self
-            .resolved_file_references
-            .iter()
-            .map(StableResolvedFileReference::materialise)
-            .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
         let qualified_reference_targets = Arc::new(
             self.qualified_references
                 .iter()
@@ -357,10 +398,6 @@ impl StableBodySyntax {
                 })
                 .collect(),
         );
-        let resolution_facts = Arc::new(Stage0ResolutionFacts::frozen_generic(
-            self.donor_file_id,
-            resolved_file_references,
-        )?);
         // The parser borrows the canonical donor range and installs the retained strings as
         // TokenPayloadOrigin, translating only payloads it consumes into requester tables. Those
         // strings are always the domain that issued the token payloads: a source body retains its
@@ -374,7 +411,7 @@ impl StableBodySyntax {
             token_range: self.token_range,
             token_sequence: self.token_sequence,
             declaration_path: self.declaration_path,
-            resolution_facts,
+            resolution_facts: Arc::clone(&self.resolution_facts),
             frozen_identity_handle: self.frozen_identity_handle.clone(),
             source_path_table,
             source_string_table,

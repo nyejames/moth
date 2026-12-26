@@ -34,12 +34,16 @@ pub struct BuildState {
     pub last_error_html: Option<String>,
     /// SSE and runtime-report freshness use the latest attempt version, including failures.
     pub last_build_version: u64,
+    /// The page which development tooling launches. It answers for the site root only when it lies
+    /// there.
     pub entry_page_rel: Option<PathBuf>,
     pub output_dir: PathBuf,
     /// Immutable artifact bytes published with this last-known-good build version.
     pub served_artifacts: ServedArtifactSnapshot,
     /// Validated HTML entry paths published with the matching artifact generation.
     pub served_html_entries: ServedHtmlEntrySnapshot,
+    /// Generated files whose name makes them HTML. Their exact bytes are served.
+    pub served_generated_html: Arc<HashSet<PathBuf>>,
     /// Last successful snapshot generation, carried by responses served from that snapshot.
     pub served_artifacts_version: u64,
     pub html_site_config: HtmlSiteConfig,
@@ -55,6 +59,7 @@ impl BuildState {
             output_dir,
             served_artifacts: Arc::new(HashMap::new()),
             served_html_entries: Arc::new(HashSet::new()),
+            served_generated_html: Arc::new(HashSet::new()),
             served_artifacts_version: 0,
             html_site_config: HtmlSiteConfig::default(),
             last_build_messages_summary: String::from("Initial build has not completed yet."),

@@ -23,15 +23,12 @@
 //! - Receiver-method catalog construction
 //! - Body lowering and template normalization
 
-use crate::compiler_frontend::ast::ast_nodes::{
-    AstNode, Declaration, DeclarationShell, DeclarationValue,
-};
+use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::DependencyClauseKind;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
-use crate::compiler_frontend::folded_value::PublicFoldedValue;
 use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 
 use crate::compiler_frontend::headers::dependency_clause_syntax::RetainedDependencyPath;
@@ -260,10 +257,7 @@ pub(crate) struct ModuleSymbols {
 
     // Builtin data merged during header parsing.
     pub(crate) builtin_visible_symbol_paths: FxHashSet<PathId>,
-    pub(crate) builtin_struct_ast_nodes: Vec<AstNode>,
-    pub(crate) resolved_struct_fields_by_path: FxHashMap<PathId, Vec<Declaration>>,
     pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
-    pub(crate) folded_defaults_by_field_path: FxHashMap<PathId, PublicFoldedValue>,
 
     // Receiver-method paths detected during header parsing.
     // WHAT: every function whose first parameter is named `this` is recorded here so binding
@@ -433,10 +427,7 @@ impl ModuleSymbols {
             start_body_binding_spans_by_file: FxHashMap::default(),
             constant_paths: FxHashSet::default(),
             builtin_visible_symbol_paths: FxHashSet::default(),
-            builtin_struct_ast_nodes: Vec::new(),
-            resolved_struct_fields_by_path: FxHashMap::default(),
             nominal_source_by_path: FxHashMap::default(),
-            folded_defaults_by_field_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
             const_declaration_prerequisites: None,
             receiver_method_receiver_names: FxHashMap::default(),

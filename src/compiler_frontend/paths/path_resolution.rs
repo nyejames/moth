@@ -5,7 +5,7 @@
 //! by the consuming builder.
 //!
 
-use crate::builder_surface::{SourceFileKind, SourceFileKindRegistry};
+use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
@@ -20,8 +20,8 @@ use crate::compiler_frontend::paths::dependency_resolution::{
     validate_dependency_case_sensitivity,
 };
 use crate::compiler_frontend::paths::path_normalization::{
-    DependencyCandidate, DependencyCandidateSupport, candidate_dependency_files_for_source_kinds,
-    dependency_contains_dotdot, is_relative_dependency_path, join_and_normalize_components,
+    DependencyCandidate, candidate_dependency_files, dependency_contains_dotdot,
+    is_relative_dependency_path, join_and_normalize_components,
 };
 use crate::compiler_frontend::source_packages::match_package_prefix;
 use crate::compiler_frontend::source_packages::root_file::{
@@ -30,16 +30,9 @@ use crate::compiler_frontend::source_packages::root_file::{
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
-use crate::projects::settings::CONFIG_FILE_NAME;
+use crate::projects::settings::{CONFIG_FILE_NAME, LANGUAGE_SOURCE_EXTENSION};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Concrete source-file dependency selected by path resolution.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ResolvedDependencyFile {
-    pub(crate) path: PathBuf,
-    pub(crate) kind: SourceFileKind,
-}
 
 /// WHAT: resolves project-aware dependency paths using the configured entry root and source-backed packages.
 /// WHY: Stage 0 discovery and later frontend dependency normalization must use identical path rules.
@@ -54,8 +47,6 @@ pub(crate) struct ProjectPathResolver {
     source_package_roots: PreparedSourcePackageRoots,
     /// Module roots prepared by Stage 0. Resolver construction never discovers them.
     module_roots: ModuleRootTable,
-    /// Fixed compiler source kinds and optional builder registrations for this project.
-    source_file_kinds: SourceFileKindRegistry,
 }
 
 impl ProjectPathResolver {
@@ -67,7 +58,6 @@ impl ProjectPathResolver {
         project_root: PathBuf,
         entry_root: PathBuf,
         source_package_roots: PreparedSourcePackageRoots,
-        source_file_kinds: &SourceFileKindRegistry,
         module_roots: ModuleRootTable,
     ) -> Self {
         Self {
@@ -77,7 +67,6 @@ impl ProjectPathResolver {
             direct_template_entry: None,
             source_package_roots,
             module_roots,
-            source_file_kinds: source_file_kinds.clone(),
         }
     }
 
@@ -208,12 +197,6 @@ impl ProjectPathResolver {
         self.module_roots.root_directories()
     }
 
-    /// WHAT: returns the source file kinds supported for this project.
-    /// WHY: Stage 0 and dependency resolution need to know which non-`.moth` extensions are valid.
-    pub(crate) fn source_file_kinds(&self) -> &SourceFileKindRegistry {
-        &self.source_file_kinds
-    }
-
     /// WHAT: returns the module root that contains the given file.
     /// WHY: nearest-ancestor lookup determines which module a file belongs to.
     pub(crate) fn module_root_for_file(&self, file: &Path) -> Option<PathBuf> {
@@ -284,16 +267,14 @@ impl ProjectPathResolver {
         ))
     }
 
-    /// WHAT: resolves a dependency path to a concrete source file and its source kind.
-    /// WHY: Stage 0 must preserve the source kind so `.mtf` files can be discovered without being
-    ///      scanned or prepared as normal Moth source.
+    /// Resolve a dependency path to the canonical Moth source it names.
     pub(crate) fn resolve_dependency_to_source_file(
         &self,
         dependency_path: PathId,
         path_fork: &PathInternerFork,
         declaring_file: &Path,
         string_table: &mut StringTable,
-    ) -> Result<ResolvedDependencyFile, DependencyPathResolutionError> {
+    ) -> Result<PathBuf, DependencyPathResolutionError> {
         let mut strings = DiagnosticStringBuilder::new(string_table);
         let (_, canonical) = self.resolve_dependency_as_compile_time_path(
             dependency_path,
@@ -301,31 +282,7 @@ impl ProjectPathResolver {
             declaring_file,
             &mut strings,
         )?;
-
-        // The failure is about the resolved target, so the host path names it rather than the
-        // declaring file that authored the dependency.
-        let source_kind = self
-            .source_kind_for_canonical_path(&canonical)
-            .ok_or_else(|| {
-                InfrastructureFailure::filesystem(
-                    CompilerStage::DependencyResolution,
-                    &canonical,
-                    format!(
-                        "Resolved dependency '{}' to '{}' but could not determine its source kind.",
-                        path_fork.render_portable(
-                            dependency_path,
-                            strings.strings(),
-                            &mut Vec::new(),
-                        ),
-                        portable_path_text(&canonical)
-                    ),
-                )
-            })?;
-
-        Ok(ResolvedDependencyFile {
-            path: canonical,
-            kind: source_kind,
-        })
+        Ok(canonical)
     }
 
     /// WHAT: resolves one dependency path to its semantic base and canonical file path.
@@ -386,11 +343,7 @@ impl ProjectPathResolver {
         // The matched package prefix counts as one logical component, so nested and single
         // component prefixes share the same parent-file fallback.
         let dependency_component_len = components.len() - base.matched_components.saturating_sub(1);
-        let candidates = candidate_dependency_files_for_source_kinds(
-            &normalized,
-            dependency_component_len,
-            self.source_file_kinds(),
-        );
+        let candidates = candidate_dependency_files(&normalized, dependency_component_len);
         let existing_candidates = existing_dependency_candidates(&candidates);
         let folder_exists = normalized.is_dir();
 
@@ -405,16 +358,6 @@ impl ProjectPathResolver {
             ));
         };
 
-        if candidate.support == DependencyCandidateSupport::RecognizedButUnsupported {
-            let extension_id = strings.intern(candidate.kind.extension());
-            let diagnostic = imports::unsupported_source_file_kind(
-                dependency_path.to_owned(),
-                extension_id,
-                None,
-            );
-            return Err(DependencyPathResolutionError::Diagnostic(diagnostic));
-        }
-
         let canonical = fs::canonicalize(&candidate.path).map_err(|error| {
             InfrastructureFailure::filesystem(
                 CompilerStage::DependencyResolution,
@@ -427,6 +370,15 @@ impl ProjectPathResolver {
         })?;
 
         validate_dependency_boundary(&canonical, &base, dependency_path, path_fork)?;
+        // A Moth name can link to another kind of file, which declares nothing.
+        if canonical
+            .extension()
+            .is_none_or(|extension| extension != LANGUAGE_SOURCE_EXTENSION)
+        {
+            return Err(DependencyPathResolutionError::Diagnostic(
+                imports::missing_import_target(dependency_path, None),
+            ));
+        }
         validate_dependency_case_sensitivity(
             dependency_path,
             path_fork,
@@ -475,11 +427,6 @@ impl ProjectPathResolver {
             root: self.entry_root.clone(),
             matched_components: 0,
         })
-    }
-
-    fn source_kind_for_canonical_path(&self, path: &Path) -> Option<SourceFileKind> {
-        let extension = path.extension().and_then(|extension| extension.to_str())?;
-        SourceFileKind::from_extension(extension)
     }
 }
 

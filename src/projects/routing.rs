@@ -201,6 +201,18 @@ fn config_value_error(
 
 // --- Public Path Helpers ---
 
+/// The canonical address of a page, given its path without a trailing slash.
+///
+/// `Ignore` accepts both forms, and links use the directory form.
+pub(crate) fn canonical_page_path(page_path: &str, style: PageUrlStyle) -> String {
+    match style {
+        PageUrlStyle::TrailingSlash | PageUrlStyle::Ignore if page_path != "/" => {
+            format!("{page_path}/")
+        }
+        _ => page_path.to_owned(),
+    }
+}
+
 /// Prefixes a site-local path with the given origin.
 pub fn prefix_origin(origin: &str, site_path: &str) -> String {
     if origin == "/" {

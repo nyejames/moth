@@ -1,6 +1,7 @@
-@borrow-validation-and-drops content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @borrow-validation-and-drops.mtf::Content
 
 [in title:["13. Borrow validation and drops"]]
 [in description:["How Moth analyses HIR for safe access and inferred ownership."]]

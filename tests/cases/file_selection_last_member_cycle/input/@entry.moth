@@ -1,0 +1,3 @@
+@settings posts
+
+[loop posts |post|: [post]]

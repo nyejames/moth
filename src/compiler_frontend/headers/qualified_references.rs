@@ -331,7 +331,9 @@ pub(crate) fn collect_qualified_references(
             let Some(selection) = recognize_qualified_selection(view, index) else {
                 continue;
             };
-            if consumed.contains(&selection.path_syntax_id) {
+            if consumed.contains(&selection.path_syntax_id)
+                || path_syntax.selects_value(selection.path_syntax_id)
+            {
                 continue;
             }
             if unsupported_alias_span.is_none()

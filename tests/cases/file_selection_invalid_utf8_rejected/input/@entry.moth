@@ -1,0 +1,5 @@
+raw #= @bad.dat::Bytes
+text #= @bad.dat::File(Bytes, Utf8)
+
+$runtime
+[:[text.metadata.name]]

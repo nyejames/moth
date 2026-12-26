@@ -5,7 +5,7 @@ use crate::build_system::create_project_modules::resource_inputs::{
 };
 use crate::builder_surface::package_metadata::PackageSetMembership;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::paths::file_references::ResourceSourceId;
+use crate::compiler_frontend::paths::file_references::{FileSnapshot, ResourceSourceId};
 use crate::compiler_frontend::paths::module_resources::ResourceSourceAssociation;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
@@ -24,7 +24,7 @@ fn origin(path: &str) -> StableResourceOriginId {
             String::new(),
             ModuleRootRole::Normal,
         ),
-        PortableResourcePath::from_portable_spelling(path.to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(&path))
             .expect("test resource path should be valid"),
     )
 }
@@ -113,6 +113,65 @@ fn live_source_hash_and_read_reuse_one_cached_filesystem_read() {
         registry.records()[unused_source.index()].content(),
         ResourceContentState::Unhashed,
         "unreachable registered sources must stay unhashed and unread"
+    );
+}
+
+/// The bytes a constant folded are the bytes its download publishes.
+#[test]
+fn a_compile_time_read_fixes_the_published_version() {
+    let directory = tempfile::tempdir().expect("should create resource input directory");
+    let path = directory.path().join("guide.md");
+    fs::write(&path, "first").expect("should write resource");
+
+    let mut registry = ResourceInputRegistry::new();
+    let source = registry.register_source(path.clone());
+    let snapshot = registry
+        .read_snapshot(source)
+        .expect("selected bytes should load");
+    fs::write(&path, "second").expect("should edit resource");
+
+    assert_eq!(snapshot.as_bytes(), b"first");
+    assert_eq!(
+        registry.records()[source.index()].content(),
+        ResourceContentState::Unhashed,
+        "a compile-time read does not make the file an output"
+    );
+    assert_eq!(
+        registry.read_source(source).expect("resource should emit"),
+        b"first"
+    );
+}
+
+/// A version another owner read reaches the download, and never replaces an earlier read.
+#[test]
+fn a_shared_version_keeps_the_first_read() {
+    let directory = tempfile::tempdir().expect("should create resource input directory");
+    let shared = directory.path().join("shared.mtf");
+    let read = directory.path().join("read.mtf");
+    fs::write(&shared, "on disk").expect("should write resource");
+    fs::write(&read, "on disk").expect("should write resource");
+
+    let mut registry = ResourceInputRegistry::new();
+    let shared_source = registry.register_source(shared.clone());
+    let read_source = registry.register_source(read.clone());
+    registry
+        .read_snapshot(read_source)
+        .expect("selected bytes should load");
+    for path in [&shared, &read] {
+        registry.share_snapshot(path, FileSnapshot::Text("prepared".into()));
+    }
+
+    assert_eq!(
+        registry
+            .read_source(shared_source)
+            .expect("shared version should emit"),
+        b"prepared"
+    );
+    assert_eq!(
+        registry
+            .read_source(read_source)
+            .expect("first version should emit"),
+        b"on disk"
     );
 }
 
@@ -278,7 +337,7 @@ fn distinct_origins_share_one_unhashed_source_record() {
             String::new(),
             ModuleRootRole::Normal,
         ),
-        PortableResourcePath::from_portable_spelling("assets/shared.svg".to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new("assets/shared.svg"))
             .expect("the second stable origin path should be valid"),
     );
 

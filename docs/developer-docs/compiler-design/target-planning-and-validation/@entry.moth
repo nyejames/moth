@@ -1,6 +1,7 @@
-@target-planning-and-validation content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @target-planning-and-validation.mtf::Content
 
 [in title:["16. Target planning and validation"]]
 [in description:["How Moth plans and validates mixed JavaScript and Wasm targets."]]

@@ -33,13 +33,14 @@ Same-file constant evaluation follows source order.
 
 A same-file forward reference is invalid.
 
-Cross-file constant dependencies are represented in the top-level dependency graph and evaluated in dependency order. A direct `.mtf` or `.md` file value creates one of these without a top-level clause, because it consumes that file's `content` constant.
+Cross-file constant dependencies are represented in the top-level dependency graph and evaluated in dependency order. A `::Content` selection creates one of these without a top-level clause, because it consumes the constant which the document folds to. A bare path is only a URL and adds none.
 
 Circular constant dependencies are compilation errors. That includes a cycle formed through content-file values.
 
 ### Structural values fold without final text
 
-A file path and the bare site root `@/` fold to values of type `String`.
+A bare file path, a checked link such as `@blog::hello` and the bare site
+root `@/` fold to values of type `String`.
 The compiler preserves an anchor for each URL until the builder knows
 where the output will go.
 

@@ -1,10 +1,8 @@
-@intro content as intro_content
-@other content as other_content
 $export
-@intro content as intro_content
+intro_content #= @intro.mtf::Content
 
 $export
-@other content as other_content
+other_content #= @other.mtf::Content
 
 $export
 support_only #= "support"

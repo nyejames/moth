@@ -10,6 +10,7 @@
 //! remain correct without a per-character span record.
 
 use super::*;
+use crate::compiler_frontend::compiler_messages::GeneratedLinkReason;
 use crate::compiler_frontend::source::SourceSpan;
 use std::ops::Deref;
 
@@ -208,8 +209,14 @@ pub(super) struct ParsedMarkdownHeadingLine<'a> {
 }
 
 #[derive(Debug)]
+pub(super) enum ParsedLinkTarget {
+    Url(String),
+    Generated(FormatterGeneratedLink),
+}
+
+#[derive(Debug)]
 pub(super) struct ParsedMarkdownLink {
-    pub(super) target: String,
+    pub(super) target: ParsedLinkTarget,
     pub(super) label: String,
     pub(super) consumed_atoms: usize,
 }
@@ -229,6 +236,11 @@ pub(super) enum ParsedMarkdownReference {
     Marker(ParsedMarkdownMarker),
     /// A marker-shaped candidate with an empty, malformed or unterminated ID.
     InvalidMarker {
+        span: Option<SourceSpan>,
+    },
+    /// A labelled link whose family or key can't name a generated output.
+    InvalidGeneratedLink {
+        reason: GeneratedLinkReason,
         span: Option<SourceSpan>,
     },
     /// Existing literal fallback: only the `@` is consumed.

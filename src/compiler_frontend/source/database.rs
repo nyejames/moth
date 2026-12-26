@@ -515,6 +515,11 @@ impl SourceDatabase {
         self.loaded_record(id).map(|record| record.text.as_ref())
     }
 
+    /// The retained snapshot itself, for an owner that must share the version compiled here.
+    pub(crate) fn retained_snapshot(&self, id: SourceId) -> Option<&Arc<str>> {
+        self.loaded_record(id).map(|record| &record.text)
+    }
+
     /// Construct a line index for the retained snapshot of one physical source.
     ///
     /// The loaded array remains private to the database; callers address its record through the
@@ -554,8 +559,9 @@ impl SourceDatabase {
     pub(crate) fn retain_text(
         &mut self,
         id: SourceId,
-        text: String,
+        text: impl Into<Arc<str>>,
     ) -> Result<(), SourceDatabaseError> {
+        let text = text.into();
         let provenance = {
             let slot = self.source_slot_mut(id)?;
             if !matches!(slot.load, SourceLoadStatus::Pending) {
@@ -577,7 +583,7 @@ impl SourceDatabase {
         let line_starts = super::line_index::line_start_offsets(&text);
         let loaded_index = LoadedSourceIndex::from_index(self.loaded.len());
         self.loaded.push(SourceRecord {
-            text: text.into_boxed_str(),
+            text,
             line_starts,
             extended_spans: None,
         });

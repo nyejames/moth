@@ -2,12 +2,13 @@
 
 use super::{
     PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget, classify_prepared_file_references,
+    ResolvedFileReferenceTable, classify_prepared_file_references,
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::URL_FILE;
 
 fn classify_one(spelling: &str) -> PreparedFileReferenceClass {
     let mut strings = StringTable::new();
@@ -42,15 +43,9 @@ fn empty_path_is_a_site_root() {
 }
 
 #[test]
-fn mtf_and_md_are_content_sources() {
-    assert_eq!(
-        classify_one("docs/intro.mtf"),
-        PreparedFileReferenceClass::ContentSource
-    );
-    assert_eq!(
-        classify_one("legal/license.md"),
-        PreparedFileReferenceClass::ContentSource
-    );
+fn paths_to_content_files_select_their_url_by_default() {
+    assert_eq!(classify_one("docs/intro.mtf"), URL_FILE);
+    assert_eq!(classify_one("legal/license.md"), URL_FILE);
 }
 
 #[test]
@@ -62,11 +57,8 @@ fn moth_is_retained_for_the_no_file_value_diagnostic() {
 }
 
 #[test]
-fn ordinary_extensions_are_resource_files() {
-    assert_eq!(
-        classify_one("assets/logo.svg"),
-        PreparedFileReferenceClass::ResourceFile
-    );
+fn ordinary_extensions_select_a_url() {
+    assert_eq!(classify_one("assets/logo.svg"), URL_FILE);
 }
 
 #[test]
@@ -112,10 +104,7 @@ fn dependency_clause_rows_are_not_reclassified_as_file_values() {
     let references = classified.references();
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].path_syntax, value);
-    assert_eq!(
-        references[0].class,
-        PreparedFileReferenceClass::ResourceFile
-    );
+    assert_eq!(references[0].class, URL_FILE);
 }
 
 #[test]
@@ -147,14 +136,12 @@ fn resolved_references_are_lookupable_by_file_and_path_handle() {
             LocalSpan::source_start(),
         )
         .expect("test path syntax row should fit");
-    let mut table = ResolvedFileReferenceTable::new();
+    let mut table: ResolvedFileReferenceTable = ResolvedFileReferenceTable::default();
     let reference = ResolvedFileReference {
         source_file: SourceId::from_index(7),
         path_syntax,
         class: PreparedFileReferenceClass::SourceKindNoFileValue,
-        outcome: ResolvedFileReferenceOutcome::Target(
-            ResolvedFileReferenceTarget::IdentifiedSourceKind,
-        ),
+        outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
     };
 
     table
@@ -180,14 +167,12 @@ fn resolved_reference_duplicate_composite_keys_are_rejected() {
             LocalSpan::source_start(),
         )
         .expect("test path syntax row should fit");
-    let mut table = ResolvedFileReferenceTable::new();
+    let mut table: ResolvedFileReferenceTable = ResolvedFileReferenceTable::default();
     let make_reference = || ResolvedFileReference {
         source_file: SourceId::from_index(7),
         path_syntax,
         class: PreparedFileReferenceClass::SourceKindNoFileValue,
-        outcome: ResolvedFileReferenceOutcome::Target(
-            ResolvedFileReferenceTarget::IdentifiedSourceKind,
-        ),
+        outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
     };
 
     table
@@ -210,15 +195,13 @@ fn resolved_reference_validation_rejects_class_outcome_mismatch() {
             LocalSpan::source_start(),
         )
         .expect("test path syntax row should fit");
-    let mut table = ResolvedFileReferenceTable::new();
+    let mut table: ResolvedFileReferenceTable = ResolvedFileReferenceTable::default();
     table
         .push(ResolvedFileReference {
             source_file: SourceId::from_index(7),
             path_syntax,
-            class: PreparedFileReferenceClass::ResourceFile,
-            outcome: ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::IdentifiedSourceKind,
-            ),
+            class: URL_FILE,
+            outcome: ResolvedFileReferenceOutcome::IdentifiedSourceKind,
         })
         .expect("first composite key should be unique");
 

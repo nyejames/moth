@@ -1,0 +1,18 @@
+$export
+file_names {
+    -> [String]
+:
+    names ~[String] = []
+    loop @data/*.txt::File() |file| {
+        ~names.push(file.metadata.name)
+    }
+    return names
+}
+
+-- A generic body reads the files its own module owns.
+$export
+picked type T {
+    value T -> [String]
+:
+    return @data/*.mtf::Content
+}

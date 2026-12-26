@@ -28,9 +28,9 @@ fill #= [in a:chosen]
 $export
 grouped_fill #= (fill)
 $export
-file_card #= @article.mtf
+file_card #= @article.mtf::Content
 $export
-grouped_file_card #= ((@article.mtf))
+grouped_file_card #= ((@article.mtf::Content))
 $export
 selected_loop #String = [:[if from flag:[loop 0 to 1 |i|:[i][" "]]][from]]
 $export

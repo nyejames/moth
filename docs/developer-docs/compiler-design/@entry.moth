@@ -1,6 +1,7 @@
-@overview content as reference_content
 @docs_styles navbar, section, theme_css, theme_head, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @overview.mtf::Content
 
 [in title:["Compiler design: source to page"]]
 [in description:["A chronological educational tour of Moth's compiler and build pipeline."]]

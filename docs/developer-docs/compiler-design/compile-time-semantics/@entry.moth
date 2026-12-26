@@ -1,6 +1,7 @@
-@compile-time-semantics content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @compile-time-semantics.mtf::Content
 
 [in title:["08. Compile-time semantics"]]
 [in description:["How AST-owned static work becomes concrete data and requests."]]

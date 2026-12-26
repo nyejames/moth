@@ -95,8 +95,10 @@ fn fixture_js_runtime_asset(
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling(format!("_moth/js/{destination_stem}.js"))
-                .expect("fixture asset logical path should be valid"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(&format!(
+                "_moth/js/{destination_stem}.js"
+            )))
+            .expect("fixture asset logical path should be valid"),
         ),
         canonical_source_path,
         package_set_membership:
@@ -235,8 +237,10 @@ fn dummy_provider_resolves_import_with_all_fields() {
 
     let request = ExternalImportRequest {
         import_path: "@builder/test/dummy".to_owned(),
-        logical_source_path: PortableResourcePath::from_portable_spelling("dummy.js".to_owned())
-            .expect("fixture logical path should be portable"),
+        logical_source_path: PortableResourcePath::from_relative_logical_path(
+            std::path::Path::new("dummy.js"),
+        )
+        .expect("fixture logical path should be portable"),
         canonical_source_path: PathBuf::from("/test/dummy.js"),
         source_span: None,
     };

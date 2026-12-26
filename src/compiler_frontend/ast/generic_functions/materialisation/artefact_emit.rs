@@ -607,27 +607,13 @@ impl GenericTemplateArtefact {
         binding_environment.imported_projection_request_span = requester_call_span;
         binding_environment.imported_projection_request_owner =
             Some(requester_context.frozen_identity_handle.clone());
-        let builtin_manifest =
-            crate::compiler_frontend::builtins::error_type::register_builtin_error_types(
+        let mut module_symbols = ModuleSymbols::empty();
+        module_symbols.compiler_owned_declarations =
+            crate::compiler_frontend::builtins::record_types::declare_builtin_records(
+                &mut module_symbols,
                 path_fork_ref,
                 string_table_ref,
             );
-        let mut module_symbols = ModuleSymbols::empty();
-        module_symbols
-            .builtin_visible_symbol_paths
-            .extend(builtin_manifest.visible_symbol_paths.iter().cloned());
-        module_symbols.compiler_owned_declarations = builtin_manifest.declarations;
-        module_symbols
-            .resolved_struct_fields_by_path
-            .extend(builtin_manifest.resolved_struct_fields_by_path);
-        module_symbols
-            .nominal_source_by_path
-            .extend(builtin_manifest.nominal_source_by_path);
-        module_symbols
-            .folded_defaults_by_field_path
-            .extend(builtin_manifest.folded_defaults_by_field_path);
-        // HIR registers the canonical builtin layout from these definitions.
-        module_symbols.builtin_struct_ast_nodes = builtin_manifest.ast_struct_nodes;
         let mut environment = AstModuleEnvironmentBuilder::new(&mut phase_context, path_fork_ref)
             .build(
             &[],

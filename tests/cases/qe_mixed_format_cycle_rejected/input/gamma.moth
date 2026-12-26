@@ -1,1 +1,1 @@
-gamma_value #= @alpha_page.mtf
+gamma_value #= @alpha_page.mtf::Content

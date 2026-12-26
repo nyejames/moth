@@ -15,6 +15,7 @@ pub(crate) fn generate_wasm_bootstrap_js(
     js_bundle: &str,
     slot_ids: &[String],
     start_invocation_js: &str,
+    wasm_url: &str,
 ) -> String {
     let mut out = String::new();
     out.push_str(js_bundle);
@@ -106,9 +107,9 @@ pub(crate) fn generate_wasm_bootstrap_js(
     out.push_str("(async function () {\n");
     out.push_str("  const instance_ref = { current: null };\n");
     out.push_str("  const imports = __moth_build_imports(instance_ref);\n");
-    out.push_str(
-        "  const { instance } = await __moth_instantiate_wasm(\"./page.wasm\", imports);\n",
-    );
+    out.push_str(&format!(
+        "  const {{ instance }} = await __moth_instantiate_wasm(\"{wasm_url}\", imports);\n"
+    ));
     out.push_str("  instance_ref.current = instance;\n");
     out.push('\n');
 

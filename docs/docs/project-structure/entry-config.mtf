@@ -49,7 +49,7 @@ Repeated `title`, `description`, `lang`, `favicon` and `body_style` contribution
 
 The builder escapes title text and attribute values. It inserts `head` as raw HTML after its dedicated head content. It removes only repeated complete head contributions that render identically in the page's URL context. It does not rewrite duplicates inside one contribution.
 
-Each `stylesheets` contribution must contain exactly one tracked CSS resource and optional formatting whitespace. Plain paths, external URLs, site-root values, non-CSS resources and combined resources are invalid. The builder deduplicates by stable resource origin, keeps the first occurrence and renders the URL relative to each output page. Use `head` for an external stylesheet.
+Each `stylesheets` contribution must contain exactly one tracked CSS resource and optional formatting whitespace. Plain paths, external URLs, site-root values, non-CSS resources and combined resources are invalid. The builder deduplicates by stable resource origin, keeps the first occurrence and renders the URL for each output page. Use `head` for an external stylesheet.
 
 Resource and site-root pieces retain their identity through folding and output planning. Named contributions keep their tracked resources live, including on metadata-only pages. The builder does not scan rendered HTML for paths. The names `page_title`, `page_description`, `page_lang`, `page_favicon`, `page_body_style` and `page_head` names are ordinary constants with no implicit document effect.
 

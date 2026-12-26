@@ -2,8 +2,8 @@ use super::MarkdownTemplateFormatter;
 use super::{MarkdownAtomsRef, MarkdownInlineAtom, MarkdownLine};
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
-    FormatterAnchorId, FormatterInput, FormatterInputPiece, FormatterOpaqueKind,
-    FormatterOpaquePiece, FormatterOutputPiece, FormatterTextPiece,
+    FormatterAnchorId, FormatterGeneratedLink, FormatterInput, FormatterInputPiece,
+    FormatterOpaqueKind, FormatterOpaquePiece, FormatterOutputPiece, FormatterTextPiece,
 };
 use crate::compiler_frontend::ast::templates::styles::markdown::render_markdown_stream;
 use crate::compiler_frontend::ast::templates::template::TemplateFormatter;
@@ -51,12 +51,19 @@ fn to_markdown(content: &str, default_tag: &str) -> String {
         .into_iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => text,
+            FormatterOutputPiece::GeneratedLink(link) => described_link(&link),
             FormatterOutputPiece::Opaque(anchor) => match anchor.kind {
                 FormatterOpaqueKind::SiteRoot => "{site-root}".to_owned(),
                 _ => unreachable!("plain-text markdown helper should only emit site-root anchors"),
             },
         })
         .collect()
+}
+
+/// The authored link in braces, so a rendered page shows where a checked link stands.
+fn described_link(link: &FormatterGeneratedLink) -> String {
+    let root = if link.from_site_root { "/" } else { "" };
+    format!("{{@{root}{}::{}}}", link.family, link.key)
 }
 
 fn formatter_text_piece_with_source_span(
@@ -116,6 +123,7 @@ fn markdown_output_from_spanned_pieces(pieces: &[&str]) -> String {
         .into_iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => text,
+            FormatterOutputPiece::GeneratedLink(link) => described_link(&link),
             FormatterOutputPiece::Opaque(anchor) => match anchor.kind {
                 FormatterOpaqueKind::ChildTemplate => format!("{{child:{}}}", anchor.id.0),
                 FormatterOpaqueKind::DynamicExpression => {
@@ -163,6 +171,7 @@ fn markdown_formatter_output_from_text_and_anchors(
         .into_iter()
         .map(|piece| match piece {
             FormatterOutputPiece::Text(text) => text,
+            FormatterOutputPiece::GeneratedLink(link) => described_link(&link),
             FormatterOutputPiece::Opaque(anchor) => match anchor.kind {
                 FormatterOpaqueKind::ChildTemplate => format!("{{child:{}}}", anchor.id.0),
                 FormatterOpaqueKind::DynamicExpression => {
@@ -234,6 +243,57 @@ fn single_slash_link_emits_site_root_anchor_before_suffix() {
 }
 
 #[test]
+fn labelled_generated_links_become_checked_links() {
+    for (input, expected) in [
+        (
+            "@::hello (Hello)",
+            "<p><a href=\"{@::hello}\">Hello</a></p>",
+        ),
+        (
+            "@blog::a-1.2 (Post)",
+            "<p><a href=\"{@blog::a-1.2}\">Post</a></p>",
+        ),
+        (
+            "@/::feed.xml (Feed)",
+            "<p><a href=\"{@/::feed.xml}\">Feed</a></p>",
+        ),
+        ("@/a/b::é (É)", "<p><a href=\"{@/a/b::é}\">É</a></p>"),
+        ("@/a%20b::c (C)", "<p><a href=\"{@/a%20b::c}\">C</a></p>"),
+    ] {
+        assert_eq!(to_markdown(input, "p"), expected);
+    }
+}
+
+#[test]
+fn a_labelled_link_which_can_name_no_output_is_an_error() {
+    for input in [
+        "@/blog/*::x (X)",
+        "@/blog/../shop::x (X)",
+        "@blog//new::x (X)",
+        "@::a/b (X)",
+    ] {
+        assert!(
+            render_markdown_stream(&split_text_into_lines(input), "p", None).is_err(),
+            "{input:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn a_generated_link_needs_a_label_and_a_family() {
+    for input in ["@blog (Blog)", "See @::hello today", "`@::hello (Hello)`"] {
+        let rendered = to_markdown(input, "p");
+        assert!(!rendered.contains("<a"), "{input:?} rendered {rendered:?}");
+    }
+    for target in ["https://x.y/a::b", "//h::1", "./a::b", "#a::b", "?a::b"] {
+        assert_eq!(
+            to_markdown(&format!("@{target} (Label)"), "p"),
+            format!("<p><a href=\"{target}\">Label</a></p>")
+        );
+    }
+}
+
+#[test]
 fn non_site_root_link_targets_remain_literal_without_resource_anchors() {
     let targets = [
         "https://example.com",
@@ -252,6 +312,7 @@ fn non_site_root_link_targets_remain_literal_without_resource_anchors() {
             .into_iter()
             .map(|piece| match piece {
                 FormatterOutputPiece::Text(text) => text,
+                FormatterOutputPiece::GeneratedLink(link) => described_link(&link),
                 FormatterOutputPiece::Opaque(anchor) => panic!(
                     "non-site-root target {target:?} emitted an opaque {:?} anchor",
                     anchor.kind

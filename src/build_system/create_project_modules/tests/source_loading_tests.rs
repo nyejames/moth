@@ -22,13 +22,15 @@ fn selected_source_text_map_reads_selected_once_and_leaves_other_slots_pending()
     assert_eq!(
         selected
             .load(&selected_path)
-            .expect("selected source should load"),
+            .expect("selected source should load")
+            .as_ref(),
         "selected"
     );
     assert_eq!(
         selected
             .load(&selected_path)
-            .expect("selected source should be cached"),
+            .expect("selected source should be cached")
+            .as_ref(),
         "selected"
     );
 

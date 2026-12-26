@@ -1,0 +1,35 @@
+@builder/web/site Route as Output
+@routes Route as Shared, about
+
+-- Every way to supply ordered `Route` values to one page.
+
+years #= [2024, 2025]
+no_years #[I32] = []
+prepared #[Output] = [
+    Output::Page(path = "one", body = "First prepared"),
+    ::Page(path = "v1.0", title = "", body = "Second prepared"),
+]
+
+[:<p>before</p>]
+[in title:Home of the site]
+[in body_style:color: red;]
+[in routes, loop years |year|: [
+    Output::Page(
+        path = [:[year]],
+        title = [:Archive & <b>[year]</b>],
+        body = [:<h1>Archive [year]</h1>],
+    )
+]]
+[in routes, loop no_years |year|: [Output::Page(path = [:[year]], body = "never")]]
+[:<p>between</p>]
+[in routes, prepared]
+[in routes:
+    [about("about-us")]
+
+    [Shared::File(path = "robots.txt", content = "User-agent: *")]
+]
+[:<p>after</p>]
+
+started ~= "started once"
+$runtime
+[:<p>[started]</p>]

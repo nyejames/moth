@@ -256,6 +256,9 @@ pub(crate) enum ConstStringPiece {
     /// One resource origin interned in the module resource table.
     Resource(ResourceId),
 
+    /// A checked link to a generated output, as its canonical target such as `/blog::hello`.
+    GeneratedLink(StringId),
+
     /// The site root, rendered with the consuming artefact's project-origin policy.
     SiteRoot,
 }
@@ -287,7 +290,11 @@ impl ConstTextCursor {
                 ConstStringValue::Text(text) => *text,
                 ConstStringValue::Pieces(parts) => match parts.get(self.piece) {
                     Some(ConstStringPiece::Text(text)) => *text,
-                    Some(ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot) => {
+                    Some(
+                        ConstStringPiece::Resource(_)
+                        | ConstStringPiece::SiteRoot
+                        | ConstStringPiece::GeneratedLink(_),
+                    ) => {
                         return Err(DeferredTextPiece);
                     }
                     None => return Ok(None),
@@ -2201,6 +2208,16 @@ impl ConstValueStore {
             self.value(child)
                 .map_or_else(StoredTemplateVerdict::default, |row| row.structural)
         })
+    }
+
+    /// Drop the spans of every value from `first` on, which an imported body authored.
+    ///
+    /// A span names its source by a boundary-local ID, and a value keeps no boundary. Once such a
+    /// value reaches this module, its span would point into an unrelated local file.
+    pub(crate) fn forget_imported_spans(&mut self, first: usize) {
+        for value in &mut self.values[first..] {
+            value.metadata.span = None;
+        }
     }
 
     /// Number of values visible in this store.

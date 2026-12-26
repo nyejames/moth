@@ -1,5 +1,6 @@
-@declared-regions content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @declared-regions.mtf::Content
 
 [in title:["Declared regions"]]
 [in description:["Declared-region syntax, placement and hard destination lifetimes."]]

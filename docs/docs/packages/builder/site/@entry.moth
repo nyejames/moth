@@ -1,5 +1,3 @@
-@site content as site_advanced
-@site-basic content as site_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+site_advanced #= @site.mtf::Content
+site_basic #= @site-basic.mtf::Content
 
 [in title:["@builder/web/site"]]
 [in description:["Static links and generated pages and files for the HTML builder."]]

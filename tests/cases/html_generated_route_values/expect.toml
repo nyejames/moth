@@ -1,0 +1,183 @@
+entry = "."
+
+# Generated outputs keep their contribution order apart from the page's own fragments, inherit
+# nothing from the page and render resource URLs from their own location.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "one/page.js",
+    "one/page.wasm",
+    "nested/img/unused.svg",
+]
+rendered_output_contains_exactly_once = ["started once"]
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    "<title>Home of the site</title>",
+]
+must_contain_in_order = [
+    "<p>before</p>",
+    "<p>between</p>",
+    "<p>after</p>",
+]
+must_not_contain = [
+    "Archive",
+    "never",
+]
+
+[[backends.html.artifact_assertions]]
+path = "2024/index.html"
+kind = "html"
+must_contain = [
+    "<title>Archive &amp; &lt;b&gt;2024&lt;/b&gt;</title>",
+    "<h1>Archive 2024</h1>",
+    "MOTH CSS CORE",
+]
+must_not_contain = [
+    "Home of the site",
+    "color: red",
+    "<script",
+    "2025",
+]
+
+[[backends.html.artifact_assertions]]
+path = "2025/index.html"
+kind = "html"
+must_contain = [
+    "<h1>Archive 2025</h1>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "one/index.html"
+kind = "html"
+must_contain = [
+    "<title>One</title>",
+    "First prepared",
+]
+
+[[backends.html.artifact_assertions]]
+path = "v1.0/index.html"
+kind = "html"
+must_contain = [
+    "<title></title>",
+    "Second prepared",
+]
+
+[[backends.html.artifact_assertions]]
+path = "about-us/index.html"
+kind = "html"
+must_contain = [
+    "<p>about-us</p>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "robots.txt"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "nested/gallery/index.html"
+kind = "html"
+must_contain = [
+    "<img src=\"../img/photo.svg\"><p>unused</p>",
+]
+
+[[backends.html.artifact_assertions]]
+path = "nested/photo.txt"
+kind = "binary"
+
+[[backends.html.artifact_assertions]]
+path = "nested/img/photo.svg"
+kind = "binary"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = [
+    "one/page.js",
+    "one/page.wasm",
+    "nested/img/unused.svg",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    "<title>Home of the site</title>",
+]
+must_contain_in_order = [
+    "<p>before</p>",
+    "<p>between</p>",
+    "<p>after</p>",
+]
+must_not_contain = [
+    "Archive",
+    "never",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "2024/index.html"
+kind = "html"
+must_contain = [
+    "<title>Archive &amp; &lt;b&gt;2024&lt;/b&gt;</title>",
+    "<h1>Archive 2024</h1>",
+    "MOTH CSS CORE",
+]
+must_not_contain = [
+    "Home of the site",
+    "color: red",
+    "<script",
+    "2025",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "2025/index.html"
+kind = "html"
+must_contain = [
+    "<h1>Archive 2025</h1>",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "one/index.html"
+kind = "html"
+must_contain = [
+    "<title>One</title>",
+    "First prepared",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "v1.0/index.html"
+kind = "html"
+must_contain = [
+    "<title></title>",
+    "Second prepared",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "about-us/index.html"
+kind = "html"
+must_contain = [
+    "<p>about-us</p>",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "robots.txt"
+kind = "binary"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "nested/gallery/index.html"
+kind = "html"
+must_contain = [
+    "<img src=\"../img/photo.svg\"><p>unused</p>",
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "nested/photo.txt"
+kind = "binary"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "nested/img/photo.svg"
+kind = "binary"

@@ -1,13 +1,3 @@
-@collection-literals content as collection_literals
-@collection-literals-basic content as collection_literals_basic
-@growable-collections content as growable_collections
-@growable-collections-basic content as growable_collections_basic
-@fixed-collections content as fixed_collections
-@fixed-collections-basic content as fixed_collections_basic
-@collection-operations content as collection_operations
-@collection-operations-basic content as collection_operations_basic
-@hash-maps content as hash_maps
-@hash-maps-basic content as hash_maps_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -16,6 +6,17 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+collection_literals #= @collection-literals.mtf::Content
+collection_literals_basic #= @collection-literals-basic.mtf::Content
+growable_collections #= @growable-collections.mtf::Content
+growable_collections_basic #= @growable-collections-basic.mtf::Content
+fixed_collections #= @fixed-collections.mtf::Content
+fixed_collections_basic #= @fixed-collections-basic.mtf::Content
+collection_operations #= @collection-operations.mtf::Content
+collection_operations_basic #= @collection-operations-basic.mtf::Content
+hash_maps #= @hash-maps.mtf::Content
+hash_maps_basic #= @hash-maps-basic.mtf::Content
 
 [in title:["Collections and maps"]]
 [in description:["Collections, fixed capacity, builtin operations and insertion-ordered maps in Moth."]]

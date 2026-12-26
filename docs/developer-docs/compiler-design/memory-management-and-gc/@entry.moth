@@ -1,6 +1,7 @@
-@memory-management-and-gc content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @memory-management-and-gc.mtf::Content
 
 [in title:["12. Memory topology and lowering"]]
 [in description:["How static access and lifetime proof feed physical memory lowering."]]

@@ -1,0 +1,77 @@
+entry = "."
+
+# Both `/site/blog` and `/site/blog/` serve one page, so only a URL from the site origin reaches its
+# files from each of them. The homepage and generated files have one address.
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    '<img src="./art/dot.svg">',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = [
+    '<link rel="stylesheet" href="/site/blog/art/site.css">',
+    '<link rel="icon" href="/site/blog/art/dot.svg">',
+    '<img src="/site/blog/art/dot.svg">',
+    'dot=/site/blog/art/dot.svg feed=/site/blog/feed.xml',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/hello/index.html"
+kind = "html"
+must_contain = [
+    '<img src="/site/blog/art/dot.svg">',
+]
+
+[[backends.html.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain = [
+    '<img src="./art/dot.svg">',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/index.html"
+kind = "html"
+must_contain = [
+    '<link rel="stylesheet" href="/site/blog/art/site.css">',
+    '<link rel="icon" href="/site/blog/art/dot.svg">',
+    '<img src="/site/blog/art/dot.svg">',
+    '<script src="/site/blog/page.js"></script>',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/hello/index.html"
+kind = "html"
+must_contain = [
+    '<img src="/site/blog/art/dot.svg">',
+]
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/feed.xml"
+kind = "binary"
+
+[[backends.html_wasm.artifact_assertions]]
+path = "blog/page.js"
+kind = "js"
+must_contain = [
+    '__moth_instantiate_wasm("/site/blog/page.wasm"',
+    '/site/blog/art/dot.svg',
+    '/site/blog/feed.xml',
+]

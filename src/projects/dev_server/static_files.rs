@@ -8,10 +8,12 @@
 use crate::build_system::output::{parse_native_relative_path, percent_encode_url_path};
 use crate::projects::dev_server::dev_client::dev_client_snippet;
 use crate::projects::dev_server::state::{ServedArtifactSnapshot, ServedHtmlEntrySnapshot};
-use crate::projects::routing::{HtmlSiteConfig, PageUrlStyle, prefix_origin};
+use crate::projects::routing::{
+    HtmlSiteConfig, PageUrlStyle, canonical_page_path, origin_root_url, prefix_origin,
+};
 use std::path::{Component, Path, PathBuf};
-
 use std::sync::Arc;
+
 /// Classification used to keep page-routing behavior separate from exact asset serving behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedRequestKind {
@@ -29,7 +31,6 @@ pub enum ResolvedRequest {
     Redirect {
         location: String,
     },
-    MissingEntryPage,
     NotFound,
     /// The request path carried a malformed percent escape or decoded to invalid UTF-8.
     /// Rejected as a bad request rather than reported as missing.
@@ -98,24 +99,41 @@ pub fn is_known_entry(entry: &str, output_dir: &Path) -> bool {
     page.starts_with(output_root) && page.is_file()
 }
 
-/// Freeze the output-relative HTML paths that passed path and containment validation.
+/// Freeze the pages of authored entries that passed path and containment validation.
+///
+/// Every other HTML output of the snapshot has no startup to report on.
 pub fn validated_html_entries(
     output_dir: &Path,
     artifacts: &ServedArtifactSnapshot,
+    entry_pages: &[PathBuf],
 ) -> ServedHtmlEntrySnapshot {
     Arc::new(
-        artifacts
-            .keys()
-            .filter_map(|relative_path| {
-                // The key is the validated output spelling: the dev client echoes this entry and
-                // the report ledger compares the same spelling.
-                let entry = parse_native_relative_path(relative_path)
-                    .ok()?
-                    .portable_spelling();
+        entry_pages
+            .iter()
+            .filter(|page| artifacts.contains_key(*page))
+            .filter_map(|page| {
+                // The dev client echoes this spelling and the report ledger compares it.
+                let entry = parse_native_relative_path(page).ok()?.portable_spelling();
                 is_known_entry(&entry, output_dir).then_some(entry)
             })
             .collect(),
     )
+}
+
+/// The canonical address of the launched page below the server root.
+pub fn launch_path(entry_page: Option<&Path>, config: &HtmlSiteConfig) -> String {
+    let directory = entry_page
+        .and_then(Path::parent)
+        .and_then(|directory| parse_native_relative_path(directory).ok());
+    match directory {
+        Some(directory) => page_location(
+            &format!("/{}", directory.portable_spelling()),
+            config.page_url_style,
+            &config.origin,
+        ),
+        // The site root answers with its own page, and with diagnostics while there is none.
+        None => origin_root_url(&config.origin),
+    }
 }
 
 pub fn content_type_for_path(path: &Path) -> &'static str {
@@ -131,6 +149,7 @@ pub fn content_type_for_path(path: &Path) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("ico") => "image/x-icon",
         Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml; charset=utf-8",
         Some("webmanifest") => "application/manifest+json; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -279,8 +298,11 @@ pub(crate) fn resolve_request_with_file_exists(
     let request_path = decoded_request_path.as_str();
 
     if request_path == "/" {
-        let Some(entry_page) = entry_page_rel else {
-            return ResolvedRequest::MissingEntryPage;
+        // A launched page of another route gives the site root no page.
+        let Some(entry_page) = entry_page_rel
+            .filter(|page| page.parent().is_some_and(|dir| dir.as_os_str().is_empty()))
+        else {
+            return ResolvedRequest::NotFound;
         };
         return match resolve_relative_path(entry_page, output_dir) {
             Ok(path) if file_exists(&path) => ResolvedRequest::File {
@@ -306,8 +328,7 @@ pub(crate) fn resolve_request_with_file_exists(
         }
 
         if config.redirect_index_html {
-            let redirect_target =
-                index_alias_redirect_target(&page_base, config.page_url_style, &config.origin);
+            let redirect_target = page_location(&page_base, config.page_url_style, &config.origin);
             return ResolvedRequest::Redirect {
                 location: with_query_string(redirect_target, request_query),
             };
@@ -420,45 +441,17 @@ fn canonical_redirect_target(
         return None;
     }
 
-    let site_local_canonical = site_local_canonical_page_url(page_base, style);
-    if site_local_request_path == site_local_canonical {
-        None
-    } else {
-        Some(prefix_origin(
-            origin,
-            &percent_encode_url_path(&site_local_canonical),
-        ))
-    }
+    let site_local_canonical = canonical_page_path(page_base, style);
+    (site_local_request_path != site_local_canonical)
+        .then(|| prefix_origin(origin, &percent_encode_url_path(&site_local_canonical)))
 }
 
-fn site_local_canonical_page_url(page_base: &str, style: PageUrlStyle) -> String {
-    if page_base == "/" {
-        return String::from("/");
-    }
-
-    match style {
-        PageUrlStyle::TrailingSlash => format!("{page_base}/"),
-        PageUrlStyle::NoTrailingSlash | PageUrlStyle::Ignore => page_base.to_string(),
-    }
-}
-
-fn index_alias_redirect_target(page_base: &str, style: PageUrlStyle, origin: &str) -> String {
-    let site_local_target = match style {
-        PageUrlStyle::Ignore => directory_url(page_base),
-        PageUrlStyle::TrailingSlash | PageUrlStyle::NoTrailingSlash => {
-            site_local_canonical_page_url(page_base, style)
-        }
-    };
-
-    prefix_origin(origin, &percent_encode_url_path(&site_local_target))
-}
-
-fn directory_url(page_base: &str) -> String {
-    if page_base == "/" {
-        return String::from("/");
-    }
-
-    format!("{page_base}/")
+/// The public location of a decoded page path without a trailing slash.
+fn page_location(page_base: &str, style: PageUrlStyle, origin: &str) -> String {
+    prefix_origin(
+        origin,
+        &percent_encode_url_path(&canonical_page_path(page_base, style)),
+    )
 }
 
 fn with_query_string(base_location: String, query: Option<&str>) -> String {

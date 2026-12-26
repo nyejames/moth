@@ -35,11 +35,11 @@ use crate::compiler_frontend::headers::parse_file_headers::{
 use crate::compiler_frontend::headers::synthetic_content_header::content_constant_path;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
 use crate::compiler_frontend::paths::file_references::{
-    ResolvedFileReferenceOutcome, ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
+    ResolvedFileReferenceOutcome, ResolvedFileReferenceTable,
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
-use crate::compiler_frontend::source::{SourceDatabase, SourceId, SourceSpan};
+use crate::compiler_frontend::source::{LocalSpan, SourceDatabase, SourceId, SourceSpan};
 use crate::compiler_frontend::source_packages::match_package_prefix;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -67,16 +67,16 @@ pub(crate) struct SortedHeaders {
 
 /// Stage 0 resolved content-source targets for declaration ordering.
 ///
-/// WHAT: maps one prepared, non-dependency content-class path occurrence (the referencing `SourceId`
-/// plus the row's `PathSyntaxId` handle) to the exact graph key of that occurrence's resolved
-/// content source's synthetic `content` constant. Occurrences whose Stage 0 outcome is not a
-/// settled content target (missing, invalid, or unsupported) are absent, so ordering defers them.
+/// WHAT: maps one file-value occurrence that requested content (the referencing `SourceId` plus
+/// the row's `PathSyntaxId` handle) to the graph keys of its members' synthetic `content`
+/// constants. Occurrences whose Stage 0 outcome is not a settled selection (missing, invalid, or
+/// unsupported) are absent, so ordering defers them.
 /// WHY: an authored `@`-path is module-root-relative while header graph keys are logical
 /// (entry-root-relative) paths, so Stage 3 resolves content edges through the canonical resolved
 /// targets instead of re-deriving the authored spelling. The index is preparation and Stage 0
 /// owned data; it involves no expression parsing.
 pub(in crate::compiler_frontend) struct ContentSourceTargets {
-    targets: FxHashMap<(SourceId, PathSyntaxId), PathId>,
+    targets: FxHashMap<(SourceId, PathSyntaxId), Vec<PathId>>,
 }
 
 impl ContentSourceTargets {
@@ -96,35 +96,38 @@ impl ContentSourceTargets {
         let mut targets = FxHashMap::default();
 
         for reference in resolved_references.iter() {
-            let ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource {
-                source,
-            }) = &reference.outcome
-            else {
+            if !reference.class.requests_content()
+                || !matches!(reference.outcome, ResolvedFileReferenceOutcome::Files(_))
+            {
                 continue;
-            };
-            let Some(identity) = source_files.get(*source) else {
-                continue;
-            };
-            let logical_path = identity.logical_path;
-
-            targets.insert(
-                (reference.source_file, reference.path_syntax),
-                content_constant_path(logical_path, path_fork, string_table)?,
-            );
+            }
+            let mut constants = Vec::new();
+            for source in reference.outcome.content() {
+                if let Some(identity) = source_files.get(*source) {
+                    constants.push(content_constant_path(
+                        identity.logical_path,
+                        path_fork,
+                        string_table,
+                    )?);
+                }
+            }
+            targets.insert((reference.source_file, reference.path_syntax), constants);
         }
 
         Ok(Self { targets })
     }
 
-    /// The resolved content constant graph key for one content hint occurrence.
-    fn content_header_path(
+    /// The content constant graph keys for one content hint occurrence.
+    ///
+    /// An empty slice is a settled selection without members. `None` is an unsettled occurrence.
+    fn content_header_paths(
         &self,
         hint: &LocalDeclarationOrderingHint,
         referencing_file: SourceId,
-    ) -> Option<PathId> {
+    ) -> Option<&[PathId]> {
         self.targets
             .get(&(referencing_file, hint.occurrence()?))
-            .copied()
+            .map(Vec::as_slice)
     }
 }
 
@@ -287,11 +290,40 @@ impl<'a> DependencyGraph<'a> {
         // survive for the Stage 3 sort and Stage 4 prerequisites.
         let mut edges = Vec::with_capacity(header.local_ordering_hints.len());
         for hint in &header.local_ordering_hints {
-            let mut edge =
-                self.resolve_dependency_edge(header, source, hint, string_table, path_fork);
-            edge.fact = hint.fact();
-            edge.site = hint.occurrence_span();
-            edges.push(edge);
+            let own_path = [hint.path()];
+            let requested_paths =
+                if hint.origin() == LocalDeclarationOrderingHintOrigin::ContentSource {
+                    let Some(paths) = self
+                        .content_source_targets
+                        .content_header_paths(hint, source)
+                    else {
+                        edges.push(ResolvedDependencyEdge {
+                            site: hint.occurrence_span(),
+                            fact: hint.fact(),
+                            requested_path: hint.path(),
+                            resolved_path: None,
+                            span: hint.occurrence_span().or(header.name_span),
+                            source_order: None,
+                            kind: DependencyEdgeKind::MissingContentSource,
+                        });
+                        continue;
+                    };
+                    paths
+                } else {
+                    own_path.as_slice()
+                };
+            for &requested_path in requested_paths {
+                let mut edge = self.resolve_dependency_edge(
+                    header,
+                    hint,
+                    requested_path,
+                    string_table,
+                    path_fork,
+                );
+                edge.fact = hint.fact();
+                edge.site = hint.occurrence_span();
+                edges.push(edge);
+            }
         }
 
         let mut scratch = Vec::new();
@@ -329,17 +361,16 @@ impl<'a> DependencyGraph<'a> {
     fn resolve_dependency_edge(
         &self,
         header: &Header,
-        source: SourceId,
         hint: &LocalDeclarationOrderingHint,
+        requested_path: PathId,
         string_table: &StringTable,
         path_fork: &PathInternerFork,
     ) -> ResolvedDependencyEdge {
         // Stage 3 turns a retained local declaration-ordering hint into a sortable graph edge.
         // It consumes the typed hint rather than reconstructing the requested path from
-        // RetainedDependencyClause or source syntax. Content hints resolve their exact graph key
-        // through the Stage 0 resolved-reference table instead of re-deriving the authored
-        // spelling, so a module-relative authored occurrence still targets the canonical
-        // content constant.
+        // RetainedDependencyClause or source syntax. The caller expands a content hint to the
+        // graph keys Stage 0 resolved, so a module-relative authored occurrence still targets
+        // the canonical content constants.
         // Content-source hints carry the exact authored path span because synthetic `content`
         // headers intentionally have deferred path tables. Reading a generated header's token
         // stream here would reopen a detached path-table owner and can panic at the stage boundary.
@@ -350,27 +381,6 @@ impl<'a> DependencyGraph<'a> {
         } else {
             header.name_span
         };
-        let requested_path = if hint.origin() == LocalDeclarationOrderingHintOrigin::ContentSource {
-            let Some(resolved_path) = self
-                .content_source_targets
-                .content_header_path(hint, source)
-            else {
-                return ResolvedDependencyEdge {
-                    site: None,
-                    fact: OrderingFact::TypeValue,
-                    requested_path: hint.path(),
-                    resolved_path: None,
-                    span,
-                    source_order: None,
-                    kind: DependencyEdgeKind::MissingContentSource,
-                };
-            };
-
-            resolved_path
-        } else {
-            hint.path()
-        };
-
         let source_order =
             self.source_order_for_requested_path(requested_path, string_table, path_fork);
 
@@ -591,9 +601,7 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
         let mut sorted: Vec<Header> = Vec::with_capacity(graph.len());
         for path in graph.ordered_paths() {
             if !tracker.visited.contains(path) && !tracker.reported_cycle_nodes.contains(path) {
-                let diagnostic_span = graph
-                    .header_for_path(path)
-                    .and_then(|header| header.name_span);
+                let diagnostic_span = graph.header_for_path(path).map(declaration_site);
 
                 match visit_node(
                     *path,
@@ -658,6 +666,13 @@ pub(in crate::compiler_frontend) fn resolve_module_dependencies(
     })
 }
 
+/// Where a report points for one declaration. Prepared content has no name, so its file stands in.
+fn declaration_site(header: &Header) -> SourceSpan {
+    header
+        .name_span
+        .unwrap_or_else(|| SourceSpan::new(header.tokens.source(), LocalSpan::source_start()))
+}
+
 /// DFS visit for one module node, pushing clones into `sorted`.
 fn visit_node(
     node_path: PathId,
@@ -710,15 +725,16 @@ fn visit_node(
             let Some(header) = graph.header_for_path(&node) else {
                 continue;
             };
-            if header.name_span == diagnostic_span || labelled_spans.contains(&header.name_span) {
+            let site = declaration_site(header);
+            if diagnostic_span == Some(site) || labelled_spans.contains(&site) {
                 continue;
             }
             if labelled_spans.len() == project_config::MAX_CYCLE_PARTICIPANTS {
                 break;
             }
-            labelled_spans.push(header.name_span);
+            labelled_spans.push(site);
             diagnostic = diagnostic.with_label(
-                header.name_span,
+                Some(site),
                 Some(LabelDraftMessage::DependencyCycleParticipant),
             );
         }

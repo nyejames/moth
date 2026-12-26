@@ -7,8 +7,8 @@ use super::*;
 
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
-    ExplicitMothExtensionView, ExplicitSourceExtensionView, UnsupportedExternalExtensionView,
-    UnsupportedSourceFileKindView,
+    ExplicitMothExtensionView, ExplicitSourceExtensionView, MissingImportTargetView,
+    UnsupportedExternalExtensionView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
     InvalidConfigCode, InvalidConfigView, InvalidDependencyClauseView,
@@ -148,7 +148,7 @@ fn rejects_reserved_project_globals_module_folder_at_entry_root() {
 
 #[test]
 fn rejects_reserved_project_globals_source_file_at_entry_root() {
-    for file in ["project.moth", "Project.moth", "PROJECT.mtf"] {
+    for file in ["project.moth", "Project.moth", "PROJECT.moth"] {
         assert_claims_reserved_project_name(
             |root| {
                 fs::write(root.join(file), "x ~= 1\n").expect("should write reserved source file");
@@ -240,7 +240,6 @@ fn source_package_rejects_exact_reserved_project_globals_dependency() {
 
     with_namespace_resolution(
         &config,
-        &resolver,
         &source_packages,
         Some("builder/helper"),
         |namespace_set,
@@ -331,36 +330,6 @@ fn rejects_moth_file_and_folder_collision_in_same_directory() {
         "ui.moth + UI/ collision should be rejected"
     );
     let failure = result.expect_err("checked above");
-    assert_config_failure(failure, InvalidConfigCode::SourceFileFolderCollision);
-}
-
-#[test]
-fn rejects_template_file_and_folder_collision_in_same_directory() {
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-    fs::create_dir_all(root.join("src/ui")).expect("should create src/ui");
-    fs::write(root.join("src/ui/@entry.moth"), "x ~= 1\n").expect("should write entry");
-    fs::write(root.join("src/ui.mtf"), "template\n").expect("should write colliding file");
-    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").expect("should write config");
-
-    let mut config = Config::new(root.clone());
-    let style_directives = test_style_directives();
-    parse_project_config_for_test(
-        &mut config,
-        &root.join(settings::CONFIG_FILE_NAME),
-        &style_directives,
-    )
-    .expect("config should parse");
-
-    let mut string_table = StringTable::new();
-    let failure = super::build_project_path_resolver(
-        &config,
-        &crate::builder_surface::SourcePackageRegistry::default(),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
-        &mut string_table,
-    )
-    .expect_err("ui.mtf + ui/ collision should be rejected");
-
     assert_config_failure(failure, InvalidConfigCode::SourceFileFolderCollision);
 }
 
@@ -529,7 +498,7 @@ fn unsupported_js_import_without_provider_reports_moth_import_0021() {
         },
         &config,
         &crate::builder_surface::SourcePackageRegistry::default(),
-        resolver.source_file_kinds(),
+        &crate::builder_surface::SourceFileKindRegistry::default(),
         &empty_providers,
         &mut source_string_table,
     )
@@ -646,8 +615,7 @@ fn direct_moth_template_extension_dependency_reports_moth_import_0024() {
     )
     .expect("config should parse");
 
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let failure = discover_modules_for_test(&config, &resolver, &style_directives);
 
@@ -676,7 +644,11 @@ fn moth_template_files_are_reachable_without_dependency_scanning() {
     )
     .expect("should write config");
 
-    fs::write(src.join("@entry.moth"), "@intro\n[:ok]\n").expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "title #= @intro.mtf::Content\n[:ok]\n",
+    )
+    .expect("should write entry");
     fs::write(src.join("intro.mtf"), "@missing\n").expect("should write moth template file");
 
     let mut config = Config::new(root.clone());
@@ -688,8 +660,7 @@ fn moth_template_files_are_reachable_without_dependency_scanning() {
     )
     .expect("config should parse");
 
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -731,8 +702,7 @@ fn unreferenced_moth_template_file_under_entry_root_is_ignored() {
     )
     .expect("config should parse");
 
-    let source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -811,7 +781,11 @@ fn indexed_module_inventory_includes_referenced_markdown_without_scanning_its_bo
     )
     .expect("should write config");
 
-    fs::write(src.join("@entry.moth"), "@intro\n[:ok]\n").expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "title #= @intro.md::Content\n[:ok]\n",
+    )
+    .expect("should write entry");
     fs::write(src.join("intro.md"), "@missing\n").expect("should write markdown file");
 
     let mut config = Config::new(root.clone());
@@ -823,9 +797,7 @@ fn indexed_module_inventory_includes_referenced_markdown_without_scanning_its_bo
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -856,7 +828,11 @@ fn indexed_module_inventory_excludes_unrelated_module_root_from_markdown_owner()
     )
     .expect("should write config");
 
-    fs::write(src.join("@entry.moth"), "@intro\n[:ok]\n").expect("should write entry");
+    fs::write(
+        src.join("@entry.moth"),
+        "title #= @intro.md::Content\n[:ok]\n",
+    )
+    .expect("should write entry");
     fs::write(src.join("intro.md"), "hello\n").expect("should write markdown file");
     fs::write(src.join("other/@mod.moth"), "$export\nx #= 1\n")
         .expect("should write other module root");
@@ -870,9 +846,7 @@ fn indexed_module_inventory_excludes_unrelated_module_root_from_markdown_owner()
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -916,9 +890,7 @@ fn indexed_module_inventory_ignores_unreferenced_markdown_file() {
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let modules = successful_compilation_value(discover_modules_for_test(
         &config,
@@ -959,9 +931,7 @@ fn indexed_module_inventory_rejects_direct_markdown_extension_dependency() {
     )
     .expect("config should parse");
 
-    let mut source_file_kinds = crate::builder_surface::SourceFileKindRegistry::new();
-    source_file_kinds.register(crate::builder_surface::OptionalSourceKind::PlainMarkdown);
-    let resolver = configured_resolver_with_source_file_kinds(&config, &source_file_kinds);
+    let resolver = configured_resolver(&config);
 
     let failure = discover_modules_for_test(&config, &resolver, &style_directives);
 
@@ -993,7 +963,7 @@ fn indexed_module_inventory_rejects_direct_markdown_extension_dependency() {
 }
 
 #[test]
-fn indexed_module_inventory_rejects_unsupported_markdown_dependency() {
+fn extensionless_dependency_ignores_same_stem_content_files() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
     let src = root.join("src");
@@ -1007,6 +977,7 @@ fn indexed_module_inventory_rejects_unsupported_markdown_dependency() {
 
     fs::write(src.join("@entry.moth"), "@intro\n[:ok]\n").expect("should write entry");
     fs::write(src.join("intro.md"), "hello\n").expect("should write markdown file");
+    fs::write(src.join("intro.mtf"), "hello\n").expect("should write moth template file");
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();
@@ -1020,31 +991,9 @@ fn indexed_module_inventory_rejects_unsupported_markdown_dependency() {
 
     let failure = discover_modules_for_test(&config, &resolver, &style_directives);
 
-    let diagnostic = first_error_diagnostic(&failure);
-    assert_eq!(
-        diagnostic.descriptor().code,
-        "MOTH-IMPORT-0025",
-        "expected unsupported source file kind diagnostic, got {}",
-        diagnostic.descriptor().code
-    );
-    let facts = diagnostic
-        .family_view::<UnsupportedSourceFileKindView>()
-        .expect("unsupported source file kind should retain typed path facts");
-    let (report, _) = diagnosed_reports(&failure)
-        .iter_severity(DiagnosticSeverity::Error)
-        .next()
-        .expect("unsupported source file kind should retain its error report");
-    let context = DiagnosticRenderContext::for_report(report);
-    assert_eq!(
-        context.render_path(facts.path),
-        "intro",
-        "unexpected dependency path in unsupported source file kind diagnostic"
-    );
-    assert_eq!(
-        context.string_table.resolve(facts.extension),
-        "md",
-        "unexpected extension in unsupported source file kind diagnostic"
-    );
+    first_error_diagnostic(&failure)
+        .family_view::<MissingImportTargetView>()
+        .expect("content files declare no names to depend on");
     assert_primary_span_text(&failure, &src.join("@entry.moth"), "@intro");
 }
 
@@ -1054,12 +1003,10 @@ fn indexed_module_inventory_rejects_unsupported_markdown_dependency() {
 /// indexes as production, so reserved-claim validation is exercised without a second traversal.
 fn build_namespace_set_for_test(
     config: &Config,
-    resolver: &ProjectPathResolver,
     source_packages: &crate::builder_surface::SourcePackageRegistry,
 ) -> Result<ModuleNamespaceSet, PreparedFailure> {
     build_namespace_set_with_routes_for_test(
         config,
-        resolver,
         source_packages,
         &ExternalPackageRegistry::new(),
         &[],
@@ -1073,7 +1020,6 @@ fn build_namespace_set_for_test(
 /// the same index production consumes, so the test never invents an identity.
 fn build_namespace_set_with_routes_for_test(
     config: &Config,
-    resolver: &ProjectPathResolver,
     source_packages: &crate::builder_surface::SourcePackageRegistry,
     external_packages: &ExternalPackageRegistry,
     claims: &[(&str, ModuleRootRole, &str)],
@@ -1089,7 +1035,7 @@ fn build_namespace_set_with_routes_for_test(
         },
         config,
         source_packages,
-        resolver.source_file_kinds(),
+        &crate::builder_surface::SourceFileKindRegistry::default(),
         &external_import_providers,
         &mut string_table,
     )
@@ -1100,7 +1046,7 @@ fn build_namespace_set_with_routes_for_test(
         super::source_package_discovery::build_source_package_boundary_indexes(
             source_packages,
             None,
-            resolver.source_file_kinds(),
+            &crate::builder_surface::SourceFileKindRegistry::default(),
             &external_import_providers,
             &mut string_table,
         )
@@ -1235,9 +1181,8 @@ fn registered_source_package_rejects_importable_claims_below_reserved_package_ro
             &style_directives,
         )
         .expect("config should parse");
-        let resolver = configured_resolver(&config);
 
-        let failure = build_namespace_set_for_test(&config, &resolver, &source_packages)
+        let failure = build_namespace_set_for_test(&config, &source_packages)
             .err()
             .unwrap_or_else(|| panic!("{case}: package reserved-root claim must be rejected"));
         assert_reserved_package_claim_failure(failure, expected_root, expected_source_suffix);
@@ -1277,9 +1222,8 @@ fn compiler_shipped_package_reserved_claim_reports_a_damaged_set() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
 
-    let result = build_namespace_set_for_test(&config, &resolver, &source_packages);
+    let result = build_namespace_set_for_test(&config, &source_packages);
     let Err(failure) = result else {
         panic!("a shipped registration's reserved-root claim must fail");
     };
@@ -1340,9 +1284,8 @@ fn registered_source_package_keeps_entry_only_reserved_directory_legal() {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
 
-    build_namespace_set_for_test(&config, &resolver, &source_packages)
+    build_namespace_set_for_test(&config, &source_packages)
         .expect("entry-only reserved-name modules publish no importable claim");
 }
 
@@ -1400,7 +1343,6 @@ struct RouteNamespaceFixture {
     _temporary_directory: tempfile::TempDir,
     root: PathBuf,
     config: Config,
-    resolver: ProjectPathResolver,
 }
 
 /// Write one project tree and parse its config for route-namespace tests.
@@ -1430,12 +1372,10 @@ fn route_namespace_fixture(files: &[(&str, &str)]) -> RouteNamespaceFixture {
         &style_directives,
     )
     .expect("config should parse");
-    let resolver = configured_resolver(&config);
     RouteNamespaceFixture {
         _temporary_directory: temporary_directory,
         root,
         config,
-        resolver,
     }
 }
 
@@ -1461,7 +1401,6 @@ fn unreferenced_facade_route_colliding_with_a_same_module_source_is_rejected() {
     ]);
     let result = build_namespace_set_with_routes_for_test(
         &fixture.config,
-        &fixture.resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &ExternalPackageRegistry::new(),
         &[("vendor/forms", ModuleRootRole::Support, "x")],
@@ -1481,7 +1420,6 @@ fn facade_route_colliding_case_only_with_a_same_module_source_is_rejected() {
     ]);
     let result = build_namespace_set_with_routes_for_test(
         &fixture.config,
-        &fixture.resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &ExternalPackageRegistry::new(),
         &[("vendor/forms", ModuleRootRole::Support, "X")],
@@ -1504,7 +1442,6 @@ fn ambiguous_support_basenames_do_not_publish_route_entries() {
     ]);
     build_namespace_set_with_routes_for_test(
         &fixture.config,
-        &fixture.resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &ExternalPackageRegistry::new(),
         &[
@@ -1532,7 +1469,6 @@ fn facade_route_overlapping_a_source_package_prefix_is_rejected() {
         .expect("source package should register");
     let result = build_namespace_set_with_routes_for_test(
         &fixture.config,
-        &fixture.resolver,
         &source_packages,
         &ExternalPackageRegistry::new(),
         &[("a", ModuleRootRole::Normal, "shared")],
@@ -1554,7 +1490,6 @@ fn facade_route_sharing_a_private_folder_spelling_stays_legal() {
     ]);
     build_namespace_set_with_routes_for_test(
         &fixture.config,
-        &fixture.resolver,
         &crate::builder_surface::SourcePackageRegistry::default(),
         &ExternalPackageRegistry::new(),
         &[("child", ModuleRootRole::Normal, "forms")],

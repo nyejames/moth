@@ -14,7 +14,6 @@ use super::super::{
 };
 use super::ModuleMaterialisationInput;
 use super::artefact_emit::{ModuleMaterialisationContext, check_materialisation_row_identity};
-use super::frozen_file_references::StableResolvedFileReferenceOutcome;
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::stable_types::GeneratedFoldedValueMaterialiser;
@@ -28,10 +27,7 @@ use crate::compiler_frontend::ast::const_values::store::{
 use crate::compiler_frontend::ast::expressions::expression_store::ExpressionOperationView;
 use crate::compiler_frontend::ast::generic_bounds::evidence_for_type;
 use crate::compiler_frontend::ast::module_ast::environment::builder::import_projection::values::materialize_owned_folded_string;
-use crate::compiler_frontend::ast::module_ast::scope_context::{
-    FrozenResolvedFileReference, FrozenResolvedFileReferenceOutcome,
-    Stage0ResolvedFileReferenceOutcome,
-};
+use crate::compiler_frontend::ast::module_ast::scope_context::Stage0FileReference;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTraitIdentity, CanonicalTypeIdentity,
@@ -66,8 +62,8 @@ use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistr
 use crate::compiler_frontend::module_compilation::generated::install_generated_request_contracts;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
+    ResolvedFileMember, ResolvedFileReference, ResolvedFileReferenceOutcome,
+    ResolvedFileReferenceTable, ResourceSourceId,
 };
 use crate::compiler_frontend::paths::module_resources::{ModuleResourceTable, ResourceId};
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
@@ -92,8 +88,8 @@ use crate::compiler_frontend::symbols::path_interner::{
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tests::parse_support::{
-    parse_single_file_ast_build_result, parse_single_file_ast_build_result_with_path,
-    tokenize_source_for_test,
+    CONTENT_FILE, URL_FILE, content_outcome, parse_single_file_ast_build_result,
+    parse_single_file_ast_build_result_with_path, tokenize_source_for_test, url_outcome,
 };
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenRange, TokenTag, TokenViewError,
@@ -101,7 +97,7 @@ use crate::compiler_frontend::tokenizer::tokens::{
 };
 use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
-use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::grammar::{NumericExponentSign, NumericLiteralKind, NumericLiteralSign};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
@@ -109,6 +105,33 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Rows captured with one generic body, in first-reference order.
+fn frozen_rows(facts: &Stage0ResolutionFacts) -> Vec<&ResolvedFileReference<PublicFoldedValue>> {
+    match facts {
+        Stage0ResolutionFacts::FrozenGeneric(references) => references.iter().collect(),
+        Stage0ResolutionFacts::Ordinary { .. } => panic!("a captured body retains frozen rows"),
+    }
+}
+
+/// The one file selected by a captured reference.
+///
+/// A requester has its own resource registry, so no captured row may keep a donor handle.
+fn frozen_member(
+    facts: &Stage0ResolutionFacts,
+    source: SourceId,
+    path_syntax: PathSyntaxId,
+) -> &ResolvedFileMember<PublicFoldedValue> {
+    let Some(Stage0FileReference::Frozen(reference)) = facts.lookup(source, path_syntax) else {
+        panic!("the body should retain a frozen path row");
+    };
+    let ResolvedFileReferenceOutcome::Files(members) = &reference.outcome else {
+        panic!("the captured path should select a file: {reference:?}");
+    };
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].resource, None);
+    &members[0]
+}
 
 fn token_span() -> LocalSpan {
     LocalSpan::source_start()
@@ -213,7 +236,7 @@ fn capture_test_body(
 ) -> StableBodySyntax {
     let source_file_id = original.source();
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     for (path_syntax, _) in original
         .path_syntax_table()
         .expect("test fixture should expose its path table")
@@ -223,16 +246,8 @@ fn capture_test_body(
             .push(ResolvedFileReference {
                 source_file: source_file_id,
                 path_syntax,
-                class: PreparedFileReferenceClass::ResourceFile,
-                outcome: ResolvedFileReferenceOutcome::Target(
-                    ResolvedFileReferenceTarget::ResourceSource {
-                        source: crate::compiler_frontend::paths::file_references::ResourceSourceId::from_index(0),
-                        owner_relative_path: PortableResourcePath::from_relative_logical_path(
-                            Path::new("assets/test.svg"),
-                        )
-                        .expect("test resource path is portable"),
-                    },
-                ),
+                class: URL_FILE,
+                outcome: url_outcome("assets/test.svg", Some(ResourceSourceId::from_index(0))),
             })
             .expect("test path rows should be unique");
     }
@@ -332,19 +347,18 @@ fn direct_content_body_fixture() -> (
         .finish()
         .expect("canonical content fixture should finish");
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     resolved_references
         .push(ResolvedFileReference {
             source_file: body_file_id,
             path_syntax: path_id,
-            class: PreparedFileReferenceClass::ContentSource,
-            outcome: ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ContentSource {
-                    source: source_files
-                        .get_by_canonical_path(Path::new("@private.mtf"))
-                        .expect("content fixture target identity should be registered")
-                        .id,
-                },
+            class: CONTENT_FILE,
+            outcome: content_outcome(
+                "private.mtf",
+                source_files
+                    .get_by_canonical_path(Path::new("@private.mtf"))
+                    .expect("content fixture target identity should be registered")
+                    .id,
             ),
         })
         .expect("content fixture path rows should be unique");
@@ -394,9 +408,13 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         },
     )
     .expect("ordinary content value should be captured before freezing");
-    let StableResolvedFileReferenceOutcome::Content {
-        value: PublicFoldedValue::String(value),
-    } = &frozen.resolved_file_references[0].outcome
+    let path_id = frozen_rows(&frozen.resolution_facts)[0].path_syntax;
+    let Some(PublicFoldedValue::String(value)) = &frozen_member(
+        &frozen.resolution_facts,
+        frozen.canonical_donor_file_id(),
+        path_id,
+    )
+    .content
     else {
         panic!("content fixture should retain a folded content value");
     };
@@ -414,19 +432,15 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
     let generated_source_file = path_fork
         .try_intern_portable_path("@mod.moth", &mut generated_table)
         .expect("test path fits");
-    let path_id = frozen.resolved_file_references[0].path_syntax;
     let materialised = frozen
         .materialise(generated_source_file, &mut path_fork)
         .expect("frozen content body should materialise");
-    let Stage0ResolvedFileReferenceOutcome::Content {
-        logical_path: None,
-        value: Some(PublicFoldedValue::String(value)),
-    } = materialised
-        .resolution_facts
-        .lookup(frozen.canonical_donor_file_id(), path_id)
-        .expect("materialised content row should be readable")
-        .expect("materialised content row should be retained")
-        .outcome
+    let Some(PublicFoldedValue::String(value)) = &frozen_member(
+        &materialised.resolution_facts,
+        frozen.canonical_donor_file_id(),
+        path_id,
+    )
+    .content
     else {
         panic!("materialised content row should carry its folded value");
     };
@@ -499,42 +513,6 @@ fn missing_content_fold_fails_loudly_during_capture() {
 }
 
 #[test]
-fn non_content_fold_fails_loudly_during_capture() {
-    let (body, source_file, path_fork, source_table, facts, _, _) = direct_content_body_fixture();
-    let body = body_view(&body, source_file);
-    let donor_identity = SharedDonorIdentity::freeze(&source_table);
-    let error = match StableBodySyntax::capture(
-        &body,
-        source_file,
-        &path_fork,
-        Some(&donor_identity),
-        StableBodyCaptureFacts {
-            qualified_references: &[],
-            stage0_resolution_facts: Some(&facts),
-            frozen_identity_handle: FrozenIdentityHandle::new(),
-        },
-        &|_| {
-            Ok(PublicFoldedValue::FixedScalar(
-                FixedScalarValue::signed(FixedScalar::I32, 7).expect("7 fits I32"),
-            ))
-        },
-    ) {
-        Ok(_) => panic!("capture must reject a scalar content value"),
-        Err(error) => error,
-    };
-    let PreparedFailure::Infrastructure(errors) = error else {
-        panic!("expected infrastructure failure, got {error:?}");
-    };
-    let error = errors.primary;
-    assert!(
-        error.message.contains(
-            "synthetic content constant did not retain a portable String or open template"
-        ),
-        "unexpected content capture error: {error:?}"
-    );
-}
-
-#[test]
 fn frozen_body_preserves_donor_range_and_path_spelling() {
     let mut source_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
@@ -554,7 +532,7 @@ fn frozen_body_preserves_donor_range_and_path_spelling() {
     let generated_source_file = generated_path_fork
         .try_intern_portable_path("src/@mod.moth", &mut generated_table)
         .expect("test path fits");
-    let path_id = frozen.resolved_file_references[0].path_syntax;
+    let path_id = frozen_rows(&frozen.resolution_facts)[0].path_syntax;
     let materialised = frozen
         .materialise(generated_source_file, &mut generated_path_fork)
         .expect("frozen body should materialise");
@@ -573,7 +551,7 @@ fn frozen_body_preserves_donor_range_and_path_spelling() {
             .resolution_facts()
             .expect("materialised body should retain Stage 0 facts")
             .lookup(SourceId::COMPILATION_ROOT, path_id)
-            .is_ok(),
+            .is_some(),
         "materialised facts must accept the same concrete donor identity",
     );
 
@@ -712,7 +690,7 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
         .finish()
         .expect("canonical path fixture should finish");
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     for (path_syntax, owner_relative_path) in [
         (first_donor_path, "assets/first.svg"),
         (_unreferenced_donor_path, "assets/unused.svg"),
@@ -722,16 +700,8 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
             .push(ResolvedFileReference {
                 source_file: SourceId::from_index(0),
                 path_syntax,
-                class: PreparedFileReferenceClass::ResourceFile,
-                outcome: ResolvedFileReferenceOutcome::Target(
-                    ResolvedFileReferenceTarget::ResourceSource {
-                        source: crate::compiler_frontend::paths::file_references::ResourceSourceId::from_index(0),
-                        owner_relative_path: PortableResourcePath::from_relative_logical_path(
-                            Path::new(owner_relative_path),
-                        )
-                        .expect("remapping fixture resource path should be portable"),
-                    },
-                ),
+                class: URL_FILE,
+                outcome: url_outcome(owner_relative_path, Some(ResourceSourceId::from_index(0))),
             })
             .expect("remapping fixture path rows should be unique");
     }
@@ -759,9 +729,8 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
     )
     .expect("remapping fixture body should freeze");
 
-    let retained_ids = frozen
-        .resolved_file_references
-        .iter()
+    let retained_ids = frozen_rows(&frozen.resolution_facts)
+        .into_iter()
         .map(|reference| reference.path_syntax)
         .collect::<Vec<_>>();
     let captured_token_ids = (0..original.len())
@@ -804,7 +773,6 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
                 .resolution_facts()
                 .expect("materialised body should retain Stage 0 facts")
                 .lookup(materialised_owner, *path_id)
-                .expect("materialised facts should accept the donor handle")
                 .is_some(),
             "every parser path handle must resolve in the retained donor facts",
         );
@@ -814,25 +782,17 @@ fn frozen_body_preserves_multiple_referenced_canonical_path_expressions() {
             .resolution_facts()
             .expect("materialised body should retain Stage 0 facts")
             .lookup(materialised_owner, _unreferenced_donor_path)
-            .expect("materialised facts should accept the donor owner")
             .is_none(),
         "unreferenced donor rows must not be retained in generic facts",
     );
     let resolve_resource = |path_id| {
-        let reference = materialised_body
+        let facts = materialised_body
             .resolution_facts()
-            .expect("materialised body should retain Stage 0 facts")
-            .lookup(materialised_owner, path_id)
-            .expect("materialised facts should accept a donor handle")
-            .expect("materialised facts should retain each referenced row");
-        let Stage0ResolvedFileReferenceOutcome::Resource {
-            owner_relative_path,
-            ..
-        } = reference.outcome
-        else {
-            panic!("remapping fixture should retain resource outcomes");
-        };
-        owner_relative_path.as_str().to_owned()
+            .expect("materialised body should retain Stage 0 facts");
+        frozen_member(facts, materialised_owner, path_id)
+            .owner_relative_path
+            .as_str()
+            .to_owned()
     };
     assert_eq!(
         resolve_resource(retained_ids[0]),
@@ -885,7 +845,7 @@ fn repeated_spellings_share_one_frozen_string_entry() {
         &source_table,
     );
     assert_eq!(
-        frozen.resolved_file_references.len(),
+        frozen_rows(&frozen.resolution_facts).len(),
         1,
         "repeated path spellings should retain one compact donor reference row",
     );
@@ -1001,10 +961,7 @@ fn a_materialised_body_with_only_a_path_identity_is_rejected() {
         None,
         source_file,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::new(path_fork.snapshot_table())),
             source_string_table: None,
@@ -1051,10 +1008,7 @@ fn canonical_string_only_donors_borrow_identity_without_retaining_file_tokens() 
         None,
         source_file,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_string_table.freeze())),
@@ -1158,10 +1112,7 @@ fn malformed_materialised_donor_text_handle_is_infrastructure_failure() {
         None,
         source_file,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(empty_donor_strings.freeze())),
@@ -1224,10 +1175,7 @@ fn donor_numeric_literal_text_renders_through_borrowed_origin() {
         None,
         source_file,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
@@ -1403,10 +1351,7 @@ fn a_segmented_donor_body_borrows_its_source_sequence() {
         Some(sequence),
         PathId::ROOT,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
@@ -1521,10 +1466,7 @@ fn donor_path_handles_render_through_borrowed_origin() {
         None,
         PathId::ROOT,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: Some(Arc::clone(&donor_path_table)),
             source_string_table: Some(Arc::new(donor_strings.freeze())),
@@ -2334,21 +2276,13 @@ fn resource_body_materialisation_fixture() -> ResourceBodyMaterialisationFixture
         template.body_tokens = Some(body_view(&body_owner, declaration_path));
         (body_source_file, path_id)
     };
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     resolved_references
         .push(ResolvedFileReference {
             source_file: body_source_file,
             path_syntax: body_path_syntax,
-            class: PreparedFileReferenceClass::ResourceFile,
-            outcome: ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ResourceSource {
-                    source: crate::compiler_frontend::paths::file_references::ResourceSourceId::from_index(0),
-                    owner_relative_path: PortableResourcePath::from_relative_logical_path(
-                        Path::new("assets/logo.svg"),
-                    )
-                    .expect("resource path should be portable"),
-                },
-            ),
+            class: URL_FILE,
+            outcome: url_outcome("assets/logo.svg", Some(ResourceSourceId::from_index(0))),
         })
         .expect("test body path rows should be unique");
     build_result
@@ -2721,21 +2655,13 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
         let body = body_builder
             .finish()
             .expect("collision fixture source tokens should finish");
-        let mut resolved_references = ResolvedFileReferenceTable::new();
+        let mut resolved_references = ResolvedFileReferenceTable::default();
         resolved_references
             .push(ResolvedFileReference {
                 source_file: SourceId::from_index(0),
                 path_syntax: path_id,
-                class: PreparedFileReferenceClass::ResourceFile,
-                outcome: ResolvedFileReferenceOutcome::Target(
-                    ResolvedFileReferenceTarget::ResourceSource {
-                        source: crate::compiler_frontend::paths::file_references::ResourceSourceId::from_index(0),
-                        owner_relative_path: PortableResourcePath::from_relative_logical_path(
-                            Path::new(relative_path),
-                        )
-                        .expect("collision fixture resource path should be portable"),
-                    },
-                ),
+                class: URL_FILE,
+                outcome: url_outcome(relative_path, Some(ResourceSourceId::from_index(0))),
             })
             .expect("collision fixture path rows should be unique");
         let facts =
@@ -2761,11 +2687,7 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
             },
         )
         .expect("collision fixture body should freeze");
-        let path_syntax_id = frozen
-            .resolved_file_references
-            .first()
-            .expect("collision fixture should retain one path row")
-            .path_syntax;
+        let path_syntax_id = frozen_rows(&frozen.resolution_facts)[0].path_syntax;
         let owner_path_fork = path_fork;
         let owner_string_table = source_table;
         (frozen, path_syntax_id, owner_path_fork, owner_string_table)
@@ -2801,20 +2723,13 @@ fn materialised_generic_bodies_keep_colliding_path_facts_separate() {
     let second_body = materialise((second_frozen, second_path_fork, second_string_table));
 
     let target_path = |body: &GenericFunctionBody, path_id: PathSyntaxId| {
-        let reference = body
+        let facts = body
             .resolution_facts()
-            .expect("materialised body should carry its Stage 0 facts")
-            .lookup(body.donor_source_id(), path_id)
-            .expect("materialised body facts should accept its donor handle")
-            .expect("materialised body should retain its path row");
-        let Stage0ResolvedFileReferenceOutcome::Resource {
-            owner_relative_path,
-            ..
-        } = reference.outcome
-        else {
-            panic!("collision fixture should retain resource outcomes");
-        };
-        owner_relative_path.as_str().to_owned()
+            .expect("materialised body should carry its Stage 0 facts");
+        frozen_member(facts, body.donor_source_id(), path_id)
+            .owner_relative_path
+            .as_str()
+            .to_owned()
     };
 
     assert_eq!(
@@ -2890,16 +2805,11 @@ fn frozen_resource_body_captures_resolved_subset_before_materialisation() {
         .first()
         .expect("the frozen context should retain one generic artefact");
     assert_eq!(
-        artefact.body.resolved_file_references.len(),
-        1,
-        "freezing should retain the body's referenced path row before materialisation",
-    );
-    assert_eq!(
         artefact.body.canonical_donor_file_id(),
         SourceId::COMPILATION_ROOT,
         "the frozen body should retain its canonical donor source owner",
     );
-    let [reference] = artefact.body.resolved_file_references.as_ref() else {
+    let [reference] = frozen_rows(&artefact.body.resolution_facts)[..] else {
         panic!("the frozen body should retain one resolved-reference row");
     };
     assert_eq!(
@@ -2907,15 +2817,16 @@ fn frozen_resource_body_captures_resolved_subset_before_materialisation() {
         PathSyntaxId::try_from_index(0).expect("compact path handle fits"),
         "the captured resolved row must use the compact path handle",
     );
-    assert_eq!(reference.class, PreparedFileReferenceClass::ResourceFile);
-    let StableResolvedFileReferenceOutcome::Resource {
-        owner_relative_path,
-    } = &reference.outcome
-    else {
-        panic!("the frozen body should retain a resource outcome");
-    };
+    assert_eq!(reference.class, URL_FILE);
     assert_eq!(
-        owner_relative_path, "assets/logo.svg",
+        frozen_member(
+            &artefact.body.resolution_facts,
+            reference.source_file,
+            reference.path_syntax,
+        )
+        .owner_relative_path
+        .as_str(),
+        "assets/logo.svg",
         "the frozen body must retain the resolved resource path without materialising",
     );
 }
@@ -3248,98 +3159,24 @@ fn requester_template_identity_index_is_exact_and_rejects_duplicate_bodies() {
     );
 }
 
-fn frozen_resource_reference(
-    path_syntax: PathSyntaxId,
-    owner_relative_path: &str,
-) -> FrozenResolvedFileReference {
-    FrozenResolvedFileReference {
-        path_syntax,
-        class: PreparedFileReferenceClass::ResourceFile,
-        outcome: FrozenResolvedFileReferenceOutcome::Resource {
-            owner_relative_path: PortableResourcePath::from_relative_logical_path(Path::new(
-                owner_relative_path,
-            ))
-            .expect("frozen refusal fixture resource path should be portable"),
-        },
-    }
-}
-
 #[test]
-fn frozen_generic_rejects_absent_path_handle() {
-    let error = match Stage0ResolutionFacts::frozen_generic(
-        SourceId::COMPILATION_ROOT,
-        vec![frozen_resource_reference(
-            PathSyntaxId::NONE,
-            "assets/missing.svg",
-        )],
-    ) {
-        Ok(_) => panic!("frozen generic facts must reject an absent path handle"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        &*error.message,
-        "frozen generic resolved-reference row has an absent PathSyntaxId marker"
-    );
-}
-
-#[test]
-fn ordinary_stage0_lookup_returns_empty_for_unknown_row() {
-    let facts = Stage0ResolutionFacts::ordinary(
-        ResolvedFileReferenceTable::new(),
-        SourceDatabase::empty().into(),
-    );
-    assert!(
-        facts
-            .lookup(SourceId::COMPILATION_ROOT, PathSyntaxId::NONE)
-            .expect("ordinary Stage 0 lookup with its declaring SourceId should succeed")
-            .is_none(),
-        "ordinary Stage 0 lookup for an unknown row should return no view",
-    );
-}
-
-#[test]
-fn frozen_generic_lookup_requires_retained_owner() {
+fn frozen_lookup_is_scoped_to_the_retained_source() {
     let owner = SourceId::COMPILATION_ROOT;
-    let facts = Stage0ResolutionFacts::frozen_generic(owner, Vec::new())
-        .expect("empty frozen facts should build");
+    let path_syntax = PathSyntaxId::try_from_index(0).expect("compact path handle fits");
+    let mut references = ResolvedFileReferenceTable::default();
+    references
+        .push(ResolvedFileReference {
+            source_file: owner,
+            path_syntax,
+            class: URL_FILE,
+            outcome: url_outcome("assets/logo.svg", None),
+        })
+        .expect("the first row should be unique");
+    let facts = Stage0ResolutionFacts::FrozenGeneric(references);
+    assert!(facts.lookup(owner, path_syntax).is_some());
     assert!(
-        facts
-            .lookup(owner, PathSyntaxId::NONE)
-            .expect("frozen lookup with its owner should succeed")
-            .is_none(),
-        "frozen lookup with the retained owner should remain valid",
-    );
-    assert!(
-        facts
-            .lookup(SourceId::from_index(7), PathSyntaxId::NONE)
-            .is_err(),
-        "frozen lookup must reject a non-owning SourceId so donor and requester stay distinct",
-    );
-}
-
-#[test]
-fn frozen_generic_rejects_duplicate_path_handle() {
-    let mut path_syntax = PathSyntaxTable::new();
-    let path_id = path_syntax
-        .try_push_for_source(
-            PathId::ROOT,
-            SourceId::COMPILATION_ROOT,
-            LocalSpan::source_start(),
-        )
-        .expect("test path syntax row should fit");
-    let error = match Stage0ResolutionFacts::frozen_generic(
-        SourceId::COMPILATION_ROOT,
-        vec![
-            frozen_resource_reference(path_id, "assets/first.svg"),
-            frozen_resource_reference(path_id, "assets/second.svg"),
-        ],
-    ) {
-        Ok(_) => panic!("frozen generic facts must reject duplicate path handles"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        &*error.message,
-        "frozen generic resolved-reference table contains duplicate path handles"
+        facts.lookup(SourceId::from_index(7), path_syntax).is_none(),
+        "a requester source with the same path handle must not read the donor row"
     );
 }
 
@@ -3591,10 +3428,7 @@ fn materialised_body_declaration_cursor_translates_colliding_symbol_payloads() {
         None,
         source_file,
         MaterialisedDonorContext {
-            resolution_facts: Arc::new(
-                Stage0ResolutionFacts::frozen_generic(source, Vec::new())
-                    .expect("empty frozen facts should be valid"),
-            ),
+            resolution_facts: Arc::new(Stage0ResolutionFacts::FrozenGeneric(Default::default())),
             frozen_identity_handle: FrozenIdentityHandle::new(),
             source_path_table: None,
             source_string_table: Some(Arc::new(donor_strings.freeze())),
@@ -4211,7 +4045,6 @@ pub(super) fn parse_closure_files(
         root.clone(),
         root,
         PreparedSourcePackageRoots::default(),
-        &crate::builder_surface::SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
     let entry = &canonical_files[0];

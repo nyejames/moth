@@ -408,7 +408,6 @@ impl FrontendProject {
             canonical_project_root.clone(),
             canonical_entry_root,
             PreparedSourcePackageRoots::default(),
-            &crate::builder_surface::SourceFileKindRegistry::default(),
             ModuleRootTable::empty(),
         );
 
@@ -1879,7 +1878,7 @@ fn synthetic_start_keeps_ast_builtin_error_slot_before_hir_narrowing() {
     ] {
         let mut project = failure_project(source);
         let ast = project.ast();
-        let error_type = builtin_error_type_id(&project, &ast);
+        let error_type = builtin_error_type_id(&ast);
         let signature = ast
             .nodes
             .iter()
@@ -1980,29 +1979,12 @@ fn catch_block<'a>(expression: ExpressionView<'a>) -> &'a ValueCatchBlock {
     block
 }
 
-fn builtin_error_type_id(project: &FrontendProject, ast: &Ast) -> TypeId {
-    let path =
-        ast.nodes
-            .iter()
-            .find_map(|node| match &node.kind {
-                NodeKind::StructDefinition(path, _)
-                    if node.span.is_none()
-                        && project.frontend.path_fork.component(*path).is_some_and(
-                            |component| project.frontend.string_table.resolve(component) == "Error",
-                        ) =>
-                {
-                    Some(*path)
-                }
-                _ => None,
-            })
-            .expect("frontend must register its canonical built-in Error definition");
-    let nominal_id = ast
-        .type_environment
-        .nominal_id_for_path(&path)
-        .expect("builtin Error nominal identity");
+fn builtin_error_type_id(ast: &Ast) -> TypeId {
     ast.type_environment
-        .type_id_for_nominal_id(nominal_id)
-        .expect("builtin Error canonical type identity")
+        .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::Error,
+        ))
+        .expect("the frontend registers the predefined Error type")
 }
 
 #[track_caller]
@@ -2936,12 +2918,7 @@ fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_er
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "area")[0]);
-    let block = assert_catch_contract(
-        expression,
-        true,
-        None,
-        builtin_error_type_id(&project, &ast),
-    );
+    let block = assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
     let FallibleHandling::Handler { error, body } = &block.handler else {
         panic!("expected local mapping handler");
     };
@@ -2967,12 +2944,7 @@ fn implicit_failure_catch_covers_multiply_and_add_not_only_last_operand() {
         ));
         let ast = project.ast();
         let expression = initializer(&ast, &named_function_body(&project, &ast, "total")[0]);
-        let block = assert_catch_contract(
-            expression,
-            true,
-            None,
-            builtin_error_type_id(&project, &ast),
-        );
+        let block = assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
         let handled = handled_value(expression, block);
         assert!(matches!(
             handled.operation(),
@@ -3010,12 +2982,7 @@ fn implicit_failure_folded_catch_preserves_eligibility_without_escaping_failure(
         ));
         let ast = project.ast();
         let expression = initializer(&ast, &named_function_body(&project, &ast, "three")[0]);
-        let block = assert_catch_contract(
-            expression,
-            false,
-            None,
-            builtin_error_type_id(&project, &ast),
-        );
+        let block = assert_catch_contract(expression, false, None, builtin_error_type_id(&ast));
         let handled = handled_value(expression, block);
         assert!(matches!(
             handled.operation(),
@@ -3072,7 +3039,7 @@ fn implicit_failure_hir_two_numeric_operations_sequence_success_and_share_one_ha
              value = left * right + offset catch then 0\n    return value\n}\n",
     );
     let ast = project.ast();
-    let error_type = builtin_error_type_id(&project, &ast);
+    let error_type = builtin_error_type_id(&ast);
     let hir = project
         .lower_ast_result(ast)
         .expect("two-operation numeric recovery must lower");
@@ -3325,7 +3292,7 @@ fn implicit_failure_catch_covers_private_operands_arguments_and_typed_call() {
                  value = {protected} catch then 0\n    return value\n}}\n"
         ));
         let ast = project.ast();
-        let error_type_id = builtin_error_type_id(&project, &ast);
+        let error_type_id = builtin_error_type_id(&ast);
         let expression = initializer(&ast, &named_function_body(&project, &ast, "total")[0]);
         let typed_error = protected.starts_with("load(").then_some(error_type_id);
         let block = assert_catch_contract(expression, true, typed_error, error_type_id);
@@ -3365,7 +3332,7 @@ fn implicit_failure_catch_covers_receiver_evaluation_and_method_arguments() {
              return value\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let expression = initializer(&ast, &named_function_body(&project, &ast, "total")[0]);
     assert_catch_contract(expression, true, Some(error_type_id), error_type_id);
     assert!(
@@ -3388,7 +3355,7 @@ fn implicit_failure_catch_accepts_multiple_builtin_errors_without_erasing_code_z
              value = load(left) + load(right) catch then 0\n    return value\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let expression = initializer(&ast, &named_function_body(&project, &ast, "total")[0]);
     let block = assert_catch_contract(expression, true, Some(error_type_id), error_type_id);
     assert!(
@@ -3453,7 +3420,7 @@ fn implicit_failure_catch_accepts_one_custom_identity_without_numeric_failure() 
         .first_typed
         .expect("custom typed producer")
         .error_type_id;
-    assert_ne!(error_type_id, builtin_error_type_id(&project, &ast));
+    assert_ne!(error_type_id, builtin_error_type_id(&ast));
     let block = assert_catch_contract(expression, false, Some(error_type_id), error_type_id);
     assert!(!failure_facts_of(handled_value(expression, block)).checked_numeric_operation);
     let FallibleHandling::Handler { body, .. } = &block.handler else {
@@ -3486,7 +3453,7 @@ fn implicit_failure_custom_catch_accepts_known_infallible_private_operand() {
         .first_typed
         .expect("custom typed producer")
         .error_type_id;
-    assert_ne!(error_type_id, builtin_error_type_id(&project, &ast));
+    assert_ne!(error_type_id, builtin_error_type_id(&ast));
     let block = assert_catch_contract(expression, false, Some(error_type_id), error_type_id);
     let FallibleHandling::Handler { body, .. } = &block.handler else {
         panic!("custom recovery handler");
@@ -3947,7 +3914,7 @@ fn implicit_failure_cast_catch_retains_operand_and_conversion_contracts() {
              value U8 = cast left + right catch then 0\n    return value\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let expression = initializer(&ast, &named_function_body(&project, &ast, "narrow")[0]);
     // Builtin arithmetic and conversion contribute implicit failure. The handler binds Error
     // without manufacturing a declared typed producer, and protects both operations.
@@ -3989,12 +3956,7 @@ fn implicit_failure_cast_catch_retains_operand_and_conversion_contracts() {
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "widen")[0]);
-    let block = assert_catch_contract(
-        expression,
-        true,
-        None,
-        builtin_error_type_id(&project, &ast),
-    );
+    let block = assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
     let handled = handled_value(expression, block);
     let ExpressionOperationView::Cast { facts: cast, .. } = handled.operation() else {
         panic!("infallible conversion must retain its pending numeric operand");
@@ -4038,7 +4000,7 @@ fn implicit_failure_bound_catch_has_error_fields_unbound_catch_has_no_binding() 
              value = left * right catch then 0\n    return value\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let bound = initializer(&ast, &named_function_body(&project, &ast, "bound")[0]);
     let block = assert_catch_contract(bound, true, None, error_type_id);
     let FallibleHandling::Handler { error, body } = &block.handler else {
@@ -4092,12 +4054,7 @@ fn implicit_failure_handler_terminality_and_arity_are_checked_before_hir() {
         ));
         let ast = project.ast();
         let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
-        assert_catch_contract(
-            expression,
-            true,
-            None,
-            builtin_error_type_id(&project, &ast),
-        );
+        assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
         project
             .lower_ast_result(ast)
             .expect("producing and terminal arithmetic handlers must lower");
@@ -4158,8 +4115,8 @@ fn implicit_failure_multi_success_catch_preserves_slot_order_and_required_arity(
     let block = assert_catch_contract(
         expression_view(&ast, *value),
         true,
-        Some(builtin_error_type_id(&project, &ast)),
-        builtin_error_type_id(&project, &ast),
+        Some(builtin_error_type_id(&ast)),
+        builtin_error_type_id(&ast),
     );
     assert_eq!(
         block.result_type_ids,
@@ -4226,7 +4183,7 @@ fn implicit_failure_private_multi_success_catch_preserves_slot_order() {
         expression_view(&ast, *value),
         true,
         None,
-        builtin_error_type_id(&project, &ast),
+        builtin_error_type_id(&ast),
     );
     assert_eq!(
         block.result_type_ids,
@@ -4269,12 +4226,7 @@ fn implicit_failure_in_handler_goes_outward_not_back_into_its_own_catch() {
     );
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "recover")[0]);
-    let block = assert_catch_contract(
-        expression,
-        true,
-        None,
-        builtin_error_type_id(&project, &ast),
-    );
+    let block = assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
     let handled = handled_value(expression, block);
     assert!(failure_facts_of(handled).summary.first_numeric.is_some());
     let handler_span = failure_facts_of(expression)
@@ -4367,7 +4319,7 @@ fn implicit_failure_catch_keeps_comma_and_logical_line_boundaries() {
     );
     let ast = project.ast();
     let body = named_function_body(&project, &ast, "recover");
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let earlier = initializer(&ast, &body[0]);
     assert_eq!(
         failure_facts_of(earlier).disposition,
@@ -4547,7 +4499,7 @@ fn implicit_failure_compound_rhs_catch_does_not_consume_arithmetic_or_narrowing(
         .into_iter()
         .find(|operand| matches!(operand.operation(), ExpressionOperationView::ValueBlock(_)))
         .expect("compound arithmetic must retain one RHS catch operand");
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     assert_catch_contract(rhs, false, Some(error_type_id), error_type_id);
     assert!(failure_facts_of(rhs).summary.first_implicit.is_none());
     let hir = project
@@ -4584,7 +4536,7 @@ fn implicit_failure_error_alias_is_canonical_but_lookalike_is_not() {
                  saved Error = err\n        then 0\n    }\n    return value\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let signature = ast
         .nodes
         .iter()
@@ -4864,7 +4816,7 @@ fn implicit_failure_prepared_recovery_lowers_catch_with_outward_assertion() {
     let ast = project.ast();
     let body = named_function_body(&project, &ast, "validate");
     let prepared = initializer(&ast, &body[0]);
-    assert_catch_contract(prepared, true, None, builtin_error_type_id(&project, &ast));
+    assert_catch_contract(prepared, true, None, builtin_error_type_id(&ast));
     assert!(failure_facts_of(prepared).summary.first_implicit.is_none());
     let NodeKind::Assert { message, .. } = &body[1].kind else {
         panic!("prepared message must remain an ordinary assertion");
@@ -5444,7 +5396,7 @@ fn implicit_failure_private_catch_routes_argument_failure_before_outer_call() {
              return combine(double(value), value * 1000000) catch then -1\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let expression = returned_value(&ast, &named_function_body(&project, &ast, "recover")[0]);
     assert_catch_contract(expression, true, None, error_type_id);
     let hir = project
@@ -5582,7 +5534,7 @@ fn implicit_failure_catch_abandons_later_temporaries_without_handler_reads() {
              return double(value) + value * 1000000 catch then -1\n}\n",
     );
     let ast = project.ast();
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let expression = returned_value(&ast, &named_function_body(&project, &ast, "recover")[0]);
     assert_catch_contract(expression, true, None, error_type_id);
     let hir = project
@@ -5968,7 +5920,7 @@ fn implicit_failure_zero_success_statement_catch_covers_host_argument_evaluation
     let NodeKind::ExpressionStatement(expression) = &body[0].kind else {
         panic!("zero-success catch must remain a statement expression");
     };
-    let error_type_id = builtin_error_type_id(&project, &ast);
+    let error_type_id = builtin_error_type_id(&ast);
     let block = assert_catch_contract(
         expression_view(&ast, *expression),
         false,
@@ -6025,7 +5977,7 @@ fn implicit_failure_zero_success_host_catch_lowers_pending_numeric_argument() {
         panic!("zero-success host recovery must remain an expression statement");
     };
     let expression = expression_view(&ast, *expression);
-    let error_type = builtin_error_type_id(&project, &ast);
+    let error_type = builtin_error_type_id(&ast);
     let block = assert_catch_contract(expression, true, Some(error_type), error_type);
     assert!(matches!(
         handled_value(expression, block).operation(),
@@ -6183,7 +6135,7 @@ fn implicit_failure_builtin_catch_lowers_numeric_get_and_set_arguments() {
             };
             expression_view(&ast, *expression)
         };
-        let error_type = builtin_error_type_id(&project, &ast);
+        let error_type = builtin_error_type_id(&ast);
         let block = assert_catch_contract(expression, true, Some(error_type), error_type);
         assert!(matches!(
             handled_value(expression, block).operation(),
@@ -6221,7 +6173,7 @@ fn implicit_failure_zero_success_receiver_and_builtin_catches_keep_typed_error_c
         let NodeKind::ExpressionStatement(expression) = &body[statement_index].kind else {
             panic!("error-only receiver recovery must remain a statement");
         };
-        let error_type_id = builtin_error_type_id(&project, &ast);
+        let error_type_id = builtin_error_type_id(&ast);
         let block = assert_catch_contract(
             expression_view(&ast, *expression),
             false,

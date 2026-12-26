@@ -35,7 +35,7 @@ in `blog/@entry.moth` to publish an index, a page for each post and a feed.
 
     [in title:Blog]
     [$html, loop posts |post|:
-        <a href="[@::(post.metadata.stem)]">[$escape_html:[post.metadata.stem]]</a>
+        <a href="[@::(post.metadata.stem)]">[post.metadata.stem]</a>
     ]
 
     [in routes, loop posts |post|:
@@ -53,7 +53,8 @@ in `blog/@entry.moth` to publish an index, a page for each post and a feed.
     ]
 ]
 
-The first loop writes links into `blog/index.html`. The second sends
+The first loop writes links into `blog/index.html`. `$html` inserts each
+file name as it is, so keep `&` and `<` out of names used like this. The second sends
 `Route` values to the builder. It creates `blog/hello/index.html` and
 `blog/news/index.html`. The final insert writes just `<feed/>` to
 `blog/feed.xml`. No original templates are published for download.

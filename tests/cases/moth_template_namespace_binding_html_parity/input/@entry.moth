@@ -1,6 +1,0 @@
-@docs/intro
-
-intro_content #String = intro.content
-
-$runtime
-[:[intro_content]]

@@ -1,20 +1,11 @@
-@docs/intro
-@docs/setup
-@docs/usage
-@docs/api
-@docs/faq
-@docs/release
-@docs/notes
-@docs/summary
-
-intro_content #String = intro.content
-setup_content #String = setup.content
-usage_content #String = usage.content
-api_content #String = api.content
-faq_content #String = faq.content
-release_content #String = release.content
-notes_content #String = notes.content
-summary_content #String = summary.content
+intro_content #= @docs/intro.md::Content
+setup_content #= @docs/setup.md::Content
+usage_content #= @docs/usage.md::Content
+api_content #= @docs/api.md::Content
+faq_content #= @docs/faq.md::Content
+release_content #= @docs/release.md::Content
+notes_content #= @docs/notes.md::Content
+summary_content #= @docs/summary.md::Content
 
 $runtime
 [:

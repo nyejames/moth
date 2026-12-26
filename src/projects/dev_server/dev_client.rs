@@ -4,13 +4,14 @@
 //! invocation identity, the isolated runtime view and best-effort dev-server delivery.
 
 use crate::projects::dev_server::error_page::ERROR_PAGE_STYLES;
+use crate::projects::dev_server::{EVENTS_ENDPOINT, RUNTIME_REPORT_ENDPOINT};
 use crate::projects::routing::prefix_origin;
 
 pub const DEV_CLIENT_MARKER: &str = "<!-- moth-dev-client -->";
 
 /// Inject hot reload for a page of one published `build`; `report_entry` adds startup reports.
 pub fn dev_client_snippet(origin: &str, build: u64, report_entry: Option<&str>) -> String {
-    let sse_path = script_string(&prefix_origin(origin, "/__moth/events"));
+    let sse_path = script_string(&prefix_origin(origin, EVENTS_ENDPOINT));
     // Keep the complete u64 as text rather than rounding it through JS Number.
     let build = script_string(&build.to_string());
     // The server announces its published generation on every (re)connection and after each
@@ -23,7 +24,7 @@ pub fn dev_client_snippet(origin: &str, build: u64, report_entry: Option<&str>) 
     if let Some(entry) = report_entry {
         let metadata = serde_json::json!({
             "entry": entry,
-            "endpoint": prefix_origin(origin, "/__moth/runtime-report"),
+            "endpoint": prefix_origin(origin, RUNTIME_REPORT_ENDPOINT),
             "styles": ERROR_PAGE_STYLES,
         })
         .to_string()

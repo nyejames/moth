@@ -1,6 +1,7 @@
-@html-assembly-and-output content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @html-assembly-and-output.mtf::Content
 
 [in title:["18. HTML assembly and output"]]
 [in description:["How the HTML builder assembles and owns the generated page, its resources and its output manifest."]]

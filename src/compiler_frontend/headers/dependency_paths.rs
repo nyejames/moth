@@ -10,6 +10,7 @@ use crate::compiler_frontend::compiler_messages::InvalidExportRouteReason;
 use crate::compiler_frontend::compiler_messages::InvalidImportPathReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports;
+use crate::compiler_frontend::paths::file_selection::wildcard_extension;
 use crate::compiler_frontend::paths::resource_identity::explicit_extension;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -41,6 +42,17 @@ pub(super) fn validate_dependency_path(
     if has_explicit_moth_extension(components, string_table) {
         return Err(imports::explicit_moth_extension(
             dependency_path,
+            Some(*path_span),
+        ));
+    }
+
+    if components
+        .last()
+        .is_some_and(|name| wildcard_extension(string_table.resolve(*name)).is_some())
+    {
+        return Err(imports::invalid_import_path(
+            dependency_path,
+            InvalidImportPathReason::FilePattern,
             Some(*path_span),
         ));
     }

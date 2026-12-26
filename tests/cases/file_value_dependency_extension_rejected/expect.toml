@@ -4,4 +4,4 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-IMPORT-0024"]
-message_contains = ["Use `@docs/intro` instead"]
+message_contains = ["`@docs/intro.mtf::Content`"]

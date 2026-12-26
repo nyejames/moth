@@ -110,11 +110,11 @@ The compiler hands over semantic facts and no physical decisions. A resource use
 
 **Then placement.** Project-local resources keep their path relative to the selected project directory. Package resources sit under one package prefix, chosen so no two packages can ever land on the same prefix. Provider-managed output uses its declared stable path. Conflicts settle here: one origin at one path deduplicates, different origins at the same path fail with both authored locations and resource output collides with HTML, JavaScript, Wasm and manifest output on equal terms. All of that completes before a single resource byte is read.
 
-**Only then, link text.** Each use gets a URL context, meaning the artefact whose URL rules observe the string: the page document for inline CSS, the stylesheet for standalone CSS. The builder renders a lexical relative path from that artefact's parent, with `/` separators, percent-encoded segments, `./` on same-or-descendant paths and `../` retained. A builder that cannot assign a context to a reachable use rejects it rather than guessing one.
+**Only then, link text.** Each use gets a URL context, meaning the artefact whose URL rules observe the string: the page document for inline CSS, the stylesheet for standalone CSS. The builder renders a lexical relative path from the base of that artefact, with `/` separators, percent-encoded segments, `./` on same-or-descendant paths and `../` retained. A builder that cannot assign a context to a reachable use rejects it rather than guessing one. A page's base follows its public address, so a slashless page starts one directory higher. A page which answers at two depths uses paths from the project origin.
 
 The site root is the other structural piece, and it plays by different rules. It names no file, has no origin and joins no union. It renders from the project-origin policy of the selected artefact instead.
 
-A builder with no such policy rejects a reachable site-root use during target contract validation. It never quietly settles for `/`. That origin is also never prepended to an ordinary resource URL, which keeps the two path systems from bleeding into each other.
+A builder with no such policy rejects a reachable site-root use during target contract validation. It never quietly settles for `/`. An ordinary resource URL needs that origin only on a page which answers at two depths, so a missing policy never affects the other pages.
 
 Nothing here scans rendered HTML, CSS or Markdown to rediscover files. The records were complete when they arrived.
 

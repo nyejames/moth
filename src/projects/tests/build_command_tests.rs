@@ -78,7 +78,7 @@ fn build_result_with_warnings(
                 PathBuf::from("index.html"),
                 FileKind::Html(String::from("<html></html>")),
             )],
-            entry_page_rel: Some(PathBuf::from("index.html")),
+            entry_pages: vec![PathBuf::from("index.html")],
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -192,6 +192,61 @@ fn build_command_writes_the_validated_directory_output_plan() {
     );
     assert!(temp.path().join("_preview/index.html").is_file());
     assert!(!temp.path().join("_dev/index.html").exists());
+}
+
+#[test]
+fn generated_files_are_managed_like_every_other_output() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("should create temporary project");
+    let build = |routes: &str| {
+        write_directory_project(temp.path(), &format!("@builder/web/site Route\n{routes}\n"));
+        run_build_command(
+            &test_project_builder(),
+            temp.path().to_str().expect("project path should be UTF-8"),
+            &[],
+            &BuildConfigInputSet::new(),
+            temp.path(),
+            |_| {},
+        )
+        .status
+    };
+    let output = temp.path().join("_preview");
+    let read = |name: &str| fs::read_to_string(output.join(name)).ok();
+    let feed = "[in routes: [Route::File(path = \"feed.xml\", content = [:<feed logo='[@logo.svg]'>caffè</feed>])]]";
+
+    let written = "<feed logo='./logo.svg'>caffè</feed>";
+    fs::write(temp.path().join("logo.svg"), "<svg/>").expect("should write the logo");
+
+    assert_eq!(build(feed), crate::projects::ProjectCommandStatus::Success);
+    assert_eq!(read("feed.xml").as_deref(), Some(written));
+
+    // A conflict leaves the previous output and its manifest alone.
+    let manifest = read(".moth_manifest").expect("the build should write a manifest");
+    assert_eq!(
+        build(&format!("{feed}\n{feed}")),
+        crate::projects::ProjectCommandStatus::Failure
+    );
+    assert_eq!(read("feed.xml").as_deref(), Some(written));
+    assert_eq!(read(".moth_manifest").as_deref(), Some(manifest.as_str()));
+
+    // The file goes when its route goes. The build never owned its neighbour.
+    fs::write(output.join("notes.xml"), "mine").expect("should write a neighbour");
+    assert_eq!(build(""), crate::projects::ProjectCommandStatus::Success);
+    assert_eq!(read("feed.xml"), None);
+    assert_eq!(read("notes.xml").as_deref(), Some("mine"));
+
+    #[cfg(unix)]
+    {
+        let outside = temp.path().join("outside.xml");
+        fs::write(&outside, "outside").expect("should write the link target");
+        std::os::unix::fs::symlink(&outside, output.join("feed.xml")).expect("should link");
+        build(feed);
+        assert_eq!(
+            fs::read_to_string(&outside).ok().as_deref(),
+            Some("outside"),
+            "a generated file never writes through a symlink"
+        );
+    }
 }
 
 #[test]

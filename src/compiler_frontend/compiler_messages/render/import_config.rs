@@ -5,7 +5,6 @@
 //! expression/type/rule diagnostic rendering.
 
 use super::*;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     DirectSymbolPathImportView, DuplicateImportSurfaceMemberView,
     DuplicateMothTemplateInputPathView, ExplicitMothExtensionView, ExplicitSourceExtensionView,
@@ -20,8 +19,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::project_
     DependencyNamespaceUsedAsValueView, InvalidConfigView, NamespaceTypeValueMisuseView,
     NestedDependencyTraversalView, ProjectEntryExtensionRequiredView, decode_invalid_config,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::InvalidPathView;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
+    InvalidFileSelectorView, InvalidPathView,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidFileSelectorReason};
 
 pub(crate) fn invalid_config_message(
     key: Option<StringId>,
@@ -189,35 +191,16 @@ pub(crate) fn invalid_config_message(
             string_table.resolve(*value),
             string_table.resolve(*expected)
         ),
-        InvalidConfigReason::DuplicateHtmlOutputPath {
+        InvalidConfigReason::OutputPathConflict {
             output_path,
-            entry_point,
-            existing_entry_point,
-        } => format!(
-            "HTML builder produced duplicate output path '{}'. Entry '{}' conflicts with already-mapped entry '{}'. Ensure each `@entry.moth` module maps to a unique page output.",
+            producer,
+            existing_path,
+            existing_producer,
+        } => output_path_conflict_message(
             string_table.resolve(*output_path),
-            string_table.resolve(*entry_point),
-            string_table.resolve(*existing_entry_point),
-        ),
-        InvalidConfigReason::ResourceOutputPathCollision {
-            output_path,
-            existing_origin,
-            conflicting_origin,
-        } => format!(
-            "HTML resource output path '{}' is claimed by distinct origins '{}' and '{}'. Ensure each resource origin maps to a unique output path.",
-            string_table.resolve(*output_path),
-            string_table.resolve(*existing_origin),
-            string_table.resolve(*conflicting_origin),
-        ),
-        InvalidConfigReason::ResourceOutputPathReserved {
-            output_path,
-            origin,
-            artefact_kind,
-        } => format!(
-            "HTML resource origin '{}' conflicts with {} output path '{}'. Choose a different resource path or builder output destination.",
-            string_table.resolve(*origin),
-            string_table.resolve(*artefact_kind),
-            string_table.resolve(*output_path),
+            string_table.resolve(*producer),
+            string_table.resolve(*existing_path),
+            string_table.resolve(*existing_producer),
         ),
         InvalidConfigReason::InvalidArtefactOutputPath {
             output_path,
@@ -430,6 +413,37 @@ fn invalid_output_folder_message(
     }
 }
 
+/// Whether a file at `path` would need the directory `directory`, ignoring ASCII case.
+fn is_directory_of(directory: &str, path: &str) -> bool {
+    path.as_bytes().get(directory.len()) == Some(&b'/')
+        && path.as_bytes()[..directory.len()].eq_ignore_ascii_case(directory.as_bytes())
+}
+
+fn output_path_conflict_message(
+    path: &str,
+    producer: &str,
+    existing_path: &str,
+    existing_producer: &str,
+) -> String {
+    if path == existing_path {
+        format!(
+            "Output path '{path}' is claimed by {producer} and by {existing_producer}. Give each output its own path."
+        )
+    } else if path.eq_ignore_ascii_case(existing_path) {
+        format!(
+            "Output path '{path}' from {producer} differs only by letter case from '{existing_path}' of {existing_producer}. Give each output its own path."
+        )
+    } else if is_directory_of(path, existing_path) || is_directory_of(existing_path, path) {
+        format!(
+            "Output path '{path}' from {producer} and '{existing_path}' of {existing_producer} can't both exist, because one is a file where the other needs a directory."
+        )
+    } else {
+        format!(
+            "Output path '{path}' from {producer} and '{existing_path}' of {existing_producer} spell a shared directory with different letter case. Give it one spelling."
+        )
+    }
+}
+
 fn invalid_artefact_output_path_message(
     artefact_kind: &str,
     output_path: &str,
@@ -476,6 +490,9 @@ pub(crate) fn invalid_import_path_message(
         InvalidImportPathReason::PublicRoot => {
             "Dependency paths must name a provider under the owning module root; '@/' cannot be used as a dependency.".to_owned()
         }
+        InvalidImportPathReason::FilePattern => format!(
+            "The pattern '@{path_text}' selects files as values, so it declares no names to depend on. Name one module or file."
+        ),
         InvalidImportPathReason::CurrentDirectorySegment => format!(
             "Dependency paths resolve from the owning module root, so '@./{}' is not supported. Remove './'.",
             path_text.trim_start_matches("./")
@@ -564,8 +581,20 @@ pub(crate) fn invalid_compile_time_path_message(
         InvalidCompileTimePathReason::ReservedConfigFile => format!(
             "Compile-time path '{path_text}' resolves to the reserved '@config.moth' file. That file is a build-owned configuration source, not a module helper, so it cannot be imported or used as a resource or content value."
         ),
-        InvalidCompileTimePathReason::ProviderOwnedContentTarget => format!(
-            "Compile-time path '{path_text}' resolves to a provider-owned source file. Provider-owned files supply imports and runtime assets, so they cannot be used as content values."
+        InvalidCompileTimePathReason::ContentKindMismatch => format!(
+            "Compile-time path '{path_text}' links to a file of another kind, so its content cannot be prepared. Use a link whose extension matches the file it points to."
+        ),
+        InvalidCompileTimePathReason::ExcludedDirectory => format!(
+            "Moth does not compile sources from the directory holding '{path_text}', so its content cannot be prepared. Move the file into the module's own source folders."
+        ),
+        InvalidCompileTimePathReason::TargetNotDirectory => {
+            format!("A pattern selects files from a directory, but '{path_text}' is a file.")
+        }
+        InvalidCompileTimePathReason::UnportableFileName => format!(
+            "The pattern matches '{path_text}', whose name is not portable. Rename the file without reserved filename characters or a spelling that differs from another match only in case."
+        ),
+        InvalidCompileTimePathReason::InvalidUtf8 => format!(
+            "The file at '{path_text}' is not valid UTF-8 text. Use '::Bytes' to read its raw bytes."
         ),
         InvalidCompileTimePathReason::PackageLibraryPath => format!(
             "Compile-time path '{path_text}' enters a package library. Use a file owned by this module or access the package through its public interface."
@@ -619,11 +648,57 @@ pub(crate) fn invalid_path_message(path_kind: PathKind) -> &'static str {
         PathKind::InvalidEscape => {
             "Invalid escape in quoted path component. Only '\"' and '\\' are supported."
         }
+        PathKind::InvalidPattern => {
+            "A pattern must be the final `*.` and one extension below a named directory, for example `@posts/*.mtf`."
+        }
         PathKind::LeadingAtInPathComponent => {
             "The leading '@' starts a dependency path and is not part of the module name.\n\
              Depend on the module directory, for example `@pages`.\n\
              Module-root filenames (`@mod.moth`, `@package.moth`, `@entry.moth`) are not referenced directly."
         }
+    }
+}
+
+pub(crate) fn invalid_file_selector_message(reason: InvalidFileSelectorReason) -> &'static str {
+    match reason {
+        InvalidFileSelectorReason::Detached => {
+            "Attach `::` to both the path and its selector, for example `@docs/intro.mtf::Content`."
+        }
+        InvalidFileSelectorReason::UnknownSelector => {
+            "Expected `Content`, `Utf8`, `Bytes` or `File(...)` after `::`. Omit the selector to get the file's URL."
+        }
+        InvalidFileSelectorReason::UrlNeedsRecord => {
+            "A path without a selector already gives the file's URL. Remove `::Url` or request it inside `File(...)`."
+        }
+        InvalidFileSelectorReason::RecordNeedsParentheses => {
+            "`File` needs attached parentheses. Write `File()` for metadata alone or name representations inside them."
+        }
+        InvalidFileSelectorReason::ArgumentsNotAllowed => {
+            "Only `File(...)` takes arguments. Remove the parentheses."
+        }
+        InvalidFileSelectorReason::UnknownRepresentation => {
+            "`File(...)` accepts only the literal names `Content`, `Url`, `Utf8` and `Bytes`."
+        }
+        InvalidFileSelectorReason::DuplicateRepresentation => {
+            "`File(...)` can name each representation only once."
+        }
+        InvalidFileSelectorReason::ExpectedCommaOrClose => {
+            "Expected `,` or `)` after this representation in `File(...)`."
+        }
+        InvalidFileSelectorReason::Chained => {
+            "A path takes one `::` selector. Use `File(...)` to request several representations of a file."
+        }
+    }
+}
+
+pub(crate) fn render_invalid_file_selector(
+    _diagnostic: &DiagnosticView<'_>,
+    facts: &InvalidFileSelectorView,
+    _context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    RenderedPayload {
+        message: invalid_file_selector_message(facts.reason).to_owned(),
+        guidance: Vec::new(),
     }
 }
 
@@ -745,11 +820,14 @@ pub(crate) fn explicit_source_extension_message(
 ) -> String {
     let path_text = context.render_path(path);
     let extension = context.string_table.resolve(extension);
-    let suffix = format!(".{extension}");
-    let extensionless_path = path_text.strip_suffix(&suffix).unwrap_or(&path_text);
+    let file_path = path_text
+        .find(&format!(".{extension}/"))
+        .map_or(path_text.as_str(), |dot| {
+            &path_text[..=dot + extension.len()]
+        });
     format!(
-        "Dependency paths must not include the `.{extension}` source-file extension: `@{path_text}`.\n\
-         Use `@{extensionless_path}` instead.",
+        "`@{file_path}` is a content file, so it declares no names to depend on.\n\
+         Use its content as a value: `@{file_path}::Content`.",
     )
 }
 
@@ -772,8 +850,8 @@ pub(crate) fn unsupported_source_file_kind_message(
     let path_text = context.render_path(path);
     let extension = context.string_table.resolve(extension);
     format!(
-        "Dependency `{path_text}` resolves to a recognized source file kind `.{extension}`, but this builder does not support it.\n\
-         Use a builder that supports `.{extension}` files or depend on a Moth source file instead.",
+        "`@{path_text}::Content` is not available because this builder does not support `.{extension}` content files.\n\
+         Use an `.mtf` file, or select `::Utf8` for the file's own text.",
     )
 }
 
@@ -987,9 +1065,7 @@ pub(crate) fn dependency_namespace_used_as_value_message(
     let name = string_table.resolve(record_name);
     format!(
         "`{name}` is a dependency namespace binding, not a value.\n\
-         Use `{name}.member` for bound values or `{name}.Type` in type position.\n\
-         For Moth template and Markdown content files, the generated string is always `{name}.content`.\n\
-         Alternative: `@path content as {name}`",
+         Use `{name}.member` for bound values or `{name}.Type` in type position.",
     )
 }
 pub(crate) fn render_dependency_namespace_used_as_value(
@@ -1137,6 +1213,9 @@ pub(crate) fn invalid_dependency_clause_message(
         }
         InvalidDependencyClauseReason::BuildQualifierNotAllowed => {
             "Build qualifiers are only accepted in top-level `@config.moth` dependency declarations."
+        }
+        InvalidDependencyClauseReason::FileSelectorNotAllowed => {
+            "A dependency clause binds declarations, so it takes no `::` selector. Use a selected file or a generated link as an expression, for example `intro #= @docs/intro.mtf::Content`."
         }
         InvalidDependencyClauseReason::ExpectedBuildQualifier => {
             "Expected an exact ObVer build identifier immediately after `::`, for example `2027.2`."

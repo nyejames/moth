@@ -1,6 +1,7 @@
-@tokenization content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @tokenization.mtf::Content
 
 [in title:["05. Tokenization"]]
 [in description:["How Moth recognises source boundaries and preserves locations."]]

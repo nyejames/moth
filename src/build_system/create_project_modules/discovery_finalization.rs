@@ -1,14 +1,9 @@
 //! Final source ownership and failure publication for private discovery traversals.
 
-use super::super::source_loading::{
-    SourceReadError, classify_source_read_error, registered_source_read_error,
-    retained_source_error,
-};
 use super::discovery_identity_rebind::{
     SourceIdentityMap, build_source_identity_map, rebind_resolved_file_reference_diagnostics,
     rebind_source_discovery_failure,
 };
-use super::discovery_missing_source_load::load_missing_sources;
 use super::*;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
@@ -30,7 +25,7 @@ use std::sync::Arc;
 ///      warnings, matching the premerge lane contract.
 pub(super) fn finalize_failed_discovery(
     mut files: Vec<ReachableSourceFile>,
-    mut source_cache: FxHashMap<PathBuf, PreparedDiscoverySource>,
+    mut source_cache: FxHashMap<PathBuf, SourcePreparationDelta>,
     source_builder: SourceDatabaseBuilder,
     source_ids: &SourceIdentityMap,
     failure: Option<TraversalFailure>,
@@ -56,7 +51,7 @@ pub(super) fn finalize_failed_discovery(
             .is_none()
         {
             let error = InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                CompilerStage::ProjectBuildAssembly,
                 format!(
                     "retained discovery source {} has no final registration",
                     portable_path_text(&file.path)
@@ -71,7 +66,7 @@ pub(super) fn finalize_failed_discovery(
             file_id: _,
             span_builder: _,
             result,
-        } = prepared.prepared_output;
+        } = prepared;
         match result {
             Ok(_output) => {}
 
@@ -194,186 +189,29 @@ pub(super) fn discovery_finalization_error(
     )
 }
 
-/// Move every known synthetic snapshot and its original span builder into final source ownership.
+/// Move every selected snapshot and its original span builder into final source ownership.
 ///
 /// Snapshots are retained first because the builder owner accepts a span builder only after its
 /// source slot is loaded. Retention continues after the first snapshot error, preserving sibling
-/// source facts before the caller publishes the terminal failure; successful snapshots then receive
-/// their original builders before any output identity transformation begins.
-pub(super) fn retain_known_discovery_sources(
-    files: &[ReachableSourceFile],
-    source_cache: &mut FxHashMap<PathBuf, PreparedDiscoverySource>,
+/// source facts before the caller publishes the terminal failure.
+fn retain_discovery_sources(
+    mut source_texts: SelectedSourceTextMap,
+    source_cache: &mut FxHashMap<PathBuf, SourcePreparationDelta>,
     source_builder: &mut SourceDatabaseBuilder,
     path_fork: &mut PathInternerFork,
 ) -> Result<(), SourceDiscoveryError> {
-    let mut first_error: Option<SourceDiscoveryError> = None;
-    for file in files {
-        let Some(prepared) = source_cache.get_mut(&file.path) else {
-            continue;
-        };
-        let Some(source_id) = source_builder
+    let retained = source_texts.retain_into(source_builder.sources_mut(), path_fork);
+    for (path, prepared) in source_cache {
+        let loaded = source_builder
             .sources()
-            .get_by_canonical_path(&file.path)
+            .get_by_canonical_path(path)
             .map(|source| source.id)
-        else {
-            first_error.get_or_insert_with(|| {
-                InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                    "known discovery source {} has no final registration",
-                    portable_path_text(&file.path)
-                ))
-                .into()
-            });
-            continue;
-        };
-        let source_code = std::mem::take(&mut prepared.source_code);
-        let retained = source_builder
-            .sources_mut()
-            .retain_text(source_id, source_code);
-        match retained {
-            Ok(()) => {
-                let span_builder = std::mem::take(&mut prepared.prepared_output.span_builder);
-                source_builder.retain_span_builder(source_id, span_builder);
-            }
-            Err(error) => {
-                first_error.get_or_insert(retained_source_error(
-                    error,
-                    source_id,
-                    source_builder.sources(),
-                    path_fork,
-                ));
-            }
+            .filter(|source| source_builder.sources().retained_text(*source).is_some());
+        if let Some(source) = loaded {
+            source_builder.retain_span_builder(source, std::mem::take(&mut prepared.span_builder));
         }
     }
-
-    match first_error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
-}
-
-/// Settle every missing-source read in the final owner before output rebinding.
-///
-/// Successful sibling snapshots are retained before the first error is published. An
-/// infrastructure read failure fails its slot. Invalid UTF-8 becomes a `NON_UTF8_SOURCE`
-/// diagnostic named by the source's logical path and leaves its slot `Pending`: that diagnostic is
-/// the source's terminal outcome, and there is no text or span to record.
-///
-/// WHAT: retains every successful sibling snapshot, fails infrastructure slots, and publishes the
-///       first typed error with its logical path.
-/// WHY: the caller pairs this typed error with the aborted-walk finalization that finishes the
-///      source owner, so snapshots stay owned until the finalized failure escapes.
-pub(super) fn finalize_missing_source_loads(
-    files: &[ReachableSourceFile],
-    load_results: Vec<MissingSourceLoadResult>,
-    source_builder: &mut SourceDatabaseBuilder,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> Result<(), SourceDiscoveryError> {
-    let mut failure_owner: Option<PreparedFailure> = None;
-
-    for result in load_results {
-        let input_index = missing_source_load_input_index(&result);
-        let Some(source_file) = files.get(input_index) else {
-            let error = InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "missing source inventory slot {} is out of range",
-                    input_index
-                ),
-            )
-            .into();
-            admit_missing_source_error(&mut failure_owner, error, string_table, path_fork);
-            continue;
-        };
-        let Some(source_id) = source_builder
-            .sources()
-            .get_by_canonical_path(&source_file.path)
-            .map(|source| source.id)
-        else {
-            let error = InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "missing discovery source {} has no final registration",
-                    portable_path_text(&source_file.path)
-                ),
-            )
-            .into();
-            admit_missing_source_error(&mut failure_owner, error, string_table, path_fork);
-            continue;
-        };
-
-        match result {
-            MissingSourceLoadResult::Loaded(loaded) => {
-                add_frontend_counter(
-                    FrontendCounter::Stage0SourceBytesLoaded,
-                    loaded.source_code.len(),
-                );
-                let retained = source_builder
-                    .sources_mut()
-                    .retain_text(source_id, loaded.source_code);
-                if let Err(error) = retained {
-                    let error = retained_source_error(
-                        error,
-                        source_id,
-                        source_builder.sources(),
-                        path_fork,
-                    );
-                    admit_missing_source_error(&mut failure_owner, error, string_table, path_fork);
-                }
-            }
-            MissingSourceLoadResult::Failed(failure) => {
-                match classify_source_read_error(&failure.path, failure.error) {
-                    SourceReadError::NonUtf8 => {
-                        let error = registered_source_read_error(
-                            SourceReadError::NonUtf8,
-                            source_id,
-                            source_builder.sources(),
-                            path_fork,
-                        );
-                        admit_missing_source_error(
-                            &mut failure_owner,
-                            error,
-                            string_table,
-                            path_fork,
-                        );
-                    }
-                    SourceReadError::Infrastructure(error) => {
-                        let record_result = source_builder
-                            .sources_mut()
-                            .record_source_load_error(source_id, error.clone());
-                        match record_result {
-                            Ok(()) => admit_missing_source_error(
-                                &mut failure_owner,
-                                error.into(),
-                                string_table,
-                                path_fork,
-                            ),
-                            Err(record_error) => admit_missing_source_error(
-                                &mut failure_owner,
-                                record_error.into(),
-                                string_table,
-                                path_fork,
-                            ),
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    match failure_owner {
-        Some(failure) => Err(SourceDiscoveryError::Premerge(failure)),
-        None => Ok(()),
-    }
-}
-
-fn admit_missing_source_error(
-    failure_owner: &mut Option<PreparedFailure>,
-    error: SourceDiscoveryError,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) {
-    *failure_owner = Some(error.admit_into_owner(failure_owner.take(), string_table, path_fork));
+    retained
 }
 
 /// Build the final source database and remap every synthetic prepared output before returning it.
@@ -386,11 +224,12 @@ fn admit_missing_source_error(
 ///      before any fallible output transformation so terminal failures retain source context.
 #[allow(
     clippy::too_many_arguments,
-    reason = "finalization keeps reachable files, the source cache, entry and resolver state, mutable string/path forks, the deferred failure, and resolved references as separate borrows"
+    reason = "finalization keeps reachable files, the source cache, selected texts, entry and resolver state, mutable string/path forks, the deferred failure, and resolved references as separate borrows"
 )]
 pub(super) fn finalize_reachable_files(
     files: Vec<ReachableSourceFile>,
-    mut source_cache: FxHashMap<PathBuf, PreparedDiscoverySource>,
+    mut source_cache: FxHashMap<PathBuf, SourcePreparationDelta>,
+    source_texts: SelectedSourceTextMap,
     entry_file_path: &Path,
     project_path_resolver: &ProjectPathResolver,
     string_table: &mut StringTable,
@@ -425,9 +264,12 @@ pub(super) fn finalize_reachable_files(
         return Err(discovery_finalization_error(error, source_files));
     }
 
-    if let Err(error) =
-        retain_known_discovery_sources(&files, &mut source_cache, &mut source_files, path_fork)
-    {
+    if let Err(error) = retain_discovery_sources(
+        source_texts,
+        &mut source_cache,
+        &mut source_files,
+        path_fork,
+    ) {
         let failure = error.into_failure(string_table, Arc::new(path_fork.shared_table()));
         return Err(finish_discovery_source_owner(failure, source_files));
     }
@@ -438,11 +280,7 @@ pub(super) fn finalize_reachable_files(
         };
 
     // Every cached preparation delta has a final source identity, including the root sentinel.
-    if failure.is_some()
-        || source_cache
-            .values()
-            .any(|source| source.prepared_output.result.is_err())
-    {
+    if failure.is_some() || source_cache.values().any(|source| source.result.is_err()) {
         return Err(finalize_failed_discovery(
             files,
             source_cache,
@@ -454,52 +292,10 @@ pub(super) fn finalize_reachable_files(
         ));
     }
 
-    let missing_sources = files
-        .iter()
-        .enumerate()
-        .filter(|(_, source_file)| !source_cache.contains_key(&source_file.path))
-        .map(|(input_index, source_file)| MissingSourceFile {
-            input_index,
-            source_file: source_file.clone(),
-        })
-        .collect::<Vec<_>>();
-    for source_file in &missing_sources {
-        add_frontend_counter(FrontendCounter::Stage0SourceCacheMissCount, 1);
-        if source_file.source_file.kind == SourceFileKind::Moth {
-            let error = InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "reachable Moth source {} has no prepared traversal output",
-                    portable_path_text(&source_file.source_file.path)
-                ),
-            );
-            return Err(discovery_finalization_error(error, source_files));
-        }
-    }
-    for source_file in &files {
-        if source_cache.contains_key(&source_file.path) {
-            add_frontend_counter(FrontendCounter::Stage0SourceCacheHitCount, 1);
-        }
-    }
-    let load_results = load_missing_sources(missing_sources);
-    if let Err(error) = finalize_missing_source_loads(
-        &files,
-        load_results,
-        &mut source_files,
-        string_table,
-        path_fork,
-    ) {
-        let failure = TraversalFailure { error };
-        return Err(finalize_failed_discovery(
-            files,
-            source_cache,
-            source_files,
-            &source_ids,
-            Some(failure),
-            string_table,
-            path_fork,
-        ));
-    };
+    add_frontend_counter(
+        FrontendCounter::Stage0SourceCacheHitCount,
+        source_cache.len(),
+    );
     if let Err(error) =
         rebind_resolved_file_reference_diagnostics(resolved_file_references, &source_ids)
     {
@@ -524,94 +320,46 @@ pub(super) fn finalize_reachable_files(
                 .sources()
                 .get_by_canonical_path(&source_file.path)
                 .ok_or_else(|| {
-                    InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                        "final source database is missing reachable source {}",
-                        portable_path_text(&source_file.path)
-                    ))
+                    InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        format!(
+                            "final source database is missing reachable source {}",
+                            portable_path_text(&source_file.path)
+                        ),
+                    )
                 })?;
             let final_source_id = final_record.id;
-            let source_kind = final_record.kind.ok_or_else(|| {
-                InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                    "final source identity {} has no lexical kind",
-                    final_source_id.index()
-                ))
-            })?;
-
-            let source = if let Some(scanned_source) = source_cache.remove(&source_file.path) {
-                let provisional_source_id = scanned_source.prepared_output.file_id;
-                let mapped_source_id =
-                    source_ids
-                        .get(&provisional_source_id)
-                        .copied()
-                        .ok_or_else(|| {
-                            InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                                "cached discovery source identity {} has no final mapping",
-                                provisional_source_id.index()
-                            ))
-                        })?;
-                if mapped_source_id != final_source_id {
-                    return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
+            let Some(scanned_source) = source_cache.remove(&source_file.path) else {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ProjectBuildAssembly,
+                    format!(
+                        "reachable source {} has no prepared traversal output",
+                        portable_path_text(&source_file.path)
+                    ),
+                ));
+            };
+            let mapped_source_id = super::discovery_identity_rebind::final_source_id(
+                scanned_source.file_id,
+                &source_ids,
+            )?;
+            if mapped_source_id != final_source_id {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::ProjectBuildAssembly,
+                    format!(
                         "cached discovery source identity {} maps to final identity {}, expected {}",
-                        provisional_source_id.index(),
+                        scanned_source.file_id.index(),
                         mapped_source_id.index(),
                         final_source_id.index()
-                    )));
-                }
-                let mut output = scanned_source
-                    .prepared_output
-                    .result
-                    .expect("diagnosed preparation exits through failed discovery finalization");
-                output.rebind_source_identity(
-                    final_source_id,
-                    final_record.logical_path,
-                    path_fork,
-                )?;
-                output.freeze_path_syntax(string_table, path_fork)?;
-                match source_kind {
-                    SourceKind::Compiler(SourceFileKind::Moth)
-                    | SourceKind::Compiler(SourceFileKind::MothTemplate) => {
-                        PreparedSourceKind::MothPrepared {
-                            output: Box::new(output),
-                        }
-                    }
-                    SourceKind::Compiler(SourceFileKind::PlainMarkdown) => {
-                        return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, "plain Markdown cannot enter the prepared source cache"));
-                    }
-                    SourceKind::ProviderOwned => {
-                        return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                            "final source identity {} is provider-owned and cannot be compiled",
-                            final_source_id.index()
-                        )));
-                    }
-                }
-            } else {
-                if source_files
-                    .sources()
-                    .retained_text(final_source_id)
-                    .is_none()
-                {
-                    return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                        "source inventory slot for {} was not loaded",
-                        portable_path_text(&source_file.path)
-                    )));
-                }
-                match source_kind {
-                    SourceKind::Compiler(
-                        SourceFileKind::MothTemplate | SourceFileKind::PlainMarkdown,
-                    ) => PreparedSourceKind::Deferred,
-                    SourceKind::Compiler(SourceFileKind::Moth) => {
-                        crate::compiler_bug!(
-                            CompilerStage::ProjectBuildAssembly,
-                            "Moth sources are always present in the selected cache before finalization; only MothTemplate and PlainMarkdown may be deferred without a cache hit"
-                        )
-                    }
-                    SourceKind::ProviderOwned => {
-                        return Err(InfrastructureFailure::internal(crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly, format!(
-                            "final source identity {} is provider-owned and cannot be compiled",
-                            final_source_id.index()
-                        )));
-                    }
-                }
+                    ),
+                ));
+            }
+            let mut output = scanned_source
+                .result
+                .expect("diagnosed preparation exits through failed discovery finalization");
+            output.rebind_source_identity(final_source_id, final_record.logical_path, path_fork)?;
+            output.freeze_path_syntax(string_table, path_fork)?;
+            let source = PreparedSourceKind::MothPrepared {
+                output: Box::new(output),
             };
             input_files.push(PreparedSourceInput {
                 source_id: final_source_id,
@@ -620,7 +368,7 @@ pub(super) fn finalize_reachable_files(
         }
         if !source_cache.is_empty() {
             return Err(InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                CompilerStage::ProjectBuildAssembly,
                 "synthetic source cache contains an unreachable prepared source",
             ));
         }

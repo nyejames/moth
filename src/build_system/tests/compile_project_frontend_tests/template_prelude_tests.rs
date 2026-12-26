@@ -22,7 +22,7 @@ const PARITY_FILES: &[(&str, &str)] = &[
     ),
     (
         "src/docs/@mod.moth",
-        "$export\n@intro content as intro_content\n",
+        "$export\nintro_content #= @intro.mtf::Content\n",
     ),
     ("src/docs/intro.mtf", "[p, center: [@settings site_name]]"),
     ("src/docs/settings.moth", "site_name #= \"Moth Site\"\n"),
@@ -36,7 +36,7 @@ const PARITY_ERROR_FILES: &[(&str, &str)] = &[
     ),
     (
         "src/docs/@mod.moth",
-        "$export\n@intro content as intro_content\n",
+        "$export\nintro_content #= @intro.mtf::Content\n",
     ),
     ("src/docs/intro.mtf", "[@settings runtime_name()]"),
     (
@@ -130,7 +130,7 @@ fn project_local_html_support_package_does_not_replace_the_core_package() {
     let files = &[
         (
             "src/@entry.moth",
-            "@html local_markup\nbody #= @page.mtf\n[:[local_markup] [body]]\n",
+            "@html local_markup\nbody #= @page.mtf::Content\n[:[local_markup] [body]]\n",
         ),
         (
             "src/html/@package.moth",
@@ -177,7 +177,7 @@ fn nested_route_exports_stay_out_of_the_mtf_prelude_but_bind_by_explicit_provide
         ),
         (
             "src/docs/@mod.moth",
-            "@guide/forms routed_heading\n\n$export\n@intro content as intro_content\n$export\nproject_heading #= routed_heading\n",
+            "@guide/forms routed_heading\n\n$export\nintro_content #= @intro.mtf::Content\n$export\nproject_heading #= routed_heading\n",
         ),
         (
             "src/docs/intro.mtf",
@@ -221,7 +221,7 @@ fn nested_route_exports_stay_out_of_the_mtf_prelude_but_bind_by_explicit_provide
         ),
         (
             "src/docs/@mod.moth",
-            "$export\n@intro content as intro_content\n",
+            "$export\nintro_content #= @intro.mtf::Content\n",
         ),
         ("src/docs/intro.mtf", "[routed_heading]"),
         (
@@ -244,7 +244,7 @@ fn single_file_template_input_materialises_both_prelude_packages() {
     let dir = _temp.path().to_path_buf();
     fs::write(dir.join("intro.mtf"), "[p, center: Hello]").expect("template should be written");
     let entry_path = dir.join("main.moth");
-    fs::write(&entry_path, "body #= @intro.mtf\n").expect("entry should be written");
+    fs::write(&entry_path, "body #= @intro.mtf::Content\n").expect("entry should be written");
 
     let mut config = Config::new(entry_path);
     let style_directives = StyleDirectiveRegistry::built_ins();
@@ -278,7 +278,7 @@ fn check_only_template_input_binds_both_prelude_packages() {
         .expect("config should be written");
     fs::write(root.join("@entry.moth"), "value ~= 1\n").expect("entry should be written");
     fs::write(root.join("page.mtf"), "[p, center: Hello]").expect("template should be written");
-    fs::write(root.join("orphan.moth"), "body #= @page.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @page.mtf::Content\n")
         .expect("check-only source should be written");
 
     let mut config = Config::new(root);

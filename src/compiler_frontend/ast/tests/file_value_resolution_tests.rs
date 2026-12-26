@@ -44,13 +44,10 @@ use crate::compiler_frontend::headers::plain_markdown_prepare::{
 use crate::compiler_frontend::module_compilation::FrontendOptions;
 use crate::compiler_frontend::paths::file_references::{
     PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceFailure,
-    ResolvedFileReferenceOutcome, ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
-    ResourceSourceId,
+    ResolvedFileReferenceOutcome, ResolvedFileReferenceTable, ResourceSourceId,
 };
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::paths::resource_identity::{
-    PortableResourcePath, StableResourceOriginId,
-};
+use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::public_interface::SourceProviderDependencySet;
 use crate::compiler_frontend::semantic_identity::{
     ModuleRootRole, StableModuleOriginIdentity, StablePackageIdentity,
@@ -61,19 +58,24 @@ use crate::compiler_frontend::source::{
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::tests::parse_support::{
+    CONTENT_FILE, URL_FILE, content_outcome, portable_resource_path, url_outcome,
+};
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{TokenTag, TokenizerEntryMode};
 use crate::compiler_frontend::value_mode::ValueMode;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 #[test]
 fn moth_file_value_from_module_root_folds_to_target_content_constant() {
-    let (ast, string_table, path_fork) =
-        compile_fixture(&[("@entry.moth", "intro #= @docs/intro.mtf\n")], &[]);
+    let (ast, string_table, path_fork) = compile_fixture(
+        &[("@entry.moth", "intro #= @docs/intro.mtf::Content\n")],
+        &[],
+    );
 
     assert_file_value_reuses_content(&ast, &string_table, &path_fork, "docs/intro.mtf/content");
 }
@@ -84,7 +86,7 @@ fn ordered_string_construction_keeps_resource_pieces_at_two_placements() {
     let (ast, _, _) = compile_fixture(
         &[(
             "@entry.moth",
-            "labels #[String] = [:[@docs/intro.mtf][@docs/intro.md]]\nresult = labels\n",
+            "labels #[String] = [:[@docs/intro.mtf::Content][@docs/intro.md::Content]]\nresult = labels\n",
         )],
         &[("docs/intro.md", "# Intro\n")],
     );
@@ -161,7 +163,7 @@ fn moth_file_value_from_same_module_source_folds_to_target_content_constant() {
     let (ast, string_table, path_fork) = compile_fixture(
         &[
             ("@entry.moth", ""),
-            ("helper.moth", "intro #= @docs/intro.mtf\n"),
+            ("helper.moth", "intro #= @docs/intro.mtf::Content\n"),
         ],
         &[],
     );
@@ -172,7 +174,7 @@ fn moth_file_value_from_same_module_source_folds_to_target_content_constant() {
 #[test]
 fn markdown_file_value_folds_to_target_content_constant() {
     let (ast, string_table, path_fork) = compile_fixture(
-        &[("@entry.moth", "intro #= @docs/intro.md\n")],
+        &[("@entry.moth", "intro #= @docs/intro.md::Content\n")],
         &[("docs/intro.md", "# Intro\n\nRendered markdown body.\n")],
     );
 
@@ -185,11 +187,8 @@ fn resource_file_value_folds_to_one_resource_piece_with_owner_relative_origin() 
     let module_origin = test_module_origin();
     let (expression, expressions, constants, module_resources, _) = resolve_file_value_fixture(
         "@vendor/drawing.js",
-        PreparedFileReferenceClass::ResourceFile,
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-            source: ResourceSourceId::from_index(0),
-            owner_relative_path: owner_relative_path.clone(),
-        }),
+        URL_FILE,
+        url_outcome("vendor/drawing.js", Some(ResourceSourceId::from_index(0))),
     )
     .expect("resource value should resolve");
 
@@ -385,8 +384,8 @@ fn content_file_value_behind_child_module_boundary_surfaces_stage0_diagnostic() 
     let mut boundary_strings = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let result = resolve_file_value_fixture(
-        "@child/existing.mtf",
-        PreparedFileReferenceClass::ContentSource,
+        "@child/existing.mtf::Content",
+        CONTENT_FILE,
         ResolvedFileReferenceOutcome::Diagnostic(
             ResolvedFileReferenceFailure::InvalidCompileTimePath {
                 path: path_fork
@@ -410,7 +409,7 @@ fn resource_file_value_behind_support_facade_surfaces_stage0_diagnostic() {
     let mut path_fork = PathInternerFork::empty();
     let result = resolve_file_value_fixture(
         "@support/existing.svg",
-        PreparedFileReferenceClass::ResourceFile,
+        URL_FILE,
         ResolvedFileReferenceOutcome::Diagnostic(
             ResolvedFileReferenceFailure::InvalidCompileTimePath {
                 path: path_fork
@@ -560,7 +559,7 @@ fn compile_fixture(
         prepared_outputs.push(output);
     }
 
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     let mut resource_source_index = 0;
 
     for output in &prepared_outputs {
@@ -576,32 +575,27 @@ fn compile_fixture(
             let authored_path =
                 path_fork.render_portable(authored_path_id, &string_table, &mut path_scratch);
             let outcome = match reference.class {
-                PreparedFileReferenceClass::ContentSource => {
+                CONTENT_FILE => {
                     let target_path = PathBuf::from(&authored_path);
                     let target = source_files
                         .get_by_canonical_path(&target_path)
                         .map(|identity| identity.id)
                         .unwrap_or_else(|| panic!("content target {target_path:?} should exist"));
-                    ResolvedFileReferenceOutcome::Target(
-                        ResolvedFileReferenceTarget::ContentSource { source: target },
-                    )
+                    content_outcome(&authored_path, target)
                 }
-                PreparedFileReferenceClass::ResourceFile => {
-                    let owner_relative_path = portable_resource_path(&authored_path);
+                URL_FILE => {
                     let source = ResourceSourceId::from_index(resource_source_index);
                     resource_source_index += 1;
-                    ResolvedFileReferenceOutcome::Target(
-                        ResolvedFileReferenceTarget::ResourceSource {
-                            source,
-                            owner_relative_path,
-                        },
-                    )
+                    url_outcome(&authored_path, Some(source))
                 }
-                PreparedFileReferenceClass::SiteRoot => {
+                PreparedFileReferenceClass::SiteRoot
+                | PreparedFileReferenceClass::GeneratedLink => {
                     ResolvedFileReferenceOutcome::NoPhysicalTarget
                 }
                 PreparedFileReferenceClass::SourceKindNoFileValue
-                | PreparedFileReferenceClass::Extensionless => continue,
+                | PreparedFileReferenceClass::Extensionless
+                | PreparedFileReferenceClass::File(_)
+                | PreparedFileReferenceClass::Files(_) => continue,
             };
             resolved_references
                 .push(ResolvedFileReference {
@@ -786,7 +780,7 @@ fn resolve_file_value_fixture(
         .get(path_token_index)
         .and_then(|shape| shape.path_syntax_id())
         .expect("file-value fixture path token should carry a syntax handle");
-    let mut resolved_references = ResolvedFileReferenceTable::new();
+    let mut resolved_references = ResolvedFileReferenceTable::default();
     resolved_references
         .push(ResolvedFileReference {
             source_file,
@@ -922,9 +916,4 @@ fn assert_surfaced_stage0_boundary_diagnostic(
         facts.reason,
         InvalidCompileTimePathCode::of(&expected_reason)
     );
-}
-
-fn portable_resource_path(path: &str) -> PortableResourcePath {
-    PortableResourcePath::from_relative_logical_path(Path::new(path))
-        .expect("fixture resource path should be relative and portable")
 }

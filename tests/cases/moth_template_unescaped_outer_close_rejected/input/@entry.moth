@@ -1,4 +1,4 @@
-@docs/intro content as intro_content
+intro_content #= @docs/intro.mtf::Content
 
 $runtime
 [:[intro_content]]

@@ -1238,7 +1238,8 @@ fn statement_target_is_compile_time_declaration(cursor: &AstCursor<'_>) -> bool 
 /// Flatten already-folded documentation into final text.
 ///
 /// WHAT: returns a plain value's existing `StringId` or joins structural pieces in authored order,
-///       spelling the site root. A resource piece needs builder URL context, so it has no text.
+///       spelling the site root. A resource or generated link needs the builder's
+///       outputs, so it has no text.
 /// WHY: the const-value store is read-only here and the string table is independently mutable, so
 ///      borrowing the payload avoids copying every text run before flattening.
 fn flatten_documentation_text(
@@ -1253,7 +1254,9 @@ fn flatten_documentation_text(
                 match piece {
                     ConstStringPiece::Text(value) => output.push_str(string_table.resolve(*value)),
                     ConstStringPiece::SiteRoot => output.push_str("@/"),
-                    ConstStringPiece::Resource(_) => return None,
+                    ConstStringPiece::Resource(_) | ConstStringPiece::GeneratedLink(_) => {
+                        return None;
+                    }
                 }
             }
             Some(string_table.get_or_intern(output))

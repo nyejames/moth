@@ -1470,7 +1470,7 @@ pub(crate) fn tokenize_identifier_or_keyword(
 ///       closes no `[` of the same comment.
 /// WHY: the closing bracket and the line break keep their existing owners. Comment text is
 ///      opaque, so quotes and group delimiters never affect the count.
-fn skip_line_comment(stream: &mut TokenStream<'_>, mode: TokenizeMode) {
+pub(crate) fn skip_line_comment(stream: &mut TokenStream<'_>, mode: TokenizeMode) {
     let in_template_head = mode == TokenizeMode::TemplateHead;
     let mut open_brackets = 0usize;
 

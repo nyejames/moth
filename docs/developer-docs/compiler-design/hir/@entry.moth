@@ -1,6 +1,7 @@
-@hir content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @hir.mtf::Content
 
 [in title:["11. HIR"]]
 [in description:["How typed meaning becomes explicit backend-facing control flow."]]

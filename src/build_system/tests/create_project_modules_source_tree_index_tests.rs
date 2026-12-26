@@ -1039,12 +1039,12 @@ fn directory_alias_outside_entry_root_does_not_create_a_folder_claim() {
 }
 
 #[test]
-fn single_file_dependency_keys_include_ordinary_plus_sources_and_reject_invalid_roots() {
+fn single_file_dependency_keys_come_from_ordinary_moth_sources() {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
     fs::write(root.join("@entry.moth"), "").expect("should write entry root");
     fs::write(root.join("ordinary.moth"), "").expect("should write ordinary source");
-    fs::write(root.join("+notes.mtf"), "").expect("should write ordinary plus content source");
+    fs::write(root.join("+notes.mtf"), "").expect("should write content source");
     fs::write(root.join("+bad.moth"), "").expect("should write invalid plus root marker");
     fs::write(root.join("#bad.moth"), "").expect("should write invalid hash root marker");
     fs::write(root.join("@bad.moth"), "").expect("should write invalid at root marker");
@@ -1053,7 +1053,7 @@ fn single_file_dependency_keys_include_ordinary_plus_sources_and_reject_invalid_
     let keys = single_file_dependency_keys(&canonical_root)
         .expect("synthetic dependency keys should classify ordinary and invalid names");
 
-    assert!(keys.contains("+notes"), "{keys:?}");
+    assert!(!keys.contains("+notes"), "{keys:?}");
     assert!(keys.contains("ordinary"), "{keys:?}");
     assert!(!keys.contains("+bad"), "{keys:?}");
     assert!(!keys.contains("#bad"), "{keys:?}");

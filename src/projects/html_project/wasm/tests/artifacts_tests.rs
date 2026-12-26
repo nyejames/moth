@@ -3,12 +3,11 @@
 use super::*;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
+use crate::projects::html_project::document_base::DocumentBase;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::html_slot_plan::HtmlSlotPlan;
 use crate::projects::html_project::output_plan::derive_logical_html_path;
-use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceUrlContext,
-};
+use crate::projects::html_project::resource_output_plan::HtmlResourceOutputPlan;
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::projects::html_project::tests::test_support::{create_test_module, expect_js_output};
 use std::path::{Path, PathBuf};
@@ -64,7 +63,7 @@ fn compile_html_module_wasm_exports_moth_start_directly() {
     let route = derive_logical_html_path(Path::new("@entry.moth"), None)
         .expect("root route should resolve");
     let output_plan = HtmlResourceOutputPlan::new("");
-    let resource_url_context = ResourceUrlContext::PageDocument(route.logical_html_path.clone());
+    let resource_url_context = DocumentBase::of_file(&route.logical_html_path);
     let structural_url_renderer =
         StructuralUrlRenderer::new(&output_plan, &resource_url_context, "/");
     let compiled = compile_html_module_wasm(
@@ -74,7 +73,7 @@ fn compile_html_module_wasm_exports_moth_start_directly() {
         &structural_url_renderer,
     )
     .expect("wasm mode compilation should succeed");
-    let js = expect_js_output(&compiled.output_files, "page.js");
+    let js = expect_js_output(&compiled, "page.js");
 
     assert!(
         js.contains("instance.exports.moth_start()"),
@@ -180,7 +179,7 @@ fn compile_html_module_wasm_preserves_nested_logical_html_route() {
     let route = derive_logical_html_path(Path::new("src/docs/@entry.moth"), Some(Path::new("src")))
         .expect("nested route should resolve");
     let output_plan = HtmlResourceOutputPlan::new("");
-    let resource_url_context = ResourceUrlContext::PageDocument(route.logical_html_path.clone());
+    let resource_url_context = DocumentBase::of_file(&route.logical_html_path);
     let structural_url_renderer =
         StructuralUrlRenderer::new(&output_plan, &resource_url_context, "/");
     let compiled = compile_html_module_wasm(
@@ -192,7 +191,6 @@ fn compile_html_module_wasm_preserves_nested_logical_html_route() {
     .expect("wasm mode compilation should succeed for nested route");
 
     let output_paths: Vec<PathBuf> = compiled
-        .output_files
         .iter()
         .map(|file| file.relative_output_path().to_path_buf())
         .collect();
@@ -208,5 +206,4 @@ fn compile_html_module_wasm_preserves_nested_logical_html_route() {
         output_paths.contains(&PathBuf::from("docs/page.wasm")),
         "nested Wasm artifact should be colocated, got: {output_paths:?}"
     );
-    assert_eq!(compiled.html_output_path, PathBuf::from("docs/index.html"));
 }

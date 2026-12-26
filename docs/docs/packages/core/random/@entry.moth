@@ -1,5 +1,3 @@
-@random content as random_advanced
-@random-basic content as random_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -8,6 +6,9 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+random_advanced #= @random.mtf::Content
+random_basic #= @random-basic.mtf::Content
 
 [in title:["Core random"]]
 [in description:["Random number helpers in the Core package."]]

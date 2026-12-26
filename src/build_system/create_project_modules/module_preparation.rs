@@ -377,6 +377,7 @@ fn retained_source_text<'a>(
     };
     selected_source_texts
         .load(path)
+        .map(Arc::as_ref)
         .map_err(|error| registered_source_read_error(error, source_id, source_files, path_fork))
 }
 
@@ -503,7 +504,7 @@ impl ModulePreparationContext<'_> {
             string_table,
             prepared_outputs,
             path_fork,
-            resolved_file_references: ResolvedFileReferenceTable::new(),
+            resolved_file_references: ResolvedFileReferenceTable::default(),
             source_byte_count: 0,
             contains_moth_template: false,
             #[cfg(feature = "timers")]
@@ -637,7 +638,7 @@ impl ModulePreparationContext<'_> {
                 candidate_source_ids,
                 source_module_origins,
                 prepared_header_syntax,
-                resolved_file_references: ResolvedFileReferenceTable::new(),
+                resolved_file_references: ResolvedFileReferenceTable::default(),
                 string_table,
                 path_fork,
                 source_file_count: module_file_count,
@@ -1294,7 +1295,7 @@ impl ModuleSyntaxDiscovery<'_, '_> {
     }
 
     /// Resolve one prepared file-reference row while keeping the source table and its string
-    /// table in their distinct owned lanes. The build resolver never receives an expression or
+    /// table in their distinct owned lanes.
     pub(super) fn resolve_file_reference(
         &mut self,
         resolver: &mut crate::build_system::create_project_modules::file_reference_resolution::FileReferenceResolver<'_>,
@@ -1313,8 +1314,9 @@ impl ModuleSyntaxDiscovery<'_, '_> {
             path_syntax,
             reference,
             self.context.source_files,
+            self.selected_source_texts,
             &mut self.string_table,
-            &self.path_fork,
+            &mut self.path_fork,
             discovered_content_sources,
         )
     }

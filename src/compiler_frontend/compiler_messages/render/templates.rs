@@ -310,7 +310,7 @@ pub(crate) fn compile_time_evaluation_error_message(
         }
         CompileTimeEvaluationErrorReason::StructuralStringRequiresFinalText => {
             format!(
-                "Cannot use a resource-bearing or site-root string for {operation_text}. Those pieces have no final text until the build assigns URL contexts. Keep the operation at runtime or use plain text without structural pieces."
+                "Cannot use a string with a resource URL, the site root or a generated link for {operation_text}. Those pieces have no final text until the build assigns URL contexts. Keep the operation at runtime or use plain text without structural pieces."
             )
         }
         CompileTimeEvaluationErrorReason::EvaluationOutputBoundExceeded => {

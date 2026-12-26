@@ -392,8 +392,8 @@ fn distinct_origins_claiming_one_direct_output_path_are_diagnosed() {
 
     assert_eq!(
         invalid_config_reason(&messages),
-        Some("invalid_config.resource_output_path_collision"),
-        "expected a resource output path collision reason",
+        Some("invalid_config.output_path_conflict"),
+        "expected an output path conflict reason",
     );
     let rendered = format_terse_diagnostic_reports(&messages).join("\n");
     assert!(rendered.contains("a/shared/logo.svg"));
@@ -468,7 +468,7 @@ fn request_wide_conflict_leaves_every_source_unhashed() {
 
     assert_eq!(
         invalid_config_reason(&messages),
-        Some("invalid_config.resource_output_path_collision"),
+        Some("invalid_config.output_path_conflict"),
     );
     assert!(
         !resource_inputs.records().is_empty(),
@@ -794,7 +794,7 @@ fn invalid_config_reason(reports: &DiagnosticReportSet) -> Option<&'static str> 
 #[test]
 fn files_input_nested_same_owner_mtf_content_value_is_inlined() {
     let temp_dir = temp_project(&[
-        ("page.mtf", "# Page\n\n[@docs/intro.mtf]"),
+        ("page.mtf", "# Page\n\n[@docs/intro.mtf::Content]"),
         ("docs/intro.mtf", "# Nested"),
     ]);
 
@@ -812,7 +812,7 @@ fn files_input_nested_same_owner_mtf_content_value_is_inlined() {
 #[test]
 fn files_input_markdown_content_value_is_inlined() {
     let temp_dir = temp_project(&[
-        ("page.mtf", "About\n\n[@docs/legal.md]"),
+        ("page.mtf", "About\n\n[@docs/legal.md::Content]"),
         ("docs/legal.md", "Plain legal text."),
     ]);
 
@@ -831,7 +831,10 @@ fn files_input_markdown_content_value_is_inlined() {
 fn files_input_repeated_markdown_content_value_is_inlined_twice() {
     let _test_guard = crate::timing::lock_instrumentation_tests();
     let temp_dir = temp_project(&[
-        ("page.mtf", "About\n\n[@docs/legal.md]\n\n[@docs/legal.md]"),
+        (
+            "page.mtf",
+            "About\n\n[@docs/legal.md::Content]\n\n[@docs/legal.md::Content]",
+        ),
         ("docs/legal.md", "Plain legal text."),
     ]);
     let entry_path =
@@ -906,7 +909,10 @@ fn content_reference_onto_the_entry_reuses_its_registered_kind() {
 #[test]
 fn content_source_identities_follow_canonical_logical_order_not_reference_order() {
     let temp_dir = temp_project(&[
-        ("zeta.mtf", "# Zeta\n\n[@gamma.mtf]\n\n[@alpha.mtf]"),
+        (
+            "zeta.mtf",
+            "# Zeta\n\n[@gamma.mtf::Content]\n\n[@alpha.mtf::Content]",
+        ),
         ("gamma.mtf", "# Gamma"),
         ("alpha.mtf", "# Alpha"),
     ]);
@@ -953,7 +959,7 @@ fn content_source_identities_follow_canonical_logical_order_not_reference_order(
 #[test]
 fn content_source_preparation_failures_name_the_logical_source() {
     let temp_dir = temp_project(&[
-        ("page.mtf", "# Page\n\n[@docs/broken.mtf]"),
+        ("page.mtf", "# Page\n\n[@docs/broken.mtf::Content]"),
         (
             "docs/broken.mtf",
             "# Broken\n\n[from title = \"unterminated]\n",
@@ -1069,7 +1075,7 @@ fn retained_resolution_diagnostics_name_the_final_logical_source() {
 
 #[test]
 fn unreadable_content_value_surfaces_its_own_read_failure() {
-    let temp_dir = temp_project(&[("page.mtf", "About\n\n[@docs/legal.md]")]);
+    let temp_dir = temp_project(&[("page.mtf", "About\n\n[@docs/legal.md::Content]")]);
     let unreadable = temp_dir.path().join("docs/legal.md");
     fs::create_dir_all(unreadable.parent().expect("content parent should exist"))
         .expect("content parent should be created");
@@ -1101,7 +1107,7 @@ fn failed_content_producer_keeps_its_diagnostic_beside_an_undecodable_sibling() 
     let temp_dir = temp_project(&[
         (
             "page.mtf",
-            "# Page\n\n[@docs/broken.mtf]\n\n[@docs/legal.md]",
+            "# Page\n\n[@docs/broken.mtf::Content]\n\n[@docs/legal.md::Content]",
         ),
         (
             "docs/broken.mtf",
@@ -1820,7 +1826,7 @@ fn rooted_in_memory_document_with_sibling_resource_uses_normalized_url_context()
     let output = compile_ok(MothTemplateInput::Sources(vec![
         MothTemplateSource {
             display_path: page_path,
-            source_text: "# Page\n\n[@logo.svg]\n\n[@intro.mtf]".to_owned(),
+            source_text: "# Page\n\n[@logo.svg]\n\n[@intro.mtf::Content]".to_owned(),
         },
         MothTemplateSource {
             display_path: other_path,
@@ -2040,7 +2046,7 @@ fn bare_unc_in_memory_names_are_rejected_as_input() {
 #[test]
 fn template_bundle_source_and_header_paths_survive_success_finalization() {
     let temp_dir = temp_project(&[
-        ("page.mtf", "About\n\n[@docs/legal.md]"),
+        ("page.mtf", "About\n\n[@docs/legal.md::Content]"),
         ("docs/legal.md", "# Legal"),
     ]);
     let mut string_table = StringTable::new();

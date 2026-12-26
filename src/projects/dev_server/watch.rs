@@ -476,6 +476,9 @@ pub(super) struct ConfigFingerprint {
 pub struct WatchSnapshot {
     config: Option<ConfigFingerprint>,
     files: HashMap<PathBuf, FileFingerprint>,
+    /// Every visible directory, with the target of one reached through a link. A pattern can
+    /// depend on a directory that holds no files, or on which directory a link names.
+    directories: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 pub struct WatchSession {
@@ -761,6 +764,7 @@ fn fingerprint_timestamp_error(path: &Path, error: io::Error) -> io::Error {
 pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
     let config = scope.config_fingerprint()?;
     let mut fingerprints = HashMap::new();
+    let mut directories = HashMap::new();
 
     for target in &scope.targets {
         if let Some(interest_path) = &target.interest_path {
@@ -773,12 +777,14 @@ pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
             target.recursive,
             scope,
             &mut fingerprints,
+            &mut directories,
         )?;
     }
 
     Ok(WatchSnapshot {
         config,
         files: fingerprints,
+        directories,
     })
 }
 
@@ -822,6 +828,7 @@ fn collect_directory_fingerprints(
     recursive: bool,
     scope: &WatchScope,
     fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
+    directories: &mut HashMap<PathBuf, Option<PathBuf>>,
 ) -> io::Result<()> {
     if !root.exists() {
         return Ok(());
@@ -834,6 +841,7 @@ fn collect_directory_fingerprints(
         {
             continue;
         }
+        directories.insert(dir_path.clone(), None);
 
         let entries = fs::read_dir(&dir_path)?;
         for entry_result in entries {
@@ -854,15 +862,12 @@ fn collect_directory_fingerprints(
             } else {
                 None
             };
+            let is_directory =
+                metadata.is_dir() || canonical.as_deref().is_some_and(|target| target.is_dir());
             if canonical
                 .as_deref()
                 .is_some_and(|path| scope.excludes_package_path(path, false))
-                || path_enters_hidden_directory(
-                    &path,
-                    canonical.as_deref(),
-                    root,
-                    metadata.is_dir(),
-                )
+                || path_enters_hidden_directory(&path, canonical.as_deref(), root, is_directory)
             {
                 continue;
             }
@@ -874,7 +879,17 @@ fn collect_directory_fingerprints(
                 continue;
             }
 
-            if metadata.is_file() {
+            if let Some(target) = canonical.filter(|_| is_directory) {
+                // The library check above trusts the listed spelling. A link can hide behind a
+                // different case.
+                if !scope.excludes_package_path(&path, true) {
+                    directories.insert(path, Some(target));
+                }
+                continue;
+            }
+
+            // A link to a file counts under its own name, because that name can be selected.
+            if !metadata.is_symlink() || path.is_file() {
                 let fingerprint =
                     fingerprint_from_modified(metadata.modified(), metadata.len(), &path)?;
                 fingerprints.insert(path, fingerprint);
@@ -890,7 +905,9 @@ fn collect_directory_fingerprints(
 }
 
 pub fn detect_changes(previous: &WatchSnapshot, current: &WatchSnapshot) -> bool {
-    previous.config != current.config || previous.files != current.files
+    previous.config != current.config
+        || previous.files != current.files
+        || previous.directories != current.directories
 }
 
 pub fn should_ignore_path(path: &Path, output_dir: &Path) -> bool {

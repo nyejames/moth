@@ -1,6 +1,4 @@
-@docs/section
-
-section_content #String = section.content
+section_content #String = @docs/section.mtf::Content
 
 $runtime
 [$md:

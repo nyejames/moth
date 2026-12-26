@@ -11,6 +11,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Describes how a source record entered the compiler's identity context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +127,7 @@ pub struct SourceSlot {
 /// source has no extended spans.
 #[derive(Debug)]
 pub struct SourceRecord {
-    pub(super) text: Box<str>,
+    pub(super) text: Arc<str>,
     pub(super) line_starts: Box<[u32]>,
     pub(super) extended_spans: Option<ExtendedSpanTable>,
 }

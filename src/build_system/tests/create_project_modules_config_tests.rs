@@ -1410,25 +1410,6 @@ fn rejects_config_unresolved_local_reference() {
 }
 
 #[test]
-fn rejects_config_non_compile_time_constant_value() {
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-
-    let config_path = root.join(settings::CONFIG_FILE_NAME);
-
-    fs::write(&config_path, "project #= Error(\"bad\").message\n").expect("should write config");
-
-    let mut config = Config::new(root.clone());
-    let style_directives = test_style_directives();
-    let failure = parse_project_config_for_test(&mut config, &config_path, &style_directives);
-    let _ = assert_project_config_identity(
-        failure,
-        "MOTH-RULE-0053",
-        Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
-    );
-}
-
-#[test]
 fn rejects_duplicate_plain_config_bindings_before_config_validation() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
@@ -2128,8 +2109,8 @@ fn config_symlink_target_svg_and_mtf_aliases_stay_reserved() {
     // reported an internal missing-index failure instead of the authored reservation diagnostic.
     for (index, (alias, entry_source)) in [
         ("alias.svg", "icon #= @alias.svg\n"),
-        ("alias.mtf", "note #= @alias.mtf\n"),
-        ("project.mtf", "note #= @project.mtf\n"),
+        ("alias.mtf", "note #= @alias.mtf::Content\n"),
+        ("project.mtf", "note #= @project.mtf::Content\n"),
     ]
     .into_iter()
     .enumerate()

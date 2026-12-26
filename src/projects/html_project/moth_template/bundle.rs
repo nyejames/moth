@@ -13,14 +13,13 @@
 //! candidate set in BFS order, identities are assigned once from that set, and every prepared
 //! occurrence keeps its settled outcome. Route and output placement are never built here.
 
-use crate::build_system::create_project_modules::extract_source_code;
 use crate::build_system::create_project_modules::file_reference_resolution::{
-    SingleFileReferenceOutcome, SingleFileReferenceResolver, SingleFileResolvedReference,
+    ContentInput, SingleFileReferenceResolver,
 };
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
 use crate::build_system::create_project_modules::source_discovery_error::file_prepare_failure_from_discovery;
 use crate::build_system::create_project_modules::source_loading::{
-    SourceReadError, registered_source_read_error, retained_source_error,
+    SelectedSourceTextMap, registered_source_read_error,
 };
 use crate::builder_surface::{OptionalSourceKind, SourceFileKind, SourceFileKindRegistry};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -35,8 +34,7 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderParseOptions, SourcePreparationDelta,
 };
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceFailure,
-    ResolvedFileReferenceOutcome, ResolvedFileReferenceTable, ResolvedFileReferenceTarget,
+    ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome, ResolvedFileReferenceTable,
 };
 use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
@@ -100,8 +98,8 @@ impl MothTemplateBundleFailure {
 enum QueuedSource {
     /// The compiling template itself; its text is already in the source unit.
     Entry,
-    /// A content dependency read from disk when reached.
-    Content { path: PathBuf, kind: SourceFileKind },
+    /// A content dependency, already selected and read by the resolver.
+    Content(ContentInput),
 }
 
 /// Prepare one direct template's file-value bundle and register its physical facts.
@@ -126,7 +124,6 @@ pub(super) fn prepare_file_value_bundle(
         module_root.clone(),
         module_root.clone(),
         PreparedSourcePackageRoots::default(),
-        &source_file_kinds,
         ModuleRootTable::empty(),
     );
 
@@ -195,9 +192,9 @@ pub(super) fn prepare_file_value_bundle(
     sources
         .candidates
         .insert(unit.source_path.clone(), SourceFileKind::MothTemplate);
-    sources.loaded.insert(
+    resolver.supply_entry_text(
         unit.source_path.clone(),
-        Ok(std::mem::take(&mut unit.source_text)),
+        std::mem::take(&mut unit.source_text),
     );
     let mut queue = VecDeque::new();
     queue.push_back(QueuedSource::Entry);
@@ -207,7 +204,7 @@ pub(super) fn prepare_file_value_bundle(
     while let Some(pending) = queue.pop_front() {
         let (path, kind) = match pending {
             QueuedSource::Entry => (unit.source_path.clone(), SourceFileKind::MothTemplate),
-            QueuedSource::Content { path, kind } => (path, kind),
+            QueuedSource::Content(ContentInput { path, kind }) => (path, kind),
         };
         if !visited.insert(path.clone()) {
             continue;
@@ -247,6 +244,7 @@ pub(super) fn prepare_file_value_bundle(
                     failure,
                     None,
                     sources,
+                    resolver.source_texts(),
                     &unit.source_path,
                     &path_resolver,
                     string_table,
@@ -255,16 +253,9 @@ pub(super) fn prepare_file_value_bundle(
             }
         };
 
-        let source_code = match sources.loaded.get(&path) {
-            Some(Ok(source_code)) => source_code.as_str(),
-            Some(Err(_)) => {
-                let error = match sources.loaded.remove(&path) {
-                    Some(Err(error)) => error,
-                    _ => crate::compiler_bug!(
-                        CompilerStage::ProjectBuildAssembly,
-                        "content source load error vanished while converting discovery failure"
-                    ),
-                };
+        let source_code = match resolver.source_texts().load(&path) {
+            Ok(source_code) => Arc::clone(source_code),
+            Err(error) => {
                 let error = registered_source_read_error(
                     error,
                     source_id,
@@ -276,21 +267,7 @@ pub(super) fn prepare_file_value_bundle(
                     file_prepare_failure_from_discovery(error),
                     None,
                     sources,
-                    &unit.source_path,
-                    &path_resolver,
-                    string_table,
-                    &mut path_fork,
-                ));
-            }
-            None => {
-                return Err(finalize_discovery_failure(
-                    path.clone(),
-                    FileFrontendPrepareFailure::Infrastructure(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!("content source {path:?} has no retained source text"),
-                    )),
-                    None,
-                    sources,
+                    resolver.source_texts(),
                     &unit.source_path,
                     &path_resolver,
                     string_table,
@@ -312,7 +289,7 @@ pub(super) fn prepare_file_value_bundle(
             source_id,
             kind,
             &mut path_fork,
-            source_code,
+            &source_code,
             string_table,
         ) {
             Ok(delta) => delta,
@@ -322,6 +299,7 @@ pub(super) fn prepare_file_value_bundle(
                     failure,
                     None,
                     sources,
+                    resolver.source_texts(),
                     &unit.source_path,
                     &path_resolver,
                     string_table,
@@ -337,6 +315,7 @@ pub(super) fn prepare_file_value_bundle(
                     failure,
                     Some(span_builder),
                     sources,
+                    resolver.source_texts(),
                     &unit.source_path,
                     &path_resolver,
                     string_table,
@@ -356,7 +335,7 @@ pub(super) fn prepare_file_value_bundle(
                     path_syntax_table,
                     reference,
                     string_table,
-                    &path_fork,
+                    &mut path_fork,
                 ) {
                     Ok(resolved) => resolved,
                     Err(error) => {
@@ -364,17 +343,11 @@ pub(super) fn prepare_file_value_bundle(
                         break;
                     }
                 };
-                if let Err(error) = collect_content_candidate(
-                    &resolved,
-                    &mut sources.candidates,
-                    &mut sources.loaded,
-                    &mut queue,
-                    &source_file_kinds,
-                    &unit.source_path,
-                    resolver.physical_root(),
-                ) {
-                    failure = Some(error);
-                    break;
+                for content in resolved.outcome.content() {
+                    sources
+                        .candidates
+                        .insert(content.path.clone(), content.kind);
+                    queue.push_back(QueuedSource::Content(content.clone()));
                 }
                 resolved_references.push(resolved);
             }
@@ -394,7 +367,6 @@ pub(super) fn prepare_file_value_bundle(
                 module_root.clone(),
                 physical_root.to_path_buf(),
                 PreparedSourcePackageRoots::default(),
-                &source_file_kinds,
                 ModuleRootTable::empty(),
             )
             .with_direct_template_entry(
@@ -416,6 +388,7 @@ pub(super) fn prepare_file_value_bundle(
                     FileFrontendPrepareFailure::Infrastructure(error),
                     None,
                     sources,
+                    resolver.source_texts(),
                     &unit.source_path,
                     &path_resolver,
                     string_table,
@@ -436,6 +409,7 @@ pub(super) fn prepare_file_value_bundle(
         prepared_content_sources,
     } = finalize_known_sources(
         sources,
+        resolver.source_texts(),
         None,
         &unit.source_path,
         &path_resolver,
@@ -450,55 +424,19 @@ pub(super) fn prepare_file_value_bundle(
         return Err(finish_source_owner(failure, source_builder));
     };
 
-    let mut resolved_file_references = ResolvedFileReferenceTable::new();
+    let mut resolved_file_references = ResolvedFileReferenceTable::default();
     for resolved in pending_references {
-        // Discovery prepared this reference's owner with a traversal-local SourceId. The shared
-        // path resolver computes the same logical path during final registration, but final
-        // sorted identities can differ. Prepared outputs were rebound above. The diagnostic is
-        // separately owned, so keep its identity normalization alongside the final row's SourceId
-        // assignment even though the logical path is already final.
-        let owner_source_file = match source_builder
-            .sources()
-            .get_by_canonical_path(&resolved.source_path)
-            .map(|owner| owner.id)
-        {
-            Some(owner_source_file) => owner_source_file,
-            None => {
-                let failure = PreparedFailure::from(InfrastructureFailure::internal(
-                    CompilerStage::ProjectBuildAssembly,
-                    format!(
-                        "source {:?} owner has no classified source identity",
-                        resolved.source_path
-                    ),
-                ));
-                return Err(finish_source_owner(failure, source_builder));
-            }
-        };
-        let path_syntax = resolved.path_syntax;
-        let class = resolved.class;
-        let mut outcome = match resolved_outcome_from_physical(
-            resolved,
-            source_builder.sources(),
-            &unit.source_path,
-            resolver.physical_root(),
-        ) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                return Err(finish_source_owner(
-                    PreparedFailure::from(error),
-                    source_builder,
-                ));
-            }
-        };
-        if let ResolvedFileReferenceOutcome::Diagnostic(failure) = &mut outcome {
-            rebind_resolved_failure_source(failure, owner_source_file);
-        }
-        if let Err(error) = resolved_file_references.push(ResolvedFileReference {
-            source_file: owner_source_file,
-            path_syntax,
-            class,
-            outcome,
-        }) {
+        // The diagnostic was issued against a traversal-local owner, so it moves to the final
+        // identity with its row.
+        let recorded = resolved
+            .into_final_identity(source_builder.sources())
+            .and_then(|mut reference| {
+                if let ResolvedFileReferenceOutcome::Diagnostic(failure) = &mut reference.outcome {
+                    rebind_resolved_failure_source(failure, reference.source_file);
+                }
+                resolved_file_references.push(reference)
+            });
+        if let Err(error) = recorded {
             return Err(finish_source_owner(
                 PreparedFailure::from(error),
                 source_builder,
@@ -530,7 +468,6 @@ struct FinalizedTemplateSources {
 #[derive(Default)]
 struct DiscoveredTemplateSources {
     candidates: FxHashMap<PathBuf, SourceFileKind>,
-    loaded: FxHashMap<PathBuf, Result<String, SourceReadError>>,
     prepared: Vec<(
         PathBuf,
         FileFrontendPrepareOutput,
@@ -563,6 +500,7 @@ fn admit_infrastructure(slot: &mut Option<PreparedFailure>, error: Infrastructur
 /// that owner failure, which returns before rebinding and path adoption.
 fn finalize_known_sources(
     sources: DiscoveredTemplateSources,
+    source_texts: &mut SelectedSourceTextMap,
     failed_producer: Option<FailedProducer<'_>>,
     entry_file_path: &Path,
     path_resolver: &ProjectPathResolver,
@@ -571,7 +509,6 @@ fn finalize_known_sources(
 ) -> Result<FinalizedTemplateSources, MothTemplateBundleFailure> {
     let DiscoveredTemplateSources {
         candidates,
-        loaded,
         mut prepared,
     } = sources;
     let registration_index = SourceRegistrationIndex::from_rows(
@@ -642,59 +579,10 @@ fn finalize_known_sources(
     }
 
     // Move every known snapshot into final ownership before touching any prepared output. A
-    // failed transfer is remembered while the remaining siblings still cross the ownership
-    // boundary, so a later terminal error cannot drop an otherwise valid live builder.
-    for (path, snapshot) in loaded {
-        let source_id = match source_builder
-            .sources()
-            .get_by_canonical_path(&path)
-            .map(|record| record.id)
-        {
-            Some(source_id) => source_id,
-            None => {
-                admit_infrastructure(
-                    &mut transfer_error,
-                    InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!("source {path:?} has no identity after classified registration",),
-                    ),
-                );
-                continue;
-            }
-        };
-        match snapshot {
-            Ok(source_code) => {
-                let retained = source_builder
-                    .sources_mut()
-                    .retain_text(source_id, source_code);
-                if let Err(error) = retained {
-                    let error = retained_source_error(
-                        error,
-                        source_id,
-                        source_builder.sources(),
-                        path_fork,
-                    );
-                    transfer_error = Some(error.admit_into_owner(
-                        transfer_error.take(),
-                        string_table,
-                        path_fork,
-                    ));
-                }
-            }
-            Err(SourceReadError::Infrastructure(infrastructure)) => {
-                if let Err(install_error) = source_builder
-                    .sources_mut()
-                    .record_source_load_error(source_id, infrastructure.clone())
-                {
-                    admit_infrastructure(&mut transfer_error, install_error);
-                } else {
-                    admit_infrastructure(&mut transfer_error, infrastructure);
-                }
-            }
-            // A sibling's read failure is reported only when the walk pops that source. Its slot
-            // stays pending, which `finish` accepts because it has no span builder.
-            Err(SourceReadError::NonUtf8) => {}
-        }
+    // sibling's read failure settles its own slot and is reported only when the walk reaches it.
+    if let Err(error) = source_texts.retain_into(source_builder.sources_mut(), path_fork) {
+        transfer_error =
+            Some(error.admit_into_owner(transfer_error.take(), string_table, path_fork));
     }
 
     // Retain every original producer builder before the first fallible output rebinding. The
@@ -895,13 +783,14 @@ fn finish_source_owner(
 /// retain the producer's finalized source identity, while successful warnings are discarded.
 #[allow(
     clippy::too_many_arguments,
-    reason = "failure finalization keeps the failed path, failure payload, failed builder, discovered sources, entry path, resolver, and mutable string/path state as separate inputs"
+    reason = "failure finalization keeps the failed path, failure payload, failed builder, discovered sources and texts, entry path, resolver, and mutable string/path state as separate inputs"
 )]
 fn finalize_discovery_failure(
     failed_path: PathBuf,
     failure: FileFrontendPrepareFailure,
     failed_builder: Option<ExtendedSpanBuilder>,
     sources: DiscoveredTemplateSources,
+    source_texts: &mut SelectedSourceTextMap,
     entry_file_path: &Path,
     path_resolver: &ProjectPathResolver,
     string_table: &mut StringTable,
@@ -909,6 +798,7 @@ fn finalize_discovery_failure(
 ) -> MothTemplateBundleFailure {
     let finalized = finalize_known_sources(
         sources,
+        source_texts,
         Some(FailedProducer {
             path: failed_path.as_path(),
             failure,
@@ -925,125 +815,6 @@ fn finalize_discovery_failure(
             CompilerStage::ProjectBuildAssembly,
             "a failed discovery producer must always leave a failed source owner"
         ),
-    }
-}
-
-/// Record one physically resolved content target in the candidate set and queue it.
-///
-/// Loading happens here, before the caller's visited check, so it must dedupe on the loaded
-/// snapshot rather than on the queue. A path already collected keeps the kind its own producer
-/// authored. Only a genuinely new path is classified here, because a lexical spelling can resolve
-/// onto a target whose extension names another kind, and asserting a second kind for one path
-/// would make the source registration ambiguous.
-fn collect_content_candidate(
-    resolved: &SingleFileResolvedReference,
-    candidates: &mut FxHashMap<PathBuf, SourceFileKind>,
-    loaded: &mut FxHashMap<PathBuf, Result<String, SourceReadError>>,
-    queue: &mut VecDeque<QueuedSource>,
-    source_file_kinds: &SourceFileKindRegistry,
-    entry_path: &Path,
-    physical_root: Option<&Path>,
-) -> Result<(), InfrastructureFailure> {
-    match &resolved.outcome {
-        SingleFileReferenceOutcome::IdentifiedSourceKind => {
-            if resolved.class != PreparedFileReferenceClass::SourceKindNoFileValue {
-                return Err(incompatible_class_error());
-            }
-            Ok(())
-        }
-        SingleFileReferenceOutcome::Source { canonical } => {
-            if resolved.class != PreparedFileReferenceClass::ContentSource {
-                return Err(incompatible_class_error());
-            }
-
-            let canonical = template_content_identity(canonical, entry_path, physical_root);
-            let kind = if let Some(&kind) = candidates.get(canonical) {
-                kind
-            } else {
-                let extension = canonical
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .unwrap_or_default();
-                let Some(kind) = source_file_kinds.kind_for_extension(extension) else {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        "resolved supported content target has no supported source kind",
-                    ));
-                };
-                candidates.insert(canonical.to_path_buf(), kind);
-                kind
-            };
-
-            if !loaded.contains_key(canonical) {
-                // A read failure is recorded against the snapshot rather than returned here. The
-                // reference is still queued so the failure surfaces when this source is popped
-                let snapshot = extract_source_code(canonical);
-                loaded.insert(canonical.to_path_buf(), snapshot);
-            }
-            queue.push_back(QueuedSource::Content {
-                path: canonical.to_path_buf(),
-                kind,
-            });
-            Ok(())
-        }
-        SingleFileReferenceOutcome::NoPhysicalTarget
-        | SingleFileReferenceOutcome::Resource { .. }
-        | SingleFileReferenceOutcome::Diagnostic(_) => Ok(()),
-    }
-}
-
-/// A physical reference to the entry's logical filename keeps the supplied in-memory snapshot.
-fn template_content_identity<'a>(
-    path: &'a Path,
-    entry_path: &'a Path,
-    physical_root: Option<&Path>,
-) -> &'a Path {
-    if let (Some(root), Some(name)) = (physical_root, entry_path.file_name())
-        && path == root.join(name)
-    {
-        entry_path
-    } else {
-        path
-    }
-}
-
-/// Map one build-owned physical outcome onto the compiler-facing resolved row using the finished
-/// classified identity table.
-fn resolved_outcome_from_physical(
-    resolved: SingleFileResolvedReference,
-    source_files: &SourceDatabase,
-    entry_path: &Path,
-    physical_root: Option<&Path>,
-) -> Result<ResolvedFileReferenceOutcome, InfrastructureFailure> {
-    match resolved.outcome {
-        SingleFileReferenceOutcome::NoPhysicalTarget => {
-            Ok(ResolvedFileReferenceOutcome::NoPhysicalTarget)
-        }
-        SingleFileReferenceOutcome::Diagnostic(diagnostic) => {
-            Ok(ResolvedFileReferenceOutcome::Diagnostic(diagnostic))
-        }
-        SingleFileReferenceOutcome::Resource {
-            source,
-            owner_relative_path,
-        } => Ok(ResolvedFileReferenceOutcome::Target(
-            ResolvedFileReferenceTarget::ResourceSource {
-                source,
-                owner_relative_path,
-            },
-        )),
-        SingleFileReferenceOutcome::IdentifiedSourceKind => Ok(
-            ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::IdentifiedSourceKind),
-        ),
-        SingleFileReferenceOutcome::Source { canonical } => {
-            let source = source_id_for_path(
-                source_files,
-                template_content_identity(&canonical, entry_path, physical_root),
-                "has no classified source identity",
-            )?;
-            Ok(ResolvedFileReferenceOutcome::Target(
-                ResolvedFileReferenceTarget::ContentSource { source },
-            ))
-        }
     }
 }
 
@@ -1132,11 +903,4 @@ fn content_source_file_kinds() -> SourceFileKindRegistry {
     let mut registry = SourceFileKindRegistry::new();
     registry.register(OptionalSourceKind::PlainMarkdown);
     registry
-}
-
-fn incompatible_class_error() -> InfrastructureFailure {
-    InfrastructureFailure::internal(
-        CompilerStage::ProjectBuildAssembly,
-        "direct template content closure retained an incompatible physical outcome class",
-    )
 }

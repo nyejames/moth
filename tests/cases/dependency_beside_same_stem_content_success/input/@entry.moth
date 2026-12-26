@@ -1,0 +1,9 @@
+@docs/intro content, source_name
+@guide guide_name
+
+template #= @docs/intro.mtf::Content
+markdown #= @docs/intro.md::Content
+folder_content #= @guide.mtf::Content
+
+$runtime
+[:[content]|[source_name]|[template]|[markdown]|[guide_name]|[folder_content]]

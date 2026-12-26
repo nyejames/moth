@@ -12,7 +12,6 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::document_shell::{
@@ -67,6 +66,9 @@ pub(crate) struct HtmlWasmArtifactEmitInput<'a> {
     pub document_config: &'a HtmlDocumentConfig,
     pub slot_plan: &'a HtmlSlotPlan,
     pub js_bundle: &'a str,
+    /// URLs of both companions as the page's browser resolves them.
+    pub js_url: &'a str,
+    pub wasm_url: &'a str,
     pub wasm_bytes: Vec<u8>,
 }
 #[derive(Debug, Clone, Default)]
@@ -88,7 +90,7 @@ pub(crate) fn compile_html_module_wasm(
     string_table: &StringTable,
     route: &CanonicalPageRoute,
     structural_url_renderer: &StructuralUrlRenderer<'_>,
-) -> Result<CompiledHtmlModuleArtifacts, InfrastructureFailure> {
+) -> Result<Vec<OutputFile>, InfrastructureFailure> {
     // Record the full Wasm build duration on every exit path (success or error).
     timing_scope!(
         timing_guard_backend_wasm_total,
@@ -98,8 +100,11 @@ pub(crate) fn compile_html_module_wasm(
     // Place per-route artifacts from the already-derived route projections. This lane never
     // parses a logical path to recover route semantics.
     let output_plan = plan_wasm_output_from_route(route);
-    let structural_string_urls =
-        structural_url_renderer.lowering_map(input.resource_table, input.reachability)?;
+    let structural_string_urls = structural_url_renderer.lowering_map(
+        input.resource_table,
+        input.reachability,
+        string_table,
+    )?;
     let js_lowering_config = JsLoweringConfig::html_wasm_companion(
         input.build_profile.is_release(),
         Arc::clone(&input.external_package_registry),
@@ -148,6 +153,11 @@ pub(crate) fn compile_html_module_wasm(
         )
     });
 
+    let js_path = output_plan.js_path.expect("Wasm plan always has a js_path");
+    let wasm_path = output_plan
+        .wasm_path
+        .expect("Wasm plan always has a wasm_path");
+    let base = structural_url_renderer.base();
     let artifacts = {
         timing_scope!(
             timing_guard_backend_wasm_artifact_assembly,
@@ -162,6 +172,8 @@ pub(crate) fn compile_html_module_wasm(
                 document_config: input.document_config,
                 slot_plan: input.slot_plan,
                 js_bundle: &js_module.source,
+                js_url: &base.url_to(&js_path)?,
+                wasm_url: &base.url_to(&wasm_path)?,
                 wasm_bytes,
             },
         )?
@@ -171,21 +183,11 @@ pub(crate) fn compile_html_module_wasm(
         emit_debug_outputs_if_enabled(&debug_outputs);
     }
 
-    let js_path = output_plan.js_path.expect("Wasm plan always has a js_path");
-    let wasm_path = output_plan
-        .wasm_path
-        .expect("Wasm plan always has a wasm_path");
-    Ok(CompiledHtmlModuleArtifacts {
-        output_files: vec![
-            OutputFile::new(
-                output_plan.html_path.clone(),
-                FileKind::Html(artifacts.html),
-            ),
-            OutputFile::new(js_path, FileKind::Js(artifacts.bootstrap_js)),
-            OutputFile::new(wasm_path, FileKind::Wasm(artifacts.wasm_bytes)),
-        ],
-        html_output_path: output_plan.html_path,
-    })
+    Ok(vec![
+        OutputFile::new(output_plan.html_path, FileKind::Html(artifacts.html)),
+        OutputFile::new(js_path, FileKind::Js(artifacts.bootstrap_js)),
+        OutputFile::new(wasm_path, FileKind::Wasm(artifacts.wasm_bytes)),
+    ])
 }
 
 /// Builds builder-local Wasm planning state before invoking the backend.
@@ -226,6 +228,8 @@ pub(crate) fn emit_html_wasm_artifacts(
         document_config,
         slot_plan,
         js_bundle,
+        js_url,
+        wasm_url,
         wasm_bytes,
     } = input;
 
@@ -233,6 +237,7 @@ pub(crate) fn emit_html_wasm_artifacts(
         js_bundle,
         &plan.js_entry_slot_ids,
         &plan.js_start_invocation,
+        wasm_url,
     );
     let html = render_wasm_html_document(
         document_config,
@@ -240,6 +245,7 @@ pub(crate) fn emit_html_wasm_artifacts(
         route,
         project_name,
         entry_fragment_html,
+        js_url,
     )?;
 
     Ok(HtmlWasmArtifacts {
@@ -254,6 +260,7 @@ fn render_wasm_html_document(
     route: &CanonicalPageRoute,
     project_name: &str,
     entry_fragment_html: &str,
+    js_url: &str,
 ) -> Result<String, InfrastructureFailure> {
     render_html_document_shell(HtmlDocumentShellInput {
         config: document_config,
@@ -261,7 +268,7 @@ fn render_wasm_html_document(
         route,
         project_name,
         body_html: entry_fragment_html.to_string(),
-        script_html: String::from("<script src=\"./page.js\"></script>\n"),
+        script_html: format!("<script src=\"{js_url}\"></script>\n"),
         import_map_html: None,
     })
 }

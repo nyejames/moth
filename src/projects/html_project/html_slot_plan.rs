@@ -57,7 +57,10 @@ pub(crate) struct HtmlSlotPlan {
     pub(crate) extra_head_html: String,
 }
 
-/// Interpret every named root fragment for the HTML builder.
+/// The destination of an entry's generated outputs, which site planning interprets.
+pub(crate) const ROUTES_ROOT_SLOT: &str = "routes";
+
+/// Interpret every text root fragment for the HTML builder.
 ///
 /// Body fragments stay on the ordinary body lane and are not inspected here. Named contributions
 /// are processed in the fragment handoff's source order: metadata and head concatenate, while
@@ -79,7 +82,11 @@ pub(crate) fn plan_html_entry_slots(
             continue;
         };
 
-        // Every destination this builder registers collects text.
+        if slot_name.as_str() == ROUTES_ROOT_SLOT {
+            continue;
+        }
+
+        // Every other destination this builder registers collects text.
         let value = fragment.value.require_text()?;
         match slot_name.as_str() {
             "title" => {
@@ -172,7 +179,14 @@ fn stylesheet_origin<'a>(
     diagnostic_strings: &mut DiagnosticStringBuilder,
 ) -> Result<&'a StableResourceOriginId, PreparedFailure> {
     classify_stylesheet_contribution(value).map_err(|reason| {
-        invalid_stylesheet_contribution(reason, span, source_domain, diagnostic_strings)
+        invalid_slot_contribution(
+            "stylesheets",
+            reason,
+            None,
+            span,
+            source_domain,
+            diagnostic_strings,
+        )
     })
 }
 
@@ -209,6 +223,8 @@ fn classify_stylesheet_contribution(
                         }
                     }
                     OwnedFoldedStringPiece::SiteRoot => has_site_root = true,
+                    // A page or feed is text to a stylesheet link, never the CSS file it needs.
+                    OwnedFoldedStringPiece::GeneratedLink(_) => has_literal_text = true,
                 }
             }
 
@@ -239,14 +255,18 @@ fn origin_names_css(origin: &StableResourceOriginId) -> bool {
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("css"))
 }
 
-fn invalid_stylesheet_contribution(
+/// Reject one contribution to `slot`, naming its offending `value` when that is short text.
+pub(crate) fn invalid_slot_contribution(
+    slot: &str,
     reason: InvalidHtmlSlotContributionReason,
+    value: Option<&str>,
     span: Option<SourceSpan>,
     source_domain: Option<&StablePackageIdentity>,
     diagnostic_strings: &mut DiagnosticStringBuilder,
 ) -> PreparedFailure {
-    let slot = diagnostic_strings.intern("stylesheets");
-    let mut diagnostic = project_config::invalid_html_slot_contribution(slot, reason, span);
+    let slot = diagnostic_strings.intern(slot);
+    let value = value.map(|value| diagnostic_strings.intern(value));
+    let mut diagnostic = project_config::invalid_html_slot_contribution(slot, reason, value, span);
     if let Some(domain) = source_domain {
         diagnostic = diagnostic
             .with_primary_frozen_identity_handle(FrozenIdentityHandle::for_domain(domain.clone()));

@@ -3723,13 +3723,6 @@ contract = "language.config.non_constant_declaration_rejected"
 role = "boundary"
 
 [[case]]
-id = "config_function_call_rejected"
-path = "config_function_call_rejected"
-tags = ["integration", "config", "diagnostics"]
-contract = "language.config.non_constant_value_rejected"
-role = "primary"
-
-[[case]]
 id = "config_host_call_rejected"
 path = "config_host_call_rejected"
 tags = ["integration", "config", "diagnostics"]
@@ -3741,7 +3734,7 @@ id = "config_runtime_expression_rejected"
 path = "config_runtime_expression_rejected"
 tags = ["integration", "config", "diagnostics"]
 contract = "language.config.non_constant_value_rejected"
-role = "boundary"
+role = "primary"
 
 [[case]]
 id = "config_rejected_output_root_no_collision"
@@ -4581,6 +4574,76 @@ id = "html_builder_slot_title"
 path = "html_builder_slot_title"
 tags = ["integration", "html", "html-wasm", "html-builder", "slots"]
 contract = "backend.html.builder_slot_title_concatenation_empty_and_fallback"
+role = "primary"
+
+[[case]]
+id = "html_generated_route_values"
+path = "html_generated_route_values"
+tags = ["integration", "html", "html-wasm", "html-builder", "slots", "resources"]
+contract = "backend.html.generated_route_values"
+role = "primary"
+
+[[case]]
+id = "html_generated_static_blog"
+path = "html_generated_static_blog"
+tags = ["integration", "html", "html-wasm", "html-builder", "slots", "resources", "paths"]
+contract = "backend.html.generated_static_blog"
+role = "primary"
+
+[[case]]
+id = "html_generated_route_authored_page_conflict_rejected"
+path = "html_generated_route_authored_page_conflict_rejected"
+tags = ["integration", "html", "html-wasm", "html-builder", "slots", "diagnostics"]
+contract = "backend.html.generated_route_authored_page_conflict"
+role = "primary"
+
+[[case]]
+id = "html_generated_links"
+path = "html_generated_links"
+tags = ["integration", "html", "html-builder", "templates"]
+contract = "backend.html.generated_links"
+role = "primary"
+
+[[case]]
+id = "html_document_addresses_slashless"
+path = "html_document_addresses_slashless"
+tags = ["integration", "html", "html-builder"]
+contract = "backend.html.document_addresses"
+role = "primary"
+
+[[case]]
+id = "html_document_addresses_ignore"
+path = "html_document_addresses_ignore"
+tags = ["integration", "html", "html-builder"]
+contract = "backend.html.document_addresses"
+role = "boundary"
+
+[[case]]
+id = "html_generated_link_target_rejected"
+path = "html_generated_link_target_rejected"
+tags = ["integration", "html", "html-wasm", "html-builder", "diagnostics"]
+contract = "backend.html.generated_link_target"
+role = "primary"
+
+[[case]]
+id = "html_generated_link_key_rejected"
+path = "html_generated_link_key_rejected"
+tags = ["integration", "html", "html-wasm", "html-builder", "diagnostics"]
+contract = "backend.html.generated_link_key"
+role = "primary"
+
+[[case]]
+id = "html_generated_link_dependency_clause_rejected"
+path = "html_generated_link_dependency_clause_rejected"
+tags = ["integration", "html", "html-wasm", "html-builder", "diagnostics"]
+contract = "backend.html.generated_link_dependency_clause"
+role = "primary"
+
+[[case]]
+id = "dependency_build_qualifier_outside_config_rejected"
+path = "dependency_build_qualifier_outside_config_rejected"
+tags = ["integration", "html", "html-wasm", "imports", "diagnostics"]
+contract = "language.dependencies.build_qualifier_outside_config"
 role = "primary"
 
 [[case]]
@@ -14254,6 +14317,13 @@ contract = "language.structs.this_reserved_identifier_rejected"
 role = "boundary"
 
 [[case]]
+id = "dependency_file_pattern_rejected"
+path = "dependency_file_pattern_rejected"
+tags = ["integration", "dependencies", "diagnostics", "file-values"]
+contract = "language.dependencies.file_pattern_rejected"
+role = "primary"
+
+[[case]]
 id = "dependency_parent_directory_segment_rejected"
 path = "dependency_parent_directory_segment_rejected"
 tags = ["integration", "dependencies", "diagnostics"]
@@ -15591,13 +15661,6 @@ contract = "language.dependencies.facade_export_private_imported_type_rejected"
 role = "primary"
 
 [[case]]
-id = "moth_template_namespace_binding_html_parity"
-path = "moth_template_namespace_binding_html_parity"
-tags = ["integration", "moth_template", "html", "dependencies"]
-contract = "language.dependencies.moth_template_content_dependency_acceptance"
-role = "primary"
-
-[[case]]
 id = "moth_without_template_implicit_provider_rejected"
 path = "moth_without_template_implicit_provider_rejected"
 tags = ["integration", "moth_template", "html", "diagnostics", "dependencies"]
@@ -15626,11 +15689,11 @@ contract = "language.dependencies.moth_template_project_package_center_keeps_off
 role = "primary"
 
 [[case]]
-id = "moth_template_direct_selection_alias_dependency"
-path = "moth_template_direct_selection_alias_dependency"
+id = "moth_template_content_value_success"
+path = "moth_template_content_value_success"
 tags = ["integration", "moth_template", "html", "dependencies"]
 contract = "language.dependencies.moth_template_content_dependency_acceptance"
-role = "boundary"
+role = "primary"
 
 [[case]]
 id = "moth_template_facade_reexport_content"
@@ -15668,20 +15731,6 @@ contract = "language.dependencies.moth_template_direct_extension_dependency_reje
 role = "primary"
 
 [[case]]
-id = "moth_template_ambiguous_source_same_stem"
-path = "moth_template_ambiguous_source_same_stem"
-tags = ["integration", "moth_template", "html", "diagnostics", "dependencies"]
-contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
-role = "primary"
-
-[[case]]
-id = "moth_template_ambiguous_folder_same_stem"
-path = "moth_template_ambiguous_folder_same_stem"
-tags = ["integration", "moth_template", "html", "diagnostics", "dependencies"]
-contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
-role = "boundary"
-
-[[case]]
 id = "moth_template_runtime_call_rejected"
 path = "moth_template_runtime_call_rejected"
 tags = ["integration", "moth_template", "html", "diagnostics"]
@@ -15715,13 +15764,6 @@ path = "html_markdown_dependency_basic"
 tags = ["integration", "markdown", "html", "dependencies"]
 contract = "language.dependencies.markdown_content_dependency_acceptance"
 role = "primary"
-
-[[case]]
-id = "html_markdown_direct_selection_dependency_alias"
-path = "html_markdown_direct_selection_dependency_alias"
-tags = ["integration", "markdown", "html", "dependencies"]
-contract = "language.dependencies.markdown_content_dependency_acceptance"
-role = "boundary"
 
 [[case]]
 id = "html_markdown_plain_not_moth"
@@ -15764,27 +15806,6 @@ path = "html_markdown_direct_extension_dependency_rejected"
 tags = ["integration", "markdown", "html", "diagnostics", "dependencies"]
 contract = "language.dependencies.markdown_direct_extension_dependency_rejected"
 role = "primary"
-
-[[case]]
-id = "html_markdown_collision_with_moth_template"
-path = "html_markdown_collision_with_moth_template"
-tags = ["integration", "markdown", "html", "diagnostics", "dependencies"]
-contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
-role = "boundary"
-
-[[case]]
-id = "html_markdown_collision_with_bst"
-path = "html_markdown_collision_with_bst"
-tags = ["integration", "markdown", "html", "diagnostics", "dependencies"]
-contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
-role = "boundary"
-
-[[case]]
-id = "html_markdown_collision_with_folder"
-path = "html_markdown_collision_with_folder"
-tags = ["integration", "markdown", "html", "diagnostics", "dependencies"]
-contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
-role = "boundary"
 
 [[case]]
 id = "html_markdown_entry_rejected"
@@ -17067,11 +17088,88 @@ tags = ["integration","language","traits"]
 contract = "language.traits.requirement_signature_alias_type"
 role = "boundary"
 [[case]]
-id = "file_value_content_dependency_pair"
-path = "file_value_content_dependency_pair"
+id = "dependency_source_and_folder_same_stem_rejected"
+path = "dependency_source_and_folder_same_stem_rejected"
+tags = ["integration", "diagnostics", "dependencies"]
+contract = "language.dependencies.ambiguous_source_stem_collision_rejected"
+role = "primary"
+
+[[case]]
+id = "dependency_beside_same_stem_content_success"
+path = "dependency_beside_same_stem_content_success"
+tags = ["integration", "dependencies", "file-values"]
+contract = "language.dependencies.content_files_claim_no_names"
+role = "primary"
+
+[[case]]
+id = "dependency_content_file_only_rejected"
+path = "dependency_content_file_only_rejected"
+tags = ["integration", "diagnostics", "dependencies"]
+contract = "language.dependencies.content_files_claim_no_names"
+role = "boundary"
+
+[[case]]
+id = "file_selection_syntax_rejected"
+path = "file_selection_syntax_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values"]
+contract = "language.paths.file_selection_syntax"
+role = "primary"
+
+[[case]]
+id = "file_selection_representations"
+path = "file_selection_representations"
 tags = ["integration", "paths", "file-values"]
-contract = "language.paths.file_value_content_dependency_pair"
-role = "smoke"
+contract = "language.paths.file_selection_representations"
+role = "primary"
+
+[[case]]
+id = "file_selection_malformed_content_rejected"
+path = "file_selection_malformed_content_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values"]
+contract = "language.paths.file_selection_representations"
+role = "boundary"
+
+[[case]]
+id = "file_selection_invalid_utf8_rejected"
+path = "file_selection_invalid_utf8_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values"]
+contract = "language.paths.file_selection_strict_utf8"
+role = "primary"
+
+[[case]]
+id = "file_selection_values"
+path = "file_selection_values"
+tags = ["integration", "paths", "file-values", "generics"]
+contract = "language.paths.file_selection_ordinary_values"
+role = "primary"
+
+[[case]]
+id = "file_selection_collections"
+path = "file_selection_collections"
+tags = ["integration", "paths", "file-values", "generics", "collections"]
+contract = "language.paths.file_selection_collections"
+role = "primary"
+
+[[case]]
+id = "file_selection_last_member_cycle"
+path = "file_selection_last_member_cycle"
+tags = ["integration", "paths", "diagnostics", "file-values", "dependencies"]
+contract = "language.paths.file_selection_collections"
+role = "boundary"
+
+[[case]]
+id = "file_selection_text_adds_no_dependency"
+path = "file_selection_text_adds_no_dependency"
+tags = ["integration", "paths", "file-values", "dependencies"]
+contract = "language.paths.file_selection_text_dependencies"
+role = "primary"
+
+[[case]]
+id = "file_type_name_reserved_rejected"
+path = "file_type_name_reserved_rejected"
+tags = ["integration", "paths", "diagnostics", "file-values"]
+contract = "language.names.file_type_reserved"
+role = "primary"
 
 [[case]]
 id = "file_value_dependency_extension_rejected"

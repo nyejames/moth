@@ -1,0 +1,24 @@
+@builder/web/site Route
+
+posts #= @posts/*.mtf::File(Content)
+
+[in title:Blog]
+[$md:# My blog]
+
+[$html, loop posts |post|:
+    <a href="[@::(post.metadata.stem)]">[post.metadata.stem]</a>
+]
+
+[in routes, loop posts |post|:
+    [if post.content is |article|:
+        [Route::Page(
+            path = post.metadata.stem,
+            title = post.metadata.stem,
+            body = article
+        )]
+    ]
+]
+
+[in routes:
+    [Route::File(path = "feed.xml", content = "<feed/>")]
+]

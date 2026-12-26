@@ -20,8 +20,8 @@ local_grouped #= ((local))
 local_grouped_record #= (wrapped = (local), ready = "ok")
 fill #= [in a:chosen]
 local_grouped_fill #= (fill)
-local_file_card #= @article.mtf
-local_grouped_file_card #= ((@article.mtf))
+local_file_card #= @article.mtf::Content
+local_grouped_file_card #= ((@article.mtf::Content))
 local_selected_loop #String = [:[if from flag:[loop 0 to 1 |i|:[i][" "]]][from]]
 local_space #String = [:[if from flag:[if true: ]][from]]
 local_skipped_guard #String = [:[if from flag:[if false:never]]]
@@ -32,8 +32,8 @@ bare_decorators #String = [:[local_prefix:[in pre:[from pre]]][from][local_suffi
 grouped_decorators #String = [:[(local_prefix):[in pre:[from pre]]][from][((local_suffix)):[in post:[from post]]]]
 imported_decorators #String = [:[(imported.prefix):[in pre:[from pre]]][from][((imported.suffix)):[in post:[from post]]]]
 forwarded_decorators #String = [:[(forwarded.prefix):[in pre:[from pre]]][from][((forwarded.suffix)):[in post:[from post]]]]
-bare_file_decorator #String = [:[@prefix.mtf, $raw:[in pre:[from pre]]][from]]
-grouped_file_decorator #String = [:[(@prefix.mtf), $raw:[in pre:[from pre]]][from]]
+bare_file_decorator #String = [:[@prefix.mtf::Content, $raw:[in pre:[from pre]]][from]]
+grouped_file_decorator #String = [:[(@prefix.mtf::Content), $raw:[in pre:[from pre]]][from]]
 
 count #{numbers [I32], rows [String] -> I32:
     return numbers.length() * 10 + rows.length()
@@ -71,7 +71,7 @@ bare_field #= [:[local_bare_field]/[imported_bare_field]/[forwarded_bare_field]]
 grouped_field #= [:|[local_grouped_field]/[imported_grouped_field]/[forwarded_grouped_field]]
 decorators #= [:|[bare_decorators:[in pre:L][in post:R][:X]]/[grouped_decorators:[in pre:L][in post:R][:X]]/[imported_decorators:[in pre:L][in post:R][:X]]/[forwarded_decorators:[in pre:L][in post:R][:X]]]
 file_decorators #= [:|[bare_file_decorator:[in pre:L][:X]]/[grouped_file_decorator:[in pre:L][:X]]]
-file_heads #= [:|[@article.mtf:]/[(@article.mtf):]]
+file_heads #= [:|[@article.mtf::Content:]/[(@article.mtf::Content):]]
 bare_alias #= [:|[local_bare_alias:]]
 
 render {show Bool -> String:

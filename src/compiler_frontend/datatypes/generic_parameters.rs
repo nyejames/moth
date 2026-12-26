@@ -4,7 +4,7 @@
 //! WHY: header parsing and AST validation need the same parameter rules, while semantic
 //!      type identity stays in `TypeEnvironment` as canonical `GenericParameterId`s.
 
-use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
+use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_messages::InvalidDeclarationReason;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;

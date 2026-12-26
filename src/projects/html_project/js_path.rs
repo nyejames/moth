@@ -25,7 +25,6 @@ use crate::compiler_frontend::module_compilation::{
     Module, ModuleExternalImport, ResolvedConstFragment,
 };
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::document_shell::{
@@ -125,7 +124,7 @@ pub(crate) struct HtmlJsCompileInput<'a> {
 pub(crate) fn compile_html_module_js(
     input: HtmlJsCompileInput<'_>,
     string_table: &StringTable,
-) -> Result<CompiledHtmlModuleArtifacts, InfrastructureFailure> {
+) -> Result<Vec<OutputFile>, InfrastructureFailure> {
     let HtmlJsCompileInput {
         module,
         external_imports,
@@ -138,8 +137,11 @@ pub(crate) fn compile_html_module_js(
         compile_input: input,
         route,
     } = input;
-    let structural_string_urls = structural_url_renderer
-        .lowering_map(&module.executable.resource_table, input.reachability)?;
+    let structural_string_urls = structural_url_renderer.lowering_map(
+        &module.executable.resource_table,
+        input.reachability,
+        string_table,
+    )?;
     let mut js_lowering_config = JsLoweringConfig::html_page_bundle(
         input.build_profile.is_release(),
         Arc::clone(&input.external_package_registry),
@@ -173,6 +175,7 @@ pub(crate) fn compile_html_module_js(
             let linked_structural_string_urls = structural_url_renderer.lowering_map(
                 &linked.module.executable.resource_table,
                 linked.reachability,
+                string_table,
             )?;
             let mut linked_config = JsLoweringConfig::html_page_bundle(
                 input.build_profile.is_release(),
@@ -266,7 +269,7 @@ pub(crate) fn compile_html_module_js(
         external_imports,
         &js_module.referenced_external_functions,
         input.external_package_registry.as_ref(),
-        &route.logical_html_path,
+        structural_url_renderer.base(),
         input.build_profile.is_release(),
     )?;
 
@@ -302,10 +305,7 @@ pub(crate) fn compile_html_module_js(
     ));
     output_files.extend(glue_output_files);
 
-    Ok(CompiledHtmlModuleArtifacts {
-        output_files,
-        html_output_path: route.logical_html_path.clone(),
-    })
+    Ok(output_files)
 }
 
 fn assemble_isolated_module_sources(

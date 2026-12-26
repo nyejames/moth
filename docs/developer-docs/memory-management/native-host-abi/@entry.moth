@@ -1,5 +1,6 @@
-@native-host-abi content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @native-host-abi.mtf::Content
 
 [in title:["Native host ABI"]]
 [in description:["The physical Wasm32 boundary between compiled Moth and native Rust host code."]]

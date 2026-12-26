@@ -1,11 +1,3 @@
-@statement-if content as statement_if
-@statement-if-basic content as statement_if_basic
-@value-producing-if content as value_producing_if
-@value-producing-if-basic content as value_producing_if_basic
-@pattern-matching content as pattern_matching
-@pattern-matching-basic content as pattern_matching_basic
-@patterns-and-exhaustiveness content as patterns_and_exhaustiveness
-@patterns-and-exhaustiveness-basic content as patterns_and_exhaustiveness_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -14,6 +6,15 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+statement_if #= @statement-if.mtf::Content
+statement_if_basic #= @statement-if-basic.mtf::Content
+value_producing_if #= @value-producing-if.mtf::Content
+value_producing_if_basic #= @value-producing-if-basic.mtf::Content
+pattern_matching #= @pattern-matching.mtf::Content
+pattern_matching_basic #= @pattern-matching-basic.mtf::Content
+patterns_and_exhaustiveness #= @patterns-and-exhaustiveness.mtf::Content
+patterns_and_exhaustiveness_basic #= @patterns-and-exhaustiveness-basic.mtf::Content
 
 [in title:["Branching"]]
 [in description:["If statements, value-producing control flow, pattern matching and exhaustiveness in Moth."]]

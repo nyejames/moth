@@ -1,11 +1,3 @@
-@function-declarations content as function_declarations
-@function-declarations-basic content as function_declarations_basic
-@parameters-and-defaults content as parameters_and_defaults
-@parameters-and-defaults-basic content as parameters_and_defaults_basic
-@calls-and-access content as calls_and_access
-@calls-and-access-basic content as calls_and_access_basic
-@returns-and-multiple-values content as returns_and_multiple_values
-@returns-and-multiple-values-basic content as returns_and_multiple_values_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -14,6 +6,15 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+function_declarations #= @function-declarations.mtf::Content
+function_declarations_basic #= @function-declarations-basic.mtf::Content
+parameters_and_defaults #= @parameters-and-defaults.mtf::Content
+parameters_and_defaults_basic #= @parameters-and-defaults-basic.mtf::Content
+calls_and_access #= @calls-and-access.mtf::Content
+calls_and_access_basic #= @calls-and-access-basic.mtf::Content
+returns_and_multiple_values #= @returns-and-multiple-values.mtf::Content
+returns_and_multiple_values_basic #= @returns-and-multiple-values-basic.mtf::Content
 
 [in title:["Functions"]]
 [in description:["Function declarations, parameters, calls, access and return values in Moth."]]

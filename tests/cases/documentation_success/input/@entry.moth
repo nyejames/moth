@@ -2,7 +2,7 @@
 --[$md:
     # [title]
 
-    [@notes/about.mtf]
+    [@notes/about.mtf::Content]
 
     Uses [sides] sides and [@shapes sides] again. [: Nested [title]] ["]"]
 ]

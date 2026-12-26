@@ -1,0 +1,10 @@
+@builder/web/site Route
+
+-- An image which only a generated page uses, and one which only its metadata uses.
+photo #= @img/photo.svg
+unused #= @img/unused.svg::File(Url)
+
+[in routes:
+    [Route::Page(path = "gallery", body = [:<img src="[photo]"><p>[unused.metadata.stem]</p>])]
+    [Route::File(path = "photo.txt", content = photo)]
+]

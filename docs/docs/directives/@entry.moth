@@ -1,6 +1,3 @@
-@directives content as directives
-@directives-basic content as directives_basic
-@constraints content as constraints
 @docs_styles navbar,
     codeblock,
     section,
@@ -10,6 +7,10 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+directives #= @directives.mtf::Content
+directives_basic #= @directives-basic.mtf::Content
+constraints #= @constraints.mtf::Content
 
 [in title:["Directives and constraints"]]
 [in description:["Publish names, select arithmetic behaviour and require execution guarantees with must."]]

@@ -1,7 +1,7 @@
-//! HTML resource output placement and conflict preflight.
+//! HTML output claims and resource placement.
 //!
-//! WHAT: turns live stable resource origins into builder-owned output records with explicit URL
-//!       contexts, while validating their destinations against page and backend outputs.
+//! WHAT: gives every destination of one site exactly one producer, and turns live stable resource
+//!       origins into builder-owned output records.
 //! WHY: resource identity, physical source, output placement and rendered URL are separate facts.
 //!      Keeping this planner byte-free lets every conflict fail before a provider or resource
 //!      reader is called.
@@ -10,6 +10,7 @@
 //! create output files. The later emission phase consumes [`PlannedResourceOutput`] records.
 
 use crate::build_system::build::ProjectEntry;
+use crate::build_system::output::manifest::BUILD_MANIFEST_FILENAME;
 use crate::build_system::output::{OutputPathIdentity, output_path_identity};
 use crate::build_system::resource_unions::ResourceOriginUnion;
 use crate::builder_surface::PackageOrigin;
@@ -23,9 +24,10 @@ use crate::compiler_frontend::paths::resource_identity::{
 };
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, StablePackageIdentity};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::projects::dev_server::RESERVED_ENDPOINTS;
 use crate::projects::html_project::diagnostics::{
     artefact_output_path_invalid_diagnostic, capture_html_diagnostic,
-    resource_output_path_collision_diagnostic, resource_output_path_reserved_diagnostic,
+    output_path_conflict_diagnostic,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -48,7 +50,7 @@ impl ResourceDiagnosticSite {
         }
     }
 
-    fn from_span(
+    pub(crate) fn from_span(
         span: Option<SourceSpan>,
         source_domain: Option<&StablePackageIdentity>,
     ) -> Option<Self> {
@@ -59,79 +61,94 @@ impl ResourceDiagnosticSite {
     }
 }
 
-/// The artefact whose URL rules observe one resource-bearing string.
-///
-/// The current HTML entry pipeline has one explicit page-document context.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ResourceUrlContext {
-    PageDocument(PathBuf),
-}
-
-impl ResourceUrlContext {
-    fn page_document(path: &Path) -> Result<Self, InvalidOutputFolderReason> {
-        output_path_identity(path)?;
-        Ok(Self::PageDocument(path.to_path_buf()))
-    }
-
-    pub(crate) fn artefact_path(&self) -> &Path {
-        match self {
-            Self::PageDocument(path) => path,
-        }
-    }
-}
-
-/// One reachable use of a planned resource output.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlannedResourceUse {
-    pub(crate) context: ResourceUrlContext,
-    pub(crate) authored_span: Option<ResourceDiagnosticSite>,
-}
-
 /// The lane through which one output record observes a resource URL use.
 ///
 /// Executable uses are HIR-reachable and claim the record's first authored location over
 /// metadata uses. Metadata uses are compile-time root-fragment observations, which keep a
 /// resource output-planned without an executable reference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ResourceUseKind {
-    Executable,
     Metadata,
+    Executable,
 }
 
 /// One deduplicated resource output record.
 ///
-/// The record contains no bytes and no content hash. One origin may carry several uses when
-/// entries observe the same emitted output from different page contexts.
+/// The record contains no bytes and no content hash. Every output which observes the origin shares
+/// this one placement and renders its own URL to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlannedResourceOutput {
     pub(crate) origin: StableResourceOriginId,
     pub(crate) output_path: PathBuf,
     /// Exact span of the first authored owner when the record carries source-owned provenance.
     pub(crate) first_authored_span: Option<ResourceDiagnosticSite>,
-    pub(crate) uses: Vec<PlannedResourceUse>,
-    has_executable_use: bool,
+    /// The strongest lane which supplied `first_authored_span`.
+    located_by: Option<ResourceUseKind>,
 }
 
-/// One page-observed URL use claimed while planning an origin.
-///
-/// Provider-declared outputs carry no observed use: their placement comes from the
-/// provider's declared stable output path rather than a rendered reference.
-#[derive(Clone)]
-struct ObservedResourceUse {
-    context: ResourceUrlContext,
-    kind: ResourceUseKind,
+/// What writes, or serves, one claimed output path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OutputProducer {
+    /// A path the toolchain keeps for itself.
+    Toolchain(&'static str),
+    EntryPage,
+    /// One value of an entry's `routes` contribution, counted from one.
+    GeneratedRoute {
+        ordinal: usize,
+        key: String,
+    },
+    /// A builder file which belongs to an entry or to the whole site.
+    Companion(&'static str),
+    Resource(StableResourceOriginId),
 }
 
-/// Byte-free HTML resource plan accumulated across all selected entries.
+impl OutputProducer {
+    /// The producer as one noun phrase of a diagnostic.
+    fn describe(&self) -> String {
+        match self {
+            Self::Toolchain(owner) => format!("the {owner}"),
+            Self::EntryPage => "an entry page".to_owned(),
+            Self::GeneratedRoute { ordinal, key } => {
+                format!("generated route '{key}' (value {ordinal} of `routes`)")
+            }
+            Self::Companion(kind) => format!("builder {kind}"),
+            Self::Resource(origin) => format!("resource origin '{}'", display_origin(origin)),
+        }
+    }
+
+    /// The artefact kind an invalid output path names.
+    fn artefact_kind(&self) -> &'static str {
+        match self {
+            Self::EntryPage => "HTML page",
+            Self::GeneratedRoute { .. } => "generated route",
+            Self::Resource(_) => "HTML resource",
+            Self::Toolchain(kind) | Self::Companion(kind) => kind,
+        }
+    }
+}
+
+/// One output path and its only producer.
+#[derive(Clone, Debug)]
+struct OutputClaim {
+    path: PathBuf,
+    producer: OutputProducer,
+    /// Where the output was authored. A resource keeps its site in its own record.
+    site: Option<ResourceDiagnosticSite>,
+}
+
+/// Byte-free HTML output plan accumulated across the whole site.
 #[derive(Debug, Default)]
 pub(crate) struct HtmlResourceOutputPlan {
     project_name: String,
     records: Vec<PlannedResourceOutput>,
-    record_by_output: HashMap<OutputPathIdentity, usize>,
-    /// Direct origin index for renderer lookups; `record_by_output` owns collision detection.
+    /// Direct origin index for renderer lookups. `claim_by_output` owns collision detection.
     record_by_origin: HashMap<StableResourceOriginId, usize>,
-    /// Backend-owned artifact labels; they are interned only if a diagnostic is emitted.
-    builder_output_paths: HashMap<OutputPathIdentity, &'static str>,
+    claims: Vec<OutputClaim>,
+    claim_by_output: HashMap<OutputPathIdentity, usize>,
+    /// The first claim below each directory which the claims need.
+    claim_by_directory: HashMap<OutputPathIdentity, usize>,
+    /// The encoded route below the site origin of each generated output, by canonical link target.
+    generated_routes: HashMap<String, String>,
 }
 
 impl HtmlResourceOutputPlan {
@@ -143,71 +160,121 @@ impl HtmlResourceOutputPlan {
         }
     }
 
-    /// Plan the live resource union for one HTML entry before lowering that entry.
+    /// Keep the paths which the output writer and the development server use themselves.
     ///
-    /// Every current HTML resource use observes the page document. A context is created and
-    /// validated before any backend lowering, so an invalid or unsupported page artefact cannot
-    /// reach a lowerer with an unresolved URL policy.
-    pub(crate) fn plan_entry(
+    /// Both profiles keep all of them, so a release site always works under `moth dev` too.
+    pub(crate) fn reserve_toolchain_paths(
+        &mut self,
+        string_table: &mut DiagnosticStringBuilder,
+    ) -> Result<(), PreparedFailure> {
+        self.claim_output(
+            Path::new(BUILD_MANIFEST_FILENAME),
+            OutputProducer::Toolchain("build manifest"),
+            None,
+            string_table,
+        )?;
+        for endpoint in RESERVED_ENDPOINTS {
+            self.claim_output(
+                Path::new(endpoint.trim_start_matches('/')),
+                OutputProducer::Toolchain("development server"),
+                None,
+                string_table,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Plan every live resource of one entry, whichever of the entry's outputs observes it.
+    pub(crate) fn plan_entry_resources(
         &mut self,
         entry: &ProjectEntry<'_>,
-        page_output_path: &Path,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
-        let context = ResourceUrlContext::page_document(page_output_path).map_err(|reason| {
-            invalid_artefact_output_path(page_output_path, "HTML page", reason, None, string_table)
-        })?;
-        self.reserve_builder_output_path(page_output_path, "HTML page", string_table)?;
-
         let spans = first_authored_spans(entry);
-        self.plan_union(entry.resource_union, &spans, context, string_table)
+        self.plan_union(entry.resource_union, &spans, string_table)
     }
 
-    /// Reserve a known HTML, JavaScript, Wasm, CSS or manifest destination.
+    /// Let checked links find a generated output whose path is already claimed.
+    pub(crate) fn register_generated_route(&mut self, target: String, route: String) {
+        self.generated_routes.insert(target, route);
+    }
+
+    pub(crate) fn generated_route(&self, target: &str) -> Option<&str> {
+        self.generated_routes.get(target).map(String::as_str)
+    }
+
+    /// The generated output whose target differs from `target` only in ASCII case.
     ///
-    /// Duplicate destinations owned by the same builder lane are left to the existing builder
-    /// duplicate checks. A resource destination, however, is rejected immediately so this method
-    /// can be called before a byte-reading emitter.
-    pub(crate) fn reserve_builder_output_path(
+    /// Claimed paths differ in more than case, so at most one output matches.
+    pub(crate) fn generated_target_ignoring_case(&self, target: &str) -> Option<&str> {
+        self.generated_routes
+            .keys()
+            .find(|existing| existing.eq_ignore_ascii_case(target))
+            .map(String::as_str)
+    }
+
+    /// Give one output path its only producer.
+    ///
+    /// Paths are compared without ASCII case, because a site must survive a file system which
+    /// ignores it. Outputs may share a directory only under one spelling, or a host which keeps
+    /// case would split it. An output is a file, so no other output may need a directory at its
+    /// path.
+    pub(crate) fn claim_output(
         &mut self,
         output_path: &Path,
-        artefact_kind: &'static str,
+        producer: OutputProducer,
+        site: Option<ResourceDiagnosticSite>,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
-        let identity = validated_output_identity(output_path, artefact_kind, None, string_table)?;
-        self.reserve_identity(output_path, artefact_kind, identity, string_table)
+        let identity = output_path_identity(output_path).map_err(|reason| {
+            invalid_artefact_output_path(
+                output_path,
+                producer.artefact_kind(),
+                reason,
+                site.clone(),
+                string_table,
+            )
+        })?;
+        self.claim_identity(identity, output_path, producer, site, string_table)
     }
 
-    /// Reserve a compiler-owned runtime module destination.
-    ///
-    /// Runtime module specifiers come from registry constants, so an invalid destination is a
-    /// compiler contract breach rather than an authored path diagnostic.
-    pub(crate) fn reserve_compiler_output_path(
+    fn claim_identity(
         &mut self,
-        output_path: &Path,
-        artefact_kind: &'static str,
-        string_table: &mut DiagnosticStringBuilder,
-    ) -> Result<(), PreparedFailure> {
-        let identity = output_path_identity(output_path)
-            .map_err(|reason| invalid_output_path_internal(output_path, artefact_kind, reason))?;
-        self.reserve_identity(output_path, artefact_kind, identity, string_table)
-    }
-
-    fn reserve_identity(
-        &mut self,
-        output_path: &Path,
-        artefact_kind: &'static str,
         identity: OutputPathIdentity,
+        output_path: &Path,
+        producer: OutputProducer,
+        site: Option<ResourceDiagnosticSite>,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
-        if let Some(&record_index) = self.record_by_output.get(&identity) {
-            let record = &self.records[record_index];
+        let conflict = self
+            .claim_by_output
+            .get(&identity)
+            .or_else(|| self.claim_by_directory.get(&identity))
+            .or_else(|| {
+                identity.ancestors().find_map(|ancestor| {
+                    self.claim_by_output.get(&ancestor).or_else(|| {
+                        self.claim_by_directory.get(&ancestor).filter(|&&existing| {
+                            !same_directory_spelling(
+                                &self.claims[existing].path,
+                                output_path,
+                                ancestor.component_count(),
+                            )
+                        })
+                    })
+                })
+            });
+        if let Some(&existing) = conflict {
+            let existing = &self.claims[existing];
+            let existing_site = match &existing.producer {
+                OutputProducer::Resource(origin) => self
+                    .record_for_origin(origin)
+                    .and_then(|record| record.first_authored_span.as_ref()),
+                _ => existing.site.as_ref(),
+            };
             return Err(capture_html_diagnostic(
-                resource_output_path_reserved_diagnostic(
-                    output_path,
-                    &display_origin(&record.origin),
-                    artefact_kind,
-                    record.first_authored_span.clone(),
+                output_path_conflict_diagnostic(
+                    (output_path, &producer.describe(), site.as_ref()),
+                    (&existing.path, &existing.producer.describe(), existing_site),
                     string_table,
                 ),
                 string_table.strings(),
@@ -216,34 +283,29 @@ impl HtmlResourceOutputPlan {
             ));
         }
 
-        self.builder_output_paths
-            .entry(identity)
-            .or_insert(artefact_kind);
+        let claim = self.claims.len();
+        for directory in identity.ancestors() {
+            self.claim_by_directory.entry(directory).or_insert(claim);
+        }
+        self.claim_by_output.insert(identity, claim);
+        self.claims.push(OutputClaim {
+            path: output_path.to_path_buf(),
+            producer,
+            site,
+        });
         Ok(())
     }
 
-    /// Add one origin and context for focused planner tests.
+    /// Add one observed origin for focused planner tests.
     #[cfg(test)]
     pub(crate) fn plan_origin(
         &mut self,
         origin: StableResourceOriginId,
         first_authored_span: Option<ResourceDiagnosticSite>,
-        context: ResourceUrlContext,
         string_table: &mut DiagnosticStringBuilder,
         use_kind: ResourceUseKind,
     ) -> Result<(), PreparedFailure> {
-        let output_path = self.output_path_for_origin(&origin);
-        let observed_use = ObservedResourceUse {
-            context,
-            kind: use_kind,
-        };
-        self.plan_one_origin(
-            origin,
-            output_path,
-            first_authored_span,
-            Some(observed_use),
-            string_table,
-        )
+        self.plan_one_origin(&origin, first_authored_span, Some(use_kind), string_table)
     }
 
     /// Plan one provider-owned runtime asset origin into the shared byte-free plan.
@@ -257,9 +319,7 @@ impl HtmlResourceOutputPlan {
         source_span: Option<ResourceDiagnosticSite>,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
-        let output_path = self.output_path_for_origin(&origin);
-
-        self.plan_one_origin(origin, output_path, source_span, None, string_table)
+        self.plan_one_origin(&origin, source_span, None, string_table)
     }
 
     /// Look up one planned record directly by its stable resource origin.
@@ -281,43 +341,32 @@ impl HtmlResourceOutputPlan {
         &mut self,
         union: &ResourceOriginUnion,
         spans: &HashMap<StableResourceOriginId, Option<ResourceDiagnosticSite>>,
-        context: ResourceUrlContext,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
         for origin in union.iter() {
             let uses = union
                 .occurrences()
                 .and_then(|occurrences| occurrences.get(origin));
-            let output_path = self.output_path_for_origin(origin);
             if let Some(uses) = uses {
                 for (occurrences, kind) in [
                     (&uses.executable, ResourceUseKind::Executable),
                     (&uses.metadata, ResourceUseKind::Metadata),
                 ] {
-                    for occurrence in occurrences {
+                    // The first occurrence of the first lane locates the record.
+                    if let Some(occurrence) = occurrences.first() {
                         self.plan_one_origin(
-                            origin.clone(),
-                            output_path.clone(),
+                            origin,
                             ResourceDiagnosticSite::from_span(
                                 occurrence.span,
                                 occurrence.source_domain.as_ref(),
                             ),
-                            Some(ObservedResourceUse {
-                                context: context.clone(),
-                                kind,
-                            }),
+                            Some(kind),
                             string_table,
                         )?;
                     }
                 }
             } else if let Some(Some(fallback_span)) = spans.get(origin) {
-                self.plan_one_origin(
-                    origin.clone(),
-                    output_path,
-                    Some(fallback_span.clone()),
-                    None,
-                    string_table,
-                )?;
+                self.plan_one_origin(origin, Some(fallback_span.clone()), None, string_table)?;
             } else {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::ProjectBuildAssembly,
@@ -331,20 +380,29 @@ impl HtmlResourceOutputPlan {
 
     fn plan_one_origin(
         &mut self,
-        origin: StableResourceOriginId,
-        output_path: PathBuf,
+        origin: &StableResourceOriginId,
         first_authored_span: Option<ResourceDiagnosticSite>,
-        observed_use: Option<ObservedResourceUse>,
+        located_by: Option<ResourceUseKind>,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
-        let output_identity = match output_path_identity(&output_path) {
+        if let Some(&record_index) = self.record_by_origin.get(origin) {
+            let record = &mut self.records[record_index];
+            if located_by > record.located_by {
+                record.first_authored_span = first_authored_span;
+                record.located_by = located_by;
+            }
+            return Ok(());
+        }
+
+        let output_path = self.output_path_for_origin(origin);
+        let identity = match output_path_identity(&output_path) {
             Ok(identity) => identity,
-            Err(reason) if output_path_is_authored(&origin) => {
+            Err(reason) if output_path_is_authored(origin) => {
                 return Err(invalid_artefact_output_path(
                     &output_path,
                     "HTML resource",
                     reason,
-                    first_authored_span.clone(),
+                    first_authored_span,
                     string_table,
                 ));
             }
@@ -356,86 +414,21 @@ impl HtmlResourceOutputPlan {
                 ));
             }
         };
-        if let Some(&record_index) = self.record_by_output.get(&output_identity) {
-            let record = &mut self.records[record_index];
-            if record.origin != origin {
-                return Err(capture_html_diagnostic(
-                    resource_output_path_collision_diagnostic(
-                        &output_path,
-                        &display_origin(&record.origin),
-                        record.first_authored_span.clone(),
-                        &display_origin(&origin),
-                        first_authored_span.clone(),
-                        string_table,
-                    ),
-                    string_table.strings(),
-                    None,
-                    || None,
-                ));
-            }
-
-            if let Some(observed_use) = observed_use {
-                match observed_use.kind {
-                    ResourceUseKind::Executable => {
-                        if !record.has_executable_use {
-                            record.first_authored_span = first_authored_span.clone();
-                            record.has_executable_use = true;
-                        }
-                    }
-                    ResourceUseKind::Metadata => {
-                        if !record.has_executable_use && record.uses.is_empty() {
-                            record.first_authored_span = first_authored_span.clone();
-                        }
-                    }
-                }
-
-                let use_record = PlannedResourceUse {
-                    context: observed_use.context.clone(),
-                    authored_span: first_authored_span.clone(),
-                };
-                if !record.uses.contains(&use_record) {
-                    record.uses.push(use_record);
-                }
-            }
-            return Ok(());
-        }
-
-        if let Some(&artefact_kind) = self.builder_output_paths.get(&output_identity) {
-            return Err(capture_html_diagnostic(
-                resource_output_path_reserved_diagnostic(
-                    &output_path,
-                    &display_origin(&origin),
-                    artefact_kind,
-                    first_authored_span.clone(),
-                    string_table,
-                ),
-                string_table.strings(),
-                None,
-                || None,
-            ));
-        }
-
-        let record_index = self.records.len();
-        let has_executable_use = observed_use
-            .as_ref()
-            .is_some_and(|observed_use| observed_use.kind == ResourceUseKind::Executable);
-        let uses = observed_use
-            .map(|observed_use| {
-                vec![PlannedResourceUse {
-                    context: observed_use.context,
-                    authored_span: first_authored_span.clone(),
-                }]
-            })
-            .unwrap_or_default();
-        self.record_by_origin.insert(origin.clone(), record_index);
+        self.claim_identity(
+            identity,
+            &output_path,
+            OutputProducer::Resource(origin.clone()),
+            first_authored_span.clone(),
+            string_table,
+        )?;
+        self.record_by_origin
+            .insert(origin.clone(), self.records.len());
         self.records.push(PlannedResourceOutput {
-            origin,
+            origin: origin.clone(),
             output_path,
             first_authored_span,
-            uses,
-            has_executable_use,
+            located_by,
         });
-        self.record_by_output.insert(output_identity, record_index);
         Ok(())
     }
 
@@ -463,6 +456,13 @@ impl HtmlResourceOutputPlan {
             }
         }
     }
+}
+
+/// Whether two paths spell the directory of their first `depth` components alike.
+fn same_directory_spelling(left: &Path, right: &Path, depth: usize) -> bool {
+    left.components()
+        .take(depth)
+        .eq(right.components().take(depth))
 }
 
 fn first_authored_spans(
@@ -514,17 +514,6 @@ pub(crate) fn package_output_prefix(package: &StablePackageIdentity) -> PathBuf 
     PathBuf::from("_moth/packages").join(package.portable_mount_path())
 }
 
-fn validated_output_identity(
-    output_path: &Path,
-    artefact_kind: &str,
-    span: Option<ResourceDiagnosticSite>,
-    string_table: &mut DiagnosticStringBuilder,
-) -> Result<OutputPathIdentity, PreparedFailure> {
-    output_path_identity(output_path).map_err(|reason| {
-        invalid_artefact_output_path(output_path, artefact_kind, reason, span, string_table)
-    })
-}
-
 /// Only authored module resources carry user-chosen path components. Provider-declared paths and
 /// builder or core package paths are contract breaches, so they stay infrastructure failures.
 fn output_path_is_authored(origin: &StableResourceOriginId) -> bool {
@@ -558,7 +547,7 @@ fn invalid_artefact_output_path(
     )
 }
 
-/// Compiler-owned and provider-declared destinations never carry authored path components, so an
+/// Provider-declared and builder package destinations never carry authored path components, so an
 /// invalid one is a contract breach rather than a user diagnostic.
 ///
 /// The message names the path through its Debug spelling because the rejection may be caused by a

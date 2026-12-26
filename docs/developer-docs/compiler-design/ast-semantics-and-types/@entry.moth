@@ -1,6 +1,7 @@
-@ast-semantics-and-types content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @ast-semantics-and-types.mtf::Content
 
 [in title:["07. AST semantics and types"]]
 [in description:["How parsed syntax becomes typed semantic structure."]]

@@ -17,6 +17,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::template
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::module_metadata::DocumentationTarget;
+use crate::compiler_frontend::tests::parse_support::URL_FILE;
 use crate::compiler_frontend::tests::parse_support::{
     LayoutSite, assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
     ast_first_error_rendered_message, parse_single_file_ast_diagnostic,
@@ -576,10 +577,7 @@ fn statement_documentation_keeps_its_file_references() {
         1,
         "a documentation path must stay an ordinary file reference"
     );
-    assert_eq!(
-        references[0].class,
-        crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass::ContentSource
-    );
+    assert_eq!(references[0].class, URL_FILE);
     assert_eq!(
         references[0].span,
         source_span_for(source, "@docs/intro.mtf", 0)

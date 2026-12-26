@@ -12,6 +12,7 @@
 //! would otherwise alias a nested path in identities, collision checks and written destinations.
 
 use crate::compiler_frontend::compiler_messages::InvalidOutputFolderReason;
+use crate::compiler_frontend::paths::const_paths::is_reserved_windows_name;
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -79,6 +80,19 @@ impl PortableRelativePath {
 /// on host case semantics or separator spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct OutputPathIdentity(String);
+
+impl OutputPathIdentity {
+    /// Every directory which a file at this path needs, shortest first.
+    pub(crate) fn ancestors(&self) -> impl Iterator<Item = Self> + '_ {
+        self.0
+            .match_indices('/')
+            .map(|(end, _)| Self(self.0[..end].to_owned()))
+    }
+
+    pub(crate) fn component_count(&self) -> usize {
+        self.0.split('/').count()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DanglingSymlink;
@@ -189,29 +203,7 @@ fn has_invalid_portable_component_spelling(component: &str) -> bool {
         || component.chars().any(|character| {
             character.is_control() || matches!(character, '<' | '>' | '"' | '|' | '?' | '*')
         })
-        || is_reserved_windows_device_basename(component)
-}
-
-fn is_reserved_windows_device_basename(component: &str) -> bool {
-    let basename = component
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(['.', ' ']);
-    let uppercase = basename.to_ascii_uppercase();
-    if matches!(uppercase.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
-        return true;
-    }
-
-    let is_numbered_device = (uppercase.starts_with("COM") || uppercase.starts_with("LPT"))
-        && uppercase.len() == 4
-        && uppercase.as_bytes()[3].is_ascii_digit()
-        && uppercase.as_bytes()[3] != b'0';
-    is_numbered_device
-        || matches!(
-            uppercase.as_str(),
-            "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³"
-        )
+        || is_reserved_windows_name(component)
 }
 
 /// Parse a native project-relative path into portable components.

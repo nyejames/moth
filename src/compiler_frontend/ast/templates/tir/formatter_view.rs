@@ -20,6 +20,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstStringPiece, ConstStringValue, ConstValuePayload, ConstValueStore,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::module_ast::scope_context::FileValueResolutionServices;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::{
     FormatterAnchorId, FormatterInput, FormatterInputPiece, FormatterOpaqueKind,
@@ -45,6 +46,9 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
+use crate::compiler_frontend::paths::generated_link::{
+    bind_generated_family, generated_link_target,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -86,6 +90,8 @@ struct FormatterStore<'store> {
     might_have_slots: bool,
     phase: TemplateTirPhase,
     context: TemplateViewContext,
+    /// Binds links found in text to the declaring module. `None` in a scope without a module.
+    link_services: Option<&'store FileValueResolutionServices>,
 }
 
 impl FormatterStore<'_> {
@@ -167,6 +173,7 @@ pub(crate) fn format_tir_template(
     phase: TemplateTirPhase,
     context: TemplateViewContext,
     style: &Style,
+    link_services: Option<&FileValueResolutionServices>,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
     let (root_node_id, head_node_count, might_have_slots) = {
@@ -193,6 +200,7 @@ pub(crate) fn format_tir_template(
         might_have_slots,
         phase,
         context,
+        link_services,
     };
 
     format_tir_formatter_store(&mut formatter_store, style, string_table)
@@ -219,6 +227,7 @@ pub(crate) fn format_tir_body_node_root(
     phase: TemplateTirPhase,
     context: TemplateViewContext,
     style: &Style,
+    link_services: Option<&FileValueResolutionServices>,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
     let mut formatter_store = FormatterStore {
@@ -231,6 +240,7 @@ pub(crate) fn format_tir_body_node_root(
         might_have_slots: true,
         phase,
         context,
+        link_services,
     };
 
     format_tir_formatter_store(&mut formatter_store, style, string_table)
@@ -497,6 +507,7 @@ fn format_referenced_child_template(
         return Ok(None);
     }
 
+    let link_services = formatter_store.link_services;
     let (store, expressions, const_values) = formatter_store.reborrow();
     let result = format_tir_template(
         store,
@@ -506,6 +517,7 @@ fn format_referenced_child_template(
         phase,
         context,
         &style,
+        link_services,
         string_table,
     )?;
     let formatted_template_id = formatter_store
@@ -1134,34 +1146,11 @@ fn output_to_tir_nodes(
 
             FormatterOutputPiece::Opaque(anchor) => {
                 if anchor.kind == FormatterOpaqueKind::SiteRoot {
-                    let site_id = formatter_store.store.next_expression_site_id();
-                    let value = formatter_store
-                        .const_values
-                        .insert_resolved(
-                            builtin_type_ids::STRING,
-                            ConstValuePayload::String(ConstStringValue::Pieces(vec![
-                                ConstStringPiece::SiteRoot,
-                            ])),
-                            segment_span,
-                        )
-                        .map_err(TemplateError::from)?;
-                    let expression = formatter_store
-                        .expressions
-                        .constant(
-                            value,
-                            builtin_type_ids::STRING,
-                            None,
-                            ValueMode::ImmutableOwned,
-                        )
-                        .map_err(TemplateError::from)?;
-                    nodes.push(formatter_store.store.push_node(TemplateIrNode::new(
-                        TemplateIrNodeKind::DynamicExpression {
-                            expression: expression.id(),
-                            origin: TemplateSegmentOrigin::Body,
-                            site_id,
-                        },
-                        None,
-                    )));
+                    nodes.push(push_structural_node(
+                        formatter_store,
+                        ConstStringPiece::SiteRoot,
+                        segment_span,
+                    )?);
                     content_changed = true;
                     continue;
                 }
@@ -1178,10 +1167,71 @@ fn output_to_tir_nodes(
                 nodes.push(node_id);
                 segment_span = segment_spans[anchor.id.0 + 1];
             }
+
+            FormatterOutputPiece::GeneratedLink(link) => {
+                let family = match formatter_store.link_services {
+                    Some(services) => {
+                        services
+                            .generated_link(
+                                link.from_site_root,
+                                &link.family,
+                                Some(link.key.clone()),
+                                link.span,
+                            )
+                            .map_err(TemplateError::Diagnostic)?
+                            .family
+                    }
+                    None => {
+                        bind_generated_family(None, link.from_site_root, &link.family, link.span)
+                            .map_err(TemplateError::Diagnostic)?
+                    }
+                };
+                let target = string_table.get_or_intern(generated_link_target(&family, &link.key));
+                nodes.push(push_structural_node(
+                    formatter_store,
+                    ConstStringPiece::GeneratedLink(target),
+                    link.span.or(segment_span),
+                )?);
+                content_changed = true;
+            }
         }
     }
 
     Ok((nodes, content_changed))
+}
+
+/// Appends the expression node of one structural piece which a formatter made from text.
+fn push_structural_node(
+    formatter_store: &mut FormatterStore<'_>,
+    piece: ConstStringPiece,
+    span: Option<SourceSpan>,
+) -> Result<TemplateIrNodeId, TemplateError> {
+    let site_id = formatter_store.store.next_expression_site_id();
+    let value = formatter_store
+        .const_values
+        .insert_resolved(
+            builtin_type_ids::STRING,
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![piece])),
+            span,
+        )
+        .map_err(TemplateError::from)?;
+    let expression = formatter_store
+        .expressions
+        .constant(
+            value,
+            builtin_type_ids::STRING,
+            None,
+            ValueMode::ImmutableOwned,
+        )
+        .map_err(TemplateError::from)?;
+    Ok(formatter_store.store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::DynamicExpression {
+            expression: expression.id(),
+            origin: TemplateSegmentOrigin::Body,
+            site_id,
+        },
+        None,
+    )))
 }
 
 // -------------------------

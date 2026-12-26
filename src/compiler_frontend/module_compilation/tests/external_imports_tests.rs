@@ -31,8 +31,10 @@ fn runtime_asset() -> RuntimeAssetIdentity {
     RuntimeAssetIdentity {
         origin: StableResourceOriginId::new(
             owner,
-            PortableResourcePath::from_portable_spelling("_moth/js/runtime.js".to_owned())
-                .expect("fixture path is portable"),
+            PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                "_moth/js/runtime.js",
+            ))
+            .expect("fixture path is portable"),
         ),
         canonical_source_path: PathBuf::from("/fixture/runtime.js"),
         package_set_membership: PackageSetMembership::Ordinary,
@@ -183,8 +185,10 @@ fn runtime_candidates_reject_conflicting_provider_builder_facts() {
                             "@test/conflicting-runtime",
                         ),
                     )),
-                    PortableResourcePath::from_portable_spelling("_moth/js/runtime.js".to_owned())
-                        .expect("fixture path is portable"),
+                    PortableResourcePath::from_relative_logical_path(std::path::Path::new(
+                        "_moth/js/runtime.js",
+                    ))
+                    .expect("fixture path is portable"),
                 );
             }
             "kind" => {

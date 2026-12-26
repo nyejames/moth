@@ -88,10 +88,11 @@ listed = sync_navigation(sidebar_id)!
       inserts, direct `T?` interpolation, frontend-owned formatters (`$md`,
       `$code`, `$raw`, `$html`, `$css`, `$escape_html`, with `$code "moth"`
       using lexical classes only), diagnostics for removed markers and
-      `$(source)` (`MOTH-SYNTAX-0007`) and fixed `.mtf` content assets
-      (`content #String`, must fully fold, flat `@core/html` and `@core/css`
-      facade-root prelude only with nested routes, local packages, runtime
-      values, types and root-locals excluded). See @../templates/ (Templates),
+      `$(source)` (`MOTH-SYNTAX-0007`), checked `@family::key` links in values
+      and `$md` text (`MOTH-RULE-0095`) and fixed `.mtf` content assets
+      (`@page.mtf::Content` values that name nothing, must fully fold, flat
+      `@core/html` and `@core/css` facade-root prelude only with nested routes,
+      local packages, runtime values, types and root-locals excluded). See @../templates/ (Templates),
       @../template-directives/ (Template directives) and @../moth-templates/
       (Moth template files).
     - **Project model, modules and directives:** selected-directory project
@@ -101,9 +102,11 @@ listed = sync_navigation(sidebar_id)!
       per-item `$export` facades and single `@route` re-exports (legacy
       `export:` removed, wildcard and automatic method re-exports rejected),
       shallow source namespaces and nested external paths, `@path symbol`
-      qualified expression references, Stage 0 file-value paths (`String`,
-      superseded `Path` type removed), `$` directives including `$runtime`
-      and retained `["--[...]"]` doc-comment metadata (not yet consumed by
+      qualified expression references, file values with URL, `::Content`,
+      `::Utf8`, `::Bytes` and `::File(...)` views (`MOTH-SYNTAX-0043`, builtin
+      `File` record, strict UTF-8, one retained version per build), final `*.ext`
+      patterns over one directory's files, `$`
+      directives including `$runtime` and retained `["--[...]"]` doc-comment metadata (not yet consumed by
       tools). See @../project-structure/ (Project structure), @../packages/
       (Packages and dependencies), @../directives/ (Directives) and
       @../resources/ (Resources and file values).
@@ -187,6 +190,13 @@ listed = sync_navigation(sidebar_id)!
             [:[status_partial]]
             [: HTML-JS, HTML-Wasm (text subset, runtime collections rejected)]
             [$md: Uses `from`, `if from` and `in` (colon body or whole value `["[in title, value]"]`). Moth and MON reserve `from` and `in` across ASCII case and leading underscores (quoted data stays legal). Retired `$slot`, `$supplied`, `$in`, `$before` and `$after` name replacements while `$fresh` reports removal with no replacement. V1 allows direct item/index, literals, constants, slots, guards, markup, wrappers, nested slot loops over other slots, common fields, `Bool` tests, constant `by` steps and character sources. Calls, arithmetic, comparisons and computed conditions on bindings are rejected. Slot loops share heads only with formatters. Core HTML `table`, `th` and `td` keep their API and loop over a default list of strings (`td` keeps its leading space). Unresolved resource text fails in constants. HTML-Wasm rejects runtime collections (`MOTH-RULE-0064`, even empty) and negative steps over runtime text. See @../templates/ (Templates).]
+        ]
+
+        [matrix_data:
+            [: Direct file collections]
+            [:[status_partial]]
+            [: Frontend / Build / HTML-JS, HTML-Wasm (folded values)]
+            [$md: One `*.ext` component selects the direct children of one directory in byte order of their names, with an empty collection for no match. Failed members and content cycles name the file, and `moth dev` watches the directory for additions, renames and removals. Recursive searches, partial names and shared `@resources.moth` directories are unavailable. See @../resources/#file-paths (File paths).]
         ]
 
         [matrix_data:
@@ -496,7 +506,7 @@ listed = sync_navigation(sidebar_id)!
             [: Resource and filesystem extensions]
             [:[status_deferred]]
             [: None (design only)]
-            [: No runtime filesystem access, first-class file/directory paths, source-text reads, paths from runtime text or extensionless-resource escapes yet.]
+            [: No runtime filesystem access, first-class file/directory paths, paths from runtime text, extensionless resources, `Utf16` text or transforms yet. Compile-time text and bytes use `::Utf8` and `::Bytes`.]
         ]
 
         [matrix_data:

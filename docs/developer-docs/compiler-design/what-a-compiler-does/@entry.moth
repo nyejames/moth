@@ -1,6 +1,7 @@
-@what-a-compiler-does content as reference_content
 @docs_styles navbar, section, theme_css, sidebar, sync_navigation, sidebar_id
 @diagrams css as diagrams_css
+
+reference_content #= @what-a-compiler-does.mtf::Content
 
 [in title:["01. What a compiler does"]]
 [in description:["How compiler responsibilities and intermediate representations fit together."]]

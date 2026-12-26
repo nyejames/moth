@@ -921,7 +921,9 @@ fn observe_string_pieces(
     for piece in pieces {
         match piece {
             ConstStringPiece::Text(part) => text.push_str(&resolve_string(*part, context)),
-            ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => {
+            ConstStringPiece::Resource(_)
+            | ConstStringPiece::SiteRoot
+            | ConstStringPiece::GeneratedLink(_) => {
                 return ObservedSourceKind::Unsupported(
                     "structural strings with unresolved resource pieces are not plain MON strings"
                         .into(),

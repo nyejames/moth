@@ -74,7 +74,7 @@ fn project_resource_origin(resource_path: &str) -> StableResourceOriginId {
             String::new(),
             ModuleRootRole::Normal,
         ),
-        PortableResourcePath::from_portable_spelling(resource_path.to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(&resource_path))
             .expect("test resource path should be valid"),
     )
 }
@@ -363,7 +363,7 @@ fn build_backend_emits_single_html_output_file() {
         project.output_files[0].relative_output_path(),
         PathBuf::from("index.html")
     );
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(project.entry_pages, [PathBuf::from("index.html")]);
     assert!(matches!(
         project.output_files[0].file_kind(),
         FileKind::Html(_)
@@ -386,7 +386,7 @@ fn shared_resource_origin_defers_one_output_file_across_pages() {
             String::new(),
             ModuleRootRole::Normal,
         ),
-        PortableResourcePath::from_portable_spelling("static/shared.bin".to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new("static/shared.bin"))
             .expect("shared resource path should be valid"),
     );
     let mut resource_inputs = ResourceInputRegistry::new();
@@ -452,62 +452,69 @@ fn shared_resource_origin_defers_one_output_file_across_pages() {
 #[test]
 fn resource_destination_collision_preflights_before_read() {
     let directory = tempfile::tempdir().expect("should create resource directory");
-    let source_path = directory.path().join("logo.svg");
+    let source_path = directory.path().join("index.html");
     fs::write(&source_path, [1_u8, 2, 3]).expect("should write resource");
     let canonical_source_path =
         fs::canonicalize(&source_path).expect("resource should canonicalize");
-
-    let origin = project_resource_origin("assets/logo.svg");
-    let expected_origin = display_origin(&origin);
+    let origin = project_resource_origin("index.html");
     let mut resource_inputs = ResourceInputRegistry::new();
     let source_id = resource_inputs.register_source(canonical_source_path);
     attach_origin(&mut resource_inputs, origin.clone(), source_id)
         .expect("resource origin should attach");
+    // Any read would now fail with an operational error instead of the conflict.
+    fs::remove_file(&source_path).expect("should remove resource");
 
     let mut string_table = StringTable::new();
-    let mut resource_output_plan = HtmlResourceOutputPlan::new("test");
-    resource_output_plan
-        .plan_origin(
-            origin,
-            None,
-            ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
-            &mut DiagnosticStringBuilder::new(&mut string_table),
-            ResourceUseKind::Executable,
-        )
-        .expect("resource should be planned");
+    let mut page = create_test_module(PathBuf::from("@entry.moth"), &mut string_table);
+    page.executable
+        .resource_table
+        .intern_origin(origin.clone(), None);
+    page.metadata
+        .entry
+        .as_mut()
+        .expect("fixture module represents an entry root")
+        .const_top_level_fragments = vec![ResolvedConstFragment {
+        runtime_insertion_index: 0,
+        destination: ConstFragmentDestination::Body,
+        span: None,
+        value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(origin.clone()),
+        ])),
+    }];
 
-    let output_path = PathBuf::from("assets/logo.svg");
-    let output_paths = HashSet::from([output_path.clone()]);
-    let output_files = Vec::new();
-    let result = emit_planned_resource_outputs(
-        resource_output_plan,
-        &resource_inputs,
-        &output_files,
-        &output_paths,
-        &mut DiagnosticStringBuilder::new(&mut string_table),
+    let mut config = Config::new(PathBuf::from("docs.moth"));
+    config.project_name = "test".to_owned();
+    let result = HtmlProjectBuilder::new().build_backend_with_test_context(
+        crate::build_system::test_support::project_compilation_from_test_modules_with_resources(
+            vec![page],
+            resource_inputs,
+        )
+        .expect("test modules should assemble with resource inputs"),
+        &config,
+        BuildProfile::Dev,
+        &[],
+        &mut string_table,
     );
 
-    let failure = result.expect_err("an existing destination should fail emission");
-    let InvalidConfigReason::ResourceOutputPathReserved {
+    let Err(BackendInvocationFailure::Prepared(failure)) = result else {
+        panic!("a resource at the page's own path should fail");
+    };
+    let InvalidConfigReason::OutputPathConflict {
         output_path,
-        origin,
-        artefact_kind,
+        producer,
+        existing_producer,
+        ..
     } = prepared_invalid_config_reason(failure, &string_table)
     else {
-        panic!("expected a reserved resource output path reason");
+        panic!("expected an output path conflict reason");
     };
-    assert_eq!(string_table.resolve(output_path), "assets/logo.svg");
-    assert_eq!(string_table.resolve(artefact_kind), "builder");
-    assert_eq!(
-        string_table.resolve(origin),
-        expected_origin,
+    assert_eq!(string_table.resolve(output_path), "index.html");
+    assert_eq!(string_table.resolve(existing_producer), "an entry page");
+    assert!(
+        string_table
+            .resolve(producer)
+            .contains(&display_origin(&origin)),
         "the diagnostic names the planned resource's stable origin"
-    );
-    assert!(output_files.is_empty(), "a failed preflight emits no files");
-    assert_eq!(
-        resource_inputs.records()[0].content(),
-        ResourceContentState::Unhashed,
-        "destination conflicts must not hash the source"
     );
 }
 
@@ -542,28 +549,18 @@ fn missing_module_source_preflights_before_reading_other_records() {
             .plan_origin(
                 origin,
                 None,
-                ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
                 &mut DiagnosticStringBuilder::new(&mut string_table),
                 ResourceUseKind::Executable,
             )
             .expect("resource should be planned");
     }
 
-    let output_files = Vec::new();
-    let output_paths = HashSet::new();
-    let result = emit_planned_resource_outputs(
-        resource_output_plan,
-        &resource_inputs,
-        &output_files,
-        &output_paths,
-        &mut DiagnosticStringBuilder::new(&mut string_table),
-    );
+    let result = attach_planned_resource_sources(resource_output_plan, &resource_inputs);
 
     assert!(
         result.is_err(),
         "a missing module source should fail emission"
     );
-    assert!(output_files.is_empty(), "a failed preflight emits no files");
     assert!(
         resource_inputs
             .records()
@@ -592,39 +589,26 @@ fn successful_resource_emit_reads_and_writes_bytes() {
         .plan_origin(
             origin,
             None,
-            ResourceUrlContext::PageDocument(PathBuf::from("index.html")),
             &mut DiagnosticStringBuilder::new(&mut string_table),
             ResourceUseKind::Executable,
         )
         .expect("resource should be planned");
 
-    let output_files = Vec::new();
-    let output_paths = HashSet::new();
-    let deferred_resources = emit_planned_resource_outputs(
-        resource_output_plan,
-        &resource_inputs,
-        &output_files,
-        &output_paths,
-        &mut DiagnosticStringBuilder::new(&mut string_table),
-    )
-    .expect("resource should remain deferred after HTML planning");
+    let deferred_resources =
+        attach_planned_resource_sources(resource_output_plan, &resource_inputs)
+            .expect("resource should remain deferred after HTML planning");
 
-    assert!(
-        output_files.is_empty(),
-        "HTML planning must not emit file bytes"
-    );
     assert_eq!(
         resource_inputs.records()[0].content(),
         ResourceContentState::Unhashed,
         "HTML planning must not read or hash resource bytes"
     );
-    assert!(output_paths.is_empty());
     assert_eq!(deferred_resources.len(), 1);
 
     let output_root = directory.path().join("output");
     let mut project = Project {
-        output_files,
-        entry_page_rel: Some(PathBuf::from("index.html")),
+        output_files: Vec::new(),
+        entry_pages: vec![PathBuf::from("index.html")],
         cleanup_policy: CleanupPolicy::html(),
         deferred_resources,
         resource_inputs,
@@ -673,7 +657,10 @@ fn build_backend_emits_html_for_multiple_modules() {
     assert_eq!(project.output_files.len(), 2);
     assert!(output_paths.contains(&PathBuf::from("index.html")));
     assert!(output_paths.contains(&PathBuf::from("404.html")));
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(
+        project.entry_pages,
+        ["index.html", "404.html"].map(PathBuf::from)
+    );
 }
 
 #[test]
@@ -690,25 +677,21 @@ fn duplicate_output_paths_are_rejected() {
 
     let reports = expect_diagnosed(result, "duplicate output paths should diagnose");
     let (reason, context) = first_invalid_config_reason(&reports);
-    let InvalidConfigReason::DuplicateHtmlOutputPath {
+    let InvalidConfigReason::OutputPathConflict {
         output_path,
-        entry_point,
-        existing_entry_point,
+        producer,
+        existing_path,
+        existing_producer,
     } = reason
     else {
-        panic!("expected duplicate HTML output-path config reason");
+        panic!("expected an output path conflict reason");
     };
-    assert_eq!(context.string_table.resolve(output_path), "index.html");
-    assert_eq!(
-        context.string_table.resolve(entry_point),
-        "index.moth",
-        "the diagnostic names the entry that emitted the repeated output path"
-    );
-    assert_eq!(
-        context.string_table.resolve(existing_entry_point),
-        "@entry.moth",
-        "the diagnostic names the entry that claimed the output path first"
-    );
+    for path in [output_path, existing_path] {
+        assert_eq!(context.string_table.resolve(path), "index.html");
+    }
+    for claimant in [producer, existing_producer] {
+        assert_eq!(context.string_table.resolve(claimant), "an entry page");
+    }
 }
 
 #[test]
@@ -719,16 +702,16 @@ fn repeated_glue_path_shares_identical_source_and_rejects_different_bytes() {
     let home = Path::new("src/@entry.moth");
     let about = Path::new("src/about/@entry.moth");
 
-    let shared = is_shared_glue_output(
+    require_shared_glue_source(
         &first,
         home,
         &glue("export function __moth_glue_fn1() {}\n"),
         about,
-    );
-    assert!(shared.expect("identical glue should share"));
+    )
+    .expect("identical glue should share");
 
     // A natural digest collision is impractical to find, so this pins the policy directly.
-    let failure = is_shared_glue_output(
+    let failure = require_shared_glue_source(
         &first,
         home,
         &glue("export function __moth_glue_fn2() {}\n"),
@@ -745,20 +728,13 @@ fn repeated_glue_path_shares_identical_source_and_rejects_different_bytes() {
     }
     assert!(!failure.message.contains("__moth_glue_fn"));
 
-    // Other repeated outputs fall back to the strict duplicate-path diagnostic, even when they
-    // are byte-identical JavaScript.
-    let page_js = OutputFile::new(
-        PathBuf::from("_moth/js/page.js"),
-        FileKind::Js("export function __moth_glue_fn1() {}\n".to_owned()),
-    );
-    let shared = is_shared_glue_output(&page_js, home, &page_js.clone(), about);
-    assert!(!shared.expect("non-glue repeats are not glue failures"));
-    let nested = OutputFile::new(
-        PathBuf::from("_moth/js/glue/nested/module-0123456789abcdef.js"),
-        FileKind::Js(String::new()),
-    );
-    let shared = is_shared_glue_output(&nested, home, &nested.clone(), about);
-    assert!(!shared.expect("only direct glue directory children are glue"));
+    // Only a direct child of the glue directory may be shared.
+    for path in [
+        "_moth/js/page.js",
+        "_moth/js/glue/nested/module-0123456789abcdef.js",
+    ] {
+        assert!(!is_glue_module_output_path(Path::new(path)));
+    }
 }
 
 #[test]
@@ -833,7 +809,16 @@ fn directory_build_maps_routes_relative_to_selected_directory() {
     assert!(output_paths.contains(&PathBuf::from("about/index.html")));
     assert!(output_paths.contains(&PathBuf::from("docs/basics/index.html")));
     assert!(output_paths.contains(&PathBuf::from("blog/index.html")));
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(
+        project.entry_pages,
+        [
+            "index.html",
+            "about/index.html",
+            "blog/index.html",
+            "docs/basics/index.html"
+        ]
+        .map(PathBuf::from)
+    );
 }
 
 #[test]
@@ -866,8 +851,13 @@ fn directory_build_without_homepage_launches_the_first_route() {
     assert!(output_paths.contains(&PathBuf::from("blog/index.html")));
     assert!(output_paths.contains(&PathBuf::from("docs/basics/index.html")));
     assert_eq!(
-        project.entry_page_rel,
-        Some(PathBuf::from("about/index.html"))
+        project.entry_pages,
+        [
+            "about/index.html",
+            "blog/index.html",
+            "docs/basics/index.html"
+        ]
+        .map(PathBuf::from)
     );
 }
 
@@ -1190,7 +1180,10 @@ fn directory_build_supports_custom_selected_directory_names() {
     let output_paths = collect_output_paths(&project.output_files);
     assert!(output_paths.contains(&PathBuf::from("index.html")));
     assert!(output_paths.contains(&PathBuf::from("docs/index.html")));
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(
+        project.entry_pages,
+        ["index.html", "docs/index.html"].map(PathBuf::from)
+    );
 }
 
 #[test]
@@ -1228,7 +1221,7 @@ fn directory_build_skips_api_only_sibling_from_all_artifact_planning() {
 
     let output_paths = collect_output_paths(&project.output_files);
     assert_eq!(output_paths, vec![PathBuf::from("index.html")]);
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(project.entry_pages, [PathBuf::from("index.html")]);
 }
 
 #[test]
@@ -1243,7 +1236,7 @@ fn single_file_ordinary_page_stem_names_the_output_file() {
 
     let output_paths = collect_output_paths(&project.output_files);
     assert_eq!(output_paths, vec![PathBuf::from("page.html")]);
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("page.html")));
+    assert_eq!(project.entry_pages, [PathBuf::from("page.html")]);
 }
 
 #[test]
@@ -1289,7 +1282,7 @@ fn wasm_flag_emits_html_js_and_wasm_artifacts() {
     assert!(output_paths.contains(&PathBuf::from("index.html")));
     assert!(output_paths.contains(&PathBuf::from("page.js")));
     assert!(output_paths.contains(&PathBuf::from("page.wasm")));
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(project.entry_pages, [PathBuf::from("index.html")]);
     assert!(
         project
             .output_files
@@ -1352,7 +1345,10 @@ fn wasm_directory_build_preserves_nested_routes() {
     assert!(output_paths.contains(&PathBuf::from("blog/index.html")));
     assert!(output_paths.contains(&PathBuf::from("blog/page.js")));
     assert!(output_paths.contains(&PathBuf::from("blog/page.wasm")));
-    assert_eq!(project.entry_page_rel, Some(PathBuf::from("index.html")));
+    assert_eq!(
+        project.entry_pages,
+        ["index.html", "blog/index.html", "docs/index.html"].map(PathBuf::from)
+    );
 }
 
 #[test]

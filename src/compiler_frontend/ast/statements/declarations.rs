@@ -53,7 +53,7 @@ use crate::compiler_frontend::ast::{
     statements::value_production::types::ParsedReceiverValue,
     statements::value_production::{ValueReceiverKind, try_parse_value_block_at_receiver},
 };
-use crate::compiler_frontend::builtins::error_type::is_reserved_builtin_symbol;
+use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{

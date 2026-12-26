@@ -21,19 +21,21 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 use crate::compiler_frontend::compiler_messages::render::{
     render_common_syntax_mistake, render_compiler_capacity_exceeded,
     render_expected_symbol_statement, render_expected_token, render_invalid_character,
-    render_invalid_expression, render_invalid_number_literal, render_invalid_path,
-    render_invalid_scope_layout, render_invalid_string_escape, render_missing_closing_delimiter,
-    render_missing_collection_item, render_missing_operator_operand, render_non_utf8_source,
-    render_source_span_capacity, render_title_only, render_unclosed_source_scope,
-    render_unexpected_end_of_file, render_unexpected_token, render_unexpected_trailing_comma,
+    render_invalid_expression, render_invalid_file_selector, render_invalid_number_literal,
+    render_invalid_path, render_invalid_scope_layout, render_invalid_string_escape,
+    render_missing_closing_delimiter, render_missing_collection_item,
+    render_missing_operator_operand, render_non_utf8_source, render_source_span_capacity,
+    render_title_only, render_unclosed_source_scope, render_unexpected_end_of_file,
+    render_unexpected_token, render_unexpected_trailing_comma,
 };
 use crate::compiler_frontend::compiler_messages::{
     AstCapacityResource, CapacityResource, ChoiceVariantSeparatorGap, CommonSyntaxMistakeReason,
     DiagnosticCapacityResource, DiagnosticCompoundAssignmentOperator, DiagnosticOperator,
     DiagnosticSeverity, DiagnosticToken, HirCapacityResource, InvalidExpressionReason,
-    InvalidMultiBindReason, InvalidScopeLayoutReason, InvalidStringEscapeReason, MissingWhitespace,
-    OperatorOperandPosition, PathKind, SourceScopeConstruct, SourceSpanCapacityResource,
-    SymbolicSpacingConstruct, SymbolicSpacingError,
+    InvalidFileSelectorReason, InvalidMultiBindReason, InvalidScopeLayoutReason,
+    InvalidStringEscapeReason, MissingWhitespace, OperatorOperandPosition, PathKind,
+    SourceScopeConstruct, SourceSpanCapacityResource, SymbolicSpacingConstruct,
+    SymbolicSpacingError,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -365,6 +367,21 @@ unit_code! {
         MissingClosingQuote = 9,
         InvalidEscape = 10,
         LeadingAtInPathComponent = 11,
+        InvalidPattern = 12,
+    }
+}
+
+unit_code! {
+    impl InvalidFileSelectorReason {
+        Detached = 1,
+        UnknownSelector = 2,
+        UrlNeedsRecord = 3,
+        RecordNeedsParentheses = 4,
+        ArgumentsNotAllowed = 5,
+        UnknownRepresentation = 6,
+        DuplicateRepresentation = 7,
+        ExpectedCommaOrClose = 8,
+        Chained = 9,
     }
 }
 
@@ -1499,6 +1516,35 @@ pub(crate) fn unclosed_source_scope(
     }
 }
 
+diagnostic_family! {
+    INVALID_FILE_SELECTOR {
+        internal: 1043,
+        stable: "MOTH-SYNTAX-0043",
+        category: DiagnosticCategory::Syntax,
+        severity: DiagnosticSeverity::Error,
+        title: "Invalid file selector",
+        facts: [reason: UnitFact<InvalidFileSelectorReason>],
+        labels: [LabelMessageCode::EARLIER_SELECTED_FIELD],
+        extra: None,
+        ctor: generated invalid_file_selector,
+        reason_key: reason,
+        view: InvalidFileSelectorView,
+        render: render_invalid_file_selector,
+    }
+}
+
+/// `File(...)` names one representation at both `duplicate` and `first`.
+pub(crate) fn duplicate_file_representation(
+    duplicate: SourceSpan,
+    first: SourceSpan,
+) -> DiagnosticDraft {
+    invalid_file_selector(
+        InvalidFileSelectorReason::DuplicateRepresentation,
+        Some(duplicate),
+    )
+    .with_label(Some(first), Some(LabelDraftMessage::EarlierSelectedField))
+}
+
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     EXPECTED_TOKEN,
     COMPILER_CAPACITY_EXCEEDED,
@@ -1523,4 +1569,5 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     NON_UTF8_SOURCE,
     INVALID_SCOPE_LAYOUT,
     UNCLOSED_SOURCE_SCOPE,
+    INVALID_FILE_SELECTOR,
 ];

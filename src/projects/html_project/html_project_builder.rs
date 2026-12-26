@@ -13,14 +13,16 @@ use crate::build_system::BuildProfile;
 use crate::build_system::backend_build_context::BackendBuildContext;
 use crate::build_system::build::{
     BackendBuilder, BackendInvocationFailure, DeferredResourceOutput, FileKind, OutputFile,
-    Project, ProjectCompilation, ProjectEntry,
+    Project, ProjectCompilation, ProjectEntry, SiteCheck,
 };
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
 use crate::build_system::output::{BuilderIdentity, CleanupPolicy, output_root_settings};
 use crate::builder_surface::config_schema::{ConfigSchemaField, NamedConfigSectionSchema};
-use crate::builder_surface::{BuilderSurface, OptionalSourceKind};
+use crate::builder_surface::{BuilderSurface, OptionalSourceKind, PackageOrigin};
 use crate::compiler_frontend::Flag;
-use crate::compiler_frontend::builder_root_slots::{RootSlotContract, RootSlotType};
+use crate::compiler_frontend::builder_root_slots::{
+    PackageTypeExport, RootSlotContract, RootSlotSupply, RootSlotType,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
@@ -31,14 +33,12 @@ use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::symbols::path_interner::PathTable;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
-use crate::projects::html_project::CompiledHtmlModuleArtifacts;
 use crate::projects::html_project::binding_packages::web::register_web_binding_packages;
 use crate::projects::html_project::compile_input::{
     HtmlModuleCompileContext, HtmlModuleCompileInput,
 };
 use crate::projects::html_project::diagnostics::{
-    capture_html_diagnostic, duplicate_html_output_path_diagnostic, no_entry_root_diagnostic,
-    resource_output_path_reserved_diagnostic,
+    capture_html_diagnostic, no_entry_root_diagnostic,
 };
 use crate::projects::html_project::document_config::parse_html_document_config;
 use crate::projects::html_project::external_js::js_import_provider::JsExternalImportProvider;
@@ -47,20 +47,17 @@ use crate::projects::html_project::external_js::runtime_emission_plan::HtmlExter
 use crate::projects::html_project::external_js::runtime_glue::{
     emit_build_runtime_modules, is_glue_module_output_path, planned_runtime_module_output_paths,
 };
-use crate::projects::html_project::html_slot_plan::plan_html_entry_slots;
+use crate::projects::html_project::html_slot_plan::ROUTES_ROOT_SLOT;
 use crate::projects::html_project::js_path::{HtmlJsCompileInput, compile_html_module_js};
-use crate::projects::html_project::output_plan::{
-    derive_logical_html_path, plan_wasm_output_from_route,
-};
-use crate::projects::html_project::path_policy::HtmlEntryPathPlan;
 use crate::projects::html_project::resource_output_plan::{
-    HtmlResourceOutputPlan, ResourceDiagnosticSite, ResourceUrlContext, display_origin,
+    HtmlResourceOutputPlan, OutputProducer, ResourceDiagnosticSite,
 };
+use crate::projects::html_project::site_plan::{HtmlSitePlan, plan_html_site};
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::projects::html_project::wasm::artifacts::compile_html_module_wasm;
 use crate::projects::routing::parse_html_site_config;
 use crate::projects::settings::{Config, ProjectConfigError};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -125,28 +122,6 @@ impl BackendBuilder for HtmlProjectBuilder {
         flags: &[Flag],
         backend_context: &mut BackendBuildContext,
     ) -> Result<Project, BackendInvocationFailure<Self::Error>> {
-        let (site_config, document_config) = {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            let site_config = match parse_html_site_config(config, &mut diagnostic_strings) {
-                Ok(site_config) => site_config,
-                Err(error) => {
-                    return Err(error
-                        .into_prepared_failure(diagnostic_strings.strings())
-                        .into());
-                }
-            };
-            let document_config = match parse_html_document_config(config, &mut diagnostic_strings)
-            {
-                Ok(document_config) => document_config,
-                Err(error) => {
-                    return Err(error
-                        .into_prepared_failure(diagnostic_strings.strings())
-                        .into());
-                }
-            };
-            (site_config, document_config)
-        };
-
         if project_compilation.entry_count() == 0 {
             // HTML build/dev produce executable pages. The shared frontend compiles facade-only
             // projects for package-capable builders, so this builder enforces its own entry
@@ -168,90 +143,54 @@ impl BackendBuilder for HtmlProjectBuilder {
         }
 
         let wasm_enabled = flags.contains(&Flag::HtmlWasm);
-        let entry_paths = HtmlEntryPathPlan::from_config(config)?;
         let mut resource_inputs = project_compilation.take_resource_inputs();
-
-        let mut output_files = Vec::new();
-        let mut output_paths = HashSet::new();
-        // Each emitted path maps to its first owning entry and its index in `output_files`.
-        let mut output_path_owners: HashMap<PathBuf, (PathBuf, usize)> = HashMap::new();
-        let mut resource_output_plan = HtmlResourceOutputPlan::new(config.project_name.as_str());
-        let mut entry_page_rel = None;
-        // Directory dev launch uses the real homepage when one exists, otherwise the
-        // lexicographically first existing route. It must never invent a homepage output.
-        let mut homepage_rel = None;
-        let mut first_route_rel: Option<PathBuf> = None;
-        let artifact_entries = project_compilation.entries();
+        let entries = project_compilation.entries();
+        let HtmlSitePlan {
+            site_config,
+            document_config,
+            entry_paths,
+            pages,
+            generated,
+            outputs: mut output_plan,
+        } = plan_html_site(
+            &entries,
+            config,
+            wasm_enabled,
+            &mut backend_context.diagnostic_strings(),
+        )?;
         // Build the owned runtime plan before consuming the entry views. It owns its asset and
         // specifier facts, so the loop can move each entry instead of cloning the view.
         let runtime_emission_plan = HtmlExternalRuntimeEmissionPlan::from_import_sets(
-            artifact_entries.iter().map(|entry| entry.external_imports),
+            entries.iter().map(|entry| entry.external_imports),
         );
-        for entry in artifact_entries {
-            let module = entry.module;
-            let entry_metadata = module
-                .metadata
-                .require_entry("HTML entry artefact planning")?;
-            // Derive the canonical page route once. JS-only and HTML+Wasm output modes consume
-            // projections from this same value — downstream code must not re-derive route semantics.
-            let route = derive_logical_html_path(
-                &entry_metadata.entry_point,
-                entry_paths.resolved_source_root.as_deref(),
-            )?;
-            let wasm_route_plan = wasm_enabled.then(|| plan_wasm_output_from_route(&route));
-            let planned_html_output_path = wasm_route_plan
-                .as_ref()
-                .map_or(route.logical_html_path.as_path(), |plan| {
-                    plan.html_path.as_path()
-                });
-            {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                resource_output_plan.plan_entry(
-                    &entry,
-                    planned_html_output_path,
-                    &mut diagnostic_strings,
-                )?;
-            }
-            if let Some(route_plan) = &wasm_route_plan {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                if let Some(js_path) = &route_plan.js_path {
-                    resource_output_plan.reserve_builder_output_path(
-                        js_path,
-                        "JavaScript",
-                        &mut diagnostic_strings,
-                    )?;
-                }
-                if let Some(wasm_path) = &route_plan.wasm_path {
-                    resource_output_plan.reserve_builder_output_path(
-                        wasm_path,
-                        "Wasm",
-                        &mut diagnostic_strings,
-                    )?;
-                }
-            }
-            let resource_url_context =
-                ResourceUrlContext::PageDocument(planned_html_output_path.to_path_buf());
-            let structural_url_renderer = StructuralUrlRenderer::new(
-                &resource_output_plan,
-                &resource_url_context,
-                site_config.origin.as_str(),
-            );
-            let slot_plan = {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                plan_html_entry_slots(
-                    &entry_metadata.const_top_level_fragments,
-                    &structural_url_renderer,
-                    entry.source_domain,
-                    &mut diagnostic_strings,
-                )?
-            };
+        claim_runtime_outputs(
+            &runtime_emission_plan,
+            &mut output_plan,
+            &mut backend_context.diagnostic_strings(),
+        )?;
 
-            let compiled_artifacts = self.compile_one_module(
+        let mut output_files = Vec::new();
+        // Each glue path maps to its first owning entry and its index in `output_files`.
+        let mut glue_outputs: HashMap<PathBuf, (&Path, usize)> = HashMap::new();
+        let mut entry_pages = Vec::with_capacity(pages.len());
+        let mut homepage = None;
+        for (entry, page) in entries.into_iter().zip(&pages) {
+            let entry_point = entry
+                .module
+                .metadata
+                .require_entry("HTML entry artefact planning")?
+                .entry_point
+                .as_path();
+            let compiled_outputs = self.compile_one_module(
                 HtmlModuleCompileContext {
                     entry,
-                    slot_plan: &slot_plan,
-                    route: &route,
-                    structural_url_renderer: &structural_url_renderer,
+                    slot_plan: &page.slot_plan,
+                    route: &page.route,
+                    structural_url_renderer: &StructuralUrlRenderer::new(
+                        &output_plan,
+                        &page.base,
+                        &site_config.origin,
+                    ),
                     project_name: config.project_name.as_str(),
                     document_config: &document_config,
                     build_profile,
@@ -259,120 +198,73 @@ impl BackendBuilder for HtmlProjectBuilder {
                 },
                 backend_context,
             )?;
-            {
-                let mut diagnostic_strings = backend_context.diagnostic_strings();
-                for output_file in &compiled_artifacts.output_files {
-                    let artefact_kind = match output_file.file_kind() {
-                        FileKind::Html(_) => "HTML page",
-                        FileKind::Js(_) => "JavaScript",
-                        FileKind::Wasm(_) => "Wasm",
-                        FileKind::Bytes(_) | FileKind::NotBuilt | FileKind::Directory => "builder",
-                    };
-                    resource_output_plan.reserve_builder_output_path(
-                        output_file.relative_output_path(),
-                        artefact_kind,
-                        &mut diagnostic_strings,
-                    )?;
-                }
-            }
-
-            let html_output_path = compiled_artifacts.html_output_path.clone();
-            for output_file in compiled_artifacts.output_files {
-                let output_path = output_file.relative_output_path().to_path_buf();
-                if let Some((existing_entry_point, existing_index)) =
-                    output_path_owners.get(&output_path)
-                {
-                    if is_shared_glue_output(
-                        &output_files[*existing_index],
-                        existing_entry_point,
-                        &output_file,
-                        &entry_metadata.entry_point,
-                    )? {
+            for output_file in compiled_outputs {
+                // Lowering decides glue names from glue source. Every other output was claimed by
+                // the site plan.
+                let output_path = output_file.relative_output_path();
+                if is_glue_module_output_path(output_path) {
+                    if let Some(&(existing_entry_point, existing_index)) =
+                        glue_outputs.get(output_path)
+                    {
+                        require_shared_glue_source(
+                            &output_files[existing_index],
+                            existing_entry_point,
+                            &output_file,
+                            entry_point,
+                        )?;
                         continue;
                     }
-                    let mut diagnostic_strings = backend_context.diagnostic_strings();
-                    return Err(duplicate_output_path_error(
-                        &entry_metadata.entry_point,
-                        existing_entry_point,
-                        &output_path,
-                        &mut diagnostic_strings,
-                    )
-                    .into());
+                    output_plan.claim_output(
+                        output_path,
+                        OutputProducer::Companion("JavaScript"),
+                        None,
+                        &mut backend_context.diagnostic_strings(),
+                    )?;
+                    glue_outputs
+                        .insert(output_path.to_path_buf(), (entry_point, output_files.len()));
                 }
-                output_paths.insert(output_path.clone());
-                output_path_owners.insert(
-                    output_path,
-                    (entry_metadata.entry_point.clone(), output_files.len()),
-                );
                 output_files.push(output_file);
             }
 
-            if entry_paths.is_homepage_entry(&entry_metadata.entry_point) {
-                homepage_rel = Some(html_output_path);
-            } else if entry_paths.is_directory_build() {
-                if first_route_rel
-                    .as_ref()
-                    .is_none_or(|first| &html_output_path < first)
-                {
-                    first_route_rel = Some(html_output_path);
-                }
-            } else if entry_page_rel.is_none() {
-                entry_page_rel = Some(html_output_path);
+            if entry_paths.is_homepage_entry(entry_point) {
+                homepage = Some(page.html_path.clone());
+            } else {
+                entry_pages.push(page.html_path.clone());
             }
         }
+        // Directory dev launch uses the real homepage when one exists, otherwise the
+        // lexicographically first existing route. It must never invent a homepage output.
         if entry_paths.is_directory_build() {
-            entry_page_rel = homepage_rel.or(first_route_rel);
+            entry_pages.sort_unstable();
+        }
+        entry_pages.splice(..0, homepage);
+
+        for output in &generated {
+            output_files.push(output.render(
+                &output_plan,
+                &site_config,
+                &document_config,
+                config.project_name.as_str(),
+            )?);
         }
 
-        // Provider JS assets become deferred resource outputs. Their canonical byte sources
-        // attach to the shared registry and their declared destinations join the resource
-        // plan, so a collision with a page resource fails naming both semantic origins.
+        // Provider JS assets become deferred resource outputs, so their canonical byte sources
+        // attach to the shared registry.
         register_js_runtime_asset_sources(&runtime_emission_plan, &mut resource_inputs)?;
-        {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            for asset in runtime_emission_plan.js_assets().values() {
-                resource_output_plan.plan_provider_runtime_asset(
-                    asset.origin.clone(),
-                    asset.source_span.map(ResourceDiagnosticSite::project),
-                    &mut diagnostic_strings,
-                )?;
-            }
-        }
-        let runtime_module_output_paths =
-            planned_runtime_module_output_paths(runtime_emission_plan.runtime_module_specifiers());
-        {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            for output_path in runtime_module_output_paths {
-                resource_output_plan.reserve_compiler_output_path(
-                    &output_path,
-                    "JavaScript",
-                    &mut diagnostic_strings,
-                )?;
-            }
-        }
-
-        output_files.extend(emit_build_runtime_modules(
-            &runtime_emission_plan,
-            &mut output_paths,
-        )?);
-        let deferred_resources = {
-            let mut diagnostic_strings = backend_context.diagnostic_strings();
-            emit_planned_resource_outputs(
-                resource_output_plan,
-                &resource_inputs,
-                &output_files,
-                &output_paths,
-                &mut diagnostic_strings,
-            )?
-        };
+        output_files.extend(emit_build_runtime_modules(&runtime_emission_plan)?);
+        let deferred_resources = attach_planned_resource_sources(output_plan, &resource_inputs)?;
 
         Ok(Project {
             output_files,
-            entry_page_rel,
+            entry_pages,
             cleanup_policy: CleanupPolicy::html(),
             deferred_resources,
             resource_inputs,
         })
+    }
+
+    fn site_check(&self) -> Option<SiteCheck> {
+        Some(check_html_site)
     }
 
     fn validate_project_config(
@@ -397,7 +289,7 @@ impl BackendBuilder for HtmlProjectBuilder {
             .register_compiler_shipped_filesystem_root(
                 WEB_SITE_SOURCE_PACKAGE_PREFIX,
                 BuilderSurface::builtin_source_package_root(WEB_SITE_SOURCE_PACKAGE_PREFIX),
-                crate::builder_surface::PackageOrigin::Builder,
+                PackageOrigin::Builder,
             )
             .expect("the built-in @builder/web/site source package registers once");
 
@@ -426,6 +318,21 @@ impl BackendBuilder for HtmlProjectBuilder {
         ] {
             builder_surface.register_root_slot(root_slot, RootSlotContract::collected_text());
         }
+        builder_surface.register_root_slot(
+            ROUTES_ROOT_SLOT,
+            RootSlotContract {
+                received: RootSlotType::Collection(Box::new(RootSlotType::Exported(
+                    PackageTypeExport::new(
+                        PackageOrigin::Builder,
+                        WEB_SITE_SOURCE_PACKAGE_PREFIX,
+                        "",
+                        "Route",
+                    ),
+                ))),
+                supply: RootSlotSupply::Collect,
+                required: false,
+            },
+        );
 
         // `.mtf` is compiler-supported under every builder. The HTML builder only selects the
         // optional plain Markdown kind.
@@ -489,7 +396,7 @@ impl HtmlProjectBuilder {
         &self,
         context: HtmlModuleCompileContext<'_>,
         backend_context: &mut BackendBuildContext,
-    ) -> Result<CompiledHtmlModuleArtifacts, PreparedFailure> {
+    ) -> Result<Vec<OutputFile>, PreparedFailure> {
         let HtmlModuleCompileContext {
             entry:
                 ProjectEntry {
@@ -677,116 +584,97 @@ impl HtmlProjectBuilder {
     }
 }
 
-/// Resolve the byte-free resource plan into deferred destinations after all builder output paths
-/// are reserved.
+/// Check the outputs which every build of these entries shares.
+fn check_html_site(
+    compilation: &ProjectCompilation,
+    config: &Config,
+    strings: &mut DiagnosticStringBuilder,
+) -> Result<(), PreparedFailure> {
+    plan_html_site(&compilation.entries(), config, false, strings).map(|_| ())
+}
+
+/// Claim the provider assets and runtime modules which the selected entries import.
+fn claim_runtime_outputs(
+    runtime_emission_plan: &HtmlExternalRuntimeEmissionPlan,
+    output_plan: &mut HtmlResourceOutputPlan,
+    strings: &mut DiagnosticStringBuilder,
+) -> Result<(), PreparedFailure> {
+    // A provider declares where its asset goes, so a collision with a page resource names both
+    // semantic origins.
+    for asset in runtime_emission_plan.js_assets().values() {
+        output_plan.plan_provider_runtime_asset(
+            asset.origin.clone(),
+            asset.source_span.map(ResourceDiagnosticSite::project),
+            strings,
+        )?;
+    }
+    for output_path in
+        planned_runtime_module_output_paths(runtime_emission_plan.runtime_module_specifiers())
+    {
+        output_plan.claim_output(
+            &output_path,
+            OutputProducer::Companion("JavaScript"),
+            None,
+            strings,
+        )?;
+    }
+    Ok(())
+}
+
+/// Resolve the byte-free resource plan into deferred outputs.
 ///
 /// Every planned origin must carry an explicit Stage 0 or provider source attachment before the
 /// writer may materialise it, so a planned output with no registered source is an internal
 /// invariant violation rather than a guessable filesystem source.
-fn emit_planned_resource_outputs(
-    resource_output_plan: HtmlResourceOutputPlan,
+fn attach_planned_resource_sources(
+    output_plan: HtmlResourceOutputPlan,
     resource_inputs: &ResourceInputRegistry,
-    output_files: &[OutputFile],
-    output_paths: &HashSet<PathBuf>,
-    string_table: &mut DiagnosticStringBuilder,
-) -> Result<Vec<DeferredResourceOutput>, PreparedFailure> {
-    let planned_resource_outputs = resource_output_plan.into_records();
-    let mut pending_output_paths = HashSet::with_capacity(planned_resource_outputs.len());
-    let mut deferred_resources = Vec::with_capacity(planned_resource_outputs.len());
-
-    // Resolve every source attachment and reserve every destination before touching resource IO.
-    for record in planned_resource_outputs {
-        let Some(source_id) = resource_inputs.source_for_origin(&record.origin) else {
-            let owner_kind = if matches!(record.origin.owner(), StableResourceOwnerId::Provider(_))
-            {
-                "provider-owned"
-            } else {
-                "module-owned"
-            };
-
-            let error = InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                format!(
-                    "planned {owner_kind} resource origin {:?} has no registered source attachment",
-                    record.origin
-                ),
-            );
-            return Err(error.into());
-        };
-        if output_paths.contains(&record.output_path)
-            || !pending_output_paths.insert(record.output_path.clone())
-        {
-            let artefact_kind = output_files
-                .iter()
-                .find(|output_file| output_file.relative_output_path() == record.output_path)
-                .map(|output_file| match output_file.file_kind() {
-                    FileKind::Html(_) => "HTML page",
-                    FileKind::Js(_) => "JavaScript",
-                    FileKind::Wasm(_) => "Wasm",
-                    FileKind::Bytes(_) | FileKind::NotBuilt | FileKind::Directory => "builder",
-                })
-                .unwrap_or("builder");
-            return Err(capture_html_diagnostic(
-                resource_output_path_reserved_diagnostic(
-                    &record.output_path,
-                    &display_origin(&record.origin),
-                    artefact_kind,
-                    record.first_authored_span,
-                    string_table,
-                ),
-                string_table.strings(),
-                None,
-                || None,
-            ));
-        }
-
-        deferred_resources.push(DeferredResourceOutput {
-            relative_output_path: record.output_path,
-            source_id,
-        });
-    }
-
-    Ok(deferred_resources)
+) -> Result<Vec<DeferredResourceOutput>, InfrastructureFailure> {
+    output_plan
+        .into_records()
+        .into_iter()
+        .map(|record| {
+            let source_id = resource_inputs
+                .source_for_origin(&record.origin)
+                .ok_or_else(|| {
+                    let owner_kind =
+                        if matches!(record.origin.owner(), StableResourceOwnerId::Provider(_)) {
+                            "provider-owned"
+                        } else {
+                            "module-owned"
+                        };
+                    InfrastructureFailure::internal(
+                        CompilerStage::ProjectBuildAssembly,
+                        format!(
+                            "planned {owner_kind} resource origin {:?} has no registered source attachment",
+                            record.origin
+                        ),
+                    )
+                })?;
+            Ok(DeferredResourceOutput {
+                relative_output_path: record.output_path,
+                source_id,
+            })
+        })
+        .collect()
 }
 
-fn duplicate_output_path_error(
-    duplicate_entry_point: &Path,
-    existing_entry_point: &Path,
-    output_path: &Path,
-    string_table: &mut DiagnosticStringBuilder,
-) -> PreparedFailure {
-    capture_html_diagnostic(
-        duplicate_html_output_path_diagnostic(
-            duplicate_entry_point,
-            existing_entry_point,
-            output_path,
-            string_table,
-        ),
-        string_table.strings(),
-        None,
-        || None,
-    )
-}
-
-/// Whether a repeated page output is generated glue the build already holds.
+/// Require a repeated glue path to repeat the glue the build already holds.
 ///
 /// WHY: glue files are named by a digest of their source, so pages selecting the same wrappers
 ///      claim one path and share one file. Different bytes under that path mean the digest
 ///      collided, and picking either file would break the other page's imports.
-fn is_shared_glue_output(
+fn require_shared_glue_source(
     existing: &OutputFile,
     existing_entry_point: &Path,
     repeated: &OutputFile,
     repeated_entry_point: &Path,
-) -> Result<bool, InfrastructureFailure> {
-    if !is_glue_module_output_path(repeated.relative_output_path()) {
-        return Ok(false);
-    }
+) -> Result<(), InfrastructureFailure> {
     match (existing.file_kind(), repeated.file_kind()) {
         (FileKind::Js(existing_source), FileKind::Js(repeated_source))
             if existing_source == repeated_source =>
         {
-            Ok(true)
+            Ok(())
         }
         _ => Err(InfrastructureFailure::internal(
             CompilerStage::ProjectBuildAssembly,

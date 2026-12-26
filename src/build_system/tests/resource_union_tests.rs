@@ -55,7 +55,7 @@ fn origin(path: &str) -> StableResourceOriginId {
             String::new(),
             ModuleRootRole::Normal,
         ),
-        PortableResourcePath::from_portable_spelling(path.to_owned())
+        PortableResourcePath::from_relative_logical_path(std::path::Path::new(&path))
             .expect("test resource path should be valid"),
     )
 }
@@ -114,6 +114,7 @@ fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
     let mut module = module_with_resource_table(ModuleResourceTable::new());
     module.metadata.entry = Some(EntryRootMetadata {
         entry_point: PathBuf::from("test/@entry.moth"),
+        entry_source: SourceId::from_index(0),
         const_top_level_fragments: Vec::new(),
         missing_required_slots: Vec::new(),
         root_activity: Default::default(),
@@ -187,6 +188,7 @@ fn typed_const_fragment_elements_keep_one_occurrence_per_use_and_site() {
     let mut module = module_with_resource_table(ModuleResourceTable::new());
     module.metadata.entry = Some(EntryRootMetadata {
         entry_point: PathBuf::from("test/@entry.moth"),
+        entry_source: SourceId::from_index(0),
         const_top_level_fragments: vec![ResolvedConstFragment {
             runtime_insertion_index: 0,
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("assets")),

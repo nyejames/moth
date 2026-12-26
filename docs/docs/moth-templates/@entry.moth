@@ -1,13 +1,3 @@
-@moth-template-files content as moth_template_files
-@moth-template-files-basic content as moth_template_files_basic
-@implicit-markdown content as implicit_markdown
-@implicit-markdown-basic content as implicit_markdown_basic
-@content-dependencies content as content_dependencies
-@content-dependencies-basic content as content_dependencies_basic
-@template-scope content as template_scope
-@template-scope-basic content as template_scope_basic
-@moth-template-limits content as moth_template_limits
-@moth-template-limits-basic content as moth_template_limits_basic
 @docs_styles navbar,
     section,
     language_theme_head,
@@ -16,6 +6,17 @@
     sidebar,
     sync_navigation,
     sidebar_id
+
+moth_template_files #= @moth-template-files.mtf::Content
+moth_template_files_basic #= @moth-template-files-basic.mtf::Content
+implicit_markdown #= @implicit-markdown.mtf::Content
+implicit_markdown_basic #= @implicit-markdown-basic.mtf::Content
+content_dependencies #= @content-dependencies.mtf::Content
+content_dependencies_basic #= @content-dependencies-basic.mtf::Content
+template_scope #= @template-scope.mtf::Content
+template_scope_basic #= @template-scope-basic.mtf::Content
+moth_template_limits #= @moth-template-limits.mtf::Content
+moth_template_limits_basic #= @moth-template-limits-basic.mtf::Content
 
 [in title:["Moth template files"]]
 [in description:["Moth-aware Markdown content files available under every project builder."]]

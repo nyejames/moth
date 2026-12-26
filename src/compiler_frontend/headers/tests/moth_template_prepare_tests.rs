@@ -33,9 +33,7 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderParseOptions, HeaderPreparationFailure, SourcePreparationDelta, bind_module_headers,
     prepare_file_from_tokens, prepare_header_syntax,
 };
-use crate::compiler_frontend::headers::types::{
-    FileRole, HeaderExportMode, SyntheticContentPayload,
-};
+use crate::compiler_frontend::headers::types::{FileRole, SyntheticContentPayload};
 use crate::compiler_frontend::module_compilation::{
     AstRecoveryPolicy, DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS,
 };
@@ -67,7 +65,9 @@ use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageR
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tests::parse_support::ast_error_primary_span;
+use crate::compiler_frontend::tests::parse_support::{
+    CONTENT_FILE, URL_FILE, ast_error_primary_span,
+};
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::{
     TokenCursor, TokenRef, TokenTag, TokenizerEntryMode,
@@ -214,10 +214,7 @@ fn template_head_export_operand_only_leaves_trailing_classification_ordinary() {
     assert!(output.qualified_references.is_empty());
     let references = output.structural_file_references.references();
     assert_eq!(references.len(), 1);
-    assert_eq!(
-        references[0].class,
-        crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass::ResourceFile
-    );
+    assert_eq!(references[0].class, URL_FILE);
     assert_eq!(references[0].span, source_span_for(source, "@asset.png", 0));
 }
 
@@ -307,12 +304,10 @@ fn ast_from_moth_template_source(source: &str) -> (Ast, StringTable, PathInterne
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    let source_file_kinds = SourceFileKindRegistry::new();
     let project_path_resolver = ProjectPathResolver::new_with_module_roots(
         source_root.clone(),
         source_root,
         PreparedSourcePackageRoots::default(),
-        &source_file_kinds,
         ModuleRootTable::empty(),
     );
     let mut string_table = StringTable::new();
@@ -685,7 +680,6 @@ css_private #= "private"
                 )
                 .expect("test source package boundary indexes should build")
                 .prepared_source_package_roots(),
-            &source_file_kinds,
             module_roots,
         );
 
@@ -1628,44 +1622,6 @@ fn declaration_like_text_remains_markdown_body_text() {
 }
 
 #[test]
-fn module_root_export_syntax_can_target_moth_template_content() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let root_file_path = PathBuf::from("src/@mod.moth");
-    let entry_path = PathBuf::from("src/@entry.moth");
-
-    let (root_output, _span_builder) = prepare_moth_source(
-        "$export\n@intro content as intro\n",
-        &root_file_path,
-        &entry_path,
-        &mut string_table,
-        &mut path_fork,
-    );
-
-    assert_eq!(root_output.file_dependency_clauses.len(), 1);
-    assert_eq!(
-        root_output.file_dependency_clauses[0].export_mode,
-        HeaderExportMode::Public { route: None }
-    );
-    assert_ne!(
-        root_output.file_dependency_clauses[0].dependency.path,
-        PathId::ROOT
-    );
-    let selections = root_output.file_dependency_clauses[0]
-        .selections(&root_output.dependency_selections)
-        .expect("retained template export selection range should be valid");
-    assert_eq!(selections.len(), 1);
-    assert_eq!(string_table.resolve(selections[0].source_name), "content");
-    assert_eq!(
-        selections[0]
-            .local_alias
-            .as_ref()
-            .map(|alias| string_table.resolve(alias.name)),
-        Some("intro")
-    );
-}
-
-#[test]
 fn moth_template_body_sees_flat_html_prelude_constants() {
     let fixture = MothTemplateScopeFixture::new(&[("src/intro.mtf", "[p:]")]);
     let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
@@ -2225,23 +2181,6 @@ fn moth_template_const_record_field_access_folds_in_template_head() {
 }
 
 #[test]
-fn moth_template_body_selects_sibling_content_constant_explicitly() {
-    let fixture = MothTemplateScopeFixture::new(&[
-        ("src/docs/other.mtf", "shared body"),
-        ("src/docs/intro.mtf", "[@other content]"),
-    ]);
-    let (ast, string_table, path_fork) = fixture.compile_moth_template_ast_ok(
-        "src/docs/intro.mtf",
-        &[
-            "@core/html/@package.moth",
-            "src/docs/other.mtf",
-            "src/docs/intro.mtf",
-        ],
-    );
-
-    folded_content_contains(&ast, &string_table, &path_fork, "shared body");
-}
-#[test]
 fn generated_self_content_is_not_visible_to_moth_template_body() {
     let fixture = MothTemplateScopeFixture::new(&[("src/docs/intro.mtf", "[content]")]);
     let failure = fixture.compile_moth_template_diagnostic(
@@ -2256,71 +2195,14 @@ fn generated_self_content_is_not_visible_to_moth_template_body() {
 }
 
 #[test]
-fn moth_dependency_binds_template_content_as_folded_string_constant() {
-    let fixture = MothTemplateScopeFixture::new(&[
-        ("src/@entry.moth", ""),
-        (
-            "src/main.moth",
-            "@intro content as intro_content\nfrom_intro #String = intro_content\n",
-        ),
-        ("src/intro.mtf", "# Intro"),
-    ]);
-    let (ast, string_table, path_fork) = fixture
-        .compile_module_ast(&[
-            "@core/html/@package.moth",
-            "src/intro.mtf",
-            "src/main.moth",
-            "src/@entry.moth",
-        ])
-        .expect("module using imported Moth template content should compile through AST");
-
-    assert_eq!(
-        folded_constant_value(&ast, &string_table, &path_fork, "from_intro"),
-        "<h1>Intro</h1>"
-    );
-}
-
-#[test]
-fn moth_namespace_dependency_binds_template_content_as_folded_string_constant() {
-    let fixture = MothTemplateScopeFixture::new(&[
-        ("src/@entry.moth", ""),
-        (
-            "src/main.moth",
-            "@intro\nfrom_intro #String = intro.content\n",
-        ),
-        ("src/intro.mtf", "# Intro"),
-    ]);
-    let (ast, string_table, path_fork) = fixture
-        .compile_module_ast(&[
-            "@core/html/@package.moth",
-            "src/main.moth",
-            "src/@entry.moth",
-            "src/intro.mtf",
-        ])
-        .expect("module using namespace-imported Moth template content should compile through AST");
-
-    assert_eq!(
-        folded_constant_value(&ast, &string_table, &path_fork, "from_intro"),
-        "<h1>Intro</h1>"
-    );
-}
-
-#[test]
-fn imported_bd_file_produces_no_runtime_or_start_behavior() {
-    let fixture = MothTemplateScopeFixture::new(&[
-        ("src/@entry.moth", ""),
-        (
-            "src/main.moth",
-            "@intro\nfrom_intro #String = intro.content\n",
-        ),
-        ("src/intro.mtf", "# Heading"),
-    ]);
+fn a_module_template_produces_no_runtime_or_start_behavior() {
+    let fixture =
+        MothTemplateScopeFixture::new(&[("src/@entry.moth", ""), ("src/intro.mtf", "# Heading")]);
 
     let (headers, mut string_table, path_fork) = fixture
         .prepare_and_bind_headers_for(&[
             "@core/html/@package.moth",
             "src/intro.mtf",
-            "src/main.moth",
             "src/@entry.moth",
         ])
         .expect("headers should parse");
@@ -2360,12 +2242,11 @@ fn imported_bd_file_produces_no_runtime_or_start_behavior() {
         .compile_module_ast(&[
             "@core/html/@package.moth",
             "src/intro.mtf",
-            "src/main.moth",
             "src/@entry.moth",
         ])
         .expect("module AST should build");
 
-    // Only a function whose declaration path descends from the imported `.mtf` file's own
+    // Only a function whose declaration path descends from the `.mtf` file's own
     // path domain would violate the template's no-runtime contract. The entry root may
     // contribute its implicit `start`, and the `@core/html` provider module emits its own
     // functions.
@@ -2373,7 +2254,7 @@ fn imported_bd_file_produces_no_runtime_or_start_behavior() {
     let template_source_id = fixture
         .source_files
         .get_by_canonical_path(&template_source_path)
-        .expect("imported template source should be registered")
+        .expect("module template source should be registered")
         .id;
     let template_source = fixture
         .source_files
@@ -2490,7 +2371,6 @@ fn moth_template_folded_output_matches_authored_markdown_template() {
         project_path.clone(),
         project_path,
         PreparedSourcePackageRoots::default(),
-        &SourceFileKindRegistry::default(),
         ModuleRootTable::empty(),
     );
 
@@ -2643,19 +2523,15 @@ fn newline_between_moth_template_path_and_symbol_records_no_occurrence() {
     );
 }
 
-/// A bare content file value in a template head keeps its existing meaning.
 #[test]
 fn moth_template_content_file_value_without_symbol_stays_content_source() {
-    let source = "[@docs/intro.mtf]";
+    let source = "[@docs/intro.mtf::Content]";
     let (output, _string_table, _span_builder) = prepare_directly(source);
 
     assert!(output.qualified_references.is_empty());
     let references = output.structural_file_references.references();
     assert_eq!(references.len(), 1);
-    assert_eq!(
-        references[0].class,
-        crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass::ContentSource
-    );
+    assert_eq!(references[0].class, CONTENT_FILE);
 }
 
 /// An occurrence path in a template head gets the same path diagnostics as an ordinary clause.

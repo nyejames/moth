@@ -81,7 +81,7 @@ probe_cells {
 $runtime
 [:[probe_cells("a b", "c")]]
 $runtime
-[:[@row.mtf]]
+[:[@row.mtf::Content]]
 core_cells #String = [td:[center][:Priya][smaller][:24]]
 $runtime
 [:[core_cells]|[td:[:[:a][:b]]]|[td:[""]]|[td:]end]

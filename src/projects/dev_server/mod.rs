@@ -22,6 +22,13 @@ mod state;
 mod static_files;
 mod watch;
 
+/// Site-local paths which the development server answers itself.
+pub(crate) const EVENTS_ENDPOINT: &str = "/__moth/events";
+pub(crate) const PING_ENDPOINT: &str = "/__moth/ping";
+pub(crate) const RUNTIME_REPORT_ENDPOINT: &str = "/__moth/runtime-report";
+pub(crate) const RESERVED_ENDPOINTS: [&str; 3] =
+    [EVENTS_ENDPOINT, PING_ENDPOINT, RUNTIME_REPORT_ENDPOINT];
+
 pub use server::run_dev_server;
 
 use crate::compiler_frontend::build_config::BuildConfigInputSet;

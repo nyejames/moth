@@ -3,7 +3,7 @@
 use crate::builder_surface::SourceFileKind;
 use crate::compiler_frontend::numeric_text::store::NumericLiteralStore;
 use crate::compiler_frontend::numeric_text::token::NumericLiteralToken;
-use crate::compiler_frontend::paths::path_syntax::{PathBuildQualifierSyntax, PathSyntaxTable};
+use crate::compiler_frontend::paths::path_syntax::{PathSelectorSyntax, PathSyntaxTable};
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan, SpanCapacityError,
 };
@@ -17,7 +17,7 @@ use super::storage::{SourceTokensBuilder, TokenEmitError};
 /// Entry policy for one tokenizer invocation.
 ///
 /// `TokenizeMode` remains the current lexical state. The entry policy also
-/// determines whether source paths may carry config build qualifiers.
+/// determines whether a path's `::` suffix is a config build or a file selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenizerEntryMode {
     SourceFile,
@@ -363,7 +363,7 @@ impl<'a> TokenStream<'a> {
     pub(crate) fn emit_path(
         &mut self,
         root: PathId,
-        qualifier: Option<PathBuildQualifierSyntax>,
+        selector: Option<PathSelectorSyntax>,
     ) -> Result<TokenTag, TokenEmitError> {
         let span = self.current_local_span().map_err(TokenEmitError::Span)?;
         // The token endpoint must be checked before the path row can mutate its dense store.
@@ -374,8 +374,8 @@ impl<'a> TokenStream<'a> {
             .path_syntax
             .try_push_for_source(root, self.file_id, span)
             .map_err(TokenEmitError::Path)?;
-        if let Some(qualifier) = qualifier {
-            self.path_syntax.record_build_qualifier(path_id, qualifier);
+        if let Some(selector) = selector {
+            self.path_syntax.record_selector(path_id, selector);
         }
         self.source_tokens_builder
             .push_payload(TokenTag::PATH, 0, path_id.raw(), span)

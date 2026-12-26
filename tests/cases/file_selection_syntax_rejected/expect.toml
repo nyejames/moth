@@ -1,0 +1,14 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-SYNTAX-0043"]
+message_contains = ["once"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0043"
+reason = "invalid_file_selector.duplicate_representation"
+path = "input/@entry.moth"
+line = 4
+column = 5

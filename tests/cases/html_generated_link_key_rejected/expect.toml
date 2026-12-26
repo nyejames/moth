@@ -1,0 +1,89 @@
+entry = "."
+
+# A key is one portable name which is known while the site is built, and a link has no text before then.
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0095", "MOTH-RULE-0053", "MOTH-RULE-0095", "MOTH-TYPE-0001", "MOTH-RULE-0095", "MOTH-RULE-0053"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 1
+reason = "generated_link.runtime_key"
+path = "input/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 1
+path = "input/compared/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 2
+reason = "generated_link.invalid_key"
+path = "input/markdown/@entry.moth"
+line = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+path = "input/number/@entry.moth"
+line = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 3
+reason = "generated_link.invalid_key"
+path = "input/separator/@entry.moth"
+line = 1
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 2
+path = "input/structural/@entry.moth"
+line = 1
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0095", "MOTH-RULE-0053", "MOTH-RULE-0095", "MOTH-TYPE-0001", "MOTH-RULE-0095", "MOTH-RULE-0053"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 1
+reason = "generated_link.runtime_key"
+path = "input/@entry.moth"
+line = 2
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 1
+path = "input/compared/@entry.moth"
+line = 2
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 2
+reason = "generated_link.invalid_key"
+path = "input/markdown/@entry.moth"
+line = 1
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-TYPE-0001"
+path = "input/number/@entry.moth"
+line = 1
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0095"
+occurrence = 3
+reason = "generated_link.invalid_key"
+path = "input/separator/@entry.moth"
+line = 1
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0053"
+occurrence = 2
+path = "input/structural/@entry.moth"
+line = 1

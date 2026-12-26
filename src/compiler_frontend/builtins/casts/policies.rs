@@ -124,9 +124,10 @@ pub(crate) fn apply_builtin_cast_policy(
         BuiltinCastPolicyId::StringToNumeric(scalar) => string_to_numeric(scalar, source),
         BuiltinCastPolicyId::StringToBool => string_to_bool(source),
         BuiltinCastPolicyId::StringToChar => string_to_char(source),
-        BuiltinCastPolicyId::FoldedCollectionCapacityErasure => crate::compiler_bug!(
+        BuiltinCastPolicyId::FoldedCollectionCapacityErasure
+        | BuiltinCastPolicyId::StringToGeneratedLink(_) => crate::compiler_bug!(
             CompilerStage::ConstantEvaluation,
-            "Folded collection capacity erasure reached scalar cast evaluation"
+            "Cast policy {policy:?} has no scalar result"
         ),
     }
 }
@@ -160,7 +161,8 @@ pub(crate) fn builtin_cast_failure_codes(
         | BuiltinCastPolicyId::CharToInt
         | BuiltinCastPolicyId::StringToError
         | BuiltinCastPolicyId::ErrorToString
-        | BuiltinCastPolicyId::FoldedCollectionCapacityErasure => &[],
+        | BuiltinCastPolicyId::FoldedCollectionCapacityErasure
+        | BuiltinCastPolicyId::StringToGeneratedLink(_) => &[],
     }
 }
 

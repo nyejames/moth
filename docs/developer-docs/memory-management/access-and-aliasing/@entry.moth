@@ -1,5 +1,6 @@
-@access-and-aliasing content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @access-and-aliasing.mtf::Content
 
 [in title:["Access and aliasing"]]
 [in description:["How Moth shares, copies and requests exclusive access to values."]]

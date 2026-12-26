@@ -20,14 +20,15 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 use crate::compiler_frontend::compiler_messages::render::{
     render_circular_dependency, render_dependency_namespace_used_as_value,
     render_invalid_compile_time_path, render_invalid_config, render_invalid_dependency_clause,
-    render_invalid_html_slot_contribution, render_namespace_type_value_misuse,
-    render_nested_dependency_traversal, render_project_context_escape,
-    render_project_entry_extension_required, render_unsupported_builder_package,
+    render_invalid_generated_link, render_invalid_html_slot_contribution,
+    render_namespace_type_value_misuse, render_nested_dependency_traversal,
+    render_project_context_escape, render_project_entry_extension_required,
+    render_unsupported_builder_package,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DependencyClauseKind, DiagnosticSeverity, InvalidCompileTimePathReason, InvalidConfigReason,
-    InvalidDependencyClauseReason, InvalidHtmlSlotContributionReason, InvalidOutputFolderReason,
-    NamespaceTypeValueMisuseKind, ProjectContextEscapeReason,
+    DependencyClauseKind, DiagnosticSeverity, GeneratedLinkReason, InvalidCompileTimePathReason,
+    InvalidConfigReason, InvalidDependencyClauseReason, InvalidHtmlSlotContributionReason,
+    InvalidOutputFolderReason, NamespaceTypeValueMisuseKind, ProjectContextEscapeReason,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -45,8 +46,12 @@ unit_code! {
         EscapesProjectRoot = 9,
         HiddenPath = 10,
         ReservedConfigFile = 11,
-        ProviderOwnedContentTarget = 12,
+        ContentKindMismatch = 12,
         PackageLibraryPath = 13,
+        InvalidUtf8 = 14,
+        ExcludedDirectory = 15,
+        TargetNotDirectory = 16,
+        UnportableFileName = 17,
     }
 }
 
@@ -65,9 +70,11 @@ impl InvalidCompileTimePathCode {
             InvalidCompileTimePathReason::EscapesProjectRoot => Self::EscapesProjectRoot,
             InvalidCompileTimePathReason::HiddenPath => Self::HiddenPath,
             InvalidCompileTimePathReason::ReservedConfigFile => Self::ReservedConfigFile,
-            InvalidCompileTimePathReason::ProviderOwnedContentTarget => {
-                Self::ProviderOwnedContentTarget
-            }
+            InvalidCompileTimePathReason::ContentKindMismatch => Self::ContentKindMismatch,
+            InvalidCompileTimePathReason::InvalidUtf8 => Self::InvalidUtf8,
+            InvalidCompileTimePathReason::ExcludedDirectory => Self::ExcludedDirectory,
+            InvalidCompileTimePathReason::TargetNotDirectory => Self::TargetNotDirectory,
+            InvalidCompileTimePathReason::UnportableFileName => Self::UnportableFileName,
             InvalidCompileTimePathReason::PackageLibraryPath => Self::PackageLibraryPath,
         }
     }
@@ -105,9 +112,11 @@ impl InvalidCompileTimePathCode {
             Self::EscapesProjectRoot => InvalidCompileTimePathReason::EscapesProjectRoot,
             Self::HiddenPath => InvalidCompileTimePathReason::HiddenPath,
             Self::ReservedConfigFile => InvalidCompileTimePathReason::ReservedConfigFile,
-            Self::ProviderOwnedContentTarget => {
-                InvalidCompileTimePathReason::ProviderOwnedContentTarget
-            }
+            Self::ContentKindMismatch => InvalidCompileTimePathReason::ContentKindMismatch,
+            Self::InvalidUtf8 => InvalidCompileTimePathReason::InvalidUtf8,
+            Self::ExcludedDirectory => InvalidCompileTimePathReason::ExcludedDirectory,
+            Self::TargetNotDirectory => InvalidCompileTimePathReason::TargetNotDirectory,
+            Self::UnportableFileName => InvalidCompileTimePathReason::UnportableFileName,
             Self::PackageLibraryPath => InvalidCompileTimePathReason::PackageLibraryPath,
         })
     }
@@ -157,6 +166,7 @@ unit_code! {
         InvalidBuildLabelUnderscore = 34,
         DuplicateExternalPackageName = 35,
         ReservedExternalPackageBindingName = 36,
+        FileSelectorNotAllowed = 37,
     }
 }
 
@@ -167,6 +177,24 @@ unit_code! {
         MultipleResources = 3,
         SiteRoot = 4,
         NonCssResource = 5,
+        NeedsDirectoryBuild = 6,
+        UnresolvedRoutePath = 7,
+        InvalidRoutePath = 8,
+        RouteFileWithoutExtension = 9,
+    }
+}
+
+unit_code! {
+    impl GeneratedLinkReason {
+        InvalidKey = 1,
+        InvalidFamily = 2,
+        NeedsProjectModule = 3,
+        RuntimeKey = 4,
+        NoSite = 5,
+        MissingFamily = 6,
+        MissingKey = 7,
+        AuthoredPage = 8,
+        CaseMismatch = 9,
     }
 }
 
@@ -296,6 +324,7 @@ diagnostic_family! {
         facts: [
             slot: StringFact,
             reason: UnitFact<InvalidHtmlSlotContributionReason>,
+            value: OptStringFact,
         ],
         labels: [],
         extra: None,
@@ -304,6 +333,50 @@ diagnostic_family! {
         view: InvalidHtmlSlotContributionView,
         render: render_invalid_html_slot_contribution,
     }
+}
+
+diagnostic_family! {
+    INVALID_GENERATED_LINK {
+        internal: 3095,
+        stable: "MOTH-RULE-0095",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Invalid link to a generated output",
+        facts: [
+            reason: UnitFact<GeneratedLinkReason>,
+            target: OptStringFact,
+            existing: OptStringFact,
+        ],
+        labels: [],
+        extra: None,
+        ctor: manual,
+        reason_key: reason,
+        view: InvalidGeneratedLinkView,
+        render: render_invalid_generated_link,
+    }
+}
+
+/// `target` is the canonical target, when the link has one.
+pub(crate) fn invalid_generated_link(
+    reason: GeneratedLinkReason,
+    target: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    unresolved_generated_link(reason, target, None, span)
+}
+
+/// `existing` spells the output which differs only in letter case.
+pub(crate) fn unresolved_generated_link(
+    reason: GeneratedLinkReason,
+    target: Option<StringId>,
+    existing: Option<StringId>,
+    span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&INVALID_GENERATED_LINK, span, |cursor| {
+        cursor.push::<UnitFact<GeneratedLinkReason>>(&reason)?;
+        cursor.push::<OptStringFact>(&target)?;
+        cursor.push::<OptStringFact>(&existing)
+    })
 }
 
 diagnostic_family! {
@@ -466,9 +539,7 @@ unit_code! {
         DependencySettingUnsupported = 46,
         SettingBindingUnsupported = 48,
         InvalidProjectSettingValue = 47,
-        DuplicateHtmlOutputPath = 49,
-        ResourceOutputPathCollision = 50,
-        ResourceOutputPathReserved = 51,
+        OutputPathConflict = 49,
         EntryRootPackagePrefixCollision = 53,
         SourcePackageMissingRoot = 54,
         NoRootModuleEntries = 56,
@@ -552,13 +623,7 @@ impl InvalidConfigCode {
             InvalidConfigReason::InvalidProjectSettingValue { .. } => {
                 Self::InvalidProjectSettingValue
             }
-            InvalidConfigReason::DuplicateHtmlOutputPath { .. } => Self::DuplicateHtmlOutputPath,
-            InvalidConfigReason::ResourceOutputPathCollision { .. } => {
-                Self::ResourceOutputPathCollision
-            }
-            InvalidConfigReason::ResourceOutputPathReserved { .. } => {
-                Self::ResourceOutputPathReserved
-            }
+            InvalidConfigReason::OutputPathConflict { .. } => Self::OutputPathConflict,
             InvalidConfigReason::EntryRootPackagePrefixCollision { .. } => {
                 Self::EntryRootPackagePrefixCollision
             }
@@ -958,21 +1023,12 @@ fn invalid_config_string_ids(
             strings.extend([*value, *expected]);
         }
         InvalidConfigReason::NoRootModuleEntries { entry_root } => strings.push(*entry_root),
-        InvalidConfigReason::DuplicateHtmlOutputPath {
+        InvalidConfigReason::OutputPathConflict {
             output_path,
-            entry_point,
-            existing_entry_point,
-        } => strings.extend([*output_path, *entry_point, *existing_entry_point]),
-        InvalidConfigReason::ResourceOutputPathCollision {
-            output_path,
-            existing_origin,
-            conflicting_origin,
-        } => strings.extend([*output_path, *existing_origin, *conflicting_origin]),
-        InvalidConfigReason::ResourceOutputPathReserved {
-            output_path,
-            origin,
-            artefact_kind,
-        } => strings.extend([*output_path, *origin, *artefact_kind]),
+            producer,
+            existing_path,
+            existing_producer,
+        } => strings.extend([*output_path, *producer, *existing_path, *existing_producer]),
         InvalidConfigReason::InvalidArtefactOutputPath {
             output_path,
             artefact_kind,
@@ -1219,27 +1275,12 @@ pub(crate) fn decode_invalid_config(
                 expected: strings.take()?,
             }
         }
-        InvalidConfigCode::DuplicateHtmlOutputPath => {
-            InvalidConfigReason::DuplicateHtmlOutputPath {
-                output_path: strings.take()?,
-                entry_point: strings.take()?,
-                existing_entry_point: strings.take()?,
-            }
-        }
-        InvalidConfigCode::ResourceOutputPathCollision => {
-            InvalidConfigReason::ResourceOutputPathCollision {
-                output_path: strings.take()?,
-                existing_origin: strings.take()?,
-                conflicting_origin: strings.take()?,
-            }
-        }
-        InvalidConfigCode::ResourceOutputPathReserved => {
-            InvalidConfigReason::ResourceOutputPathReserved {
-                output_path: strings.take()?,
-                origin: strings.take()?,
-                artefact_kind: strings.take()?,
-            }
-        }
+        InvalidConfigCode::OutputPathConflict => InvalidConfigReason::OutputPathConflict {
+            output_path: strings.take()?,
+            producer: strings.take()?,
+            existing_path: strings.take()?,
+            existing_producer: strings.take()?,
+        },
         artefact_code @ (InvalidConfigCode::InvalidArtefactOutputPathEmpty
         | InvalidConfigCode::InvalidArtefactOutputPathNonUtf8
         | InvalidConfigCode::InvalidArtefactOutputPathAbsolutePath
@@ -1365,6 +1406,7 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     CIRCULAR_DEPENDENCY,
     UNSUPPORTED_BUILDER_PACKAGE,
     INVALID_HTML_SLOT_CONTRIBUTION,
+    INVALID_GENERATED_LINK,
     INVALID_COMPILE_TIME_PATH,
     DEPENDENCY_NAMESPACE_USED_AS_VALUE,
     NESTED_DEPENDENCY_TRAVERSAL,

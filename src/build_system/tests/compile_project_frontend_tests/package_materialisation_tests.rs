@@ -69,7 +69,7 @@ fn check_only_oversized_selected_source(package: bool) {
     };
     fs::write(
         owner.join("orphan.moth"),
-        "first #= @small.mtf\nbody #= @large.mtf\n",
+        "first #= @small.mtf::Content\nbody #= @large.mtf::Content\n",
     )
     .expect("write check-only source");
     fs::write(owner.join("small.mtf"), "[:small]\n").expect("write valid selected sibling");
@@ -146,7 +146,7 @@ fn project_discovery_oversized_selected_source_is_diagnosed() {
         &[
             (
                 "@entry.moth",
-                "first #= @small.mtf\nbody #= @large.mtf\n$runtime\n[:entry]\n",
+                "first #= @small.mtf::Content\nbody #= @large.mtf::Content\n$runtime\n[:entry]\n",
             ),
             ("small.mtf", "[:small]\n"),
             ("large.mtf", &oversized),
@@ -3887,7 +3887,7 @@ impl BackendBuilder for SuccessfulPackageWarningBuilder {
     ) -> Result<Project, crate::build_system::build::BackendInvocationFailure<Self::Error>> {
         Ok(Project {
             output_files: Vec::new(),
-            entry_page_rel: None,
+            entry_pages: Vec::new(),
             cleanup_policy: CleanupPolicy::generic(Vec::<&str>::new()),
             deferred_resources: Vec::new(),
             resource_inputs: ResourceInputRegistry::new(),
@@ -5236,7 +5236,7 @@ fn routed_registered_const_call_folds_from_nested_check_only_content() {
         src.join("orphan.moth"),
         "@builder/test/routepkg/forms decorate as decorate_alias\n\
          value #String = decorate_alias(\"orphan\")\n\
-         body #= @intro.mtf\n\
+         body #= @intro.mtf::Content\n\
          warning_probe {:\n\
          value_for_warning ~= \"hello\"\n\
          result_for_warning ~= \"unset\"\n\
@@ -5413,7 +5413,7 @@ fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profil
         (
             "src/@entry.moth",
             "@builder/test/routepkg/forms decorate\n\
-             body #= @intro.mtf\n\
+             body #= @intro.mtf::Content\n\
              [:fragment=[decorate(\"fragment\")]]\n\
              [:routed=[body]]\n",
         ),
@@ -5439,7 +5439,10 @@ fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profil
         "@builder/test/routepkg/forms decorate\n[:fragment=[decorate(\"fragment\")]]\n",
     )]);
     let stale_template = write_project_fixture(&[
-        ("src/@entry.moth", "body #= @intro.mtf\n[:routed=[body]]\n"),
+        (
+            "src/@entry.moth",
+            "body #= @intro.mtf::Content\n[:routed=[body]]\n",
+        ),
         ("src/intro.mtf", ROUTED_CONST_SITE_TEMPLATE),
     ]);
 
@@ -5451,8 +5454,8 @@ fn registered_const_fragment_and_routed_template_fold_or_diagnose_in_both_profil
         ));
         let entry_page = built
             .project
-            .entry_page_rel
-            .as_deref()
+            .entry_pages
+            .first()
             .expect("the const-only build must have an entry page");
         let html = built
             .project

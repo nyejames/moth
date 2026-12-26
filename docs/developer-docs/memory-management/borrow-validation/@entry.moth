@@ -1,5 +1,6 @@
-@borrow-validation content as reference_content
 @docs_styles navbar, section, theme_head, sidebar, sync_navigation, sidebar_id
+
+reference_content #= @borrow-validation.mtf::Content
 
 [in title:["Borrow validation"]]
 [in description:["How Moth checks exclusivity, aliasing and optional transfer safety."]]

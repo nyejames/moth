@@ -1,7 +1,8 @@
-@closures content as closures_reference
-@closures-basic content as closures_basic
 @docs_styles navbar, section, language_theme_head, doc_level, doc_pager,
     sidebar, sync_navigation, sidebar_id
+
+closures_reference #= @closures.mtf::Content
+closures_basic #= @closures-basic.mtf::Content
 
 [in title:["Closures"]]
 [in description:["Use a closure to read a row's current title or turn an edit into a message for that row."]]

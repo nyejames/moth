@@ -9,6 +9,7 @@ use super::{
     run_check_command,
 };
 use crate::build_system::build::{BuilderSelection, build_project};
+use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
@@ -329,7 +330,7 @@ fn check_rejects_a_content_alias_that_resolves_to_a_moth_source() {
 
     let (_temp, root) = write_page_project("content_alias_moth", "content #= \"private\"\n");
     symlink("@entry.moth", root.join("alias.mtf")).expect("content alias should be created");
-    fs::write(root.join("orphan.moth"), "body #= @alias.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @alias.mtf::Content\n")
         .expect("should write check-only consumer");
 
     let outcome = execute_check(
@@ -354,21 +355,266 @@ fn check_rejects_a_content_alias_that_resolves_to_a_moth_source() {
     assert_eq!(rows[0].3, 1);
 }
 
-/// WHAT: a `.mtf` alias whose physical target is an ordinary `.moth` helper must report the
-///       Moth-file value diagnostic at the authored reference.
-/// WHY:  the source index retains one visible spelling per physical file; trusting that spelling
-///       would admit the helper as content when the alias sorts before the physical entry.
+/// A path that reaches a Moth file has no value, whatever its spelling or selected representation.
+///
+/// WHY: the source index retains one visible spelling per physical file. Trusting that spelling
+/// would hand out private source text when the alias sorts before the physical entry.
 #[cfg(unix)]
 #[test]
-fn check_rejects_a_content_alias_whose_physical_target_is_a_moth_helper() {
+fn check_rejects_every_view_of_an_alias_to_a_moth_file() {
     use std::os::unix::fs::symlink;
 
-    let (_temp, root) = write_page_project("content_alias_moth_helper", "value = 1\n");
-    fs::write(root.join("helper.moth"), "helper #= 1\n")
-        .expect("should write ordinary Moth helper");
-    symlink("helper.moth", root.join("alias.mtf")).expect("content alias should be created");
-    fs::write(root.join("orphan.moth"), "body #= @alias.mtf\n")
+    for (alias, selector) in [
+        ("alias.mtf", "::Content"),
+        ("safe.txt", ""),
+        ("safe.txt", "::Utf8"),
+        ("safe.txt", "::Bytes"),
+        ("safe.txt", "::File()"),
+        ("safe.txt", "::File(Utf8, Url)"),
+    ] {
+        let (_temp, root) = write_page_project("alias_to_moth", "value = 1\n");
+        fs::write(root.join("helper.moth"), "helper #= 1\n")
+            .expect("should write ordinary Moth helper");
+        symlink("helper.moth", root.join(alias)).expect("alias should be created");
+        fs::write(
+            root.join("orphan.moth"),
+            format!("body #= @{alias}{selector}\n"),
+        )
         .expect("should write check-only consumer");
+
+        let outcome = execute_check(
+            root.to_str()
+                .expect("temporary project path should be valid UTF-8"),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{alias}{selector}: {rows:?}");
+        assert_eq!(rows[0].0, "MOTH-SYNTAX-0023", "{alias}{selector}");
+        assert_eq!(rows[0].1, Some("invalid_expression.moth_file_has_no_value"));
+        assert_eq!(rows[0].2, "orphan.moth");
+        assert_eq!(rows[0].3, 1);
+    }
+}
+
+/// A pattern applies the rules of an exact path to its directory and to every member.
+#[cfg(unix)]
+#[test]
+fn check_applies_exact_path_rules_to_a_pattern() {
+    use std::os::unix::fs::symlink;
+
+    type Setup = fn(&Path);
+    let cases: [(&str, Setup, Option<&str>); 13] = [
+        (
+            "@d/*.txt::Utf8",
+            |root| {
+                symlink("../helper.moth", root.join("d/z.txt")).unwrap();
+            },
+            Some("invalid_expression.moth_file_has_no_value"),
+        ),
+        (
+            "@d/*.txt",
+            |root| {
+                symlink("gone", root.join("d/z.txt")).unwrap();
+            },
+            Some("invalid_compile_time_path.missing_target"),
+        ),
+        (
+            "@d/*.txt",
+            |root| {
+                symlink("/etc/hosts", root.join("d/z.txt")).unwrap();
+            },
+            Some("invalid_compile_time_path.escapes_symlink"),
+        ),
+        (
+            "@d/*.txt",
+            |root| {
+                fs::write(root.join("d/CON.txt"), "").unwrap();
+            },
+            Some("invalid_compile_time_path.unportable_file_name"),
+        ),
+        (
+            "@d/*.mtf::Content",
+            |root| {
+                symlink("a.txt", root.join("d/z.mtf")).unwrap();
+            },
+            Some("invalid_compile_time_path.content_kind_mismatch"),
+        ),
+        (
+            "@child/*.txt",
+            |_| {},
+            Some("invalid_compile_time_path.escapes_module_boundary"),
+        ),
+        (
+            "@_hidden/*.txt",
+            |_| {},
+            Some("invalid_compile_time_path.hidden_path"),
+        ),
+        (
+            "@gone/*.txt",
+            |_| {},
+            Some("invalid_compile_time_path.missing_target"),
+        ),
+        (
+            "@d/\"a.txt\"/*.txt",
+            |_| {},
+            Some("invalid_compile_time_path.target_not_directory"),
+        ),
+        (
+            "@d/*.moth",
+            |_| {},
+            Some("invalid_expression.moth_file_has_no_value"),
+        ),
+        // Neither a directory nor a linked directory is a file, whatever its name.
+        (
+            "@d/*.txt",
+            |root| {
+                fs::create_dir(root.join("d/y.txt")).unwrap();
+                symlink("y.txt", root.join("d/z.txt")).unwrap();
+            },
+            None,
+        ),
+        ("@d/*.zip::File(Url, Bytes)", |_| {}, None),
+        ("@d/*.mtf::Content", |_| {}, None),
+    ];
+    for (selection, setup, reason) in cases {
+        let (_temp, root) = write_page_project("pattern", &format!("files #= {selection}\n"));
+        for directory in ["d", "child", "_hidden"] {
+            fs::create_dir(root.join(directory)).expect("should create directory");
+        }
+        fs::write(root.join("helper.moth"), "helper #= 1\n").expect("should write helper");
+        fs::write(root.join("child/@mod.moth"), "").expect("should write child root");
+        fs::write(root.join("d/a.txt"), "a").expect("should write member");
+        setup(&root);
+
+        let outcome = execute_check(
+            root.to_str()
+                .expect("temporary project path should be valid UTF-8"),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+
+        let Some(reason) = reason else {
+            assert!(!has_errors(&outcome.messages), "{selection}");
+            continue;
+        };
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{selection}: {rows:?}");
+        assert_eq!((rows[0].1, rows[0].3), (Some(reason), 1), "{selection}");
+    }
+}
+
+/// A byte collection is charged like any other constant, so a large file reports the limit at the
+/// path. Its text and metadata stay cheap.
+#[test]
+fn check_charges_selected_bytes_to_the_constant_budget() {
+    for (selector, code) in [
+        ("::Bytes", Some("MOTH-RULE-0053")),
+        ("::File(Utf8, Bytes)", Some("MOTH-RULE-0053")),
+        ("::Utf8", None),
+        ("::File(Url)", None),
+    ] {
+        let source = format!("small #= @small.dat::Bytes\ndata #= @large.dat{selector}\n");
+        let (_temp, root) = write_page_project("large_file", &source);
+        fs::write(root.join("small.dat"), "ok").expect("should write small file");
+        fs::write(root.join("large.dat"), vec![b'a'; 1_100_000]).expect("should write large file");
+
+        let outcome = execute_check(
+            root.to_str()
+                .expect("temporary project path should be valid UTF-8"),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+
+        let Some(code) = code else {
+            assert!(!has_errors(&outcome.messages), "{selector}");
+            continue;
+        };
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{selector}: {rows:?}");
+        assert_eq!((rows[0].0, rows[0].3), (code, 2), "{selector}");
+    }
+}
+
+/// Every value takes the kind of the physical file, whatever other links in the module are named.
+#[cfg(unix)]
+#[test]
+fn check_takes_a_linked_file_kind_from_its_physical_name() {
+    use std::os::unix::fs::symlink;
+
+    for (selected, error) in [
+        ("plain.txt", None),
+        ("plain.txt::Utf8", None),
+        ("alias.mtf::Utf8", None),
+        ("node_modules/guide.mtf::Utf8", None),
+        (
+            "alias.mtf::Content",
+            Some("invalid_compile_time_path.content_kind_mismatch"),
+        ),
+        (
+            "node_modules/guide.mtf::Content",
+            Some("invalid_compile_time_path.excluded_directory"),
+        ),
+    ] {
+        let (_temp, root) = write_page_project("linked_kind", &format!("value #= @{selected}\n"));
+        fs::write(root.join("plain.txt"), "plain").expect("should write plain file");
+        symlink("plain.txt", root.join("alias.mtf")).expect("should link content name");
+        symlink("plain.txt", root.join("old.moth")).expect("should link Moth name");
+        fs::create_dir(root.join("node_modules")).expect("should create skipped directory");
+        fs::write(root.join("node_modules/guide.mtf"), "guide").expect("should write skipped file");
+
+        let outcome = execute_check(
+            root.to_str()
+                .expect("temporary project path should be valid UTF-8"),
+            &BuildConfigInputSet::new(),
+            &test_project_builder(),
+        );
+        let Some(reason) = error else {
+            assert!(!has_errors(&outcome.messages), "{selected}");
+            continue;
+        };
+        let rows =
+            diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
+        assert_eq!(rows.len(), 1, "{selected}: {rows:?}");
+        assert_eq!(rows[0].1, Some(reason), "{selected}");
+    }
+}
+
+/// A single-file entry stays Moth source when its own name links to a file with another extension.
+#[cfg(unix)]
+#[test]
+fn check_protects_a_linked_single_file_entry() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    fs::write(temp.path().join("body.txt"), "source #= @body.txt::Utf8\n")
+        .expect("should write entry target");
+    symlink("body.txt", temp.path().join("standalone.moth")).expect("should link entry");
+
+    let outcome = execute_check(
+        temp.path()
+            .join("standalone.moth")
+            .to_str()
+            .expect("temporary path should be valid UTF-8"),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    let rows =
+        diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, temp.path());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, Some("invalid_expression.moth_file_has_no_value"));
+}
+
+/// A record stores its content, so content that still needs slot values is refused at the path.
+#[test]
+fn check_refuses_open_content_in_a_file_record() {
+    let source = "applied #= [@open.mtf::Content: b]\nfile #= @open.mtf::File(Content)\n";
+    let (_temp, root) = write_page_project("open_content", source);
+    fs::write(root.join("open.mtf"), "a[from]c").expect("should write open content");
 
     let outcome = execute_check(
         root.to_str()
@@ -376,17 +622,9 @@ fn check_rejects_a_content_alias_whose_physical_target_is_a_moth_helper() {
         &BuildConfigInputSet::new(),
         &test_project_builder(),
     );
-
     let rows = diagnostic_identity_sequence(&outcome.messages, DiagnosticSeverity::Error, &root);
-    assert_eq!(
-        rows.len(),
-        1,
-        "the alias rejection must own the only error: {rows:?}"
-    );
-    assert_eq!(rows[0].0, "MOTH-SYNTAX-0023");
-    assert_eq!(rows[0].1, Some("invalid_expression.moth_file_has_no_value"));
-    assert_eq!(rows[0].2, "orphan.moth");
-    assert_eq!(rows[0].3, 1);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0, rows[0].3), ("MOTH-SYNTAX-0022", 2));
 }
 
 /// WHAT: a `.moth` alias whose physical target is an ordinary `.mtf` helper must not poison a
@@ -403,7 +641,7 @@ fn check_accepts_a_template_helper_reached_through_a_moth_alias() {
         .expect("should write ordinary template helper");
     symlink("template.mtf", root.join("alias.moth"))
         .expect("template Moth alias should be created");
-    fs::write(root.join("orphan.moth"), "body #= @template.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @template.mtf::Content\n")
         .expect("should write check-only consumer");
 
     let outcome = execute_check(
@@ -437,7 +675,7 @@ fn check_rejects_a_content_alias_to_a_provider_owned_source() {
         .expect("should write provider source");
     symlink("drawing.js", root.join("alias.mtf"))
         .expect("provider content alias should be created");
-    fs::write(root.join("orphan.moth"), "body #= @alias.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @alias.mtf::Content\n")
         .expect("should write check-only consumer");
 
     let outcome = execute_check(
@@ -456,7 +694,7 @@ fn check_rejects_a_content_alias_to_a_provider_owned_source() {
     assert_eq!(rows[0].0, "MOTH-RULE-0063");
     assert_eq!(
         rows[0].1,
-        Some("invalid_compile_time_path.provider_owned_content_target")
+        Some("invalid_compile_time_path.content_kind_mismatch")
     );
     assert_eq!(rows[0].2, "orphan.moth");
     assert_eq!(rows[0].3, 1);
@@ -471,10 +709,10 @@ fn check_reports_eager_nested_template_errors_in_source_index_order() {
     let (_temp, root) = write_page_project("nested_template_precedence", "value = 1\n");
     fs::write(
         root.join("orphan.moth"),
-        "first #= @a.mtf\nsecond #= @z.mtf\n",
+        "first #= @a.mtf::Content\nsecond #= @z.mtf::Content\n",
     )
     .expect("should write check-only consumer");
-    fs::write(root.join("a.mtf"), "[@b.mtf]\n").expect("should write first hop");
+    fs::write(root.join("a.mtf"), "[@b.mtf::Content]\n").expect("should write first hop");
     fs::write(root.join("b.mtf"), "[@./x name]\n").expect("should write earlier failing content");
     fs::write(root.join("z.mtf"), "[@./y name]\n").expect("should write later failing content");
 
@@ -499,36 +737,6 @@ fn check_reports_eager_nested_template_errors_in_source_index_order() {
     assert_eq!(rows[0].3, 1);
 }
 
-/// WHAT: an extensionless authored dependency clause in a check-only `.moth` source resolves to
-///       a same-module `.mtf` content file and its provider chain is prepared.
-/// WHY:  the former content lane accepted only `.mtf`-spelled file values; an extensionless
-///       clause resolving to `.mtf` reached the Moth lane and failed the graph inventory check.
-#[test]
-fn check_accepts_an_extensionless_clause_to_a_nested_template() {
-    let (_temp, root) = write_page_project("nested_template_extensionless", "value = 1\n");
-    write_nested_template_provider_module(&root);
-    fs::write(root.join("orphan.moth"), "@intro\nbody #= 1\n")
-        .expect("should write extensionless check-only consumer");
-    fs::write(root.join("intro.mtf"), "[@child/forms button(\"mtf\")]\n")
-        .expect("should write provider-selecting template");
-
-    let outcome = execute_check(
-        root.to_str()
-            .expect("temporary project path should be valid UTF-8"),
-        &BuildConfigInputSet::new(),
-        &test_project_builder(),
-    );
-
-    assert!(
-        !has_errors(&outcome.messages),
-        "the extensionless clause and its provider chain must check"
-    );
-    assert!(
-        matches!(outcome.messages, Ok(CompilationOutcome::Success { .. })),
-        "the extensionless clause must not fail graph inventory"
-    );
-}
-
 /// WHAT: a hidden target reached from a nested `.mtf` keeps the ordinary hidden-path diagnostic.
 /// WHY:  nested content preview runs the same physical resolver, so discovery must report the
 ///       authored path rather than enqueue an excluded source or fail internally.
@@ -536,9 +744,9 @@ fn check_accepts_an_extensionless_clause_to_a_nested_template() {
 fn check_rejects_a_hidden_target_reached_from_a_nested_template() {
     let (_temp, root) = write_page_project("nested_template_hidden", "value = 1\n");
     fs::create_dir_all(root.join("_private")).expect("should create hidden directory");
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("outer.mtf"), "[@_private/inner.mtf]\n")
+    fs::write(root.join("outer.mtf"), "[@_private/inner.mtf::Content]\n")
         .expect("should write hidden-targeting template");
     fs::write(root.join("_private/inner.mtf"), "[:hidden]\n").expect("should write hidden content");
 
@@ -572,9 +780,9 @@ fn check_rejects_a_foreign_target_reached_from_a_nested_template() {
     fs::create_dir_all(&second).expect("should create foreign module directory");
     fs::write(second.join("@mod.moth"), "value #= 1\n").expect("should write foreign module root");
     fs::write(second.join("inner.mtf"), "[:other]\n").expect("should write foreign content");
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("outer.mtf"), "[@second/inner.mtf]\n")
+    fs::write(root.join("outer.mtf"), "[@second/inner.mtf::Content]\n")
         .expect("should write foreign-targeting template");
 
     let outcome = execute_check(
@@ -612,9 +820,9 @@ fn check_only_provider_discovery_does_not_change_the_canonical_artefact() {
     )
     .expect("should write config with explicit output roots");
     write_nested_template_provider_module(&root);
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("outer.mtf"), "[@inner content]\n")
+    fs::write(root.join("outer.mtf"), "[@inner.mtf::Content]\n")
         .expect("should write first nested template");
     fs::write(root.join("inner.mtf"), "[@child/forms button(\"mtf\")]\n")
         .expect("should write provider-selecting template");
@@ -703,9 +911,9 @@ fn check_accepts_a_nested_template_provider_selection_from_an_unselected_source(
         "$export @validation\nfield #= \"field\"\n",
     )
     .expect("should write project-local package");
-    fs::write(root.join("orphan.moth"), "body #= @outer.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @outer.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("outer.mtf"), "[@inner content]\n")
+    fs::write(root.join("outer.mtf"), "[@inner.mtf::Content]\n")
         .expect("should write first nested template");
     // The nested head selects one cross-module provider member and one project-local support
     // package member. A project-local support package resolves as a cross-module binding, so this
@@ -738,7 +946,7 @@ fn check_accepts_a_nested_template_provider_selection_from_an_unselected_source(
 fn check_reports_a_missing_nested_template_member_by_public_surface() {
     let (_temp, root) = write_page_project("nested_template_missing_member", "value = 1\n");
     write_nested_template_provider_module(&root);
-    fs::write(root.join("orphan.moth"), "body #= @intro.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @intro.mtf::Content\n")
         .expect("should write check-only consumer");
     fs::write(
         root.join("intro.mtf"),
@@ -782,12 +990,12 @@ fn check_reports_a_missing_nested_template_member_by_public_surface() {
 fn check_reports_a_nested_template_cycle_deterministically() {
     let (_temp, root) = write_page_project("nested_template_cycle", "value = 1\n");
     write_nested_template_provider_module(&root);
-    fs::write(root.join("orphan.moth"), "body #= @a.mtf\n")
+    fs::write(root.join("orphan.moth"), "body #= @a.mtf::Content\n")
         .expect("should write check-only consumer");
-    fs::write(root.join("a.mtf"), "[@b content]\n").expect("should write first cycle member");
+    fs::write(root.join("a.mtf"), "[@b.mtf::Content]\n").expect("should write first cycle member");
     fs::write(
         root.join("b.mtf"),
-        "[@a content]\n\n[@child/forms button(\"mtf\")]\n",
+        "[@a.mtf::Content]\n\n[@child/forms button(\"mtf\")]\n",
     )
     .expect("should write second cycle member");
 
@@ -1344,6 +1552,272 @@ increment(count)
     );
 
     fs::remove_dir_all(&error_root).expect("should remove error project dir");
+}
+
+/// Build and check one project, and return the shared failure as reason, primary and secondary line.
+fn site_failure(
+    files: &[(&str, &str)],
+    flags: &[Flag],
+    check_agrees: bool,
+) -> (Option<&'static str>, String, Option<String>) {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp.path().canonicalize().expect("root should resolve");
+    fs::write(root.join("@config.moth"), DEFAULT_PAGE_CONFIG).expect("should write config");
+    for (path, source) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("file has a parent")).expect("should create dir");
+        fs::write(path, source).expect("should write source");
+    }
+    let entry = root.to_str().expect("path should be UTF-8");
+    let describe = |reports: &DiagnosticReportSet| {
+        let (report, view) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("failure should have an error");
+        let context = DiagnosticRenderContext::for_report(report);
+        let line_of = |site| {
+            let position = context
+                .site_position(site)
+                .unwrap_or_else(|| panic!("site should resolve: {files:?}"));
+            let path = position.path.strip_prefix(&root).unwrap_or(&position.path);
+            format!(
+                "{}:{}",
+                portable_path_text(path),
+                position.start.line.saturating_add(1)
+            )
+        };
+        (
+            view.reason_key(),
+            line_of(view.primary_site()),
+            view.durable_labels()
+                .next()
+                .map(|label| line_of(label.site)),
+        )
+    };
+
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let built = build_project(
+        &HtmlProjectBuilder::new(),
+        entry,
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    let Ok(CompilationOutcome::Diagnosed(reports)) = &built else {
+        panic!("the site should be rejected: {files:?}");
+    };
+    let failure = describe(reports);
+    let checked = execute_check(entry, &BuildConfigInputSet::new(), &test_project_builder());
+    if check_agrees {
+        assert_eq!(describe(diagnostic_reports(&checked.messages)), failure);
+    } else {
+        assert!(!has_errors(&checked.messages));
+    }
+    failure
+}
+
+#[test]
+fn check_and_build_reject_a_route_path_which_is_no_portable_name() {
+    let reject = |route: &str| {
+        let source = format!("@builder/web/site Route\n\n[in routes: [Route::{route}]]\n");
+        let (reason, site, _) = site_failure(&[("@entry.moth", &source)], &[], true);
+        assert_eq!(site, "@entry.moth:3", "{route}");
+        reason.expect("route failures have a reason key")
+    };
+    for key in [
+        "", ".", "..", "a/b", "a\\\\b", "%2f", "a?q", "a#q", "CON", "x.", "x ",
+    ] {
+        assert_eq!(
+            reject(&format!("Page(path = \"{key}\", body = \"\")")),
+            "invalid_html_slot_contribution.invalid_route_path",
+            "{key:?}"
+        );
+    }
+    assert_eq!(
+        reject("File(path = \"feed\", content = \"\")"),
+        "invalid_html_slot_contribution.route_file_without_extension"
+    );
+    assert_eq!(
+        reject("Page(path = [:[@/]x], body = \"\")"),
+        "invalid_html_slot_contribution.unresolved_route_path"
+    );
+}
+
+#[test]
+fn check_and_build_give_every_output_path_one_producer() {
+    let conflict = |files: &[(&str, &str)], primary: &str, secondary: Option<&str>| {
+        let (reason, site, existing) = site_failure(files, &[], true);
+        assert_eq!(
+            reason,
+            Some("invalid_config.output_path_conflict"),
+            "{files:?}"
+        );
+        assert_eq!(site, primary, "{files:?}");
+        assert_eq!(existing.as_deref(), secondary, "{files:?}");
+    };
+    let page = |routes: &str| format!("@builder/web/site Route\n{routes}\n");
+
+    // Two values of one loop share a source site.
+    conflict(
+        &[(
+            "@entry.moth",
+            &page(
+                "keys #= [\"a\", \"A\"]\n[in routes, loop keys |key|: [Route::Page(path = key, body = \"\")]]",
+            ),
+        )],
+        "@entry.moth:3",
+        Some("@entry.moth:3"),
+    );
+    // A page needs a directory where a file wants its exact path, whichever comes first.
+    let file = "[in routes: [Route::File(path = \"x.txt\", content = \"\")]]";
+    let folder = "[in routes: [Route::Page(path = \"x.txt\", body = \"\")]]";
+    for routes in [[file, folder], [folder, file]] {
+        conflict(
+            &[("@entry.moth", &page(&routes.join("\n")))],
+            "@entry.moth:3",
+            Some("@entry.moth:2"),
+        );
+    }
+    // Discovery order never decides which of two entries owns the page.
+    for (generated, authored) in [("a", "a/b"), ("z", "z/b")] {
+        let generated = format!("{generated}/@entry.moth");
+        let authored = format!("{authored}/@entry.moth");
+        conflict(
+            &[
+                (
+                    &generated,
+                    &page("[in routes: [Route::Page(path = \"b\", body = \"\")]]"),
+                ),
+                (&authored, "[:Authored]\n"),
+            ],
+            &format!("{generated}:2"),
+            Some(&format!("{authored}:1")),
+        );
+    }
+    conflict(
+        &[
+            (
+                "@entry.moth",
+                &page(
+                    "[in routes: [Route::File(path = \"logo.svg\", content = \"\")]]\n[:<img src=\"[@logo.svg]\">]",
+                ),
+            ),
+            ("logo.svg", "<svg/>"),
+        ],
+        "@entry.moth:3",
+        Some("@entry.moth:2"),
+    );
+    // One directory needs one spelling, or a host which keeps case would split it.
+    conflict(
+        &[
+            (
+                "@entry.moth",
+                &page(
+                    "[in routes: [Route::Page(path = \"Img\", body = \"\")]]\n[:<img src=\"[@img/logo.svg]\">]",
+                ),
+            ),
+            ("img/logo.svg", "<svg/>"),
+        ],
+        "@entry.moth:3",
+        Some("@entry.moth:2"),
+    );
+    // The toolchain's own paths have no source site.
+    conflict(
+        &[(
+            "@entry.moth",
+            &page("[in routes: [Route::Page(path = \".moth_manifest\", body = \"\")]]"),
+        )],
+        "@entry.moth:2",
+        None,
+    );
+}
+
+#[test]
+fn the_routes_slot_takes_only_the_exported_route_type() {
+    for source in [
+        "[in routes: Route]\n",
+        "Route = (path String, : Page = (body String))\n[in routes: [Route::Page(path = \"a\", body = \"\")]]\n",
+        "@builder/web/site Route\n[in routes: [Route::Page(path = \"a\", body = \"\")] and text]\n",
+    ] {
+        let (reason, _, _) = site_failure(&[("@entry.moth", source)], &[], true);
+        assert_eq!(
+            reason,
+            Some("invalid_template_slot.argument_type_mismatch"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_route_from_a_package_is_located_at_its_insert() {
+    // The package's own source shares numeric source IDs with the project.
+    let padding = "-- unrelated project text, long enough to hold any package offset\n".repeat(20);
+    for make in [
+        "make #{-> Route: return Route::Page(path = \"CON\", body = \"\")}",
+        "make #{-> Route:\n    out ~= Route::Page(path = \"a\", body = \"\")\n    ~out = Route::Page(path = \"CON\", body = \"\")\n    return out\n}",
+    ] {
+        let (_, site, _) = site_failure(
+            &[
+                (
+                    "@config.moth",
+                    "@renderer::2027.2\n[in project_name:docs]\n[in package_libraries, [\"packages\"]]\n",
+                ),
+                (
+                    "@entry.moth",
+                    &format!("@renderer make\n[in routes: [make()]]\n{padding}"),
+                ),
+                (
+                    "packages/renderer/2027.2/@config.moth",
+                    "[in project_name:renderer]\n[in version:2027.2]\n",
+                ),
+                (
+                    "packages/renderer/2027.2/@package.moth",
+                    &format!(
+                        "@builder/web/site Route\n$export\n@builder/web/site Route\n\n$export\n{make}\n"
+                    ),
+                ),
+            ],
+            &[],
+            true,
+        );
+        assert_eq!(site, "@entry.moth:2", "{make}");
+    }
+}
+
+#[test]
+fn only_a_wasm_build_reserves_the_page_companions() {
+    let files = [(
+        "@entry.moth",
+        "@builder/web/site Route\n[in routes: [Route::File(path = \"page.wasm\", content = \"\")]]\n",
+    )];
+    let (reason, site, _) = site_failure(&files, &[Flag::HtmlWasm], false);
+    assert_eq!(reason, Some("invalid_config.output_path_conflict"));
+    assert_eq!(site, "@entry.moth:2");
+}
+
+#[test]
+fn a_single_file_build_has_no_page_to_add_routes_below() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let path = temp.path().join("one.moth");
+    fs::write(
+        &path,
+        "@builder/web/site Route\n[in routes: [Route::Page(path = \"a\", body = \"\")]]\n",
+    )
+    .expect("should write source");
+    let checked = execute_check(
+        path.to_str().expect("path should be UTF-8"),
+        &BuildConfigInputSet::new(),
+        &test_project_builder(),
+    );
+    let (_, view) = diagnostic_reports(&checked.messages)
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .expect("the route should be rejected");
+    assert_eq!(
+        view.reason_key(),
+        Some("invalid_html_slot_contribution.needs_directory_build")
+    );
 }
 
 /// Baseline test: run_check records command.check.total with exactly one sample.

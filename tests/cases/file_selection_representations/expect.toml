@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "guide.en.md|guide.en|md|articles/guide.en.md\ncontent=<h1>Hello</h1>\n utf8=# Hello\n bytes=35 32 72 101 108 108 111 10  url=some\ncontent=none utf8=none bytes=none url=none\ncontent=<h1>Hello</h1>\n utf8=# Hello\n bytes=none url=none\ncontent=none utf8=[: open bytes=91 58 32 111 112 101 110  url=some\ncontent=none utf8= bytes= url=none\ncontent=none utf8=own bytes=none url=none\n(<h1>Hello</h1>\n)(# Hello\n)(35 32 72 101 108 108 111 10 )\n5 scalars (239 187 191 195 169 13 10 122 )\n0 127 128 255 "

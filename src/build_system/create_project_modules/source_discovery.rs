@@ -34,9 +34,8 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareFailure, SourcePreparationDelta,
 };
 use crate::compiler_frontend::instrumentation::{FrontendCounter, add_frontend_counter};
-use crate::compiler_frontend::paths::file_references::PreparedFileReferenceClass;
+use crate::compiler_frontend::paths::file_references::ResolvedFileReferenceOutcome;
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
-use crate::compiler_frontend::paths::path_resolution::ResolvedDependencyFile;
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
 use crate::compiler_frontend::project_globals::{
     is_project_globals_dependency, is_project_globals_namespace,
@@ -53,32 +52,25 @@ use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use crate::counter_observation;
 
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::file_reference_resolution::{
-    SingleFileReferenceOutcome, SingleFileReferenceResolver, SingleFileResolvedReference,
-};
+use super::file_reference_resolution::{SingleFileReferenceResolver, SingleFileResolvedReference};
 use super::module_identity::ModuleId;
 use super::module_namespace::DirectoryDependencyResolution;
 use super::module_namespace::{ModuleNamespaceSet, ResolvedDependency};
 use super::prepared_source::{PreparedSourceInput, PreparedSourceKind};
 use super::resource_inputs::ResourceInputRegistry;
 use super::source_discovery_error::SourceDiscoveryError;
-use super::source_loading::{SelectedSourceTextMap, read_source_code};
-use super::source_preparation::{
-    PreparedDiscoverySource, prepare_discovery_source, prepare_discovery_template_source,
-};
+use super::source_loading::{SelectedSourceTextMap, read_registered_source};
+use super::source_preparation::prepare_discovery_source;
 use super::source_tree_index::{SourceClassification, SourceRecordIndex, SourceTreeIndex};
 #[path = "discovery_finalization.rs"]
 mod discovery_finalization;
 #[path = "discovery_identity_rebind.rs"]
 mod discovery_identity_rebind;
-#[path = "discovery_missing_source_load.rs"]
-mod discovery_missing_source_load;
 #[path = "discovery_owned_source.rs"]
 mod discovery_owned_source;
 #[path = "discovery_provider_imports.rs"]
@@ -94,9 +86,6 @@ pub(super) use discovery_traversal::{ReachableTraversalOutcome, discover_reachab
 #[cfg(test)]
 pub(super) use provider_sources::PROVIDER_SOURCE_ID_BASE;
 pub(crate) use provider_sources::{BoundaryProviderSources, ProviderOwnedSourceStaging};
-
-/// Minimum batch of uncached content sources loaded with Rayon in synthetic single-file discovery.
-pub(super) const STAGE0_PARALLEL_SOURCE_LOAD_MIN_FILES: usize = 8;
 
 /// Mutable external-import state shared across Stage 0 reachable-file discovery.
 ///
@@ -129,7 +118,7 @@ struct ReachableSourceInventory {
     root_insert_keys: Vec<StringId>,
     reachable: BTreeSet<ReachableSourceFile>,
     queue: VecDeque<ReachableSourceFile>,
-    local_source_cache: FxHashMap<PathBuf, PreparedDiscoverySource>,
+    local_source_cache: FxHashMap<PathBuf, SourcePreparationDelta>,
     traversal_source_files: SourceDatabase,
     resolved_file_references: Vec<SingleFileResolvedReference>,
     source_package_dependencies: Vec<ResolvedSourcePackageDependency>,
@@ -139,7 +128,6 @@ struct DiscoveryWalkContext<'a> {
     canonical_entry_path: &'a Path,
     project_path_resolver: &'a ProjectPathResolver,
     style_directives: &'a StyleDirectiveRegistry,
-    source_file_kinds: &'a SourceFileKindRegistry,
 }
 
 enum DiscoveryWalkOutcome {
@@ -222,34 +210,6 @@ struct ReachableQueue<'a> {
     reachable: &'a BTreeSet<ReachableSourceFile>,
     queue: &'a mut VecDeque<ReachableSourceFile>,
 }
-struct MissingSourceFile {
-    input_index: usize,
-    source_file: ReachableSourceFile,
-}
-
-struct LoadedMissingSourceFile {
-    input_index: usize,
-    source_code: String,
-}
-
-struct SourceReadFailure {
-    input_index: usize,
-    path: PathBuf,
-    error: std::io::Error,
-}
-
-enum MissingSourceLoadResult {
-    Loaded(LoadedMissingSourceFile),
-    Failed(SourceReadFailure),
-}
-
-fn missing_source_load_input_index(result: &MissingSourceLoadResult) -> usize {
-    match result {
-        MissingSourceLoadResult::Loaded(loaded) => loaded.input_index,
-        MissingSourceLoadResult::Failed(failure) => failure.input_index,
-    }
-}
-
 // -------------------------
 //  Public API
 // -------------------------

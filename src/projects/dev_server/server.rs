@@ -14,6 +14,7 @@ use crate::compiler_frontend::compiler_messages::display_messages::print_diagnos
 use crate::projects::dev_server::DevServerOptions;
 use crate::projects::dev_server::build_loop::{ProjectBuildExecutor, dev_server_error};
 use crate::projects::dev_server::state::DevServerState;
+use crate::projects::dev_server::static_files::launch_path;
 use crate::projects::dev_server::watch;
 use crate::projects::settings::LANGUAGE_SOURCE_EXTENSION;
 use saying::say;
@@ -116,11 +117,22 @@ fn run_dev_server_with_messages(
         options.host.as_str()
     };
     say!(Bold "Dev server listening at:");
+    let launch_path = {
+        let build_state = state
+            .build_state
+            .lock()
+            .expect("dev-server host bug: build-state lock poisoned");
+        launch_path(
+            build_state.entry_page_rel.as_deref(),
+            &build_state.html_site_config,
+        )
+    };
     say!(
         Green "http://",
         Green host_display,
         Green ":",
-        Green options.port
+        Green options.port,
+        Green launch_path
     );
 
     let watch_state = Arc::clone(&state);

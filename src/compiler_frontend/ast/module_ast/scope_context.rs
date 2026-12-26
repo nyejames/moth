@@ -84,15 +84,14 @@ use crate::compiler_frontend::instrumentation::{
 };
 use crate::compiler_frontend::module_compilation::DEFAULT_TEMPLATE_CONST_LOOP_ITERATIONS;
 use crate::compiler_frontend::paths::file_references::{
-    PreparedFileReferenceClass, ResolvedFileReferenceFailure, ResolvedFileReferenceOutcome,
-    ResolvedFileReferenceTable, ResolvedFileReferenceTarget, ResourceSourceId,
+    PreparedFileReferenceClass, ResolvedFileReference, ResolvedFileReferenceTable,
 };
+use crate::compiler_frontend::paths::generated_link::{GeneratedLinkSite, bind_generated_family};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::value_mode::ValueMode;
 
-use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
 use crate::compiler_frontend::semantic_identity::StableModuleOriginIdentity;
 use crate::compiler_frontend::source::{
     FrozenIdentityHandle, SourceDatabase, SourceId, SourceSpan,
@@ -129,78 +128,38 @@ thread_local! {
 }
 /// Immutable Stage 0 resolution facts shared by AST value semantics.
 ///
-/// WHAT: exposes one lookup over either a prepared module's real Stage 0 tables or the compact
-///       rows captured by one persistent generic body.
+/// WHAT: exposes one lookup over either a prepared module's real Stage 0 tables or the rows
+///       captured by one persistent generic body.
 /// WHY: AST readers must interpret the same resolved target vocabulary after a generated body has
-///      left its declaring module. Keeping the backing choice here prevents readers from
-///      reopening source tables or learning which materialisation lane supplied a row.
-#[derive(Clone)]
-pub(crate) struct Stage0ResolutionFacts {
-    backing: Stage0ResolutionFactsBacking,
-}
-
-#[derive(Clone)]
-enum Stage0ResolutionFactsBacking {
+///      left its declaring module. A captured row keeps folded content in place of a source
+///      identity and no donor resource source, so nothing in it refers to a donor table.
+pub(crate) enum Stage0ResolutionFacts {
     Ordinary {
         resolved_file_references: ResolvedFileReferenceTable,
         source_files: Arc<SourceDatabase>,
     },
-    FrozenGeneric {
-        /// Explicit owning source identity retained from `StableBodySyntax::donor_file_id`.
-        ///
-        /// WHAT: the concrete `SourceId` that owns every materialised token span and path row.
-        /// WHY: frozen lookups take the retained owner and reject any other identity so donor
-        ///      ranges never alias a requester call-site source and independent package handles
-        ///      stay distinct.
-        owner: SourceId,
-        references: FxHashMap<PathSyntaxId, FrozenResolvedFileReference>,
-    },
+    /// Rows keep the body's retained source identity, so a donor path handle never aliases a
+    /// requester call-site source.
+    FrozenGeneric(ResolvedFileReferenceTable<PublicFoldedValue>),
 }
 
-/// The row has already crossed the materialisation boundary: it contains no donor file, path,
-/// resource-source or filesystem identity. Content targets retain their folded value in the owned
-/// portable vocabulary, and resource targets retain only their owner-relative portable path.
-#[derive(Clone)]
-pub(crate) struct FrozenResolvedFileReference {
-    pub(crate) path_syntax: PathSyntaxId,
-    pub(crate) class: PreparedFileReferenceClass,
-    pub(crate) outcome: FrozenResolvedFileReferenceOutcome,
+/// One settled file reference in its owning lane.
+#[derive(Clone, Copy)]
+pub(crate) enum Stage0FileReference<'a> {
+    Ordinary {
+        reference: &'a ResolvedFileReference,
+        source_files: &'a SourceDatabase,
+    },
+    Frozen(&'a ResolvedFileReference<PublicFoldedValue>),
 }
 
-#[derive(Clone)]
-pub(crate) enum FrozenResolvedFileReferenceOutcome {
-    NoPhysicalTarget,
-    Content {
-        value: PublicFoldedValue,
-    },
-    Resource {
-        owner_relative_path: PortableResourcePath,
-    },
-    IdentifiedSourceKind,
-}
-
-/// One reader-facing resolved file-reference view.
-///
-/// Ordinary and frozen generic backings both project into this vocabulary. Ordinary content rows
-/// expose an ephemeral logical path for declaration lookup, while frozen rows expose the captured
-/// value and do not retain a donor declaration path.
-pub(crate) struct Stage0ResolvedFileReferenceView<'a> {
-    pub(crate) class: PreparedFileReferenceClass,
-    pub(crate) outcome: Stage0ResolvedFileReferenceOutcome<'a>,
-}
-
-pub(crate) enum Stage0ResolvedFileReferenceOutcome<'a> {
-    NoPhysicalTarget,
-    Content {
-        logical_path: Option<PathId>,
-        value: Option<&'a PublicFoldedValue>,
-    },
-    Resource {
-        source: Option<&'a ResourceSourceId>,
-        owner_relative_path: &'a PortableResourcePath,
-    },
-    IdentifiedSourceKind,
-    Diagnostic(ResolvedFileReferenceFailure),
+impl Stage0FileReference<'_> {
+    pub(crate) fn class(self) -> PreparedFileReferenceClass {
+        match self {
+            Self::Ordinary { reference, .. } => reference.class,
+            Self::Frozen(reference) => reference.class,
+        }
+    }
 }
 
 impl Stage0ResolutionFacts {
@@ -208,172 +167,31 @@ impl Stage0ResolutionFacts {
         resolved_file_references: ResolvedFileReferenceTable,
         source_files: Arc<SourceDatabase>,
     ) -> Self {
-        Self {
-            backing: Stage0ResolutionFactsBacking::Ordinary {
-                resolved_file_references,
-                source_files,
-            },
+        Self::Ordinary {
+            resolved_file_references,
+            source_files,
         }
-    }
-
-    pub(crate) fn frozen_generic(
-        owner: SourceId,
-        references: Vec<FrozenResolvedFileReference>,
-    ) -> Result<Self, InfrastructureFailure> {
-        let mut indexed = FxHashMap::with_capacity_and_hasher(references.len(), Default::default());
-        for reference in references {
-            if reference.path_syntax.is_none() {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "frozen generic resolved-reference row has an absent PathSyntaxId marker",
-                ));
-            }
-            validate_frozen_reference(&reference)?;
-            if indexed.insert(reference.path_syntax, reference).is_some() {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "frozen generic resolved-reference table contains duplicate path handles",
-                ));
-            }
-        }
-        Ok(Self {
-            backing: Stage0ResolutionFactsBacking::FrozenGeneric {
-                owner,
-                references: indexed,
-            },
-        })
     }
 
     pub(crate) fn lookup(
         &self,
         source_file: SourceId,
         path_syntax: PathSyntaxId,
-    ) -> Result<Option<Stage0ResolvedFileReferenceView<'_>>, InfrastructureFailure> {
-        match &self.backing {
-            Stage0ResolutionFactsBacking::Ordinary {
+    ) -> Option<Stage0FileReference<'_>> {
+        match self {
+            Self::Ordinary {
                 resolved_file_references,
                 source_files,
-            } => {
-                let Some(reference) = resolved_file_references.get(source_file, path_syntax) else {
-                    return Ok(None);
-                };
-                ordinary_reference_view(reference, source_files).map(Some)
-            }
-            Stage0ResolutionFactsBacking::FrozenGeneric { owner, references } => {
-                if source_file != *owner {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "frozen generic Stage 0 lookup used a non-owning SourceId; donor and requester handles stay distinct",
-                    ));
-                }
-                Ok(references.get(&path_syntax).map(frozen_reference_view))
-            }
+            } => resolved_file_references
+                .get(source_file, path_syntax)
+                .map(|reference| Stage0FileReference::Ordinary {
+                    reference,
+                    source_files,
+                }),
+            Self::FrozenGeneric(references) => references
+                .get(source_file, path_syntax)
+                .map(Stage0FileReference::Frozen),
         }
-    }
-}
-
-fn ordinary_reference_view<'a>(
-    reference: &'a crate::compiler_frontend::paths::file_references::ResolvedFileReference,
-    source_files: &'a SourceDatabase,
-) -> Result<Stage0ResolvedFileReferenceView<'a>, InfrastructureFailure> {
-    let outcome = match &reference.outcome {
-        ResolvedFileReferenceOutcome::NoPhysicalTarget => {
-            Stage0ResolvedFileReferenceOutcome::NoPhysicalTarget
-        }
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ContentSource {
-            source,
-        }) => {
-            let source_identity = source_files.get(*source).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "content file reference target was absent from the source identity table",
-                )
-            })?;
-            let logical_path = Some(source_identity.logical_path);
-            Stage0ResolvedFileReferenceOutcome::Content {
-                logical_path,
-                value: None,
-            }
-        }
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::ResourceSource {
-            source,
-            owner_relative_path,
-        }) => Stage0ResolvedFileReferenceOutcome::Resource {
-            source: Some(source),
-            owner_relative_path,
-        },
-        ResolvedFileReferenceOutcome::Target(ResolvedFileReferenceTarget::IdentifiedSourceKind) => {
-            Stage0ResolvedFileReferenceOutcome::IdentifiedSourceKind
-        }
-        ResolvedFileReferenceOutcome::Diagnostic(diagnostic) => {
-            Stage0ResolvedFileReferenceOutcome::Diagnostic(*diagnostic)
-        }
-    };
-    Ok(Stage0ResolvedFileReferenceView {
-        class: reference.class,
-        outcome,
-    })
-}
-
-fn frozen_reference_view(
-    reference: &FrozenResolvedFileReference,
-) -> Stage0ResolvedFileReferenceView<'_> {
-    let outcome = match &reference.outcome {
-        FrozenResolvedFileReferenceOutcome::NoPhysicalTarget => {
-            Stage0ResolvedFileReferenceOutcome::NoPhysicalTarget
-        }
-        FrozenResolvedFileReferenceOutcome::Content { value } => {
-            Stage0ResolvedFileReferenceOutcome::Content {
-                logical_path: None,
-                value: Some(value),
-            }
-        }
-        FrozenResolvedFileReferenceOutcome::Resource {
-            owner_relative_path,
-        } => Stage0ResolvedFileReferenceOutcome::Resource {
-            source: None,
-            owner_relative_path,
-        },
-        FrozenResolvedFileReferenceOutcome::IdentifiedSourceKind => {
-            Stage0ResolvedFileReferenceOutcome::IdentifiedSourceKind
-        }
-    };
-    Stage0ResolvedFileReferenceView {
-        class: reference.class,
-        outcome,
-    }
-}
-
-fn validate_frozen_reference(
-    reference: &FrozenResolvedFileReference,
-) -> Result<(), InfrastructureFailure> {
-    let valid = match reference.class {
-        PreparedFileReferenceClass::SiteRoot | PreparedFileReferenceClass::Extensionless => {
-            matches!(
-                reference.outcome,
-                FrozenResolvedFileReferenceOutcome::NoPhysicalTarget
-            )
-        }
-        PreparedFileReferenceClass::ContentSource => matches!(
-            reference.outcome,
-            FrozenResolvedFileReferenceOutcome::Content { .. }
-        ),
-        PreparedFileReferenceClass::ResourceFile => matches!(
-            reference.outcome,
-            FrozenResolvedFileReferenceOutcome::Resource { .. }
-        ),
-        PreparedFileReferenceClass::SourceKindNoFileValue => matches!(
-            reference.outcome,
-            FrozenResolvedFileReferenceOutcome::IdentifiedSourceKind
-        ),
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            "frozen generic resolved-reference class does not match its outcome",
-        ))
     }
 }
 
@@ -435,6 +253,31 @@ impl FileValueResolutionServices {
             public_source_trait_origins: std::sync::Arc::clone(&self.public_source_trait_origins),
             frozen_identity_handle: self.frozen_identity_handle.clone(),
         })
+    }
+
+    /// Bind an authored link to the declaring module and keep its site for the builder.
+    ///
+    /// A frozen body keeps no site, because its spans belong to the source domain of its donor.
+    pub(crate) fn generated_link(
+        &self,
+        from_site_root: bool,
+        family: &str,
+        key: Option<String>,
+        span: Option<SourceSpan>,
+    ) -> Result<GeneratedLinkSite, DiagnosticDraft> {
+        let family =
+            bind_generated_family(self.module_origin.as_ref(), from_site_root, family, span)?;
+        let site = GeneratedLinkSite { family, key, span };
+        let is_frozen = matches!(
+            self.stage0_resolution_facts.as_deref(),
+            Some(Stage0ResolutionFacts::FrozenGeneric(_))
+        );
+        if !is_frozen {
+            self.module_resources
+                .borrow_mut()
+                .record_authored_link(site.clone());
+        }
+        Ok(site)
     }
 }
 

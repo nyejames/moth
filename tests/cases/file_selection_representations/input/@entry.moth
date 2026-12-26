@@ -1,0 +1,33 @@
+@reader describe, byte_text, exported_record
+
+-- Every view of one file, requested in an order that differs from the record.
+everything #= @articles/guide.en.md::File(Url, Bytes, Content, Utf8)
+rendered #= @articles/guide.en.md::Content
+original #= @articles/guide.en.md::Utf8
+original_bytes #= @articles/guide.en.md::Bytes
+
+-- A malformed template is only data until its content is requested.
+malformed #= @broken.mtf::File(Bytes, Utf8, Url)
+
+edges = @edges.dat::Utf8
+
+$runtime
+[:[everything.metadata.name]|[everything.metadata.stem]|[everything.metadata.extension]|[everything.metadata.path]]
+$runtime
+[:[describe(everything)]]
+$runtime
+[:[describe(@articles/guide.en.md::File())]]
+$runtime
+[:[describe(@articles/guide.en.md::File(Content, Utf8))]]
+$runtime
+[:[describe(malformed)]]
+$runtime
+[:[describe(@empty.txt::File(Utf8, Bytes))]]
+$runtime
+[:[describe(exported_record)]]
+$runtime
+[:([rendered])([original])([byte_text(original_bytes)])]
+$runtime
+[:[edges.length()] scalars ([byte_text(@edges.dat::Bytes)])]
+$runtime
+[:[byte_text(@binary.dat::Bytes)]]
