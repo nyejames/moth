@@ -102,3 +102,21 @@ first_values {matrix [[I32]] -> String:
 }
 $runtime
 [:[price_cells([Product(1), Product(3)])]|[total_cells(["x", "yz"])]|[selected_cells([Product(1), Product(3)])]|[nested_cells([[4, 5]])]|[step_cells([Product(1), Product(3)])]|[first_values([[4, 5]])]]
+
+nested_list #= [:[loop from value [I32] |n|:{[n]}]]
+nested_wrap #= [:<[from value]>]
+nested_slot_loop_const #= [:[[nested_wrap:[in value:[nested_wrap:[in value:[nested_list:[in value:[4]]]]][from s]]]:[in s:hi]]]
+nested_slot_loop_fn {-> String:
+    return [:[[nested_wrap:[in value:[nested_wrap:[in value:[nested_list:[in value:[4]]]]][from s]]]:[in s:hi]]]
+}
+nested_slot_loop_param {n I32, tag String -> String:
+    return [:[[nested_wrap:[in value:[nested_wrap:[in value:[nested_list:[in value:[n]]]]][from s]]]:[in s:[tag]]]]
+}
+nested_slot_loop_filled {-> String:
+    return [nested_wrap:[in value:[nested_wrap:[in value:[nested_list:[in value:[4]]]]]hi]]
+}
+nested_slot_loop_single {-> String:
+    return [:[[nested_wrap:[in value:[nested_list:[in value:[4]]][from s]]]:[in s:hi]]]
+}
+$runtime
+[:[nested_slot_loop_fn()]|[nested_slot_loop_const]|[nested_slot_loop_param(4, "hi")]|[nested_slot_loop_filled()]|[nested_slot_loop_single()]]

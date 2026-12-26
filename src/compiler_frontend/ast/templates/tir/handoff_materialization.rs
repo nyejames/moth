@@ -322,45 +322,56 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
         slot_plan_id: TemplateSlotPlanId,
     ) -> Result<OwnedRuntimeSlotApplicationHandoff, InfrastructureFailure> {
         let slot_plan = self.get_slot_plan(view, slot_plan_id)?;
-        self.next_capture_source = self
-            .next_capture_source
-            .max(slot_plan.contribution_sources.len());
-        let contribution_sources =
-            self.materialize_contribution_sources(view, slot_plan, slot_plan_id)?;
-        self.ordered_captures.push(OrderedCaptureFrame::default());
-        let scoped = self
-            .capture_owners
-            .last()
-            .is_none_or(|(owner, _)| *owner != view.root_ref())
-            && self.push_capture_owner(view);
-        let application = (|| {
-            self.stage_ordered_captures(view, view.root_ref(), Some(slot_plan_id))?;
-            let wrapper = self.materialize_node(view, receiver.root, Some(slot_plan_id))?;
-            let slot_sites = self.materialize_slot_sites(view, slot_plan, slot_plan_id)?;
-            let bound = receiver
-                .capacity_bound
-                .filter(|_| self.active_views.len() <= 1);
-            let wrapper = ordered_slot_root(wrapper, receiver.output, bound);
+        // A runtime slot application sets `inherits_slot_plan: false`, so HIR
+        // cannot resolve its source IDs through any enclosing application.
+        // Isolate the capture stack and source counter while materializing both
+        // its contribution sources and its body so nested captures stay local.
+        let saved_captures = std::mem::take(&mut self.ordered_captures);
+        let saved_owners = std::mem::take(&mut self.capture_owners);
+        let saved_boundary = self.capture_execution_boundary.take();
+        let saved_next_source = std::mem::replace(
+            &mut self.next_capture_source,
+            slot_plan.contribution_sources.len(),
+        );
+        let result = (|| {
+            let contribution_sources =
+                self.materialize_contribution_sources(view, slot_plan, slot_plan_id)?;
+            self.ordered_captures.push(OrderedCaptureFrame::default());
+            let scoped = self.push_capture_owner(view);
+            let application = (|| {
+                self.stage_ordered_captures(view, view.root_ref(), Some(slot_plan_id))?;
+                let wrapper = self.materialize_node(view, receiver.root, Some(slot_plan_id))?;
+                let slot_sites = self.materialize_slot_sites(view, slot_plan, slot_plan_id)?;
+                let bound = receiver
+                    .capacity_bound
+                    .filter(|_| self.active_views.len() <= 1);
+                let wrapper = ordered_slot_root(wrapper, receiver.output, bound);
 
-            Ok(OwnedRuntimeSlotApplicationHandoff {
-                wrapper,
-                contribution_sources,
-                slot_sites,
-                inherits_slot_plan: false,
-            })
+                Ok(OwnedRuntimeSlotApplicationHandoff {
+                    wrapper,
+                    contribution_sources,
+                    slot_sites,
+                    inherits_slot_plan: false,
+                })
+            })();
+            if scoped {
+                self.capture_owners.pop();
+            }
+            let captures = self
+                .ordered_captures
+                .pop()
+                .expect("this slot application pushed a capture frame");
+            let mut application = application?;
+            application
+                .contribution_sources
+                .extend(captures.inherited_sources);
+            Ok(application)
         })();
-        if scoped {
-            self.capture_owners.pop();
-        }
-        let captures = self
-            .ordered_captures
-            .pop()
-            .expect("this slot application pushed a capture frame");
-        let mut application = application?;
-        application
-            .contribution_sources
-            .extend(captures.inherited_sources);
-        Ok(application)
+        self.ordered_captures = saved_captures;
+        self.capture_owners = saved_owners;
+        self.capture_execution_boundary = saved_boundary;
+        self.next_capture_source = saved_next_source;
+        result
     }
 
     fn stage_ordered_captures(

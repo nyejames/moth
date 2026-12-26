@@ -323,13 +323,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - Refused only when imported: a guard in unselected content loses its key. With `w #[I32] = [:[from r]]` and `i #= [in r:[if false:[if from zz:[4]]][3]]`, `[[w:[i]]:[in zz, 1]]` holds `3` at home. Imported, `zz` has no slot, so it reports `MOTH-SYNTAX-0022`.
 - Investigate: a contract for content which is never evaluated. Publishing item types alone leaves most of these cases, so an insert must also record guard keys, raw text, formatter limits and nested slot-loop reads, and the importer must check them without folding them. Decide first whether a type used only in unselected content joins the public interface.
 
-### A constant slot loop nested in an open application crashes in a function
-
-- Found: 2026-12 template publication hardening review. It predates that work.
-- Where: `invalid_ordered_node` in `src/compiler_frontend/hir/hir_expression/templates/ordered.rs`. The cause isn't located.
-- Observed: with `list #= [:[loop from value [I32] |n|:{[n]}]]` and `w #= [:<[from value]>]`, a function returning `[:[[w:[in value:[w:[in value:[list:[in value:[4]]]]][from s]]]:[in s:hi]]]` reports a compiler bug, "A text render operation reached the ordered construction accumulator". The same application renders `<<{4}>hi>` as a constant, with a parameter in place of `4`, or once the outer `[from s]` is replaced by its text. One less `w` also works.
-- Investigate: why runtime lowering takes the constant's text as the loop's source when an outer application still has an open slot.
-
 ### A constant refuses a nested slot loop which a function accepts
 
 - Found: 2026-12 template publication hardening review. It predates that work.

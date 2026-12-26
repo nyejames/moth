@@ -1631,3 +1631,119 @@ fn handoff_rejects_exact_view_child_cycle() {
         .expect_err("exact-view child cycles must fail before handoff recursion");
     assert_eq!(error.kind, InfrastructureFailureKind::Internal);
 }
+
+#[test]
+fn runtime_slot_application_isolates_nested_ordered_capture_frames() {
+    use crate::compiler_frontend::ast::templates::template_slots::RuntimeSlotContributionSourceId;
+    use crate::compiler_frontend::ast::templates::tir::ConstructionOutput;
+    use crate::compiler_frontend::ast::templates::tir::slot_plan::TemplateSlotContributionSourcePlan;
+
+    let expressions = AstExpressionBuilder::new().unwrap();
+    let const_values = ConstValueStore::default();
+    let mut store = TemplateIrStore::new();
+    let mut strings = StringTable::new();
+    let output = ConstructionOutput::Text;
+
+    // Inner template with its own ordered slot capture (mirrors `[list:[in value:[4]]]`).
+    let inner_captured_id = text_node_id(&mut store, &mut strings, "4");
+    store
+        .node_mut(inner_captured_id)
+        .expect("inner capture node should exist")
+        .ordered_slot_capture = Some((inner_captured_id, output));
+    let inner_loop_template = finish_text_template(&mut store, inner_captured_id);
+    store.record_ordered_slot_fold_sources(inner_loop_template, vec![inner_captured_id], true);
+
+    // Middle wrapper with a runtime slot plan whose contribution source embeds `inner_loop_template`.
+    let inner_loop_child = child_template_node_id(
+        &mut store,
+        TemplateTirChildReference::new(
+            inner_loop_template,
+            TemplateTirPhase::Composed,
+            TemplateViewContext::default(),
+        ),
+    );
+    let inner_site_placeholder = text_node_id(&mut store, &mut strings, "unused");
+    let middle_plan = store.push_slot_plan(TemplateSlotPlan {
+        contribution_sources: vec![TemplateSlotContributionSourcePlan {
+            source: RuntimeSlotContributionSourceId(0),
+            target: SlotKey::Default,
+            output,
+            render_root: inner_loop_child,
+            span: None,
+        }],
+        slot_sites: vec![TemplateSlotSitePlan {
+            output,
+            site: RuntimeSlotSiteId(0),
+            key: SlotKey::Default,
+            render_root: inner_site_placeholder,
+            span: None,
+        }],
+    });
+    let middle_template = runtime_site_template(&mut store, middle_plan, RuntimeSlotSiteId(0));
+
+    // Outer open application captures `middle_template` via its own ordered slot capture.
+    let outer_captured = TemplateIrNode::new(
+        TemplateIrNodeKind::ChildTemplate {
+            reference: TemplateTirChildReference::new(
+                middle_template,
+                TemplateTirPhase::Composed,
+                TemplateViewContext::default(),
+            ),
+        },
+        None,
+    );
+    let outer_captured_id = store.push_node(outer_captured);
+    store
+        .node_mut(outer_captured_id)
+        .expect("outer capture node should exist")
+        .ordered_slot_capture = Some((outer_captured_id, output));
+    let outer_template = finish_text_template(&mut store, outer_captured_id);
+    store.record_ordered_slot_fold_sources(outer_template, vec![outer_captured_id], true);
+
+    let view = view_for(&store, outer_template, TemplateViewContext::default());
+    let handoff = template_handoff_for_view(view, &expressions, &const_values, &strings)
+        .expect("isolated nested runtime slot application should materialize cleanly");
+
+    let OwnedRuntimeTemplateBody::RuntimeSlotApplication(outer_app) = handoff.body else {
+        panic!("outer template should materialize as a RuntimeSlotApplication");
+    };
+    assert_eq!(
+        outer_app.contribution_sources.len(),
+        1,
+        "inner template capture must not leak into the outer capture frame"
+    );
+
+    let OwnedRuntimeTemplateNode::ChildTemplate {
+        template: middle, ..
+    } = &outer_app.contribution_sources[0].render_root
+    else {
+        panic!("outer capture should hold the middle ChildTemplate");
+    };
+    let OwnedRuntimeTemplateBody::RuntimeSlotApplication(middle_app) = &middle.body else {
+        panic!("middle template should materialize as a RuntimeSlotApplication");
+    };
+    assert!(!middle_app.inherits_slot_plan);
+
+    let OwnedRuntimeTemplateNode::ChildTemplate {
+        template: inner_loop,
+        ..
+    } = &middle_app.contribution_sources[0].render_root
+    else {
+        panic!("middle contribution source should hold the inner loop ChildTemplate");
+    };
+    let OwnedRuntimeTemplateBody::RuntimeSlotApplication(loop_app) = &inner_loop.body else {
+        panic!("inner loop template must own its own RuntimeSlotApplication capture frame");
+    };
+    assert_eq!(loop_app.contribution_sources.len(), 1);
+    let OwnedRuntimeTemplateNode::RuntimeSlotContributionSource { source, .. } = &loop_app.wrapper
+    else {
+        panic!("inner loop wrapper should reference its local captured source");
+    };
+    assert!(
+        loop_app
+            .contribution_sources
+            .iter()
+            .any(|candidate| candidate.source == *source),
+        "inner loop capture source ID must exist inside its own contribution_sources"
+    );
+}
