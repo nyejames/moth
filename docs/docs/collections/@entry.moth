@@ -31,7 +31,7 @@ listed = sync_navigation(sidebar_id)!
     Collections store one element type in order. Maps associate one value type
     with scalar or text keys and preserve insertion order.
 
-    Both use square brackets. A direct key/value entry selects a map.
+    Both use square brackets. A direct `key -> value` entry selects a map.
     Read and update stored items through methods. Fallible
     methods such as `get`, `set` and `remove` make bounds and lookup failure
     explicit.

@@ -72,8 +72,10 @@ named-entry boundary applies to MON, including implicit and explicit roots,
 nested records and qualified payloads. Newlines do not replace commas or join
 an incomplete label to a later assignment.
 
-Map entry `=` also requires whitespace on both sides. MON's `["[=]"]` empty-map
-spelling is the exception because it is not a non-empty map entry.
+Write `key -> value` in a map, with a space on each side of the arrow.
+The empty map is `["[->]"]`. A record field or named argument still uses
+`=`. See @../collections/#hash-maps (Hash maps) and
+@../mon/#mon-format (MON format) for the source and data rules.
 
 A field label does not bind a local name. Every initializer resolves names in
 the surrounding scope. Earlier fields are not bare names visible to later fields.

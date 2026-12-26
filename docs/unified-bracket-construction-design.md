@@ -29,7 +29,7 @@ Read sections 1-5 for construction and inference, 6-9 for evaluation and collect
 
 ### 1. One construction surface
 
-In type position, write `[T]` for a growable collection, `[N T]` for a collection with maximum capacity `N` and `[K = V]` for a map. In value position, a direct keyed entry establishes a map. Other ordinary items build an ordered collection. A template adds structural composition to this surface.
+In type position, write `[T]` for a growable collection, `[N T]` for a collection with maximum capacity `N` and `[K -> V]` for a map. In value position, a direct keyed entry establishes a map. Other ordinary items build an ordered collection. A template adds structural composition to this surface.
 
 Use the role of each contribution to decide what it adds. A colon starts a body. It never changes the meaning of ordinary construction items before it.
 
@@ -83,7 +83,7 @@ The binding `text` uses ordinary shared access. Both names refer to the same col
 
 ### 3. Empty constructions
 
-Write `[]` with a known collection type, `""` for empty text and `[=]` with a known map type. An ordinary colon must introduce body content. Reject `[:]` even at a known binding, return, argument, field, slot or HTML entry receiver. Reject a redundant empty body after ordinary head items, including `[..page:]`. Apply this check to authored contributions after determining the receiving role and handling layout. Never test the length of the computed result.
+Write `[]` with a known collection type, `""` for empty text and `[->]` with a known map type. An ordinary colon must introduce body content. Reject `[:]` even at a known binding, return, argument, field, slot or HTML entry receiver. Reject a redundant empty body after ordinary head items, including `[..page:]`. Apply this check to authored contributions after determining the receiving role and handling layout. Never test the length of the computed result.
 
 ```moth
 numbers [I32] = []
@@ -110,7 +110,7 @@ words [String] = [:[""]]       -- one explicitly empty text
 
 Point to the inner colon. Suggest `[]` for one empty row only when an empty collection can fill the receiving element type. For an integer element, suggest supplying an integer or omitting the child. Preserve `[card:]` and `[in title:]`. An explicit value that happens to be empty, a false condition and a loop with zero iterations follow their own presence and wrapping rules. For an ordinary nonempty head in a body, preserve collection construction in a repair. For example, replace a nested `[1:]` with `[[1]]` to contribute a singleton row. Deleting just that colon would interpolate an integer.
 
-A sibling can establish a missing type in either order. Both `[[], [1, 2]]` and `[[1, 2], []]` construct a `[[I32]]`. The expression `[[]]` alone lacks element evidence. A completed empty value at an optional receiver is present. Only `none` denotes absence. Even with a map receiver, `[]` is a collection. The empty map `[=]` needs both key and value types. Section 8 covers fixed bindings.
+A sibling can establish a missing type in either order. Both `[[], [1, 2]]` and `[[1, 2], []]` construct a `[[I32]]`. The expression `[[]]` alone lacks element evidence. A completed empty value at an optional receiver is present. Only `none` denotes absence. Even with a map receiver, `[]` is a collection. The empty map `[->]` needs both key and value types. Section 8 covers fixed bindings.
 
 ### 4. Heads and bodies
 
@@ -146,7 +146,7 @@ rows = [first, second]          -- two existing rows
 flat = [..first, ..second]      -- four integers
 one_row = [[..first, ..second]] -- one fresh row of four integers
 retained = [..rows]             -- fresh outer membership, existing rows
-maps = [["Priya" = 10], ["Rob" = 8]]
+maps = [["Priya" -> 10], ["Rob" -> 8]]
 ```
 
 An ordinary head stores one element regardless of how it was produced. A map or a completed nested template can be that element. Grouping parentheses cannot change this rule. With a row of type `[I32]`, `[row]` retains the row, `[[..row]]` builds fresh inner membership and `[[row]]` adds a further dimension. An existing collection has the same rules as a literal or a generic argument.
@@ -251,14 +251,14 @@ These proofs are independent of profile, backend, optional proof tables and allo
 Maps use square brackets in both type and value position, but retain their separate keyed semantics. A direct key/value entry distinguishes a map from ordered construction.
 
 ```moth
-scores [String = I32] = ["Priya" = 10, "Rob" = 8]
-chapters = ["intro" = 1, "install" = 2]
-drafts [String = I32] = [=]
+scores [String -> I32] = ["Priya" -> 10, "Rob" -> 8]
+chapters = ["intro" -> 1, "install" -> 2]
+drafts [String -> I32] = [->]
 ```
 
-A direct entry's `=` establishes the map kind. Ignore equals signs inside call arguments, anonymous fields, slot defaults and nested constructions. Every map item must supply a key and a value. Reject sequence items, spreads and template bodies. Maps have no implicit merge.
+A direct `key -> value` establishes the map kind. Treat `->` as a separator at the current depth. Require whitespace on both sides in entries and types. In `[->]` the arrow stands alone. Ignore arrows inside nested constructions, callable heads and literal text. Keep `=` for named arguments, fields and slot defaults. Every map item must supply a key and a value. Reject sequence items, spreads and template bodies. Maps have no implicit merge.
 
-Evaluate each key, then its value, in source order. Preserve key eligibility, value typing, insertion order, iteration and duplicate/error timing. Inline map types retain their existing nesting limit. Use aliases for deeper nesting. Keep the keyed path after bracket classification, including runtime maps, publication and materialisation of folded maps and MON map data. This change adds no const-function map operations.
+Evaluate each key, then its value, in source order. Preserve key eligibility, value typing, insertion order and duplicate/error timing. Inline map types retain their existing nesting limit. Use aliases for deeper nesting. Keep the keyed path after bracket classification, including runtime maps, publication and materialisation of folded maps and MON map data. This change adds no const-function map operations.
 
 Of the collection types, only `String` supports `is`, `is not` and builtin map keys. Compare the ordered character content. Equal text must hash equally across quoted literals, character collections, completed templates and imported values. Follow that rule for lookup, replacement and duplicate detection. A required const operation that needs unresolved character content must diagnose. Text gains no ordering operators.
 
@@ -514,9 +514,9 @@ Relevant owners include `src/compiler_frontend/tokenizer/lexer.rs`, the shared `
 The lexer distinguishes bracket heads from bodies without type information. `utilities/token_scan.rs` currently has brace-specific counters in `NestingDepth`, `ExpressionBoundaryDepth` and body-local binding scanning, alongside `TemplateBalance`, `TemplateNestingTracker` and open-construct tracking. Audit these together. Track braced Moth blocks and declarations at their grammatical boundaries. Remove collection-specific brace tracking after its consumers move to brackets. Preserve the separate requirements for expression termination, source-scope recovery and template skipping.
 
 - Replace brace collection/map grammar with bracket grammar in type and value positions. Keep the brace tokens used by blocks and declarations. Retire modes specific to brace-delimited collections and maps. Keep literal characters in text, strings, comments and formatter payloads intact.
-- Recognise `..` in code and preserve both dots as one operator span. Reject `...` and misplaced spread at the operator. Keep projection, decimal, resource path and body text boundaries intact. Retain ordinary head items, spreads, child expressions and nested constructions at their actual depth. Keep the colon span for empty-body diagnostics. Distinguish `[]`, `[:]` and `[=]` without guessing a type.
+- Recognise `..` in code and preserve both dots as one operator span. Reject `...` and misplaced spread at the operator. Keep projection, decimal, resource path and body text boundaries intact. Retain ordinary head items, spreads, child expressions and nested constructions at their actual depth. Keep the colon span for empty-body diagnostics. Distinguish `[]`, `[:]` and `[->]` without guessing a type.
 - Retain raw body text and its source spans until the semantic construction type is known. A non-character sequence rejects non-layout text in its own body. Do not run the text through an expression lexer or infer its type from token spelling.
-- Disambiguate direct map entries at the bracket's own syntactic depth. An equals sign inside an argument, anonymous field entry, slot default or nested expression is not a map discriminator. Reuse the existing delimiter and argument-routing owners.
+- Disambiguate direct map entries at the bracket's own syntactic depth. Only the direct arrow of an ordinary item selects a map. Preserve function return arrows and assignment diagnostics in their own contexts. Reuse the existing delimiter and argument-routing owners.
 - Update grammar consumers that skip or capture balanced ranges, including declaration shells, signature/default parsing, generic bodies, config, source directives, orphan checking and entry capture. Bare direct entry fragments stay const-required. Replace the `~[...]` fragment prefix with ordinary source-directive attachment for `$runtime` and preserve direct-fragment source order.
 - Preserve structural provider and file-reference discovery for all authored references, including inactive branches. The new bracket spelling must not cause resource paths or qualified occurrences to disappear from Stage 0 discovery or create accidental dependency clauses.
 - Preserve source identity and exact diagnostic ranges, including UTF-8 text and malformed nesting. Do not add a second lexical scanner in header preparation, a builder or the MON service.
@@ -547,7 +547,7 @@ An inline head operand may be a single member or a wrapper around the enclosing 
 
 `NumericConstructionState`, `numeric_known_shape.rs`, `statements/numeric_body_completion.rs` and `templates/tir/numeric_intake.rs` own unresolved numeric leaves and completion. Reuse that owner; do not introduce general unknown `TypeId`s, a second constraint solver or permanent inference recipes. Resume affected construction work without reparse or repeated subtree materialisation. Keep this local evidence separate from numeric-only equalities that can already extend across a body.
 
-`declaration_syntax/type_syntax/parse.rs` currently owns `parse_collection_type`, `collect_collection_inner_range`, `scan_top_level_assigns`, capacity classification and map-side parsing. Migrate that type grammar directly, including `token_can_start_type_specification` and generic argument termination. Reuse the bounded type token window instead of routing types through the template body lexer/parser. Audit aliases, generics, map nesting, optional forms, hidden anonymous custom types and type displays. Type parsing and value parsing share delimiters, not semantic inference. Preserve Stage 3 capacity/default ordering and canonical identity. Remove the obsolete brace-delimited collection and map type grammar and its diagnostics. Changed semantics need normal compatibility invalidation, not a new fingerprint family.
+Use `parse_bracket_type` and `collect_bracket_type_inner_range` in `declaration_syntax/type_syntax/parse.rs` for collection and map types. Resolve the direct separator and capacity in the bounded type window. Keep nested arrows local to each type. Preserve generic argument boundaries, optional suffixes, aliases, the inline map nesting limit and Stage 3 capacity/default ordering. Type displays use the same arrow. The spelling change leaves canonical type identity intact. Use normal compiler compatibility invalidation for cached syntax.
 
 ### 18. Ordinary collections and maps keep a cheap path
 
@@ -692,8 +692,8 @@ Inspect the intended result of each bracketed expression. Check ordinary express
 | Positional text argument | `[img, path:Alt]` | Supply a whole path |
 | Fixed collection | `[8 I32]` | Capacity is a bound |
 | Capacity-only binding | `numbers [8 I32] = [1, 2]` | Migrate `numbers {8} = {1, 2}` by supplying the element type |
-| Map literal | `["a" = 1]` | Preserve keyed semantics |
-| Empty map | `map [String = I32] = [=]` | Key and value types required |
+| Map literal | `["a" -> 1]` | Preserve keyed semantics |
+| Empty map | `map [String -> I32] = [->]` | Key and value types required |
 | Implicit wrapper chain | `[outer:[inner:Body]]` | Preserve routing and control scope |
 
 Use `.length()` for both collections and maps. The structural trait migration owns the map change. Update Moth type and value spellings in signatures, defaults, casts, traits, generics, Custom Types, configuration and resources. Preserve explicit copies and access markers. No implicit element expansion or text formatting belongs in ordinary head items.
@@ -740,8 +740,8 @@ MON is a literal-data format with a separate codec, not Moth's executable expres
 
 ```mon
 chapters = ["Introduction", "Installation"],
-positions = ["intro" = 1, "install" = 2],
-drafts = [=],
+positions = ["intro" -> 1, "install" -> 2],
+drafts = [->],
 rows = [[1, 2], [3, 4]]
 ```
 
@@ -808,11 +808,11 @@ Use the current testing guide. Extend existing tests instead of duplicating equi
 
 | Gate | Required coverage |
 |---|---|
-| A: grammar and evidence | Exact type and output for scalar heads, lists of texts, equivalent `String` and `[Char]` receivers, `[String]` receivers, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[=]`), both sibling-row orders, rejection of ordinary empty bodies at known types, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, element-preserving heads, single-expression children, nested templates and independently typed operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced callable heads/bodies, head-only trait requirements, external control headers, plain scopes and region directives alongside parenthesised Custom Type declarations. A nested closure colon or newline inside a call in a bracket head must not switch the outer bracket to text mode, and its brace cannot end an external control header. |
+| A: grammar and evidence | Exact type and output for scalar heads, lists of texts, equivalent `String` and `[Char]` receivers, `[String]` receivers, Byte/numeric receivers, mixed heads, directive conflicts, empty forms (`[]`, `[:]`, `[:   ]`, `[[]]`, `[->]`), both sibling-row orders, rejection of ordinary empty bodies at known types, optional presence, raw-text rejection and layout whitespace. Direct map entries vs call arguments/slot defaults, element-preserving heads, single-expression children, nested templates and independently typed operands, unchanged type suffixes. Accept fixed types with a literal or named capacity and an explicit element type. Reject capacity-only annotations even with a non-empty literal. Preserve `[T]` as a growable type and `[8]` as a value expression. Diagnostics retain original spans. Reject brace-delimited collections and maps in type and value positions. Recognise braced callable heads/bodies, head-only trait requirements, external control headers, plain scopes and region directives alongside parenthesised Custom Type declarations. A nested closure colon or newline inside a call in a bracket head must not switch the outer bracket to text mode, and its brace cannot end an external control header. |
 | B: contribution semantics | Explicit one-level `..` in ordinary heads, automatic body composition, fixed/growable sources, fresh nested membership vs stored rows, generic store/splice specialised to scalars, text and nested collections, shared read-only referents, internal sharing after explicit graph copy, correlated branch/call provenance and illegal topology rejection. Effectful operand once, dynamic lengths, early capture before later mutation (including `copy`), failures before/after other effects. Fixed proof from length/capacity, alternatives, repeated slots, loops and nesting. Insufficient bounds rejected across profiles. Preserve empty-fixed rules. |
 | C: structural composition | Local/imported typed wrappers, named/positional/default slots, consistent repeated slot types, missing/wrong inserts, defaults vs supplied empty, guard-only validation without evaluation, conditional no-output presence, repeated runtime-slot replay, prefix content and open aliases vs applications using a colon. Reject direct slot spread and check inner spread plus whole-argument routing. One argument versus multiple elements, slot source capture order, direct index output, V1 refusals and removed decorator spellings. Multiple style utilities accepted, second receiver diagnosed, reusable warning style and real migrated Core HTML/docs fixtures. |
 | D: semantic publication and execution | Completed constant graphs, stable public slot/output type closure, re-export identity, private types and fingerprint changes; generic materialisation keeps declared roles. Const functions cannot return open wrappers/helpers. Required const and ordinary eager/runtime paths agree on output, order and applicable failures. Debug/release parity of validated semantics; no removed speculative-fold notes/budgets. Resource-bearing values and inactive dependency references survive correctly. HIR and borrow validation cover capture and retention; JS/Wasm/native execution or explicit reachable target refusal. No target-specific construction type. |
-| E: full cutover | HTML entry `String` boundary, source `$runtime` attachment and forced runtime lane, direct builder slots, existing per-origin CSS and head dedup contracts, user-defined node rendering. `.mtf`/`.md`, config and source packages. MON round trips, map order/duplicates, nested values, exact numeric schemas, `[=]`, empty data sequences, malformed delimiters, budgets and quoted braces. Source/parity fixtures, code examples, CLI scaffolds, package installation, docs build and rendered output. Verify removal of the old brace-delimited collection and map grammar, the old chain layer and the compatibility routes. |
+| E: full cutover | HTML entry `String` boundary, source `$runtime` attachment and forced runtime lane, direct builder slots, existing per-origin CSS and head dedup contracts, user-defined node rendering. `.mtf`/`.md`, config and source packages. MON round trips, map order/duplicates, nested values, exact numeric schemas, `[->]`, empty data sequences, malformed delimiters, budgets and quoted braces. Source/parity fixtures, code examples, CLI scaffolds, package installation, docs build and rendered output. Verify removal of the old brace-delimited collection and map grammar, the old chain layer and the compatibility routes. |
 
 Run the current `AGENTS.md`-routed format, lint, architecture, test, documentation, backend and benchmark gates. Verify actual definitions of `just bench-frontend-check`, `just bench-check`, `just validate` and `just validate-full` before use. Record omitted platforms/features and reasons. Section 26 owns the performance gate.
 

@@ -5,10 +5,12 @@ A MON document holds one record. Each entry gives a field name and a literal val
     title = "Strategy",
     window = (width = 1280, height = 720),
     names = ["Priya", "Rob"],
-    scores = ["Priya" = 10, "Rob" = 12],
+    scores = ["Priya" -> 10, "Rob" -> 12],
     note = none,
 ]
 
+The `scores` field uses `=` like every record field. Inside its map,
+each `->` links a quoted name to a score. Use `["[->]"]` for no scores.
 The `names` sequence contains two texts. A MON reader never joins or splices
 its items. A prepared schema supplies field types and validated defaults for
 common and active payload fields of Custom Types. A missing required field fails. An explicit
@@ -36,11 +38,11 @@ Each line marked below illustrates a separate error. The schema for these exampl
     title = "Strategy"
     width = 1280,
 
-    -- INVALID: [] is a collection, never an empty map; use [=]
+    -- INVALID: [] is a sequence. Use [->] for an empty map.
     scores = [],
 
     -- INVALID: duplicate keys are rejected, not merged
-    scores = ["Priya" = 10, "Priya" = 12],
+    scores = ["Priya" -> 10, "Priya" -> 12],
 
     -- INVALID: decimal spelling never converts to an I32 target
     width = 1280.0,

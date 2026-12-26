@@ -287,7 +287,7 @@ Repeated events can create REC pressure without a visible loop:
 
 ```moth
 add_alias {
-    index ~[String = Blob], key String, blob Blob -> Error!
+    index ~[String -> Blob], key String, blob Blob -> Error!
 :
     ~index.set(key, blob)!
 }
@@ -518,7 +518,7 @@ Consider a map whose key and value point to the same allocation family:
 
 ```moth
 text = "large value"
-values ~[String = String] = [=]
+values ~[String -> String] = [->]
 
 ~values.set(text, text)! -- final use of text
 removed = ~values.remove("large value")!

@@ -323,4 +323,4 @@ case rules do not constrain MON field names.
 Source call-argument and declaration parsers remain compiler-local. The real-source
 suite at `src/compiler_tests/mon_syntax_parity/` checks the common notation under
 equivalent exact receiving types.
-MON uses brackets for sequences and maps. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `String`, regardless of how a Moth program constructed the value.
+MON uses brackets for sequences and maps. Moth and MON share `key -> value` entries and the empty map `["[->]"]`. The prepared schema supplies common and payload defaults. Text fields, defaults and keys use quoted text for `String`, regardless of how a Moth program constructed the value.

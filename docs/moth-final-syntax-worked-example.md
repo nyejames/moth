@@ -140,9 +140,9 @@ apply_time_entries {
 }
 
 totals_by_assignee {
-    items [Task] -> [String = I32], Error!
+    items [Task] -> [String -> I32], Error!
 :
-    totals ~[String = I32] = [=]
+    totals ~[String -> I32] = [->]
     loop items |item| {
         person = if item.assignee is |assigned| then assigned else "unassigned"
         previous = totals.get(person) catch then 0
@@ -175,7 +175,7 @@ render_report {
     $region scratch
     {
         lines [String] into scratch = summaries(items)
-        totals [String = I32] into scratch = totals_by_assignee(items)!
+        totals [String -> I32] into scratch = totals_by_assignee(items)!
         priya_minutes = totals.get("Priya") catch then 0
 
         return [$html:

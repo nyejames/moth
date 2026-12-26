@@ -26,7 +26,7 @@ current grammar.
 
 Use `String` for text in signatures and declarations. It is the predefined
 transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
-`[String = I32]` maps text to integers. See [Strings and characters](docs/language-overview/strings-and-characters.mtf).
+`[String -> I32]` maps text to integers. See [Strings and characters](docs/language-overview/strings-and-characters.mtf).
 
 ## 1. Enclosing forms and boundaries
 
@@ -45,8 +45,9 @@ transparent alias for `[Char]`. For example, `[String]` is `[[Char]]` and
 | `@file.ext::View`, `@dir/*.ext::View` | File selection with an attached representation |
 | `@family::key` | Checked link to a generated output |
 | `(field = value)` | Const anonymous value or runtime construction under an established anonymous receiver |
-| `[T]`, `[N T]`, `[K = V]` | Sequence and map types |
-| `[...]`, `[head: body]` | Collection or map construction under its receiving contract |
+| `[T]`, `[N T]`, `[K -> V]` | Sequence and map types |
+| `[...]`, `[head: body]` | Ordered collection construction and composition |
+| `[key -> value]`, `[->]` | Keyed entries and an empty map |
 | `if { ... }` | Ordered predicates with `case` or fair channel readiness with `when` |
 | `\|names\|` | Contextual loop, pattern or catch captures |
 

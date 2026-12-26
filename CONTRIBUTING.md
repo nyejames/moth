@@ -92,10 +92,12 @@ cargo run --quiet -- tests --case <id>
 The independent codec suite lives in `crates/moth-mon/tests/`. Shared lexical
 and numeric tests live with `moth-lexical`. The real-source cross-parser suite
 at `src/compiler_tests/mon_syntax_parity/` compares expected exact-width typed
-values under equivalent receiving contexts. Its `gaps.rs` records
-intentional data/source differences and the undelivered source `[=]`, Unicode
-escape and contextual `::Variant` cases. These gaps do not claim delivered
-Moth-native `$mon`, automatic schema extraction or static builder support.
+values under equivalent receiving contexts. Cover map entries, empty maps
+and contextual `::Variant` values there. Check the writer's exact output
+as well as decoded values. Use `gaps.rs` for intentional differences and
+remaining gaps such as source Unicode escapes. These checks cover the
+standalone codec and source parsing independently of Moth-native `$mon`,
+automatic schema extraction or static builder support.
 
 Run `cargo test -p moth-mon --doc` and `cargo test -p moth-lexical --doc` when
 changing the crate examples.

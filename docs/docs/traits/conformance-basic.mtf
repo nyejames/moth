@@ -39,7 +39,7 @@ must accept only one of them.
     }
 
     letters = has_items("Moth")
-    scores [String = I32] = [=]
+    scores [String -> I32] = [->]
     entries = has_items(scores)
 ]
 

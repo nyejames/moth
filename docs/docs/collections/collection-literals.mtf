@@ -7,7 +7,7 @@ supply the immediate receiving type.
     labels = ["Build", "Test"]
     letters = ['H', 'i']
     bytes [Byte] = [77, 79]
-    scores [String = I32] = ["Priya" = 10]
+    scores [String -> I32] = ["Priya" -> 10]
 ]
 
 Each ordinary item contributes one element. `letters` holds two `Char`
@@ -15,8 +15,9 @@ values. Its type is `String`, the built-in alias for `["[Char]"]`.
 The two elements in `labels` are whole strings. Its type is `["[String]"]`,
 which you can also write as `["[[Char]]"]`.
 
-A direct key and value entry establishes a map. An equals sign inside an
-argument or nested construction belongs to that expression.
+A direct `key -> value` entry establishes a map. Only arrows at the
+current head depth count. A collection of maps still stores one map per
+element. Named arguments and field initialisers keep their `=`.
 
 A declaration fixes the collection's shape. Later uses cannot reinterpret
 it. Within a known shape, raw numeric leaves can still receive exact numeric
@@ -88,7 +89,7 @@ and @../templates/#template-control-flow (Template control flow) for loops.
     no_rows [[I32]] = []
     one_row [[I32]] = [:[]]
     other_rows = [[], [1, 2]]
-    scores [String = I32] = [=]
+    scores [String -> I32] = [->]
 ]
 
 An empty collection needs type evidence. In the head of `other_rows`, the
@@ -102,7 +103,7 @@ In `one_row`, the child `["[]"]` constructs a single empty row.
 An empty template body cannot stand in for that row. For no rows, use
 the empty collection shown in `no_rows`.
 
-An empty map uses `["[=]"]` and requires both key and value types. A map
+An empty map uses `["[->]"]` and requires both key and value types. A map
 receiver rejects `["[]"]`. An optional receiver can wrap a completed empty
 value as present. Only `none` denotes absence.
 
