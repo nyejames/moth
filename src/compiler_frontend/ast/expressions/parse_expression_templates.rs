@@ -3,7 +3,8 @@
 //! WHAT: parses template expressions and handles compile-time folding where applicable.
 //! WHY: template expressions have distinct constant/runtime behavior and should not be buried in general token dispatch.
 
-use super::error::ExpressionParseError;
+use super::error::{ExpressionParseError, NumericDeferral};
+use super::expression_rpn::ExpressionRpnItem;
 use super::expression_store::{AstExpressionBuilder, OwnedExpr};
 use crate::ast_log;
 use crate::compiler_frontend::ast::ScopeContext;
@@ -16,9 +17,14 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::failure_classification::pending_authored_expression_failure_facts;
 use crate::compiler_frontend::ast::fixed_capacity::{construct_fixed_chars, fixed_char_receiver};
+use crate::compiler_frontend::ast::numeric_construction::{
+    DeferredExpression, DeferredExpressionServices, DeferredExpressionSuffix,
+};
+use crate::compiler_frontend::ast::statements::numeric_body_completion::complete_numeric_initializer;
 use crate::compiler_frontend::ast::templates::create_template_node::{
     TemplatePosition, is_moth_template_content_constant_path,
 };
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::template::Template;
 use crate::compiler_frontend::ast::templates::template::{TemplateConstValueKind, TemplateType};
 use crate::compiler_frontend::ast::templates::template_folding::{
@@ -124,6 +130,25 @@ pub(super) fn parse_template_expression(
             *value_mode,
         )?);
     }
+    // Numeric replay has already consumed the whole template when it suspends.
+    if let Some(DirectiveFrame::NumericInitializer(saved, position)) =
+        context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::NumericInitializer(..)))
+    {
+        token_stream.set_position(position)?;
+        return finish_inferred_const_template(
+            None,
+            token_stream,
+            consume_closing_parenthesis,
+            DeferredExpressionServices {
+                context: &saved.resume(context),
+                type_interner,
+                expression_builder,
+                const_values,
+                string_table,
+                path_fork,
+            },
+        );
+    }
     // The initializer owns its numeric positions across mandatory directive waits.
     let template_context = if let Some(DirectiveFrame::InitializerTemplate(saved)) =
         context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::InitializerTemplate(_)))
@@ -164,28 +189,52 @@ pub(super) fn parse_template_expression(
             string_table,
             path_fork,
         )
-        .and_then(|construction| construction.into_expression(&template_context, expression_builder))
-    }
-    .map_err(|error| match error {
-        crate::compiler_frontend::ast::templates::error::TemplateError::DeferredConstruction(template) => {
-            ExpressionParseError::NumericDeferral(Box::new(super::error::NumericDeferral {
-                items: vec![super::expression_rpn::ExpressionRpnItem::PendingNumericExpression {
-                    expression: Box::new(crate::compiler_frontend::ast::numeric_construction::DeferredExpression::Template(template)), span: template_span,
+        .and_then(|construction| {
+            construction.into_expression(&template_context, expression_builder)
+        })
+    };
+    let construction = match construction {
+        Ok(construction) => construction,
+        Err(TemplateError::DeferredConstruction(template)) => {
+            let deferral = NumericDeferral {
+                items: vec![ExpressionRpnItem::PendingNumericExpression {
+                    expression: Box::new(DeferredExpression::Template(template)),
+                    span: template_span,
                 }],
                 expected,
                 value_mode: *value_mode,
                 span: template_span,
-                suffix: crate::compiler_frontend::ast::numeric_construction::DeferredExpressionSuffix::None,
+                suffix: DeferredExpressionSuffix::None,
                 complete_fragment: true,
-            }))
+            };
+            if !template_context.is_numeric_body_root() {
+                return Err(ExpressionParseError::NumericDeferral(Box::new(deferral)));
+            }
+            return finish_inferred_const_template(
+                Some(deferral),
+                token_stream,
+                consume_closing_parenthesis,
+                DeferredExpressionServices {
+                    context: &template_context,
+                    type_interner,
+                    expression_builder,
+                    const_values,
+                    string_table,
+                    path_fork,
+                },
+            );
         }
-        crate::compiler_frontend::ast::templates::error::TemplateError::DirectiveOperand(mut wait)
-            if template_context.is_numeric_body_root() => {
-            wait.frames.push(DirectiveFrame::InitializerTemplate(Box::new(template_context.suspend())));
-            ExpressionParseError::DirectiveOperand(wait)
+        Err(TemplateError::DirectiveOperand(mut wait))
+            if template_context.is_numeric_body_root() =>
+        {
+            wait.frames
+                .push(DirectiveFrame::InitializerTemplate(Box::new(
+                    template_context.suspend(),
+                )));
+            return Err(ExpressionParseError::DirectiveOperand(wait));
         }
-        error => ExpressionParseError::from(error),
-    })?;
+        Err(error) => return Err(error.into()),
+    };
 
     let template = construction.template;
     let (template_kind, output) = {
@@ -298,6 +347,22 @@ pub(super) fn parse_template_expression(
             Err(diagnostic.into())
         }
     }
+}
+
+/// The initializer's template scope owns the loop bindings and their numeric
+/// origins. Completing in the enclosing declaration would use a different domain.
+fn finish_inferred_const_template(
+    deferral: Option<NumericDeferral>,
+    token_stream: &mut AstCursor,
+    consume_closing_parenthesis: bool,
+    services: DeferredExpressionServices<'_, '_>,
+) -> Result<OwnedExpr, ExpressionParseError> {
+    let scope = services.context;
+    let value = DirectiveFrame::retain(complete_numeric_initializer(deferral, services), || {
+        DirectiveFrame::NumericInitializer(Box::new(scope.suspend()), token_stream.position())
+    })?;
+    maybe_consume_closing_parenthesis(token_stream, consume_closing_parenthesis);
+    Ok(value)
 }
 
 /// Both immediate values and staged site replacements use the same publication

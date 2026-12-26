@@ -66,15 +66,19 @@ use crate::compiler_frontend::hir::reachability::{
 };
 #[cfg(test)]
 use crate::compiler_frontend::module_compilation::CompiledModuleArtifact;
+use crate::compiler_frontend::module_compilation::artefact::{
+    EntryRootMetadata, ResolvedConstFragmentValue,
+};
 use crate::compiler_frontend::module_compilation::{Module, ModuleExternalImport};
 use crate::compiler_frontend::paths::file_references::ResourceSourceId;
 use crate::compiler_frontend::public_interface::{
-    PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
-    PublicSemanticInterface,
+    PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
+    PublicFunctionCategory, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, ModuleRootRole,
-    OriginDeclarationId, OriginFunctionId, StableModuleOriginIdentity, StablePackageIdentity,
+    OriginDeclarationId, OriginFunctionId, OriginTypeId, StableModuleOriginIdentity,
+    StablePackageIdentity,
 };
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceClass;
 
@@ -183,6 +187,9 @@ pub struct ProjectCompilation {
     /// Retained source-package boundaries, each with its own dense identity space.
     source_packages: CompletedSourcePackageRegistry,
     entries: Vec<EntryAssembly>,
+    /// Keep the assembly index for named schema lookup, not a second copy of the declarations.
+    schema_owners: FxHashMap<StableModuleOriginIdentity, CompiledModuleRef>,
+    project_sources: Option<Arc<SourceDatabase>>,
     /// Optional project package-facade assembly selected from the public package surface.
     package_assembly: Option<PackageAssembly>,
     /// Canonical source root the frontend compiled.
@@ -326,15 +333,16 @@ impl ProjectCompilation {
             source_packages,
             resource_inputs,
             transient_batches: _,
-            project_source_database: _,
+            project_source_database,
             source_root,
         } = frontend;
-        let compilation = Self::from_successful_boundaries(
+        let mut compilation = Self::from_successful_boundaries(
             project,
             source_packages,
             resource_inputs,
             source_root,
         )?;
+        compilation.project_sources = project_source_database;
         Ok(compilation)
     }
 
@@ -451,6 +459,7 @@ impl ProjectCompilation {
         let all_generated_function_names = Arc::new(all_generated_function_names);
 
         let mut entries = Vec::new();
+        let mut has_typed_content = false;
 
         // Entry selection resolves the project graph's project-local `@entry.moth` identities
         // through the retained dense mapping. Source-package graphs are never queried as entry
@@ -470,6 +479,11 @@ impl ProjectCompilation {
                 })?
                 .module;
             let entry_metadata = module.metadata.require_entry("project entry assembly")?;
+            has_typed_content = has_typed_content
+                || entry_metadata
+                    .const_top_level_fragments
+                    .iter()
+                    .any(|fragment| matches!(fragment.value, ResolvedConstFragmentValue::Typed(_)));
             if !entry_metadata.missing_required_slots.is_empty() {
                 return Err(ProjectAssemblyError::MissingRootSlots {
                     slots: entry_metadata.missing_required_slots.clone(),
@@ -650,6 +664,12 @@ impl ProjectCompilation {
             project,
             source_packages,
             entries,
+            schema_owners: if has_typed_content {
+                module_owner_by_origin
+            } else {
+                FxHashMap::default()
+            },
+            project_sources: None,
             package_assembly,
             source_root,
             source_function_names,
@@ -709,6 +729,86 @@ impl ProjectCompilation {
     fn module_at(&self, module_ref: CompiledModuleRef) -> &Module {
         boundary_module_at(&self.project, &self.source_packages, module_ref)
             .expect("module refs were validated during construction")
+    }
+
+    /// A type is visible only through a closed public interface. Shared helpers can occur in
+    /// either surface, but a root-specific declaration never crosses to its sibling facade.
+    pub(crate) fn static_schema(
+        &self,
+        origin: &OriginTypeId,
+    ) -> Option<(&PublicCustomSemantics, Option<&StablePackageIdentity>)> {
+        let module = origin.module_origin();
+        let owner = *self.schema_owners.get(module)?;
+        let artefact = match owner {
+            CompiledModuleRef::Project(id) => self.project.modules.artifact(id),
+            CompiledModuleRef::SourcePackage {
+                package_id,
+                module_id,
+            } => self
+                .source_packages
+                .package(package_id)
+                .expect("validated package owner")
+                .boundary
+                .modules
+                .artifact(module_id),
+            CompiledModuleRef::GeneratedProject(_)
+            | CompiledModuleRef::GeneratedSourcePackage { .. } => return None,
+        }
+        .expect("validated module owner")?;
+        let key = OriginDeclarationId::Type(origin.clone());
+        [
+            artefact.normal_interface.as_ref(),
+            artefact.support_interface.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|surface| {
+            module.role() == ModuleRootRole::Shared || surface.module_origin == *module
+        })
+        .find_map(|surface| match &surface.declaration(&key)?.semantics {
+            PublicDeclarationSemantics::Custom(schema) => Some((
+                schema,
+                boundary_source_domain_for_module_ref(&self.source_packages, owner),
+            )),
+            _ => None,
+        })
+    }
+
+    /// A source ID belongs to exactly one database. Never retry a missing package site
+    /// against a numerically equal project source.
+    pub(crate) fn content_sources(
+        &self,
+        owner: Option<&StablePackageIdentity>,
+    ) -> Option<&SourceDatabase> {
+        match owner {
+            None => self.project_sources.as_deref(),
+            Some(package) if Some(package) == self.project.structure.stable_package_identity() => {
+                self.project_sources.as_deref()
+            }
+            Some(package) => self
+                .source_packages
+                .source_database(self.source_packages.by_identity(package)?)
+                .map(Arc::as_ref),
+        }
+    }
+
+    /// Borrow just the selected roots in assembly order. Static content readers need neither
+    /// the linked-module vectors nor the executable name maps in a backend entry view.
+    pub(crate) fn entry_metadata(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &EntryRootMetadata> + DoubleEndedIterator {
+        self.entries.iter().map(|entry| {
+            self.module_at(entry.module_ref)
+                .metadata
+                .entry
+                .as_ref()
+                .unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::ProjectBuildAssembly,
+                        "an assembled entry lost its validated root metadata"
+                    )
+                })
+        })
     }
 
     /// Resolve every entry through this compilation's own module store.

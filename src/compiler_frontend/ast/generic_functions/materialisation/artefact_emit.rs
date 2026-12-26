@@ -928,7 +928,8 @@ impl GenericTemplateArtefact {
                                 services.budget_span,
                                 services.budget_owner.as_ref(),
                                 span,
-                            ),
+                            )
+                            .with_sites(&constant.sites, None),
                         )
                         .map_err(|error| {
                             const_store_error_into_prepared_failure(
@@ -1820,7 +1821,8 @@ impl StableFunctionSignature {
                         context.budget_span,
                         context.budget_owner.as_ref(),
                         parameter_span,
-                    ),
+                    )
+                    .with_sites(&parameter.default_sites, None),
                 )?;
                 Some(value_id)
             } else {

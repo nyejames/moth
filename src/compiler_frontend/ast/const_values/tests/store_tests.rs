@@ -67,6 +67,142 @@ fn compact_const_value_extent_checks_preserve_capacity_resource_and_span() {
     }
 }
 
+fn occurrence_test_span(offset: u32) -> SourceSpan {
+    SourceSpan::new(
+        SourceId::COMPILATION_ROOT,
+        LocalSpan::exact_inline(offset, 1).expect("test span is inline"),
+    )
+}
+
+#[test]
+fn staged_donor_sites_share_the_exact_publication_peak() {
+    use super::super::const_execution::{EagerOrderedPublication, standalone_template_budget};
+
+    let row_bytes = std::mem::size_of::<ConstValue>();
+    let site_bytes = std::mem::size_of::<FoldedSite>();
+    let staging = 4 * (row_bytes + site_bytes);
+    let remapping =
+        3 * std::mem::size_of::<ConstValueId>() + 2 * std::mem::size_of::<Option<NonZeroU32>>();
+    let peak = 2 * staging + remapping;
+    let owner = Arc::new(StablePackageIdentity::project_local("donor"));
+    let site = |offset| FoldedSite {
+        owner: Some(Arc::clone(&owner)),
+        span: occurrence_test_span(offset),
+    };
+
+    for allowance in [staging - 1, peak - 1, peak] {
+        let mut store = ConstValueStore::default();
+        let meter = store.execution_meter();
+        meter.borrow_mut().limits.max_attempt_memory_bytes = allowance;
+        let (_, work) = standalone_template_budget(&store, None);
+        let mut budget = EagerOrderedPublication::new(&work, None);
+        let result = store.stage_values_with_budget(&mut budget, |candidate, budget| {
+            let mut insert = |value| {
+                candidate.reserve_staged_row(budget)?;
+                let metadata = ConstValueMetadata::resolved(
+                    builtin_type_ids::BOOL,
+                    None,
+                    ValueMode::ImmutableOwned,
+                );
+                let id = candidate.insert_value(metadata, ConstValuePayload::Bool(value))?;
+                Ok::<_, TemplateError>(id)
+            };
+            let unused = insert(false)?;
+            let source = insert(true)?;
+            let root = insert(true)?;
+            candidate.set_donor_site(unused, site(1), budget)?;
+            candidate.set_donor_site(source, site(2), budget)?;
+            candidate.inherit_site(root, source);
+            Ok(Some(root))
+        });
+        if allowance == peak {
+            let root = result.expect("exact site peak fits").expect("one root");
+            budget.commit();
+            assert_eq!(store.value_count(), 1);
+            assert_eq!(store.donor_sites.as_slice(), &[site(2)]);
+            assert_eq!(
+                store.occurrence_site(store.value(root).unwrap()),
+                Some(site(2))
+            );
+            assert_eq!(meter.borrow().retained_memory_bytes, staging);
+        } else {
+            drop(budget);
+            assert!(matches!(
+                result,
+                Err(TemplateError::Budget(exhaustion))
+                    if exhaustion.category == ConstBudgetCategory::Memory
+            ));
+            assert_eq!(store.value_count(), 0);
+            assert!(store.donor_sites.is_empty());
+            assert_eq!(meter.borrow().retained_memory_bytes, 0);
+        }
+    }
+}
+
+#[test]
+fn detaching_donor_sites_checks_aggregate_growth_before_rebinding_rows() {
+    use super::super::const_execution::{EagerOrderedPublication, standalone_template_budget};
+
+    let donor = FrozenIdentityHandle::for_domain(StablePackageIdentity::project_local("donor"));
+    let mut store = ConstValueStore::default();
+    let meter = store.execution_meter();
+    let site_bytes = std::mem::size_of::<FoldedSite>();
+    let append = |store: &mut ConstValueStore, offset| {
+        store
+            .insert_resolved(
+                builtin_type_ids::BOOL,
+                ConstValuePayload::Bool(true),
+                Some(occurrence_test_span(offset)),
+            )
+            .unwrap()
+    };
+    let detach = |store: &mut ConstValueStore, first| {
+        let (_, work) = standalone_template_budget(store, None);
+        let mut budget = EagerOrderedPublication::new(&work, None);
+        store.detach_imported_spans(first, &donor, &mut budget)?;
+        budget.commit();
+        Ok::<_, TemplateError>(())
+    };
+
+    meter.borrow_mut().limits.max_total_memory_bytes = 4 * site_bytes;
+    let first = append(&mut store, 1);
+    detach(&mut store, 0).expect("first site funds four slots");
+    for offset in 2..=4 {
+        append(&mut store, offset);
+    }
+    detach(&mut store, 1).expect("the fresh attempt consumes already-funded spare");
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * site_bytes);
+
+    let latest = append(&mut store, 5);
+    // All four occupied slots survive while the destination grows to eight.
+    let peak = 12 * site_bytes;
+    meter.borrow_mut().limits.max_total_memory_bytes = peak - 1;
+    let failure = detach(&mut store, 4).expect_err("growth must not bypass the aggregate limit");
+    assert!(matches!(
+        failure,
+        TemplateError::Budget(exhaustion) if exhaustion.category == ConstBudgetCategory::Memory
+    ));
+    assert_eq!(store.donor_sites.len(), 4);
+    assert_eq!(
+        store.metadata(latest).unwrap().span,
+        Some(occurrence_test_span(5))
+    );
+    assert_eq!(meter.borrow().retained_memory_bytes, 4 * site_bytes);
+
+    meter.borrow_mut().limits.max_total_memory_bytes = peak;
+    detach(&mut store, 4).expect("the exact peak fits");
+    assert_eq!(meter.borrow().retained_memory_bytes, 8 * site_bytes);
+    for (id, offset) in [(first, 1), (latest, 5)] {
+        let value = store.value(id).unwrap();
+        assert_eq!(value.metadata.span, None);
+        let site = store.occurrence_site(value).expect("detached donor site");
+        assert_eq!(
+            (site.owner.as_deref(), site.span),
+            (donor.domain(), occurrence_test_span(offset))
+        );
+    }
+}
+
 #[test]
 fn staged_template_defaults_remain_reachable_and_remap_after_dead_rows() {
     use crate::compiler_frontend::folded_template::{SlotValue, TemplateSlot};
@@ -1449,7 +1585,7 @@ enum GraphEvent {
 }
 
 fn graph_event<T>(
-    _: &ConstValueMetadata,
+    _: &super::ConstValue,
     event: ConstValueGraphVisit<'_, T>,
 ) -> Result<GraphEvent, InfrastructureFailure> {
     Ok(match event {
@@ -1470,8 +1606,8 @@ fn graph_event<T>(
 
 fn record_graph_events(
     events: &mut Vec<GraphEvent>,
-) -> impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, ()>) -> Result<(), InfrastructureFailure>
-+ '_ {
+) -> impl FnMut(&super::ConstValue, ConstValueGraphVisit<'_, ()>) -> Result<(), InfrastructureFailure> + '_
+{
     |metadata, event| {
         events.push(graph_event(metadata, event)?);
         Ok(())

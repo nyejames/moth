@@ -137,6 +137,7 @@ impl StableSemanticClosure {
 
 #[derive(Clone)]
 pub(super) struct StableLocalConstant {
+    pub(super) sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(super) local_path: PathId,
     pub(super) type_identity: CanonicalTypeIdentity,
     pub(super) value: PublicFoldedValue,
@@ -767,9 +768,10 @@ impl ModuleMaterialisationCapture {
                 continue;
             }
             let type_identity = self.stable_type_identity(metadata.type_id)?;
-            let value =
-                self.stable_folded_value_at_path(const_values, &path, resources, path_fork)?;
+            let (value, sites) =
+                self.stable_sited_value(const_values, row.id, resources, path_fork)?;
             constants.push(StableLocalConstant {
+                sites,
                 local_path: path,
                 type_identity,
                 value,

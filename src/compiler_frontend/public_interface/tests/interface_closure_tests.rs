@@ -105,6 +105,7 @@ fn function_record(
         category: PublicFunctionCategory::ConcreteLocal,
         parameters: (0..parameter_count)
             .map(|index| PublicParameterTypeSlot {
+    default_sites: Default::default(),
                 name: Some(format!("arg{index}")),
                 type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(
                     FixedScalar::I32,
@@ -270,6 +271,8 @@ impl DeepReexportFixture {
                     &alpha,
                     "Card",
                     vec![PublicFieldTypeSlot {
+                        default_sites: Default::default(),
+                        binding_span: None,
                         name: "label".to_owned(),
                         type_identity: CanonicalTypeIdentity::SourceNominal(label_origin.clone()),
                         folded_default: None,
@@ -466,6 +469,8 @@ fn nested_canonical_and_folded_identities_select_origins() {
                 &module,
                 "Container",
                 vec![PublicFieldTypeSlot {
+                    default_sites: Default::default(),
+                    binding_span: None,
                     name: "child".to_owned(),
                     type_identity: CanonicalTypeIdentity::SourceNominal(hidden_origin.clone()),
                     folded_default: None,
@@ -496,6 +501,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                 origin: OriginDeclarationId::Constant(constant_origin.clone()),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                    sites: Default::default(),
                     type_identity: CanonicalTypeIdentity::SourceNominal(const_origin.clone()),
                     folded_value: PublicFoldedValue::Record(vec![
                         PublicFoldedField {
@@ -578,11 +584,15 @@ fn nested_canonical_and_folded_identities_select_origins() {
                         name: "WithMap".to_owned(),
                         payload_fields: vec![
                             PublicFieldTypeSlot {
+                                default_sites: Default::default(),
+                                binding_span: None,
                                 name: "entries".to_owned(),
                                 type_identity: optional_map_identity,
                                 folded_default: None,
                             },
                             PublicFieldTypeSlot {
+                                default_sites: Default::default(),
+                                binding_span: None,
                                 name: "defaulted".to_owned(),
                                 type_identity: CanonicalTypeIdentity::SourceNominal(
                                     nested_const_origin.clone(),

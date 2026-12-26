@@ -10,6 +10,7 @@
 //!      reuse it.
 
 use crate::builder_surface::PackageOrigin;
+use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -17,8 +18,11 @@ use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::semantic_identity::{PublicExportRoute, StablePackageIdentity};
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, compiler_owned_name, naming_violation,
+};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use moth_lexical::identifier::is_identifier;
+use moth_lexical::identifier::{is_identifier, is_reserved_user_name};
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::words::classify_source_word;
@@ -75,7 +79,7 @@ impl PackageTypeExport {
     /// Names `name` under `route` of the package registered at `package_prefix`.
     ///
     /// An empty route is the package's root surface.
-    pub fn new(
+    pub(crate) fn new(
         origin: PackageOrigin,
         package_prefix: &str,
         route: &str,
@@ -108,8 +112,6 @@ impl PackageTypeExport {
 
 /// The type a destination receives, described without any module's `TypeId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-// A builder surface declares these shapes. No bundled builder declares every one.
-#[allow(dead_code)]
 pub enum RootSlotType {
     /// `String`.
     Text,
@@ -118,7 +120,7 @@ pub enum RootSlotType {
     FixedScalar(FixedScalar),
     Decimal(NumberScale),
     Optional(Box<RootSlotType>),
-    /// A growable collection `{T}`.
+    /// A growable collection `[T]`.
     Collection(Box<RootSlotType>),
     /// A record, choice or type alias exported by a builder-shipped source package.
     Exported(PackageTypeExport),
@@ -140,6 +142,7 @@ impl RootSlotType {
     /// type here, because the module never demanded its package.
     pub(crate) fn type_id(
         &self,
+        destination: &BuilderRootSlotName,
         environment: &mut TypeEnvironment,
         exported: &[(PackageTypeExport, TypeId)],
     ) -> Result<Option<TypeId>, InfrastructureFailure> {
@@ -150,20 +153,22 @@ impl RootSlotType {
             Self::FixedScalar(scalar) => builtin_type_ids::fixed_scalar(*scalar),
             Self::Decimal(scale) => environment.intern_number(*scale),
             Self::Optional(inner) => {
-                let Some(inner) = inner.type_id(environment, exported)? else {
+                let Some(inner) = inner.type_id(destination, environment, exported)? else {
                     return Ok(None);
                 };
                 // Surface validation can't see through an exported alias.
                 if environment.is_option(inner) {
-                    return Err(InfrastructureFailure::internal(
+                    return Err(InfrastructureFailure::invalid_builder_definition(
                         CompilerStage::AstConstruction,
-                        "A builder root slot declares an optional of an exported optional alias.",
+                        format!(
+                            "Builder root slot '{destination}' declares an optional of an exported optional alias."
+                        ),
                     ));
                 }
                 environment.intern_option(inner)
             }
             Self::Collection(element) => {
-                let Some(element) = element.type_id(environment, exported)? else {
+                let Some(element) = element.type_id(destination, environment, exported)? else {
                     return Ok(None);
                 };
                 environment.intern_collection(element, None)
@@ -200,10 +205,10 @@ pub enum RootSlotSupply {
 /// The complete typed contract of one destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootSlotContract {
-    pub received: RootSlotType,
-    pub supply: RootSlotSupply,
+    pub(crate) received: RootSlotType,
+    pub(crate) supply: RootSlotSupply,
     /// Whether an entry selected for output must supply this destination.
-    pub required: bool,
+    pub(crate) required: bool,
 }
 
 impl RootSlotContract {
@@ -214,6 +219,33 @@ impl RootSlotContract {
             supply: RootSlotSupply::Collect,
             required: false,
         }
+    }
+
+    /// Accepts at most one whole value per selected entry.
+    pub fn value(received: RootSlotType) -> Self {
+        Self {
+            received,
+            supply: RootSlotSupply::Value,
+            required: false,
+        }
+    }
+
+    /// Collects elements from successive inserts in source order.
+    ///
+    /// Unlike a single collection value, the sequence can have several contributors.
+    pub fn sequence(element: RootSlotType) -> Self {
+        Self {
+            received: RootSlotType::Collection(Box::new(element)),
+            supply: RootSlotSupply::Collect,
+            required: false,
+        }
+    }
+
+    /// Requires a supply in each entry selected for output, not in dormant entries.
+    #[must_use]
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
     }
 }
 
@@ -253,9 +285,23 @@ impl BuilderRootSlotSchema {
             // `_` is a wildcard token. `in` accepts symbols even when declaration naming policy
             // reserves their spelling, so use exact source-word classification rather than that
             // policy.
-            if name == "_" || !is_identifier(name) || classify_source_word(name).is_some() {
+            let is_symbol = |name: &str| {
+                name != "_" && is_identifier(name) && classify_source_word(name).is_none()
+            };
+            if !is_symbol(name) {
                 return Err(format!(
                     "Builder root slot {name:?} is not an addressable source symbol."
+                ));
+            }
+            if let Some(export) = contract.received.exported_type()
+                && (naming_violation(export.name(), IdentifierNamingKind::TypeLike).is_some()
+                    || is_reserved_user_name(export.name())
+                    || is_reserved_builtin_symbol(export.name())
+                    || compiler_owned_name(export.name()).is_some())
+            {
+                return Err(format!(
+                    "Builder root slot {name:?} names an invalid type export {:?}.",
+                    export.name()
                 ));
             }
             let collects = contract.supply == RootSlotSupply::Collect;
@@ -324,9 +370,9 @@ impl BuilderRootSlotSchema {
             .collect()
     }
 
-    /// Resolve an authored destination spelling to its registered stable name.
-    pub(crate) fn resolve(&self, name: &str) -> Option<BuilderRootSlotName> {
-        self.slots.get_key_value(name).map(|(name, _)| name.clone())
+    /// Resolve an authored destination to its stable name and receiving contract.
+    pub(crate) fn resolve(&self, name: &str) -> Option<(&BuilderRootSlotName, &RootSlotContract)> {
+        self.slots.get_key_value(name)
     }
 
     /// Registered destinations in deterministic order.

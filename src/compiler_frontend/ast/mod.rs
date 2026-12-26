@@ -633,7 +633,7 @@ impl Ast {
                 path_fork,
                 source_token_owners,
             )
-            .emit(headers, documents, string_table)?
+            .emit(headers, documents, &top_level_const_fragments, string_table)?
         };
         let generic_instance_count = emitted.generic_instance_count;
         let build_result = {

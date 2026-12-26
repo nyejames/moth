@@ -39,8 +39,9 @@ use std::sync::Arc;
 /// WHAT: a draft/public semantic leaf type that crosses the draft boundary inside
 /// [`PublicFunctionSemantics`] and [`PublicReceiverMethodSemantics`]. `name` is the owned
 /// authored parameter name, or `None` when the source signature omits it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicParameterTypeSlot {
+    pub(crate) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(crate) name: Option<String>,
     pub(crate) type_identity: CanonicalTypeIdentity,
     /// Source-level access selected by the resolved signature.
@@ -64,6 +65,19 @@ pub(crate) struct PublicParameterTypeSlot {
     /// Present exactly when `type_identity` is a function type.
     pub(crate) callback: Option<Box<PublicCallbackContract>>,
 }
+
+// Default expression locations, like field locations, do not affect the signature.
+impl PartialEq for PublicParameterTypeSlot {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.type_identity == other.type_identity
+            && self.access == other.access
+            && self.folded_default == other.folded_default
+            && self.callback == other.callback
+    }
+}
+
+impl Eq for PublicParameterTypeSlot {}
 
 /// The parts of a callback parameter's contract that its function type doesn't carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,8 +151,11 @@ pub(crate) struct PublicGenericParameterSurface {
 }
 
 /// One common field or variant payload field in a public Custom Type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicFieldTypeSlot {
+    pub(crate) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
+    /// Diagnostic sites in the defining type's source domain, never part of its contract.
+    pub(crate) binding_span: Option<SourceSpan>,
     pub(crate) name: String,
     pub(crate) type_identity: CanonicalTypeIdentity,
     /// The owned folded default value, or `None` when the field has no default.
@@ -150,6 +167,16 @@ pub(crate) struct PublicFieldTypeSlot {
     /// into the retained root table and receiver catalog.
     pub(crate) folded_default: Option<PublicFoldedValue>,
 }
+
+impl PartialEq for PublicFieldTypeSlot {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.type_identity == other.type_identity
+            && self.folded_default == other.folded_default
+    }
+}
+
+impl Eq for PublicFieldTypeSlot {}
 
 /// One variant in a public Custom Type semantic record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -370,6 +397,7 @@ pub(crate) struct PublicAliasSemantics {
 /// fully folded value.
 #[derive(Clone, Debug)]
 pub(crate) struct PublicConstantSemantics {
+    pub(crate) sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(crate) type_identity: CanonicalTypeIdentity,
     pub(crate) folded_value: PublicFoldedValue,
     /// Diagnostic sites of each template in `folded_value`, in import order. They do not change

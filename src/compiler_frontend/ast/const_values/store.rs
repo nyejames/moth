@@ -38,8 +38,10 @@ use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::folded_template::{
     ConstTemplatePattern, LocalLeaves, LocalTemplateSites, TemplatePatternKind, TemplatePiece,
 };
+use crate::compiler_frontend::folded_value::FoldedSite;
 use crate::compiler_frontend::module_compilation::ConstExecutionLimits;
 use crate::compiler_frontend::paths::module_resources::ResourceId;
+use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -49,7 +51,9 @@ use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroU32;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "tests/store_tests.rs"]
@@ -448,6 +452,9 @@ pub(crate) struct ConstValue {
     payload: Option<ConstValuePayload>,
     shared_allocation: Option<ConstValueId>,
     structural: StoredTemplateVerdict,
+    // One-based, local to the store. A local span can name the original row it was
+    // copied from. Only a row without a local span can index the foreign site table.
+    site_index: Option<NonZeroU32>,
 }
 
 const _: () = assert!(
@@ -456,6 +463,31 @@ const _: () = assert!(
 );
 
 impl ConstValue {
+    fn donor_site(&self) -> Option<NonZeroU32> {
+        self.metadata
+            .span
+            .is_none()
+            .then_some(self.site_index)
+            .flatten()
+    }
+
+    /// A callee can add provenance to a caller's value without authoring its span.
+    /// Always keep the original prefix row, not a chain of intermediate copies.
+    fn copied_site_index(&self, source: ConstValueId) -> Option<NonZeroU32> {
+        self.site_index.or_else(|| {
+            self.metadata
+                .span
+                .map(|_| NonZeroU32::new(source.0 + 1).expect("a copy follows its source row"))
+        })
+    }
+
+    fn authored_since(&self, first: usize) -> bool {
+        self.metadata.span.is_some()
+            && self
+                .site_index
+                .is_none_or(|index| index.get() as usize > first)
+    }
+
     /// A published allocation's identity belongs to its owned payload row.
     /// Retained edges and provenance copies carry that identity without changing the definition.
     fn owned(
@@ -468,6 +500,7 @@ impl ConstValue {
         Self {
             metadata,
             shared_allocation: payload.has_live_allocation().then_some(id),
+            site_index: None,
             payload: Some(payload),
             structural,
         }
@@ -729,22 +762,26 @@ struct FoldedBinding {
 #[derive(Debug, Default)]
 pub(crate) struct ConstValueStore {
     values: Vec<ConstValue>,
+    donor_sites: Vec<FoldedSite>,
     rows: Vec<ConstValueRow>,
     values_by_path: FxHashMap<PathId, FoldedBinding>,
     execution_meter: Rc<RefCell<ConstExecutionMeter>>,
     // Only spare charged by budgeted publication; occupied rows are charged separately.
     row_spare: Option<ConstMemoryCharge>,
+    donor_site_spare: Option<ConstMemoryCharge>,
 }
 
 impl Clone for ConstValueStore {
     fn clone(&self) -> Self {
         Self {
             values: self.values.clone(),
+            donor_sites: self.donor_sites.clone(),
             rows: self.rows.clone(),
             values_by_path: self.values_by_path.clone(),
             execution_meter: Rc::clone(&self.execution_meter),
-            // Cloning the vector copies only its occupied rows.
+            // Cloning the vectors copies only their occupied rows.
             row_spare: None,
+            donor_site_spare: None,
         }
     }
 }
@@ -756,9 +793,46 @@ impl Clone for ConstValueStore {
 pub(crate) struct ConstValueCandidate<'a> {
     pub(in crate::compiler_frontend::ast) prefix: &'a ConstValueStore,
     values: Vec<ConstValue>,
+    donor_sites: Vec<FoldedSite>,
 }
 
 impl ConstValueCandidate<'_> {
+    /// Only decoded import rows receive a new donor site. Both the rows and
+    /// their sidecar stay private until the import's admission succeeds.
+    pub(crate) fn set_donor_site<E: From<ConstValueStoreError>>(
+        &mut self,
+        id: ConstValueId,
+        site: FoldedSite,
+        budget: &mut impl StagedValueBudget<E>,
+    ) -> Result<(), E> {
+        let index = checked_const_value_index(
+            self.prefix.donor_sites.len(),
+            self.donor_sites.len() + 1,
+            None,
+        )
+        .map_err(ConstValueStoreError::from)?;
+        reserve_staged_item(&mut self.donor_sites, budget)?;
+        let value = &mut self.values[id.index() - self.prefix.values.len()];
+        debug_assert!(value.metadata.span.is_none());
+        value.site_index = NonZeroU32::new(index);
+        self.donor_sites.push(site);
+        Ok(())
+    }
+
+    /// A staged source and its copy belong to the same call. A source already in
+    /// the committed prefix can predate the call; only prefix IDs survive promotion.
+    pub(super) fn inherit_site(&mut self, target: ConstValueId, source: ConstValueId) {
+        let value = self
+            .value(source)
+            .expect("a rebuilt occurrence has a source row");
+        let index = if source.index() < self.prefix.values.len() {
+            value.copied_site_index(source)
+        } else {
+            value.site_index
+        };
+        self.values[target.index() - self.prefix.values.len()].site_index = index;
+    }
+
     pub(crate) fn value(&self, id: ConstValueId) -> Option<&ConstValue> {
         if id.index() < self.prefix.values.len() {
             self.prefix.value(id)
@@ -786,13 +860,15 @@ impl ConstValueCandidate<'_> {
         Ok(())
     }
 
-    pub(crate) fn insert_imported_allocation_reference(
+    pub(crate) fn insert_imported_allocation_reference<E: From<ConstValueStoreError>>(
         &mut self,
         definition: ConstValueId,
         type_id: TypeId,
         span: Option<SourceSpan>,
+        site: Option<FoldedSite>,
         provenance: SyntheticInterfaceProvenance,
-    ) -> Result<ConstValueId, ConstValueStoreError> {
+        budget: &mut impl StagedValueBudget<E>,
+    ) -> Result<ConstValueId, E> {
         let value = self
             .value(definition)
             .filter(|value| {
@@ -803,18 +879,33 @@ impl ConstValueCandidate<'_> {
             .ok_or_else(|| {
                 ingest_invariant("Imported reference has no same-type allocation definition.")
             })?;
+        let original = value.donor_site().map(|id| {
+            let index = id.get() as usize - 1;
+            let prefix = &self.prefix.donor_sites;
+            prefix
+                .get(index)
+                .unwrap_or_else(|| &self.donor_sites[index - prefix.len()])
+        });
         if value.metadata.span == span
+            && original == site.as_ref()
             && value.metadata.synthetic_interface_provenance == provenance
         {
             return Ok(definition);
         }
         let metadata = ConstValueMetadata {
             type_id,
+            value_mode: value.metadata.value_mode,
             span,
+            contains_regular_division: value.metadata.contains_regular_division,
             synthetic_interface_provenance: provenance,
-            ..value.metadata.clone()
+            value_kind: value.metadata.value_kind,
         };
-        self.insert_shared_occurrence(metadata, definition)
+        self.reserve_staged_row(budget)?;
+        let id = self.insert_shared_occurrence(metadata, definition)?;
+        if let Some(site) = site {
+            self.set_donor_site(id, site, budget)?;
+        }
+        Ok(id)
     }
 
     pub(crate) fn shared_allocation(&self, id: ConstValueId) -> Option<ConstValueId> {
@@ -943,6 +1034,7 @@ impl ConstValueCandidate<'_> {
                     .expect("shared occurrence has a definition");
                 self.insert_shared_occurrence(metadata, remapped[&definition].0)?
             };
+            self.inherit_site(replacement, id);
             remapped.insert(id, (replacement, height));
         }
         let result = remapped[&root].0;
@@ -960,16 +1052,7 @@ impl ConstValueCandidate<'_> {
         &mut self,
         budget: &mut (impl StagedValueBudget<E> + ?Sized),
     ) -> Result<(), E> {
-        let capacity = self.values.capacity();
-        if self.values.len() == capacity {
-            let target = staged_row_capacity(capacity, capacity + 1);
-            let row_bytes = std::mem::size_of::<ConstValue>();
-            budget.charge_scratch(target.saturating_mul(row_bytes))?;
-            self.values.reserve_exact(target - self.values.len());
-            debug_assert_eq!(self.values.capacity(), target);
-            budget.release_scratch(capacity * row_bytes);
-        }
-        Ok(())
+        reserve_staged_item(&mut self.values, budget)
     }
 
     pub(crate) fn payload(&self, id: ConstValueId) -> Option<&ConstValuePayload> {
@@ -1020,6 +1103,7 @@ impl ConstValueCandidate<'_> {
             payload: None,
             shared_allocation: Some(definition),
             structural,
+            site_index: None,
         });
         Ok(id)
     }
@@ -1052,16 +1136,18 @@ impl ConstValueCandidate<'_> {
         let Some(metadata) = occurrence_copy(stored, provenance) else {
             return Ok(id);
         };
-        if let Some(definition) = stored.shared_allocation {
-            self.insert_shared_occurrence(metadata, definition)
+        let occurrence = if let Some(definition) = stored.shared_allocation {
+            self.insert_shared_occurrence(metadata, definition)?
         } else {
             let payload = stored
                 .payload
                 .as_ref()
                 .expect("ordinary value owns its payload")
                 .clone();
-            self.insert_value(metadata, payload)
-        }
+            self.insert_value(metadata, payload)?
+        };
+        self.inherit_site(occurrence, id);
+        Ok(occurrence)
     }
 
     /// Attach provenance to a completed root, which is the only consumer of its staged row.
@@ -1695,12 +1781,9 @@ pub(crate) trait StagedValueBudget<E> {
     fn charge_scratch(&mut self, bytes: usize) -> Result<(), E>;
     fn release_scratch(&mut self, bytes: usize);
 
-    fn prepare_destination(
-        &mut self,
-        previous_spare: &mut Option<ConstMemoryCharge>,
-        live_bytes: usize,
-        destination: ConstRowDestination,
-    ) -> Result<(), E>;
+    /// Preflight all affected backing before replacing any capacity or spare charge.
+    fn prepare_destinations(&mut self, destinations: &mut [StagedDestination<'_>])
+    -> Result<(), E>;
 }
 
 impl<E> StagedValueBudget<E> for () {
@@ -1714,16 +1797,17 @@ impl<E> StagedValueBudget<E> for () {
 
     fn release_scratch(&mut self, _bytes: usize) {}
 
-    fn prepare_destination(
+    fn prepare_destinations(
         &mut self,
-        previous_spare: &mut Option<ConstMemoryCharge>,
-        _live_bytes: usize,
-        destination: ConstRowDestination,
+        destinations: &mut [StagedDestination<'_>],
     ) -> Result<(), E> {
-        if destination.grows {
-            *previous_spare = None;
-        } else if let Some(spare) = previous_spare {
-            spare.release_to(spare.bytes().min(destination.spare_bytes));
+        for destination in destinations {
+            let preserved = destination.preserved_spare();
+            if destination.geometry.grows {
+                *destination.previous_spare = None;
+            } else if let Some(spare) = destination.previous_spare.as_mut() {
+                spare.release_to(preserved);
+            }
         }
         Ok(())
     }
@@ -1733,6 +1817,23 @@ fn staged_row_capacity(capacity: usize, required: usize) -> usize {
     required.max(capacity.saturating_mul(2)).max(4)
 }
 
+fn staged_site_index(site: NonZeroU32, prefix_len: usize) -> Option<usize> {
+    (site.get() as usize - 1).checked_sub(prefix_len)
+}
+
+fn reserve_staged_item<T, E>(
+    values: &mut Vec<T>,
+    budget: &mut (impl StagedValueBudget<E> + ?Sized),
+) -> Result<(), E> {
+    let destination = ConstRowDestination::for_append(values, 1);
+    if destination.grows {
+        budget.charge_scratch(destination.target.saturating_mul(std::mem::size_of::<T>()))?;
+        destination.reserve(values);
+        budget.release_scratch(destination.overlap_bytes);
+    }
+    Ok(())
+}
+
 /// Destination geometry shared by staged publication and a metered direct append.
 #[derive(Clone, Copy)]
 pub(crate) struct ConstRowDestination {
@@ -1740,6 +1841,50 @@ pub(crate) struct ConstRowDestination {
     pub(crate) grows: bool,
     pub(crate) spare_bytes: usize,
     pub(crate) overlap_bytes: usize,
+}
+
+impl ConstRowDestination {
+    fn for_append<T>(values: &Vec<T>, additional: usize) -> Self {
+        let required = values.len() + additional;
+        let capacity = values.capacity();
+        let grows = required > capacity;
+        let target = if grows {
+            staged_row_capacity(capacity, required)
+        } else {
+            capacity
+        };
+        let row_bytes = std::mem::size_of::<T>();
+        Self {
+            target,
+            grows,
+            spare_bytes: (target - required) * row_bytes,
+            overlap_bytes: if grows { capacity * row_bytes } else { 0 },
+        }
+    }
+
+    fn reserve<T>(self, values: &mut Vec<T>) {
+        if self.grows {
+            values.reserve_exact(self.target - values.len());
+            debug_assert_eq!(values.capacity(), self.target);
+        }
+    }
+}
+
+pub(crate) struct StagedDestination<'a> {
+    pub(super) geometry: ConstRowDestination,
+    pub(super) live_bytes: usize,
+    pub(super) previous_spare: &'a mut Option<ConstMemoryCharge>,
+}
+
+impl StagedDestination<'_> {
+    pub(super) fn preserved_spare(&self) -> usize {
+        if self.geometry.grows {
+            return 0;
+        }
+        self.previous_spare
+            .as_ref()
+            .map_or(0, |spare| spare.bytes().min(self.geometry.spare_bytes))
+    }
 }
 
 impl ConstValueStore {
@@ -1762,10 +1907,12 @@ impl ConstValueStore {
     pub(crate) fn with_execution_meter(execution_meter: Rc<RefCell<ConstExecutionMeter>>) -> Self {
         Self {
             values: Vec::new(),
+            donor_sites: Vec::new(),
             rows: Vec::new(),
             values_by_path: FxHashMap::default(),
             execution_meter,
             row_spare: None,
+            donor_site_spare: None,
         }
     }
 
@@ -1795,16 +1942,15 @@ impl ConstValueStore {
         E: From<ConstValueStoreError>,
     {
         let prefix_len = self.values.len();
-        let (mut roots, values, anchor) = {
+        let (mut roots, values, donor_sites, anchor) = {
             let mut candidate = ConstValueCandidate {
                 prefix: self,
                 values: Vec::new(),
+                donor_sites: Vec::new(),
             };
-            let Some(roots) = produce(&mut candidate, budget)? else {
-                return Ok(None);
-            };
+            let roots = produce(&mut candidate, budget)?;
             let mut anchor = None;
-            for &root in roots.roots() {
+            for &root in roots.iter().flat_map(|roots| roots.roots()) {
                 budget.step()?;
                 let value = candidate.value(root).ok_or_else(|| {
                     E::from(ingest_invariant(
@@ -1816,12 +1962,14 @@ impl ConstValueStore {
                 }
             }
             let Some(anchor) = anchor else {
-                let staged_bytes = candidate.values.capacity() * std::mem::size_of::<ConstValue>();
+                let staged_bytes = candidate.values.capacity() * std::mem::size_of::<ConstValue>()
+                    + candidate.donor_sites.capacity() * std::mem::size_of::<FoldedSite>();
                 drop(candidate);
                 budget.release_scratch(staged_bytes);
-                return Ok(Some(roots));
+                return Ok(roots);
             };
-            (roots, candidate.values, anchor)
+            let roots = roots.expect("the staged anchor came from a selected root");
+            (roots, candidate.values, candidate.donor_sites, anchor)
         };
 
         // All staged edges go backwards, so a reverse pass marks every reachable row. Reuse
@@ -1834,6 +1982,12 @@ impl ConstValueStore {
             .saturating_mul(std::mem::size_of::<ConstValueId>());
         budget.charge_scratch(remap_bytes)?;
         let mut remapped = vec![DEAD; values.len()];
+        let site_prefix = self.donor_sites.len();
+        let site_remap_bytes = donor_sites.len() * std::mem::size_of::<Option<NonZeroU32>>();
+        if site_remap_bytes != 0 {
+            budget.charge_scratch(site_remap_bytes)?;
+        }
+        let mut remapped_sites = vec![None; donor_sites.len()];
         let mark = |remapped: &mut [ConstValueId], id: ConstValueId| {
             if let Some(index) = id.index().checked_sub(prefix_len) {
                 remapped[index] = LIVE;
@@ -1844,12 +1998,20 @@ impl ConstValueStore {
             mark(&mut remapped, root);
         }
         let mut live_count = 0;
+        let mut live_sites = 0;
         for (index, value) in values.iter().enumerate().rev() {
             budget.step()?;
             if remapped[index] == DEAD {
                 continue;
             }
             live_count += 1;
+            if let Some(index) = value
+                .donor_site()
+                .and_then(|site| staged_site_index(site, site_prefix))
+                && remapped_sites[index].replace(NonZeroU32::MIN).is_none()
+            {
+                live_sites += 1;
+            }
             if let Some(payload) = &value.payload {
                 try_visit_payload_children(payload, |child| {
                     budget.step()?;
@@ -1862,14 +2024,31 @@ impl ConstValueStore {
                 mark(&mut remapped, definition);
             }
         }
-        let required = checked_const_value_index(prefix_len, live_count, anchor)
-            .map_err(|error| E::from(ConstValueStoreError::from(error)))?
-            as usize;
+        checked_const_value_index(prefix_len, live_count, anchor)
+            .map_err(ConstValueStoreError::from)?;
+        self.prepare_destinations(live_count, live_sites, budget)?;
+
+        // A live row may inherit another staged row's site even when that row is not promoted.
+        let staged_site_bytes = donor_sites.capacity() * std::mem::size_of::<FoldedSite>();
+        for (site, remapped) in donor_sites.into_iter().zip(&mut remapped_sites) {
+            if remapped.is_some() {
+                self.donor_sites.push(site);
+                *remapped = NonZeroU32::new(self.donor_sites.len() as u32);
+            }
+        }
+        if staged_site_bytes != 0 {
+            budget.release_scratch(staged_site_bytes);
+        }
         let staged_bytes = values.capacity() * std::mem::size_of::<ConstValue>();
-        self.prepare_row_destination(required, budget)?;
         for (index, mut value) in values.into_iter().enumerate() {
             if remapped[index] == DEAD {
                 continue;
+            }
+            if let Some(index) = value
+                .donor_site()
+                .and_then(|site| staged_site_index(site, site_prefix))
+            {
+                value.site_index = remapped_sites[index];
             }
             if let Some(payload) = &mut value.payload {
                 remap_payload_children(payload, |child| {
@@ -1898,7 +2077,8 @@ impl ConstValueStore {
             }
         }
         drop(remapped);
-        budget.release_scratch(remap_bytes);
+        drop(remapped_sites);
+        budget.release_scratch(remap_bytes + site_remap_bytes);
         Ok(Some(roots))
     }
 
@@ -1997,49 +2177,36 @@ impl ConstValueStore {
         Ok(())
     }
 
-    fn row_destination(&self, required: usize) -> ConstRowDestination {
-        let capacity = self.values.capacity();
-        let growing = required > capacity;
-        let target = if growing {
-            staged_row_capacity(capacity, required)
-        } else {
-            capacity
-        };
-        let row = std::mem::size_of::<ConstValue>();
-        ConstRowDestination {
-            target,
-            grows: growing,
-            spare_bytes: (target - required) * row,
-            overlap_bytes: if growing { capacity * row } else { 0 },
-        }
-    }
-
     pub(crate) fn next_row_growth(&self) -> Option<ConstRowDestination> {
         (self.values.len() == self.values.capacity())
-            .then(|| self.row_destination(self.values.len() + 1))
+            .then(|| ConstRowDestination::for_append(&self.values, 1))
     }
 
-    fn reserve_row_destination(&mut self, destination: ConstRowDestination) -> bool {
-        if destination.target == self.values.capacity() {
-            return false;
-        }
-        self.values
-            .reserve_exact(destination.target - self.values.len());
-        debug_assert_eq!(self.values.capacity(), destination.target);
-        true
-    }
-
-    fn prepare_row_destination<E>(
+    fn prepare_destinations<E>(
         &mut self,
-        required: usize,
+        rows: usize,
+        sites: usize,
         budget: &mut impl StagedValueBudget<E>,
     ) -> Result<(), E> {
-        let destination = self.row_destination(required);
-        let live_bytes = (required - self.values.len()) * std::mem::size_of::<ConstValue>();
-        budget.prepare_destination(&mut self.row_spare, live_bytes, destination)?;
-        if self.reserve_row_destination(destination) {
-            budget.release_scratch(destination.overlap_bytes);
-        }
+        let row_geometry = ConstRowDestination::for_append(&self.values, rows);
+        let site_geometry = ConstRowDestination::for_append(&self.donor_sites, sites);
+        let mut destinations = [
+            StagedDestination {
+                geometry: row_geometry,
+                live_bytes: rows * std::mem::size_of::<ConstValue>(),
+                previous_spare: &mut self.row_spare,
+            },
+            StagedDestination {
+                geometry: site_geometry,
+                live_bytes: sites * std::mem::size_of::<FoldedSite>(),
+                previous_spare: &mut self.donor_site_spare,
+            },
+        ];
+        let start = usize::from(rows == 0);
+        let end = destinations.len() - usize::from(sites == 0);
+        budget.prepare_destinations(&mut destinations[start..end])?;
+        row_geometry.reserve(&mut self.values);
+        site_geometry.reserve(&mut self.donor_sites);
         Ok(())
     }
 
@@ -2192,7 +2359,7 @@ impl ConstValueStore {
             .map_err(ConstValueStoreError::from)?;
         let index = checked_const_value_index(self.values.len(), 0, metadata.span)
             .map_err(ConstValueStoreError::from)?;
-        self.prepare_row_destination(self.values.len() + 1, budget)?;
+        self.prepare_destinations(1, 0, budget)?;
         let id = ConstValueId(index);
         self.values.push(self.owned_row(id, metadata, payload));
         Ok(id)
@@ -2210,14 +2377,58 @@ impl ConstValueStore {
         })
     }
 
-    /// Drop the spans of every value from `first` on, which an imported body authored.
-    ///
-    /// A span names its source by a boundary-local ID, and a value keeps no boundary. Once such a
-    /// value reaches this module, its span would point into an unrelated local file.
-    pub(crate) fn forget_imported_spans(&mut self, first: usize) {
-        for value in &mut self.values[first..] {
-            value.metadata.span = None;
+    /// Qualify newly authored spans before returning to a different source domain.
+    /// A nested callee has already detached its own spans.
+    pub(crate) fn detach_imported_spans<E: From<ConstValueStoreError>>(
+        &mut self,
+        first: usize,
+        donor: &FrozenIdentityHandle,
+        budget: &mut impl StagedValueBudget<E>,
+    ) -> Result<(), E> {
+        let Some(owner) = donor.shared_domain() else {
+            self.clear_imported_spans(first);
+            return Ok(());
+        };
+        let count = self.values[first..]
+            .iter()
+            .filter(|value| value.authored_since(first))
+            .count();
+        if count != 0 {
+            checked_const_value_index(self.donor_sites.len(), count, None)
+                .map_err(ConstValueStoreError::from)?;
+            self.prepare_destinations(0, count, budget)?;
         }
+        for value in &mut self.values[first..] {
+            if value.authored_since(first) {
+                self.donor_sites.push(FoldedSite {
+                    owner: Some(Arc::clone(owner)),
+                    span: value.metadata.span.take().expect("authored span"),
+                });
+                value.site_index = NonZeroU32::new(self.donor_sites.len() as u32);
+            }
+        }
+        Ok(())
+    }
+
+    /// A failed foreign execution publishes no donor sites. Rows already referenced by
+    /// prepared expressions must not keep spans that look local to the consumer.
+    pub(crate) fn clear_imported_spans(&mut self, first: usize) {
+        for value in &mut self.values[first..] {
+            if value.authored_since(first) {
+                value.metadata.span = None;
+                value.site_index = None;
+            }
+        }
+    }
+
+    pub(crate) fn occurrence_site(&self, value: &ConstValue) -> Option<FoldedSite> {
+        if let Some(index) = value.donor_site() {
+            return Some(self.donor_sites[index.get() as usize - 1].clone());
+        }
+        value
+            .metadata
+            .span
+            .map(|span| FoldedSite { owner: None, span })
     }
 
     /// Number of values visible in this store.
@@ -2321,9 +2532,10 @@ impl ConstValueStore {
             payload: payload.cloned(),
             shared_allocation: stored.shared_allocation,
             structural: stored.structural,
+            site_index: stored.copied_site_index(id),
         };
         if let Some(destination) = destination {
-            self.reserve_row_destination(destination);
+            destination.reserve(&mut self.values);
         }
         self.push_value(row);
         Ok(ConstValueId(index))
@@ -3106,8 +3318,8 @@ impl ConstValueStore {
             id,
             &mut FoldScratch::new(),
             None,
-            &mut |metadata, event| match event {
-                ConstValueGraphVisit::Value { visit, .. } => visitor(metadata, visit),
+            &mut |value, event| match event {
+                ConstValueGraphVisit::Value { visit, .. } => visitor(&value.metadata, visit),
                 ConstValueGraphVisit::Reference(_) => {
                     unreachable!("tree fold expands every occurrence")
                 }
@@ -3119,7 +3331,7 @@ impl ConstValueStore {
     pub(crate) fn fold_value_graph<T, E>(
         &self,
         id: ConstValueId,
-        visitor: &mut impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
+        visitor: &mut impl FnMut(&ConstValue, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<InfrastructureFailure>,
@@ -3135,7 +3347,7 @@ impl ConstValueStore {
     pub(crate) fn fold_value_graph_roots<T, E>(
         &self,
         roots: &[ConstValueId],
-        mut visitor: impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
+        mut visitor: impl FnMut(&ConstValue, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
     ) -> impl Iterator<Item = Result<T, E>>
     where
         E: From<InfrastructureFailure>,
@@ -3160,7 +3372,7 @@ impl ConstValueStore {
         root: ConstValueId,
         scratch: &mut FoldScratch<'a, T>,
         mut graph: Option<&mut GraphFold<'_>>,
-        visitor: &mut impl FnMut(&ConstValueMetadata, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
+        visitor: &mut impl FnMut(&ConstValue, ConstValueGraphVisit<'_, T>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<InfrastructureFailure>,
@@ -3288,8 +3500,7 @@ impl ConstValueStore {
                         None
                     };
                     if let Some(index) = reference {
-                        let mapped =
-                            visitor(&value.metadata, ConstValueGraphVisit::Reference(index))?;
+                        let mapped = visitor(value, ConstValueGraphVisit::Reference(index))?;
                         if work.is_empty() {
                             return Ok(mapped);
                         }
@@ -3391,7 +3602,7 @@ impl ConstValueStore {
                 }
             });
             let mapped = visitor(
-                &value.metadata,
+                value,
                 ConstValueGraphVisit::Value {
                     visit,
                     definition,

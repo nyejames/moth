@@ -2,8 +2,9 @@
 
 use moth::builder::{
     BuildArtifacts, BuildContext, BuildProfile, BuildRequest, BuilderDefinition,
-    BuilderDefinitionDraft, CompiledProject, Error, ErrorKind, HostPackage, ProjectBuilder,
-    Settings, SourcePackage, build_project,
+    BuilderDefinitionDraft, CompiledProject, EntryDestination, EntryType, Error, ErrorKind,
+    FixedScalar, HostPackage, ProjectBuilder, ResourceOrigin, Settings, SourcePackage,
+    StaticTypeKind, StaticValue, StaticValueKind, TextPiece, build_project, check_project,
 };
 use moth::host::{HostFunction, HostType};
 use std::cell::{Cell, RefCell};
@@ -151,23 +152,30 @@ fn external_crate_must_register_packages_below_the_builder_namespace_root() {
         .expect("an explicit custom builder group is a valid host package location");
 }
 
-/// Accepts any project, records that `build` ran and requires the package facade.
+/// Requires a package facade even when the project has no entry.
 struct PackageFacadeBuilder {
     build_ran: Cell<bool>,
 }
 
 impl ProjectBuilder for PackageFacadeBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
     }
 
+    fn validate(&self, project: &CompiledProject) -> Result<(), Error> {
+        project.require_package()?;
+        Ok(())
+    }
+
     fn build(
         &self,
-        project: &CompiledProject,
+        _: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.build_ran.set(true);
-        project.require_package()?;
         Ok(BuildArtifacts::new())
     }
 }
@@ -200,6 +208,237 @@ fn write_project(project_root: &Path, page_source: &str, with_facade: bool) {
     }
 }
 
+/// Keeps borrowed values inside the SDK callback and returns only owned artefacts.
+struct ContentBuilder<F>(F);
+
+impl<F: Fn(&CompiledProject) -> BuildArtifacts> ProjectBuilder for ContentBuilder<F> {
+    type Validated = ();
+
+    fn definition(&self) -> Result<BuilderDefinition, Error> {
+        let integer = EntryType::FixedScalar(FixedScalar::I32);
+        BuilderDefinition::new("game")
+            .entry_destination(
+                "rows",
+                EntryDestination::sequence(EntryType::Collection(Box::new(integer.clone()))),
+            )
+            .entry_destination(
+                "groups",
+                EntryDestination::sequence(EntryType::Collection(Box::new(EntryType::Collection(
+                    Box::new(integer.clone()),
+                )))),
+            )
+            .entry_destination("scores", EntryDestination::sequence(integer.clone()))
+            .entry_destination("start", EntryDestination::value(integer))
+            .entry_destination("unused", EntryDestination::collected_text())
+            .finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn build(
+        &self,
+        project: &CompiledProject,
+        (): Self::Validated,
+        _context: &mut BuildContext,
+    ) -> Result<BuildArtifacts, Error> {
+        Ok((self.0)(project))
+    }
+}
+
+fn read_content(source: &str, read: impl Fn(&CompiledProject)) {
+    let directory = tempfile::tempdir().unwrap();
+    write_project(directory.path(), source, false);
+    let builder = ContentBuilder(|project: &CompiledProject| {
+        read(project);
+        BuildArtifacts::new()
+    });
+    build_project(&builder, BuildRequest::new(directory.path())).unwrap();
+}
+
+fn read_integer(value: StaticValue<'_>) -> i64 {
+    let StaticValueKind::FixedScalar(number) = value.kind() else {
+        panic!("expected a fixed-width integer");
+    };
+    assert_eq!(number.scalar(), FixedScalar::I32);
+    number.as_i64().unwrap()
+}
+
+#[test]
+fn matching_paths_and_ranges_do_not_authorise_cross_compilation_diagnostics() {
+    let directory = tempfile::tempdir().unwrap();
+    write_project(directory.path(), PAGE_SOURCE, false);
+    let request = BuildRequest::new(directory.path());
+
+    // Keep both compilations alive so the same file and span have distinct owners.
+    let outer = ContentBuilder(|first: &CompiledProject| {
+        let primary = first.entries().next().unwrap().fragments().next().unwrap();
+        let primary = primary.site().unwrap();
+        let inner = ContentBuilder(|second: &CompiledProject| {
+            let related = second.entries().next().unwrap().fragments().next().unwrap();
+            let related = related.site().unwrap();
+            assert_eq!(primary.path(), related.path());
+            assert_eq!(primary.byte_range(), related.byte_range());
+
+            let error = Error::build_with_related("conflict", primary, [related]);
+            assert_eq!(error.kind(), ErrorKind::Build);
+            assert!(error.primary_site().is_none());
+            assert!(error.related_sites().is_empty());
+            BuildArtifacts::new()
+        });
+        build_project(&inner, request.clone()).unwrap();
+        BuildArtifacts::new()
+    });
+    build_project(&outer, request.clone()).unwrap();
+}
+
+#[test]
+fn ordered_contributions_keep_the_wrapper_empty_sequence_and_runtime_position() {
+    read_content(
+        r#"panel #= [:Heading: [from start]]
+caption #= [in start:Local heading]
+rounds #= [9, 4]
+[panel, caption]
+[in scores, []]
+$runtime
+[:between]
+[in scores, loop rounds |score|: [score]]
+[in start, 3]
+"#,
+        |project| {
+            let mut entries = project.entries();
+            assert_eq!(entries.len(), 1);
+            let entry = entries.next().unwrap();
+            assert!(entry.source_path().ends_with("@entry.moth"));
+            assert_eq!(entry.runtime_fragment_count(), 1);
+            let fragments = entry.fragments().collect::<Vec<_>>();
+            assert_eq!(
+                fragments
+                    .iter()
+                    .map(|part| (part.destination(), part.runtime_insertion_index()))
+                    .collect::<Vec<_>>(),
+                [
+                    (None, 0),
+                    (Some("scores"), 0),
+                    (Some("scores"), 1),
+                    (Some("start"), 1)
+                ]
+            );
+            assert!(
+                fragments[0]
+                    .text()
+                    .unwrap()
+                    .pieces()
+                    .eq([TextPiece::Text("Heading: Local heading")])
+            );
+            assert_eq!(
+                fragments[1]
+                    .typed_value()
+                    .unwrap()
+                    .elements()
+                    .unwrap()
+                    .len(),
+                0
+            );
+            assert!(
+                fragments[2]
+                    .typed_value()
+                    .unwrap()
+                    .elements()
+                    .unwrap()
+                    .map(read_integer)
+                    .eq([9, 4])
+            );
+            assert_eq!(read_integer(fragments[3].typed_value().unwrap()), 3);
+        },
+    );
+}
+
+#[test]
+fn aliasing_parents_reach_the_same_inline_collection_but_not_a_scalar_allocation() {
+    read_content(
+        r#"groups_of_rows #{  -> [[[I32]]]:
+    parent ~= [[5]]
+    return [parent, parent, [[5]]]
+}
+[in groups, groups_of_rows()]
+"#,
+        |project| {
+            let fragment = project
+                .entries()
+                .next()
+                .unwrap()
+                .fragments()
+                .next()
+                .unwrap();
+            let mut groups = fragment.typed_value().unwrap().elements().unwrap();
+            let parent = groups.next().unwrap();
+            let alias = groups.next().unwrap();
+            let independent = groups.next().unwrap();
+            assert!(parent.shares_allocation(alias).unwrap());
+            let left = parent.elements().unwrap().next().unwrap();
+            let right = alias.elements().unwrap().next().unwrap();
+            let equal = independent.elements().unwrap().next().unwrap();
+            assert!(left.shares_allocation(right).unwrap());
+            assert!(!left.shares_allocation(equal).unwrap());
+            let scalar = left.elements().unwrap().next().unwrap();
+            assert!(
+                !scalar
+                    .shares_allocation(right.elements().unwrap().next().unwrap())
+                    .unwrap()
+            );
+        },
+    );
+}
+
+#[test]
+fn reverse_graph_reads_resolve_local_sharing_but_not_equal_keys_in_other_roots() {
+    const GRAPH: &str = r#"paired #{item I32  -> [[I32]]:
+    child ~= [item]
+    return [child, child, [item]]
+}
+[in rows, paired(7)]
+[in rows, paired(8)]
+"#;
+    read_content(GRAPH, |project| {
+        let mut fragments = project.entries().next().unwrap().fragments();
+        let first = fragments.next().unwrap();
+        let second = fragments.next().unwrap();
+        let mut rows = first.typed_value().unwrap().elements().unwrap().rev();
+        let distinct = rows.next().unwrap();
+        let alias = rows.next().unwrap();
+        assert!(alias.elements().unwrap().map(read_integer).eq([7]));
+        let original = rows.next().unwrap();
+        assert!(alias.shares_allocation(original).unwrap());
+        assert!(!alias.shares_allocation(distinct).unwrap());
+
+        let next = second
+            .typed_value()
+            .unwrap()
+            .elements()
+            .unwrap()
+            .nth(1)
+            .unwrap();
+        assert!(next.elements().unwrap().map(read_integer).eq([8]));
+        assert!(!alias.shares_allocation(next).unwrap());
+
+        read_content(GRAPH, |other| {
+            let fragment = other.entries().next().unwrap().fragments().next().unwrap();
+            let foreign = fragment
+                .typed_value()
+                .unwrap()
+                .elements()
+                .unwrap()
+                .next()
+                .unwrap();
+            let error = alias.shares_allocation(foreign).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Build);
+            assert!(error.to_string().contains("different compilations"));
+        });
+    });
+}
+
 /// Records the profile observed when the public driver reaches `build`.
 ///
 /// WHAT: stores the profile provided through `BuildContext`.
@@ -209,13 +448,20 @@ struct ProfileRecordingBuilder {
 }
 
 impl ProjectBuilder for ProfileRecordingBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.observed_profile.set(Some(context.profile()));
@@ -283,7 +529,10 @@ fn external_builder_builds_facade_only_project_without_entry() {
         build_ran: Cell::new(false),
     };
 
-    build_project(&builder, BuildRequest::new(project_dir.path()))
+    let request = BuildRequest::new(project_dir.path());
+    check_project(&builder, request.clone()).expect("a package facade alone should check");
+    assert!(!builder.build_ran.get());
+    build_project(&builder, request)
         .expect("a project with only a package facade should build through the SDK");
 
     assert!(
@@ -300,13 +549,12 @@ fn external_builder_without_facade_returns_build_error() {
         build_ran: Cell::new(false),
     };
 
-    let error = build_project(&builder, BuildRequest::new(project_dir.path()))
-        .expect_err("project without a package facade should fail the build");
+    let request = BuildRequest::new(project_dir.path());
+    let checked = check_project(&builder, request.clone()).expect_err("missing package facade");
+    let error = build_project(&builder, request).expect_err("missing package facade");
 
-    assert!(
-        builder.build_ran.get(),
-        "a project without a facade or entry must still reach ProjectBuilder::build"
-    );
+    assert_eq!(checked, error);
+    assert!(!builder.build_ran.get());
     assert_eq!(error.kind(), ErrorKind::Build);
     assert!(error.to_string().contains("@package.moth"), "{error}");
 }
@@ -322,10 +570,7 @@ fn external_builder_requires_a_package_facade_for_entry_projects() {
     let error = build_project(&builder, BuildRequest::new(project_dir.path()))
         .expect_err("an entry-only project should fail require_package");
 
-    assert!(
-        builder.build_ran.get(),
-        "an entry project without a facade must still reach ProjectBuilder::build"
-    );
+    assert!(!builder.build_ran.get());
     assert_eq!(error.kind(), ErrorKind::Build);
     assert!(error.to_string().contains("@package.moth"), "{error}");
 }
@@ -368,13 +613,20 @@ struct RecordingBuildBuilder {
 }
 
 impl ProjectBuilder for RecordingBuildBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.build_ran.set(true);
@@ -388,15 +640,52 @@ struct UiPackageBuilder {
 }
 
 impl ProjectBuilder for UiPackageBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game")
             .source_package(SourcePackage::new("@builder/game/ui").from_dir(&self.ui_root))
+            .entry_destination("title", EntryDestination::collected_text())
+            .entry_destination(
+                "scores",
+                EntryDestination::sequence(EntryType::FixedScalar(FixedScalar::I32)),
+            )
+            .entry_destination(
+                "whole_scores",
+                EntryDestination::value(EntryType::Collection(Box::new(EntryType::FixedScalar(
+                    FixedScalar::I32,
+                )))),
+            )
+            .entry_destination(
+                "badge",
+                EntryDestination::value(EntryType::exported("@builder/game/ui", "Badge")?),
+            )
+            .entry_destination(
+                "messages",
+                EntryDestination::sequence(EntryType::exported("@builder/game/ui", "Message")?),
+            )
+            .entry_destination(
+                "ordinary",
+                EntryDestination::value(EntryType::exported("@builder/game/ui", "MaybeMessage")?),
+            )
+            .entry_destination(
+                "notice",
+                EntryDestination::value(EntryType::Optional(Box::new(EntryType::exported(
+                    "@builder/game/ui",
+                    "MaybeMessage",
+                )?))),
+            )
             .finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         Ok(BuildArtifacts::new())
@@ -407,13 +696,20 @@ impl ProjectBuilder for UiPackageBuilder {
 struct NoPackageBuilder;
 
 impl ProjectBuilder for NoPackageBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         Ok(BuildArtifacts::new())
@@ -518,6 +814,8 @@ fn minimal_sdk_builder_compiles_mtf_file_values_without_kind_selection() {
 struct ByteParameterBuilder;
 
 impl ProjectBuilder for ByteParameterBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game")
             .host_package(
@@ -527,9 +825,14 @@ impl ProjectBuilder for ByteParameterBuilder {
             .finish()
     }
 
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         Ok(BuildArtifacts::new())
@@ -644,6 +947,602 @@ fn builder_registered_support_only_source_package_publishes_its_support_interfac
     build_project(&builder, BuildRequest::new(project_dir.path())).expect(
         "a builder-registered support-only package should publish its support interface and import",
     );
+}
+
+struct UiInspector<F>(UiPackageBuilder, F);
+
+impl<F: Fn(&CompiledProject) -> Result<(), Error>> ProjectBuilder for UiInspector<F> {
+    type Validated = ();
+
+    fn definition(&self) -> Result<BuilderDefinition, Error> {
+        self.0.definition()
+    }
+
+    fn validate(&self, project: &CompiledProject) -> Result<(), Error> {
+        (self.1)(project)
+    }
+
+    fn build(
+        &self,
+        _: &CompiledProject,
+        (): Self::Validated,
+        _: &mut BuildContext,
+    ) -> Result<BuildArtifacts, Error> {
+        Ok(BuildArtifacts::new())
+    }
+}
+
+fn inspect_ui(ui: &Path, source: &str, inspect: impl Fn(&CompiledProject) -> Result<(), Error>) {
+    let project = tempfile::tempdir().unwrap();
+    write_project(project.path(), source, false);
+    let builder = UiInspector(
+        UiPackageBuilder {
+            ui_root: ui.to_owned(),
+        },
+        inspect,
+    );
+    build_project(&builder, BuildRequest::new(project.path())).unwrap();
+}
+
+#[test]
+fn child_module_sites_survive_a_shared_aggregate_return() {
+    let project = tempfile::tempdir().unwrap();
+    write_project(
+        project.path(),
+        "@child scores, rows\n[in scores, scores]\n[in rows, rows()]\n",
+        false,
+    );
+    let child = project.path().join("child");
+    fs::create_dir(&child).unwrap();
+    let module = child.join("@mod.moth");
+    let source = r#"$export
+scores #= [71]
+
+$export
+rows #{ -> [[I32]]:
+    row ~= [81, 83]
+    return [row, row]
+}
+"#;
+    fs::write(&module, source).unwrap();
+    let module = module.canonicalize().unwrap();
+    let reader = ContentBuilder(|project: &CompiledProject| {
+        let mut fragments = project.entries().next().unwrap().fragments();
+        let scores = fragments.next().unwrap();
+        let score = scores
+            .typed_value()
+            .unwrap()
+            .elements()
+            .unwrap()
+            .next()
+            .unwrap();
+        assert_eq!(read_integer(score), 71);
+        let site = score.site().expect("child constant");
+        assert_eq!(site.path(), Some(module.as_path()));
+        assert_eq!(&source[site.byte_range()], "71");
+        assert!(site.same_site(scores.element_site(0).unwrap()).unwrap());
+        let rows = fragments.next().unwrap();
+        let mut items = rows.typed_value().unwrap().elements().unwrap();
+        assert_eq!(items.len(), 2);
+        let first = items.next().unwrap();
+        let second = items.next().unwrap();
+        assert!(first.shares_allocation(second).unwrap());
+        for (index, row) in [first, second].into_iter().enumerate() {
+            let site = row.site().expect("row returned from the child helper");
+            assert_eq!(site.path(), Some(module.as_path()));
+            assert!(site.same_site(rows.element_site(index).unwrap()).unwrap());
+            assert!(row.elements().unwrap().map(read_integer).eq([81, 83]));
+        }
+        BuildArtifacts::new()
+    });
+    build_project(&reader, BuildRequest::new(project.path())).unwrap();
+}
+
+#[test]
+fn folded_entry_elements_keep_their_producing_source() {
+    let ui = tempfile::tempdir().unwrap();
+    let provider = r#"$export
+captured #= [17, 29]
+
+$export
+score_table #= (scores = [41, 43])
+
+$export
+scores_from_helper #{
+    -> [I32]
+:
+    return captured
+}
+
+$export
+constructed_scores #{
+    -> [I32]
+:
+    return [53, 59]
+}
+
+$export
+defaulted #[I32] = [:[from items [I32] = [61, 67]]]
+
+$export
+supplied #{values [I32] = [73, 79] -> [I32]:
+    return values
+}
+
+$export
+selected #{enabled Bool, item I32 -> [I32]:
+    chosen = if enabled then item else 0
+    return [chosen]
+}
+"#;
+    let provider_path = ui.path().join("@package.moth");
+    fs::write(&provider_path, provider).unwrap();
+    let provider_path = provider_path.canonicalize().unwrap();
+    let source = r#"@builder/game/ui captured, score_table, scores_from_helper, constructed_scores, defaulted, supplied, selected
+$config
+enabled #Bool = true
+[in scores, scores_from_helper()]
+[in scores, [17, 29]]
+[in scores, captured]
+[in scores, score_table.scores]
+[in scores, constructed_scores()]
+[in scores, [defaulted:]]
+[in scores, supplied()]
+[in scores, selected(enabled, 89)]
+"#;
+    inspect_ui(ui.path(), source, |project| {
+        let entry = project.entries().next().unwrap();
+        let expected = [
+            (true, [17, 29]),
+            (false, [17, 29]),
+            (true, [17, 29]),
+            (true, [41, 43]),
+            (true, [53, 59]),
+            (true, [61, 67]),
+            (true, [73, 79]),
+        ];
+        let mut fragments = entry.fragments();
+        let selected = fragments.next_back().unwrap();
+        let mut values = selected.typed_value().unwrap().elements().unwrap();
+        assert_eq!(values.len(), 1);
+        let selected = values.next().unwrap();
+        assert_eq!(read_integer(selected), 89);
+        let site = selected.site().expect("the caller supplied this argument");
+        assert_eq!(site.path(), Some(entry.source_path()));
+        assert_eq!(&source[site.byte_range()], "89");
+        assert_eq!(fragments.len(), expected.len());
+        for ((is_provider, expected), fragment) in expected.into_iter().zip(fragments) {
+            let (path, text) = if is_provider {
+                (provider_path.as_path(), provider)
+            } else {
+                (entry.source_path(), source)
+            };
+            let insert = fragment.site().expect("consumer insert");
+            assert_eq!(insert.path(), Some(entry.source_path()));
+            let sequence = fragment.typed_value().unwrap();
+            let site = sequence.site().expect("composed sequence site");
+            assert_eq!(site.path(), Some(entry.source_path()));
+            assert_eq!(&source[site.byte_range()], "[");
+            assert_eq!(site.byte_range().end, insert.byte_range().start);
+            let values = sequence.elements().unwrap();
+            assert_eq!(values.len(), expected.len());
+            for (index, (value, expected)) in values.zip(expected).enumerate().rev() {
+                assert_eq!(read_integer(value), expected);
+                let site = value.site().expect("folded occurrence site");
+                assert_eq!(site.path(), Some(path));
+                assert_eq!(&text[site.byte_range()], expected.to_string());
+                let element_site = fragment.element_site(index).expect("sequence element site");
+                assert!(site.same_site(element_site)?);
+            }
+            assert!(fragment.element_site(expected.len()).is_none());
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn whole_fixed_text_keeps_the_declaring_package_site() {
+    let ui = tempfile::tempdir().unwrap();
+    let provider = "$export\nBadge as [4 Char]\n$export\ncode #Badge = \"AB\"\n";
+    let file = ui.path().join("@package.moth");
+    fs::write(&file, provider).unwrap();
+    let provider_path = file.canonicalize().unwrap();
+    inspect_ui(
+        ui.path(),
+        "@builder/game/ui code\n[in badge, code]\n",
+        |project| {
+            let entry = project.entries().next().unwrap();
+            let fragment = entry.fragments().next().unwrap();
+            let value = fragment.typed_value().unwrap();
+            let site = value.site().expect("fixed collection origin");
+            assert_eq!(site.path(), Some(provider_path.as_path()));
+            let chars: String = value
+                .elements()
+                .unwrap()
+                .map(|element| {
+                    let StaticValueKind::Char(character) = element.kind() else {
+                        panic!("expected a fixed-capacity character collection");
+                    };
+                    character
+                })
+                .collect();
+            assert_eq!(chars, "AB");
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn whole_entry_collections_keep_their_producing_source() {
+    let ui = tempfile::tempdir().unwrap();
+    let provider = "$export\ncaptured #= [17, 29]\n\n$export\nempty_scores #[I32] = []\n";
+    let provider_path = ui.path().join("@package.moth");
+    fs::write(&provider_path, provider).unwrap();
+    let provider_path = provider_path.canonicalize().unwrap();
+
+    let cases: [(&str, &[i64], Option<&str>); 3] = [
+        ("[in whole_scores, captured]", &[17, 29], Some("[17, 29]")),
+        ("[in whole_scores, empty_scores]", &[], Some("[]")),
+        ("[in whole_scores:[captured]]", &[17, 29], None),
+    ];
+    for (insert, expected, literal) in cases {
+        let source = format!("@builder/game/ui captured, empty_scores\n{insert}\n");
+        inspect_ui(ui.path(), &source, |project| {
+            let entry = project.entries().next().unwrap();
+            let mut fragments = entry.fragments();
+            let fragment = fragments
+                .next()
+                .expect("one supplied value, even when empty");
+            assert_eq!(fragment.destination(), Some("whole_scores"));
+            assert!(fragments.next().is_none());
+            let insert_site = fragment.site().expect("consumer insert site");
+            assert_eq!(insert_site.path(), Some(entry.source_path()));
+
+            let value = fragment.typed_value().expect("single collection value");
+            let site = value.site().expect("root collection site");
+            let (path, opening) = if let Some(literal) = literal {
+                (provider_path.as_path(), provider.find(literal).unwrap())
+            } else {
+                (entry.source_path(), source.find(insert).unwrap())
+            };
+            assert_eq!(site.path(), Some(path));
+            assert_eq!(site.byte_range(), opening..opening + 1);
+
+            let elements = value.elements().expect("ordered collection");
+            assert_eq!(elements.len(), expected.len());
+            for (index, (member, &score)) in elements.zip(expected).enumerate() {
+                assert_eq!(read_integer(member), score);
+                let member_site = member.site().expect("donor element site");
+                assert_eq!(member_site.path(), Some(provider_path.as_path()));
+                assert_eq!(&provider[member_site.byte_range()], score.to_string());
+                assert!(member_site.same_site(fragment.element_site(index).unwrap())?);
+            }
+            assert!(fragment.element_site(expected.len()).is_none());
+            Ok(())
+        });
+    }
+}
+
+#[test]
+fn identically_named_bounds_in_separate_modules_are_distinct() {
+    let ui = tempfile::tempdir().unwrap();
+    for module in ["left", "right"] {
+        let root = ui.path().join(module);
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("@mod.moth"),
+            r#"$export
+DISPLAY_TEXT = {
+    display {This -> String}
+}
+
+$export
+Label = (text String)
+
+display {this Label  -> String:
+    return this.text
+}
+
+Label must DISPLAY_TEXT
+
+$export
+Box type T is DISPLAY_TEXT = (value T)
+"#,
+        )
+        .unwrap();
+    }
+    fs::write(
+        ui.path().join("@package.moth"),
+        r#"$export
+@left Box as LeftBox, Label as LeftLabel, DISPLAY_TEXT as LEFT_TEXT
+$export
+@right Box as RightBox, Label as RightLabel, DISPLAY_TEXT as RIGHT_TEXT
+
+$export
+Message = (left LeftBox of LeftLabel, right RightBox of RightLabel)
+"#,
+    )
+    .unwrap();
+    inspect_ui(ui.path(), "[in messages, []]\n", |project| {
+        let fragment = project
+            .entries()
+            .next()
+            .unwrap()
+            .fragments()
+            .next()
+            .unwrap();
+        let StaticTypeKind::Collection { element, .. } = fragment.value_type().unwrap().kind()
+        else {
+            panic!("sequence")
+        };
+        let StaticTypeKind::Custom(schema) = element.kind() else {
+            panic!("message")
+        };
+        let mut bounds = schema.fields().map(|field| {
+            let StaticTypeKind::Custom(container) = field.field_type().kind() else {
+                panic!("box")
+            };
+            container
+                .parameters()
+                .next()
+                .unwrap()
+                .bounds()
+                .next()
+                .unwrap()
+        });
+        let left = bounds.next().unwrap();
+        let right = bounds.next().unwrap();
+        assert_eq!(left.name(), Some("DISPLAY_TEXT"));
+        assert_eq!(left.name(), right.name());
+        assert_eq!(left.package_name(), right.package_name());
+        assert_ne!(left.module_path(), right.module_path());
+        assert!(!left.same_bound(right)?);
+        inspect_ui(ui.path(), "[in messages, []]\n", |other| {
+            let part = other.entries().next().unwrap().fragments().next().unwrap();
+            let StaticTypeKind::Collection { element, .. } = part.value_type().unwrap().kind()
+            else {
+                panic!("sequence")
+            };
+            let StaticTypeKind::Custom(schema) = element.kind() else {
+                panic!("message")
+            };
+            let field = schema.fields().next().unwrap();
+            let StaticTypeKind::Custom(container) = field.field_type().kind() else {
+                panic!("box")
+            };
+            let foreign = container
+                .parameters()
+                .next()
+                .unwrap()
+                .bounds()
+                .next()
+                .unwrap();
+            assert_eq!(
+                left.same_bound(foreign).unwrap_err().kind(),
+                ErrorKind::Build
+            );
+            Ok(())
+        });
+        Ok(())
+    });
+}
+
+/// The field name and the insert belong to different source databases, even if both files
+/// received the same local ID. An unselected alternative has a schema but no value.
+#[test]
+fn schema_keeps_declared_alternatives_defaults_and_the_defining_package_site() {
+    let ui = tempfile::tempdir().unwrap();
+    fs::write(ui.path().join("@package.moth"), "$export\n@impl Message\n").unwrap();
+    fs::write(
+        ui.path().join("impl.moth"),
+        r#"shared_rows #{  -> [[I32]]:
+    row ~= [3]
+    return [row, row]
+}
+
+Message = (: Heading = (title String = "Default"), Other = (code I32, rows [[I32]] = shared_rows()))
+"#,
+    )
+    .unwrap();
+    inspect_ui(
+        ui.path(),
+        r#"@builder/game/ui Message as Note
+[in messages, []]
+[in messages, [Note::Heading("Override"), Note::Heading()]]
+"#,
+        |project| {
+            let entry = project.entries().next().unwrap();
+            let mut fragments = entry.fragments();
+            let empty = fragments.next().unwrap();
+            let full = fragments.next().unwrap();
+            let ty = empty.value_type().unwrap();
+            assert!(ty.same_type(full.value_type().unwrap())?);
+            let StaticTypeKind::Collection {
+                element,
+                capacity: None,
+            } = ty.kind()
+            else {
+                panic!("expected a growable collection");
+            };
+            let StaticTypeKind::Custom(schema) = element.kind() else {
+                panic!("expected a published choice");
+            };
+            assert_eq!(schema.name(), Some("Message"));
+            assert_eq!(schema.package_name(), "builder/game/ui");
+            assert!(
+                schema
+                    .variants()
+                    .map(|variant| variant.name())
+                    .eq(["Heading", "Other"])
+            );
+            let title = schema.variants().next().unwrap().fields().next().unwrap();
+            assert_eq!(title.name(), "title");
+            assert!(matches!(title.field_type().kind(), StaticTypeKind::Text));
+            let default = title.default_value().unwrap();
+            let StaticValueKind::Text(text) = default.kind() else {
+                panic!("expected a string default");
+            };
+            assert!(text.pieces().eq([TextPiece::Text("Default")]));
+            let declaration = title.declaration_site().expect("provider binding");
+            let path = declaration.path().unwrap();
+            assert_eq!(path, ui.path().join("impl.moth").canonicalize().unwrap());
+            let provider = fs::read_to_string(path).unwrap();
+            assert_eq!(&provider[declaration.byte_range()], "title");
+            let default_site = default.site().expect("provider default expression");
+            assert_eq!(default_site.path(), Some(path));
+            assert_eq!(&provider[default_site.byte_range()], r#""Default""#);
+            let insert = full.site().expect("consumer insert");
+            assert_eq!(insert.path(), Some(entry.source_path()));
+            assert!(!insert.same_site(declaration)?);
+            let error =
+                Error::build_with_related("unsupported field", insert, [declaration, default_site]);
+            let primary = error.primary_site().unwrap();
+            assert_eq!(primary.path(), insert.path());
+            assert_eq!(primary.byte_range(), insert.byte_range());
+            let [field, expression] = error.related_sites() else {
+                panic!("expected the declaration followed by its default");
+            };
+            assert_eq!(field.path(), Some(path));
+            assert_eq!(field.byte_range(), declaration.byte_range());
+            assert_eq!(expression.path(), Some(path));
+            assert_eq!(expression.byte_range(), default_site.byte_range());
+            assert!(empty.element_site(0).is_none());
+            let rows = schema.variants().nth(1).unwrap().fields().nth(1).unwrap();
+            let mut defaults = rows.default_value().unwrap().elements().unwrap().rev();
+            let last = defaults.next().unwrap();
+            let first = defaults.next().unwrap();
+            assert!(last.shares_allocation(first)?);
+            assert!(defaults.next().is_none());
+            for row in [last, first] {
+                let mut values = row.elements().unwrap();
+                assert_eq!(values.len(), 1);
+                let value = values.next().unwrap();
+                assert_eq!(read_integer(value), 3);
+                let site = value.site().expect("producer of shared row member");
+                assert_eq!(site.path(), Some(path));
+                assert_eq!(&provider[site.byte_range()], "3");
+            }
+            let mut messages = full.typed_value().unwrap().elements().unwrap();
+            let message = messages.next().unwrap();
+            assert!(matches!(message.kind(), StaticValueKind::Choice("Heading")));
+            let (concrete, value) = message.field("title").unwrap();
+            assert!(concrete.same_type(title.field_type())?);
+            let StaticValueKind::Text(text) = value.kind() else {
+                panic!("expected title");
+            };
+            assert!(text.pieces().eq([TextPiece::Text("Override")]));
+            assert!(message.field("code").is_none());
+            let (_, applied) = messages.next().unwrap().field("title").unwrap();
+            let StaticValueKind::Text(text) = applied.kind() else {
+                panic!("applied title")
+            };
+            assert!(text.pieces().eq([TextPiece::Text("Default")]));
+            assert!(default_site.same_site(applied.site().expect("applied default expression"))?);
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn entry_receivers_use_the_reexported_nominal_without_importing_its_name() {
+    let project = tempfile::tempdir().expect("project");
+    let ui = tempfile::tempdir().expect("UI package");
+    write_ui_support_package(ui.path());
+    let builder = UiPackageBuilder {
+        ui_root: ui.path().to_owned(),
+    };
+    write_project(
+        project.path(),
+        concat!(
+            "@builder/game/ui Message as Note\n\n",
+            "Caption as Note\n",
+            "caption #Caption = Note(\"first\")\n",
+            "[in title:Messages]\n[in title:]\n",
+            "[in messages:[caption]]\n[in messages, [Note(\"second\")]]\n",
+        ),
+        false,
+    );
+    build_project(&builder, BuildRequest::new(project.path()))
+        .expect("the same nominal reaches the receiver through a re-export and an alias");
+
+    for (source, code) in [
+        (
+            "[in messages, [Message(\"not imported\")]]\n",
+            "MOTH-RULE-0034",
+        ),
+        (
+            "Message = (text String)\n[in messages, [Message(\"local\")]]\n",
+            "MOTH-TYPE-0001",
+        ),
+    ] {
+        write_project(project.path(), source, false);
+        let error = build_project(&builder, BuildRequest::new(project.path()))
+            .expect_err("a receiver neither imports its name nor accepts a local lookalike");
+        assert_eq!(error.kind(), ErrorKind::Compilation, "{error}");
+        assert!(
+            error.messages().iter().any(|line| line.contains(code)),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_demanded_optional_alias_can_invalidate_the_definition_not_the_source() {
+    let project = tempfile::tempdir().expect("project");
+    let ui = tempfile::tempdir().expect("UI package");
+    fs::write(
+        ui.path().join("@package.moth"),
+        "$export\nMessage = (text String)\n$export\nMaybeMessage as Message?\n",
+    )
+    .expect("write the facade");
+    let builder = UiPackageBuilder {
+        ui_root: ui.path().to_owned(),
+    };
+    write_project(project.path(), "[in ordinary, none]\n", false);
+    build_project(&builder, BuildRequest::new(project.path()))
+        .expect("using the alias directly does not demand notice's additional optional layer");
+    write_project(project.path(), "[in notice, none]\n", false);
+    let request = BuildRequest::new(project.path());
+    let checked = check_project(&builder, request.clone()).expect_err("invalid demanded alias");
+    let error = build_project(&builder, request)
+        .expect_err("a builder cannot wrap an already optional export in another optional");
+    assert_eq!(checked, error);
+    assert_eq!(error.kind(), ErrorKind::InvalidDefinition, "{error}");
+    assert!(error.to_string().contains("notice"), "{error}");
+}
+
+#[test]
+fn only_the_insert_demands_a_missing_or_private_receiver_export() {
+    let project = tempfile::tempdir().expect("project");
+    let ui = tempfile::tempdir().expect("UI package");
+    let builder = UiPackageBuilder {
+        ui_root: ui.path().to_owned(),
+    };
+    for private in ["", "Message = (text String)\n"] {
+        fs::write(
+            ui.path().join("@package.moth"),
+            format!("$export\nsize #= 1\n{private}"),
+        )
+        .expect("write the facade");
+        write_project(project.path(), "[in title:No messages]\n", false);
+        build_project(&builder, BuildRequest::new(project.path()))
+            .expect("a different insert does not demand Message");
+
+        write_project(
+            project.path(),
+            "[in title:Messages]\n[in messages, []]\n",
+            false,
+        );
+        let error = build_project(&builder, BuildRequest::new(project.path()))
+            .expect_err("even an empty sequence needs a public receiving type");
+        assert_eq!(error.kind(), ErrorKind::Compilation, "{error}");
+        assert!(
+            error.messages().iter().any(|line| {
+                line.contains("MOTH-IMPORT-0011|@entry.moth|2:5|") && line.contains("Message")
+            }),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -899,13 +1798,15 @@ fn observe_settings(project: &CompiledProject) -> ObservedSettings {
     }
 }
 
-/// Declares the `game` section and records what `build` reads from it.
+/// Records the resolved settings passed from validation to emission.
 #[derive(Default)]
 struct SettingsRecordingBuilder {
     observed: RefCell<Option<ObservedSettings>>,
 }
 
 impl ProjectBuilder for SettingsRecordingBuilder {
+    type Validated = ObservedSettings;
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game")
             .config("game", |config| {
@@ -915,12 +1816,17 @@ impl ProjectBuilder for SettingsRecordingBuilder {
             .finish()
     }
 
+    fn validate(&self, project: &CompiledProject) -> Result<Self::Validated, Error> {
+        Ok(observe_settings(project))
+    }
+
     fn build(
         &self,
-        project: &CompiledProject,
+        _: &CompiledProject,
+        settings: Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
-        self.observed.replace(Some(observe_settings(project)));
+        self.observed.replace(Some(settings));
         Ok(BuildArtifacts::new())
     }
 }
@@ -932,13 +1838,20 @@ struct SectionlessSettingsBuilder {
 }
 
 impl ProjectBuilder for SectionlessSettingsBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.observed.replace(Some(observe_settings(project)));
@@ -952,6 +1865,8 @@ struct RequiredSectionBuilder {
 }
 
 impl ProjectBuilder for RequiredSectionBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game")
             .config("game", |config| {
@@ -960,9 +1875,14 @@ impl ProjectBuilder for RequiredSectionBuilder {
             .finish()
     }
 
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.build_ran.set(true);
@@ -1219,13 +2139,20 @@ struct NativeWasmProbeBuilder {
 }
 
 impl ProjectBuilder for NativeWasmProbeBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game").finish()
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         project: &CompiledProject,
+        (): Self::Validated,
         context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         let package = project.require_package()?;
@@ -1250,11 +2177,22 @@ fn compile_wasm_reports_the_unavailable_capability_and_the_build_still_publishes
         observed: RefCell::new(None),
     };
 
-    let built = build_project(&builder, BuildRequest::new(project_dir.path()))
+    let request = BuildRequest::new(project_dir.path()).profile(BuildProfile::Release);
+    let output_root = project_dir.path().join("_release");
+    check_project(&builder, request.clone()).expect("checking needs no Wasm capability");
+    assert!(builder.observed.borrow().is_none());
+    assert_path_missing(&output_root);
+    assert_path_missing(&project_dir.path().join("_dev"));
+
+    let built = build_project(&builder, request)
         .expect("the project should still build when native Wasm is unavailable");
     built
         .write_outputs()
         .expect("a build that handled the capability error should still publish");
+    assert_eq!(
+        fs::read_to_string(output_root.join("game.report")).unwrap(),
+        "native wasm unavailable"
+    );
 
     let error = builder
         .observed
@@ -1307,6 +2245,8 @@ impl ArtefactBuilder {
 }
 
 impl ProjectBuilder for ArtefactBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         BuilderDefinition::new("game")
             .config("game", |config| {
@@ -1315,9 +2255,14 @@ impl ProjectBuilder for ArtefactBuilder {
             .finish()
     }
 
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         let plan = self.plan.borrow();
@@ -1600,6 +2545,159 @@ fn failed_compilation_and_failed_build_leave_published_outputs_untouched() {
         published
     );
     assert_eq!(read_manifest(&output_root), manifest);
+}
+
+fn write_logo_project(root: &Path) {
+    write_project(
+        root,
+        "[:[@assets/logo.svg]]\n[:[@assets/logo.svg]]\n[:[@other/logo.svg]]\n",
+        false,
+    );
+    for folder in ["assets", "other"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("logo.svg"), b"original").unwrap();
+    }
+}
+
+fn logo_origins(project: &CompiledProject) -> impl Iterator<Item = ResourceOrigin<'_>> {
+    project
+        .entries()
+        .next()
+        .unwrap()
+        .fragments()
+        .flat_map(|fragment| fragment.text().unwrap().pieces())
+        .filter_map(|piece| match piece {
+            TextPiece::Resource(origin) => Some(origin),
+            _ => None,
+        })
+}
+
+#[test]
+fn resource_reservations_share_artefact_path_checks_and_defer_reads_until_publication() {
+    let directory = tempfile::tempdir().unwrap();
+    write_logo_project(directory.path());
+    let request = BuildRequest::new(directory.path());
+    let builder = ContentBuilder(|project: &CompiledProject| {
+        let mut origins = logo_origins(project);
+        let logo = origins.next().unwrap();
+        let repeated = origins.next().unwrap();
+        let other = origins.next().unwrap();
+
+        let mut outputs = BuildArtifacts::new();
+        outputs.add_resource("icons/logo.svg", repeated).unwrap();
+        outputs.add_resource("icons/logo.svg", logo).unwrap();
+        let conflict = outputs.add_resource("icons/logo.svg", other).unwrap_err();
+        for path in ["icons/logo.svg", "assets/logo.svg", "other/logo.svg"] {
+            assert!(conflict.to_string().contains(path), "{conflict}");
+        }
+        let [first] = conflict.related_sites() else {
+            panic!("{conflict}")
+        };
+        let second = conflict.primary_site().unwrap();
+        assert_eq!(first.path(), second.path());
+        let line = "[:[@assets/logo.svg]]\n".len();
+        assert!((line..2 * line).contains(&first.byte_range().start));
+        assert!(second.byte_range().start >= 2 * line);
+        assert!(first.byte_range().end <= second.byte_range().start);
+        let folded = outputs.add_resource("icons/LOGO.svg", other).unwrap_err();
+        assert_eq!(folded.primary_site(), Some(second));
+        assert_eq!(folded.related_sites(), conflict.related_sites());
+        for (path, origin) in [
+            ("ICONS/other.svg", other),
+            ("icons/LOGO.svg", logo),
+            (MANIFEST_FILENAME, logo),
+        ] {
+            let error = outputs.add_resource(path, origin).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Build, "{path}: {error}");
+            assert!(error.to_string().contains(path), "{error}");
+        }
+
+        let mut reverse = BuildArtifacts::new();
+        reverse.add_resource("ICONS/other.svg", other).unwrap();
+        assert_eq!(
+            reverse
+                .add_resource("icons/logo.svg", logo)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Build
+        );
+        for path in [
+            "icons/LOGO.svg",
+            "ICONS",
+            "icons/logo.svg/child",
+            "ICONS/data.bin",
+        ] {
+            let error = outputs.add(path, b"bytes").unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Build, "{path}: {error}");
+            assert!(error.to_string().contains(path), "{error}");
+
+            let mut bytes_first = BuildArtifacts::new();
+            bytes_first.add(path, b"bytes").unwrap();
+            let error = bytes_first
+                .add_resource("icons/logo.svg", logo)
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Build, "{path}: {error}");
+            assert!(error.to_string().contains(path), "{error}");
+        }
+        outputs
+    });
+
+    let built = build_project(&builder, request.clone()).unwrap();
+    // A bare URL has no compile-time byte snapshot. Only the writer needs its contents.
+    fs::write(directory.path().join("assets/logo.svg"), b"updated").unwrap();
+    let outputs = built.write_outputs().unwrap();
+    assert_eq!(outputs.written_paths(), &[PathBuf::from("icons/logo.svg")]);
+    let published = outputs.output_root().join("icons/logo.svg");
+    assert_eq!(fs::read(&published).unwrap(), b"updated");
+
+    let empty = ContentBuilder(|_: &CompiledProject| BuildArtifacts::new());
+    build_project(&empty, request)
+        .unwrap()
+        .write_outputs()
+        .unwrap();
+    assert_path_missing(&published);
+    assert!(!read_manifest(outputs.output_root()).contains("logo.svg"));
+}
+
+#[test]
+fn equal_logical_paths_do_not_authorise_foreign_resource_reservations() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    write_logo_project(first.path());
+    write_logo_project(second.path());
+
+    let retained = RefCell::new(BuildArtifacts::new());
+    let reserve = ContentBuilder(|project: &CompiledProject| {
+        let logo = logo_origins(project).next().unwrap();
+        retained
+            .borrow_mut()
+            .add_resource("logo.svg", logo)
+            .unwrap();
+        BuildArtifacts::new()
+    });
+    build_project(&reserve, BuildRequest::new(first.path())).unwrap();
+
+    // The first compilation is gone. The second has the same project name, module and asset.
+    let reuse = ContentBuilder(|project: &CompiledProject| {
+        let logo = logo_origins(project).next().unwrap();
+        let mut stale = retained.take();
+        for path in ["logo.svg", "another.svg"] {
+            let error = stale.add_resource(path, logo).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Build);
+            assert!(
+                error.to_string().contains("different compilations"),
+                "{error}"
+            );
+        }
+        stale
+    });
+    let error = build_project(&reuse, BuildRequest::new(second.path())).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Build);
+    assert!(
+        error.to_string().contains("different compilations"),
+        "{error}"
+    );
+    assert_path_missing(&second.path().join("_dev"));
 }
 
 #[test]

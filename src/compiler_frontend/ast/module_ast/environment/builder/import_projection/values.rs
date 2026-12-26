@@ -34,6 +34,7 @@ use crate::compiler_frontend::folded_template::{
     SlotValue, TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite,
     TemplateSites, TemplateSlot,
 };
+use crate::compiler_frontend::folded_value::{FoldedSite, FoldedSites};
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplate, PublicFoldedField,
     PublicFoldedValue, PublicTemplateSlotKey,
@@ -50,6 +51,7 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
 };
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 /// Services needed to invert one stable folded value into a fresh AST environment.
 ///
@@ -262,7 +264,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // Declaration provenance attaches to the root node only. A site without an owner belongs
         // to the package that defined this constant; a receiver
         // keeps its own donor package when a wrapper composes another one.
-        let mut site_owners = ImportedSiteOwners::new(origin.module_origin().package().clone());
+        let donor = origin.module_origin().package();
+        let site_owners = &mut self.imported_site_owners;
         let mut template_sites = Vec::with_capacity(constant.template_sites.len());
         for sites in &constant.template_sites {
             let receivers = sites
@@ -270,20 +273,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .iter()
                 .map(|site| TemplateReceiverSite {
                     span: site.span,
-                    owner: site_owners.handle(site.owner.as_ref()),
+                    owner: Some(site_owners.handle(site.owner.as_ref().unwrap_or(donor))),
                 })
                 .collect::<Vec<_>>()
                 .into_boxed_slice();
             template_sites.push(TemplateSites {
                 declaration: sites.declaration,
                 receivers,
-                owner: site_owners.handle(sites.owner.as_ref()),
+                owner: Some(site_owners.handle(sites.owner.as_ref().unwrap_or(donor))),
             });
         }
         let budget_owner = self
             .binding_environment
             .imported_projection_request_owner
             .clone();
+        let root = ImportedRootMetadata::new(span, budget_owner.as_ref(), None)
+            .with_sites(&constant.sites, Some((site_owners, donor)));
         let id = self.with_owned_const_values(|builder, const_values| {
             import_folded_value(
                 builder,
@@ -294,7 +299,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 ImportedRootMetadata {
                     synthetic_interface_provenance,
                     template_sites,
-                    ..ImportedRootMetadata::new(span, budget_owner.as_ref(), None)
+                    ..root
                 },
             )
         })?;
@@ -318,6 +323,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     pub(in crate::compiler_frontend::ast::module_ast::environment) fn project_imported_folded_value(
         &mut self,
         folded: &PublicFoldedValue,
+        sites: Option<(&FoldedSites, &StablePackageIdentity)>,
         expected_type_id: TypeId,
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
@@ -327,6 +333,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .binding_environment
             .imported_projection_request_owner
             .clone();
+        let mut root = ImportedRootMetadata::new(span, budget_owner.as_ref(), None);
+        if let Some((sites, owner)) = sites {
+            root = root.with_sites(sites, Some((&mut self.imported_site_owners, owner)));
+        }
         self.with_owned_const_values(|builder, const_values| {
             import_folded_value(
                 builder,
@@ -334,7 +344,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 expected_type_id,
                 const_values,
                 string_table,
-                ImportedRootMetadata::new(span, budget_owner.as_ref(), None),
+                root,
             )
         })
     }
@@ -442,6 +452,8 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_const_template<
                 budget_span: span,
                 budget,
                 allocations: ImportedAllocations::default(),
+                sites: None,
+                template_sites: None,
                 peak: 0,
                 parents: Vec::new(),
             };
@@ -537,42 +549,30 @@ pub(in crate::compiler_frontend::ast) fn materialize_folded_value<M: FoldedValue
     )
 }
 
-/// One frozen identity handle per distinct donor package within one imported constant.
-///
-/// WHY: every site of the same package resolves through one late-bound handle instead of a fresh
-///      handle per declaration or receiver.
-struct ImportedSiteOwners {
-    donor: StablePackageIdentity,
-    handles: Vec<(StablePackageIdentity, FrozenIdentityHandle)>,
+/// One source domain per donor across constants, receivers and field/parameter defaults.
+/// The lookup key and every relative occurrence share the handle's existing package backing.
+#[derive(Default)]
+pub(in crate::compiler_frontend::ast) struct ImportedSiteOwners {
+    handles: FxHashMap<Arc<StablePackageIdentity>, FrozenIdentityHandle>,
 }
 
 impl ImportedSiteOwners {
-    fn new(donor: StablePackageIdentity) -> Self {
-        let handle = FrozenIdentityHandle::for_domain(donor.clone());
-        Self {
-            handles: vec![(donor.clone(), handle)],
-            donor,
-        }
-    }
-
-    fn handle(&mut self, owner: Option<&StablePackageIdentity>) -> Option<FrozenIdentityHandle> {
-        let package = owner.unwrap_or(&self.donor);
-        if let Some((_, handle)) = self.handles.iter().find(|(known, _)| known == package) {
-            return Some(handle.clone());
+    fn handle(&mut self, package: &StablePackageIdentity) -> FrozenIdentityHandle {
+        if let Some(handle) = self.handles.get(package) {
+            return handle.clone();
         }
         let handle = FrozenIdentityHandle::for_domain(package.clone());
-        let returned = handle.clone();
-        self.handles.push((package.clone(), handle));
-        Some(returned)
+        let domain = handle.shared_domain().expect("a donor handle has a domain");
+        self.handles.insert(Arc::clone(domain), handle.clone());
+        handle
     }
 }
 
-/// Declaration-level facts applied only to the outermost node of one imported projection.
-///
-/// WHAT: carries declaration provenance and the published sites of each template the value holds.
-/// WHY: nested folded children never inherit declaration facts, so only the root node stores them.
+/// Boundary inputs for one imported projection: the root's declaration provenance, the
+/// site's donor domain and the published sites consumed as each nested value is rebuilt.
 #[derive(Default)]
 pub(in crate::compiler_frontend::ast) struct ImportedRootMetadata<'a> {
+    sites: Option<(&'a FoldedSites, Option<Arc<StablePackageIdentity>>)>,
     synthetic_interface_provenance: SyntheticInterfaceProvenance,
     template_sites: Vec<LocalTemplateSites>,
     budget_span: Option<SourceSpan>,
@@ -581,6 +581,19 @@ pub(in crate::compiler_frontend::ast) struct ImportedRootMetadata<'a> {
 }
 
 impl<'a> ImportedRootMetadata<'a> {
+    pub(in crate::compiler_frontend::ast) fn with_sites(
+        mut self,
+        sites: &'a FoldedSites,
+        donor: Option<(&mut ImportedSiteOwners, &StablePackageIdentity)>,
+    ) -> Self {
+        if !sites.is_empty() {
+            let owner =
+                donor.and_then(|(owners, package)| owners.handle(package).shared_domain().cloned());
+            self.sites = Some((sites, owner));
+        }
+        self
+    }
+
     /// The caller pays for decoding. Resource provenance stays with the authored value,
     /// even when the caller and the declaration use different source identity domains.
     pub(in crate::compiler_frontend::ast) fn new(
@@ -618,11 +631,17 @@ fn const_store_error_into_infrastructure_failure(
 
 #[derive(Default)]
 struct ImportedAllocations {
+    embedded: bool,
     // Reserve an index before decoding its payload. Only completed definitions may be
     // referenced, excluding forward, self and ancestor references and cross-root reuse.
     definitions: Vec<Option<(ConstValueId, usize)>>,
     has_capacity_erasure: bool,
-    template_sites: Option<std::vec::IntoIter<LocalTemplateSites>>,
+}
+
+struct ImportedOccurrenceSites<'a> {
+    occurrences: std::slice::Iter<'a, Option<FoldedSite>>,
+    template_values: std::slice::Iter<'a, Option<FoldedSite>>,
+    owner: Option<Arc<StablePackageIdentity>>,
 }
 
 pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMaterialiser>(
@@ -650,11 +669,14 @@ pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMater
                 span,
                 budget_span,
                 budget,
-                allocations: ImportedAllocations {
-                    template_sites: (!root.template_sites.is_empty())
-                        .then(|| root.template_sites.into_iter()),
-                    ..Default::default()
-                },
+                allocations: ImportedAllocations::default(),
+                sites: root.sites.map(|(sites, owner)| ImportedOccurrenceSites {
+                    occurrences: sites.occurrences.iter(),
+                    template_values: sites.template_values.iter(),
+                    owner,
+                }),
+                template_sites: (!root.template_sites.is_empty())
+                    .then(|| root.template_sites.into_iter()),
                 peak: 0,
                 parents: Vec::new(),
             };
@@ -667,6 +689,7 @@ pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMater
                 unreachable!("a folded value yields one staged root")
             };
             decoder.finish_root(id)?;
+            decoder.check_site_counts()?;
             Ok::<_, TemplateError>(Some(id))
         })
         .map_err(|error| match error {
@@ -698,9 +721,11 @@ pub(in crate::compiler_frontend::ast) fn import_folded_value<M: FoldedValueMater
     Ok(id)
 }
 
-// A single stack counts both folded values and template piece lists. A fallback starts
-// a fresh allocation namespace but never resets the enclosing depth or work budget.
+// A single stack counts both folded values and template piece lists. A template operand
+// starts a fresh allocation namespace without resetting the enclosing depth, work or site cursors.
 struct FoldedImport<'a, 'store, 'input, M> {
+    sites: Option<ImportedOccurrenceSites<'input>>,
+    template_sites: Option<std::vec::IntoIter<LocalTemplateSites>>,
     materialiser: &'a mut M,
     const_values: &'a mut ConstValueCandidate<'store>,
     strings: &'a mut StringTable,
@@ -842,6 +867,15 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         self.peak = self.peak.max(self.parents.len() + height);
         Ok(())
     }
+    fn start_template_value(&mut self) -> ImportedAllocations {
+        std::mem::replace(
+            &mut self.allocations,
+            ImportedAllocations {
+                embedded: true,
+                ..Default::default()
+            },
+        )
+    }
     fn finish_root(&mut self, id: ConstValueId) -> Result<(), ConstValueStoreError> {
         let allocations = std::mem::take(&mut self.allocations);
         if allocations.has_capacity_erasure {
@@ -852,8 +886,27 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 self.budget,
             )?;
         }
-        if allocations
+        self.budget.release_scratch(
+            allocations.definitions.capacity()
+                * std::mem::size_of::<Option<(ConstValueId, usize)>>(),
+        );
+        Ok(())
+    }
+    fn check_site_counts(&self) -> Result<(), ConstValueStoreError> {
+        if self
+            .sites
+            .as_ref()
+            .is_some_and(|sites| sites.occurrences.len() != 0 || sites.template_values.len() != 0)
+        {
+            return Err(InfrastructureFailure::internal(
+                M::IMPORT_STAGE,
+                "Imported constant published more occurrence sites than values",
+            )
+            .into());
+        }
+        if self
             .template_sites
+            .as_ref()
             .is_some_and(|sites| sites.len() != 0)
         {
             return Err(InfrastructureFailure::internal(
@@ -862,10 +915,6 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
             )
             .into());
         }
-        self.budget.release_scratch(
-            allocations.definitions.capacity()
-                * std::mem::size_of::<Option<(ConstValueId, usize)>>(),
-        );
         Ok(())
     }
     fn child(
@@ -886,8 +935,35 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         metadata: ConstValueMetadata,
         payload: ConstValuePayload,
     ) -> Result<ImportStep<'input>, ConstValueStoreError> {
-        insert_imported_value(self.const_values, self.budget, metadata, payload)
-            .map(ImportStep::Ready)
+        let id = insert_imported_value(self.const_values, self.budget, metadata, payload)?;
+        if let Some(site) = self.next_site()? {
+            self.const_values.set_donor_site(id, site, self.budget)?;
+        }
+        Ok(ImportStep::Ready(id))
+    }
+
+    fn next_site(&mut self) -> Result<Option<FoldedSite>, ConstValueStoreError> {
+        let Some(sites) = &mut self.sites else {
+            return Ok(None);
+        };
+        let cursor = if self.allocations.embedded {
+            &mut sites.template_values
+        } else {
+            &mut sites.occurrences
+        };
+        let site = cursor.next().ok_or_else(|| {
+            InfrastructureFailure::internal(
+                M::IMPORT_STAGE,
+                "Imported constant published fewer occurrence sites than values",
+            )
+        })?;
+        Ok(site.as_ref().and_then(|site| {
+            let owner = site.owner.as_ref().or(sites.owner.as_ref())?;
+            Some(FoldedSite {
+                owner: Some(Arc::clone(owner)),
+                span: site.span,
+            })
+        }))
     }
     fn resume_value(
         &mut self,
@@ -1127,7 +1203,10 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         expected_type_id: TypeId,
         mut provenance: SyntheticInterfaceProvenance,
     ) -> Result<ImportStep<'input>, ConstValueStoreError> {
-        let span = self.span;
+        // The resource anchor belongs to the donor, not to each decoded occurrence. A
+        // store span must be local: the caller may publish this value directly from a
+        // provider's captured constant, outside the imported body's span-clearing window.
+        let resource_span = self.span;
         let materialiser = &mut *self.materialiser;
         let string_table = &mut *self.strings;
         let allocations = &mut self.allocations;
@@ -1142,7 +1221,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
         let node = |value_kind| ConstValueMetadata {
             type_id: expected_type_id,
             value_mode: ValueMode::ImmutableReference,
-            span,
+            span: None,
             contains_regular_division: false,
             synthetic_interface_provenance: provenance.clone(),
             value_kind,
@@ -1200,12 +1279,14 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 };
                 self.budget.charge_scratch(bytes)?;
                 provenance.merge(extra);
-                self.const_values.reserve_staged_row(self.budget)?;
+                let site = self.next_site()?;
                 let occurrence = self.const_values.insert_imported_allocation_reference(
                     id,
                     expected_type_id,
-                    span,
+                    None,
+                    site,
                     provenance,
+                    self.budget,
                 )?;
                 if occurrence == id {
                     // Matching metadata reuses the definition; no provenance was retained.
@@ -1320,7 +1401,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 }
                 charge_imported_string(self.budget, value)?;
                 let value = materialize_owned_folded_string(value, string_table, |origin| {
-                    materialiser.intern_resource_origin(origin, span)
+                    materialiser.intern_resource_origin(origin, resource_span)
                 })?;
                 self.insert(
                     node(ConstValueKind::Literal),
@@ -1328,7 +1409,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 )
             }
             PublicFoldedValue::ConstTemplate { template, folded } => {
-                let sites = allocations
+                let sites = self
                     .template_sites
                     .as_mut()
                     .map(|sites| {
@@ -1655,13 +1736,10 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     let ty = self
                         .materialiser
                         .intern_canonical_type(&default.type_id, self.strings)?;
+                    let outer = self.start_template_value();
                     self.budget.push(
                         &mut self.parents,
-                        ImportParent::Fallback(
-                            list,
-                            Some((slot, ty)),
-                            std::mem::take(&mut self.allocations),
-                        ),
+                        ImportParent::Fallback(list, Some((slot, ty)), outer),
                     )?;
                     return Ok(ImportStep::Value(
                         &default.value,
@@ -1675,6 +1753,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                     let ty = self
                         .materialiser
                         .intern_canonical_type(&value.type_id, self.strings)?;
+                    let outer = self.start_template_value();
                     self.budget.push(
                         &mut self.parents,
                         ImportParent::InsertValue(
@@ -1682,7 +1761,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                             *whole,
                             ty,
                             value.provenance.clone(),
-                            std::mem::take(&mut self.allocations),
+                            outer,
                         ),
                     )?;
                     return Ok(ImportStep::Value(
@@ -1694,7 +1773,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 TemplatePiece::Splice(value) => {
                     let ty = ConstructionOutput::from_pattern_output(&self.output(list.output)?)
                         .result_type();
-                    let outer = std::mem::take(&mut self.allocations);
+                    let outer = self.start_template_value();
                     return self.child(ImportParent::Fallback(list, None, outer), value, ty);
                 }
                 TemplatePiece::InsertChild { body }
@@ -1731,6 +1810,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                             let type_id = self
                                 .materialiser
                                 .intern_canonical_type(&value.type_id, self.strings)?;
+                            let outer = self.start_template_value();
                             self.budget.push(
                                 &mut self.parents,
                                 ImportParent::BindingConstant {
@@ -1740,7 +1820,7 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                                     type_id,
                                     provenance: value.provenance.clone(),
                                     body,
-                                    outer: std::mem::take(&mut self.allocations),
+                                    outer,
                                 },
                             )?;
                             return Ok(ImportStep::Value(

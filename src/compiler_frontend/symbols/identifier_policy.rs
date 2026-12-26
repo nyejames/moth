@@ -148,7 +148,14 @@ pub(crate) fn compiler_owned_name_collision(
     span: Option<SourceSpan>,
     string_table: &StringTable,
 ) -> Option<DiagnosticDraft> {
-    let spelling = string_table.resolve(name);
+    let owner = compiler_owned_name(string_table.resolve(name))?;
+    Some(names_declarations::reserved_name_collision(
+        name, owner, span,
+    ))
+}
+
+/// Also used before a builder-supplied export name has been interned.
+pub(crate) fn compiler_owned_name(spelling: &str) -> Option<ReservedNameOwner> {
     // Every predefined name starts with an uppercase letter, unlike an ordinary value binding.
     if !spelling.starts_with(|first: char| first.is_ascii_uppercase()) {
         return None;
@@ -162,9 +169,7 @@ pub(crate) fn compiler_owned_name_collision(
     } else {
         return None;
     };
-    Some(names_declarations::reserved_name_collision(
-        name, owner, span,
-    ))
+    Some(owner)
 }
 
 /// Reports a reserved word used where a binding or declaration name belongs.

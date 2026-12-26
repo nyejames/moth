@@ -218,6 +218,7 @@ pub(super) struct StableReturns {
 
 #[derive(Clone)]
 pub(super) struct StableFunctionParameter {
+    pub(super) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(super) name: String,
     pub(super) value_mode: ValueMode,
     pub(super) folded_default: Option<PublicFoldedValue>,

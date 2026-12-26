@@ -159,10 +159,11 @@ impl ConstInterpreter<'_> {
         // so enter the callee's source now and restore the caller's span on unwind. Otherwise a
         // refusal on entry or after return pairs one body's span with the other body's donor.
         let saved_span = self.budget.span;
-        // The outermost imported call clears the rows of everything it called.
-        let first_imported_value = (executable.donor_identity.is_some()
-            && self.body_donor_identity(saved_body).is_none())
-        .then(|| self.constants.value_count());
+        let first_imported_value = executable
+            .donor_identity
+            .as_ref()
+            .filter(|donor| self.body_donor_identity(saved_body).as_ref() != Some(*donor))
+            .map(|_| self.constants.value_count());
         self.budget.span = executable
             .instructions
             .first()
@@ -177,15 +178,39 @@ impl ConstInterpreter<'_> {
         self.state.current_body = saved_body;
         let body_selection =
             std::mem::replace(&mut self.state.selection_provenance, saved_selection);
-        self.budget.span = saved_span;
-        if let Some(first) = first_imported_value {
-            self.constants.forget_imported_spans(first);
+        self.finish_body(
+            result,
+            first_imported_value,
+            executable.donor_identity.as_ref(),
+            saved_span,
+            &body_selection,
+        )
+    }
+
+    // Keep result publication and diagnostic temporaries off the recursive call path.
+    fn finish_body(
+        &mut self,
+        mut result: Result<FrameOutcome, ConstantFoldError>,
+        first_imported_value: Option<usize>,
+        donor: Option<&FrozenIdentityHandle>,
+        saved_span: Option<SourceSpan>,
+        body_selection: &SyntheticInterfaceProvenance,
+    ) -> Result<ScratchVec<LiveValue>, ConstantFoldError> {
+        if let (Some(first), Some(donor)) = (first_imported_value, donor) {
+            if result.is_ok()
+                && let Err(error) = self.detach_imported_result_sites(first, donor)
+            {
+                result = Err(error);
+            }
+            if result.is_err() {
+                self.constants.clear_imported_spans(first);
+            }
         }
-        let result = result
-            .map_err(|error| attach_donor_identity(error, executable.donor_identity.as_ref()))?;
+        self.budget.span = saved_span;
+        let result = result.map_err(|error| attach_donor_identity(error, donor))?;
         match result {
             FrameOutcome::Return(mut slots) => {
-                self.attach_selection_provenance(&mut slots, &body_selection)?;
+                self.attach_selection_provenance(&mut slots, body_selection)?;
                 Ok(slots)
             }
             _ => Err(InfrastructureFailure::internal(

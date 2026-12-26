@@ -125,7 +125,7 @@ listed = sync_navigation(sidebar_id)!
             [: Public Rust builder SDK]
             [:[status_partial]]
             [: Rust SDK]
-            [$md: `BuilderDefinition` registers source packages, manual `moth::host` descriptors, optional Markdown and one typed settings section. Typed root destinations remain internal-only. `BuildContext::compile_wasm` returns `UnsupportedCapability` until native host ABI lowering exists. Native adapters and host macros remain deferred.]
+            [$md: `BuilderDefinition` registers source packages, manual `moth::host` descriptors, optional Markdown and one typed settings section. Entry destinations accept text, one typed value or an ordered sequence, including types exported by builder packages. Builders can read ordered contributions, structural text, shared values and declared schemas without running guest code. `check_project` and `build_project` share application validation and can report related locations across packages. Only a build passes the validated result to emission. `BuildArtifacts::add_resource` reserves a file for the central writer without reading its bytes. `BuildContext::compile_wasm` returns `UnsupportedCapability` until native host ABI lowering exists. Native adapters and host macros remain deferred.]
         ]
 
         [matrix_data:
@@ -146,7 +146,7 @@ listed = sync_navigation(sidebar_id)!
             [: Static generated routes]
             [:[status_partial]]
             [: HTML builder (compile-time)]
-            [$md: The `routes` slot collects typed `Route` values into child pages and UTF-8 files for HTML-JS and HTML-Wasm builds. `check` and `build` share one plan which rejects invalid names, file versus directory overlaps and every second producer of a path. Checked `@family::key` links resolve against the same plan, and every page's URLs work from its public address. The development server reloads generated pages and serves generated files unchanged. Binary payloads, runtime routing and registration through the public SDK are unavailable. `site.url` stays unchecked.]
+            [$md: The `routes` slot collects typed `Route` values into child pages and UTF-8 files for HTML-JS and HTML-Wasm builds. `check` and `build` share one plan which rejects invalid names, file versus directory overlaps and every second producer of a path. Checked `@family::key` links resolve against the same plan, and every page's URLs work from its public address. The development server reloads generated pages and serves generated files unchanged. Binary payloads, runtime routing and HTML route planning through the public SDK are unavailable. `site.url` stays unchecked.]
         ]
 
         [matrix_data:

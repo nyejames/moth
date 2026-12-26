@@ -102,8 +102,8 @@ impl<'a> HirBuilder<'a> {
             ConstValueStore::with_execution_meter(self.module_const_values.execution_meter());
         let store = std::mem::replace(&mut self.module_const_values, placeholder);
         let mut graph = ConstGraphLowering::default();
-        let value = store.fold_value_graph(value_id, &mut |metadata, event| {
-            self.lower_const_graph_node(&mut graph, span, metadata, event)
+        let value = store.fold_value_graph(value_id, &mut |row, event| {
+            self.lower_const_graph_node(&mut graph, span, &row.metadata, event)
         });
         if value.is_ok()
             && let Some(provenance) = store.folded_string_provenance(value_id)
@@ -137,8 +137,8 @@ impl<'a> HirBuilder<'a> {
         let mut graph = ConstGraphLowering::default();
         let mut values = Vec::with_capacity(roots.len());
         let result = store
-            .fold_value_graph_roots(roots, |metadata, event| {
-                self.lower_const_graph_node(&mut graph, span, metadata, event)
+            .fold_value_graph_roots(roots, |row, event| {
+                self.lower_const_graph_node(&mut graph, span, &row.metadata, event)
             })
             .try_for_each(|value| {
                 values.push(value?);

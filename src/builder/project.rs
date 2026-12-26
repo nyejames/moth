@@ -1,9 +1,7 @@
-//! The public `ProjectBuilder` trait and the `build_project` driver that runs it.
+//! Shared check and build drivers for the public `ProjectBuilder` trait.
 //!
-//! WHAT: `build_project` reads the builder's definition once, runs the compiler's shared build
-//! orchestration on the request's project root, and then runs the builder's `build` step on the
-//! compiled project. A private adapter presents the builder to that orchestration as a
-//! `BackendBuilder`.
+//! WHAT: each request resolves one definition, compiles the source and validates the resulting
+//! assembly. Only a build passes the result to the builder with an emission context.
 //! WHY: SDK builds reach the same frontend and config path as the CLI and dev server, so they
 //! cannot drift from the built-in flow. The driver borrows the builder for one synchronous build,
 //! so the public trait needs no `Send` or `Sync` bound.
@@ -21,7 +19,10 @@ use crate::build_system::output::{
 use crate::builder_surface::BuilderSurface;
 use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
-use crate::compiler_frontend::compiler_errors::{CompilationOutcome, InfrastructureFailure};
+use crate::compiler_frontend::compiler_errors::{
+    CompilationOutcome, CompilationResult, InfrastructureFailure,
+};
+use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::compiler_messages::diagnostics::report::DiagnosticReportSet;
 use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_reports;
@@ -33,21 +34,27 @@ use std::path::{Path, PathBuf};
 
 /// The builder a project author implements to turn a compiled project into outputs.
 ///
-/// `definition` runs once per build, before any source is compiled. `build` runs only after the
-/// project compiles without diagnostics.
+/// `definition` runs once per request, before compilation. Both drivers call `validate`
+/// exactly once on a successful assembly. Only [`build_project`] then calls `build`.
 pub trait ProjectBuilder {
+    /// Application state prepared for emission, or `()` when validation produces no data.
+    type Validated;
     /// Describes the builder's identity, source packages, host packages and config surface.
     fn definition(&self) -> Result<BuilderDefinition, Error>;
 
-    /// Produces the build's outputs from one compiled project.
+    /// Check the application's rules without writing outputs, lowering or running guest code.
+    fn validate(&self, project: &CompiledProject) -> Result<Self::Validated, Error>;
+
+    /// Consume the validated candidate to produce the build's outputs.
     fn build(
         &self,
         project: &CompiledProject,
+        validated: Self::Validated,
         context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error>;
 }
 
-/// The inputs to one `build_project` call.
+/// The inputs to one [`check_project`] or [`build_project`] call.
 ///
 /// WHAT: names the project root and build profile. The profile defaults to Dev, and
 /// [`BuildRequest::profile`] selects another one.
@@ -171,16 +178,10 @@ impl BuiltProject {
     /// diagnostics as an `Error`; infrastructure failures map to
     /// [`ErrorKind::Infrastructure`].
     pub fn into_warnings(self) -> Result<Vec<String>, Error> {
-        match self.build_result.finish_output(Ok(())) {
-            Ok(CompilationOutcome::Success { warnings, .. }) => Ok(warnings
-                .map(|reports| format_terse_diagnostic_reports(&reports))
-                .unwrap_or_default()),
-            Ok(CompilationOutcome::Diagnosed(reports)) => Err(Error::from_diagnostic_reports(
-                &reports,
-                self.discovery_stops,
-            )),
-            Err(errors) => Err(Error::from_infrastructure_errors(errors)),
-        }
+        compiler_warnings(
+            self.build_result.finish_output(Ok(())),
+            self.discovery_stops,
+        )
     }
 }
 
@@ -243,12 +244,83 @@ impl WrittenOutputs {
     }
 }
 
+/// Check this builder's source and application rules without requesting any artefacts.
+/// Returns compiler warnings in display order. The build profile only affects emission.
+///
+/// Like the CLI's `check`, this also checks otherwise unselected source consumers.
+/// Only the selected project assembly is passed to [`ProjectBuilder::validate`].
+pub fn check_project<V>(
+    builder: &dyn ProjectBuilder<Validated = V>,
+    request: BuildRequest,
+) -> Result<Vec<String>, Error> {
+    let (adapter, root) = prepare_request(builder, &request)?;
+    let (outcome, stops) = crate::projects::check::check_with_backend(
+        root,
+        &BuildConfigInputSet::new(),
+        &adapter,
+        BoundaryAccumulator::with_root_string_table,
+        |frontend, config, _| {
+            let compilation = ProjectCompilation::from_frontend(frontend)?;
+            Ok(adapter
+                .validate(compilation, config)
+                .map(|_| ())
+                .map_err(BackendInvocationFailure::Builder))
+        },
+    )?;
+    compiler_warnings(outcome, stops)
+}
+
+fn compiler_warnings<T>(
+    outcome: CompilationResult<T>,
+    stops: DiagnosticDiscoveryStops,
+) -> Result<Vec<String>, Error> {
+    match outcome.map_err(Error::from_infrastructure_errors)? {
+        CompilationOutcome::Success { warnings, .. } => Ok(warnings
+            .map(|reports| format_terse_diagnostic_reports(&reports))
+            .unwrap_or_default()),
+        CompilationOutcome::Diagnosed(reports) => {
+            Err(Error::from_diagnostic_reports(&reports, stops))
+        }
+    }
+}
+
+fn prepare_request<'builder, 'request, V>(
+    builder: &'builder dyn ProjectBuilder<Validated = V>,
+    request: &'request BuildRequest,
+) -> Result<(ProjectBuilderAdapter<'builder, V>, &'request str), Error> {
+    let definition = builder.definition()?;
+    let Some(project_root) = request.project_root.to_str() else {
+        return Err(Error::infrastructure(format!(
+            "The project root path {:?} is not valid UTF-8.",
+            request.project_root
+        )));
+    };
+
+    // Existing files would otherwise enter the synthetic single-file lane. Leave
+    // missing roots to the shared path diagnostics.
+    if request.project_root.exists() && !request.project_root.is_dir() {
+        return Err(Error::build(format!(
+            "The project root '{}' is not a project directory. Point `BuildRequest` at the \
+             project directory instead.",
+            portable_path_text(&request.project_root)
+        )));
+    }
+    Ok((
+        ProjectBuilderAdapter {
+            builder,
+            definition,
+        },
+        project_root,
+    ))
+}
+
 /// Compiles the project at `request` and runs `builder` on the compiled project.
 ///
 /// WHAT: `definition` runs first and its error returns unchanged. An existing non-directory root
 /// is a `Build` error before source compilation. Source diagnostics return
 /// `ErrorKind::Compilation` before `build` runs. A failure from `build` returns unchanged.
-/// Infrastructure failures map to `CompilerBug` or `Infrastructure`.
+/// A destination invalidated by a resolved alias returns `InvalidDefinition`. Other
+/// infrastructure failures map to `CompilerBug` or `Infrastructure`.
 /// WHY: SDK callers get one entry point and one error type, and the compile step is the same
 /// orchestration the CLI uses, so the two paths cannot drift.
 ///
@@ -261,35 +333,11 @@ impl WrittenOutputs {
 /// builder output root and reads the project's `@config.moth`, so no such root can be a valid SDK
 /// target. A missing root is not an existing non-directory root and keeps the shared
 /// path-validation error.
-pub fn build_project(
-    builder: &dyn ProjectBuilder,
+pub fn build_project<V>(
+    builder: &dyn ProjectBuilder<Validated = V>,
     request: BuildRequest,
 ) -> Result<BuiltProject, Error> {
-    let definition = builder.definition()?;
-
-    let Some(project_root) = request.project_root.to_str() else {
-        return Err(Error::infrastructure(format!(
-            "The project root path {:?} is not valid UTF-8.",
-            request.project_root
-        )));
-    };
-
-    // The frontend dispatch in `create_project_modules` sends every existing non-directory root
-    // down its synthetic single-file lane. A project directory is the only SDK build root, so
-    // reject any such root here rather than after compilation has produced a plan the SDK cannot
-    // publish. A missing path is not an existing root and falls through to shared path validation.
-    if request.project_root.exists() && !request.project_root.is_dir() {
-        return Err(Error::build(format!(
-            "The project root '{}' is not a project directory. Point `BuildRequest` at the \
-             project directory instead.",
-            portable_path_text(&request.project_root)
-        )));
-    }
-
-    let adapter = ProjectBuilderAdapter {
-        builder,
-        definition,
-    };
+    let (adapter, project_root) = prepare_request(builder, &request)?;
     let release_flags = [Flag::Release];
     let flags: &[Flag] = match request.profile {
         BuildProfile::Dev => &[],
@@ -337,12 +385,28 @@ pub fn build_project(
 ///
 /// The adapter borrows the public builder for one synchronous call and carries the exact
 /// builder-originated failure through the build-client result instead of the compiler lanes.
-struct ProjectBuilderAdapter<'builder> {
-    builder: &'builder dyn ProjectBuilder,
+struct ProjectBuilderAdapter<'builder, V> {
+    builder: &'builder dyn ProjectBuilder<Validated = V>,
     definition: BuilderDefinition,
 }
 
-impl BackendBuilder for ProjectBuilderAdapter<'_> {
+impl<V> ProjectBuilderAdapter<'_, V> {
+    fn validate(
+        &self,
+        compilation: ProjectCompilation,
+        config: &Config,
+    ) -> Result<(CompiledProject, V), Error> {
+        let project = CompiledProject::new(
+            compilation,
+            self.definition.config_section_name().map(str::to_owned),
+            config.builder_settings.clone(),
+        );
+        let validated = self.builder.validate(&project)?;
+        Ok((project, validated))
+    }
+}
+
+impl<V> BackendBuilder for ProjectBuilderAdapter<'_, V> {
     type Error = Error;
 
     fn builder_identity(&self) -> BuilderIdentity {
@@ -351,35 +415,32 @@ impl BackendBuilder for ProjectBuilderAdapter<'_> {
 
     fn build_backend(
         &self,
-        mut project_compilation: ProjectCompilation,
+        project_compilation: ProjectCompilation,
         config: &Config,
         build_profile: BuildProfile,
         _flags: &[Flag],
         _backend_context: &mut BackendBuildContext<'_>,
     ) -> Result<Project, BackendInvocationFailure<Self::Error>> {
-        let resource_inputs = project_compilation.take_resource_inputs();
-        // A build carries at most one builder section, so this copies that section's validated
-        // values rather than the project config.
-        let compiled_project = CompiledProject::new(
-            project_compilation,
-            self.definition.config_section_name().map(str::to_owned),
-            config.builder_settings.clone(),
-        );
+        let (mut compiled_project, validated) = self
+            .validate(project_compilation, config)
+            .map_err(BackendInvocationFailure::Builder)?;
         let mut context = BuildContext::new(build_profile);
 
-        match self.builder.build(&compiled_project, &mut context) {
-            Ok(artifacts) => Ok(Project {
-                output_files: artifacts.into_output_files(),
-                entry_pages: Vec::new(),
-                // Recorded artefacts are `FileKind::Bytes`, which the central writer always
-                // tracks, so the policy declares no extension-managed paths. The manifest still
-                // records the builder identity, profile and emitted path list.
-                cleanup_policy: CleanupPolicy::generic(std::iter::empty::<&str>()),
-                deferred_resources: Vec::new(),
-                resource_inputs,
-            }),
-            Err(builder_error) => Err(BackendInvocationFailure::Builder(builder_error)),
-        }
+        let artifacts = self
+            .builder
+            .build(&compiled_project, validated, &mut context)
+            .map_err(BackendInvocationFailure::Builder)?;
+        let (output_files, deferred_resources) = artifacts
+            .into_outputs(&compiled_project)
+            .map_err(BackendInvocationFailure::Builder)?;
+        Ok(Project {
+            output_files,
+            entry_pages: Vec::new(),
+            // The central writer tracks both byte artefacts and deferred resources.
+            cleanup_policy: CleanupPolicy::generic(std::iter::empty::<&str>()),
+            deferred_resources,
+            resource_inputs: compiled_project.compilation.take_resource_inputs(),
+        })
     }
 
     fn frontend_surface(&self) -> BuilderSurface {

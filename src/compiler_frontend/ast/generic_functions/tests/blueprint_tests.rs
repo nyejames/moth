@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 fn field() -> NominalFieldBlueprint {
     NominalFieldBlueprint {
+        default_sites: Default::default(),
         name: "value".to_owned(),
         field_type: MaterialisationTypeBlueprint::Canonical(CanonicalTypeIdentity::Builtin(
             CanonicalBuiltinType::FixedScalar(FixedScalar::I32),

@@ -411,6 +411,7 @@ pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
     // Copy-on-write for the same reason as the side tables above.
     pub(crate) nominal_type_ids_by_path: Rc<FxHashMap<PathId, TypeId>>,
     pub(super) imported_type_ids_by_origin: FxHashMap<OriginTypeId, TypeId>,
+    imported_site_owners: import_projection::values::ImportedSiteOwners,
     /// Filled once imported nominals and aliases are projected.
     pub(super) root_receiver_types: Vec<(PackageTypeExport, TypeId)>,
     pub(super) imported_nominal_consumer_spans:
@@ -473,6 +474,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             type_environment: TypeEnvironment::new(),
             nominal_type_ids_by_path: Rc::new(FxHashMap::default()),
             imported_type_ids_by_origin: FxHashMap::default(),
+            imported_site_owners: Default::default(),
             root_receiver_types: Vec::new(),
             imported_nominal_consumer_spans: FxHashMap::default(),
             imported_generic_parameter_type_ids: FxHashMap::default(),
@@ -1268,6 +1270,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 let value = match &field.default {
                     Some(folded) => DeclarationValue::Default(self.project_imported_folded_value(
                         folded,
+                        None,
                         type_id,
                         string_table,
                         None,

@@ -2598,12 +2598,14 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
     else {
         panic!("the generated default must retain ordinary structural String content");
     };
+    assert_eq!(parameter.binding_span, expected_span);
     assert_eq!(
         constants
             .metadata(default)
             .expect("the default retains metadata")
             .span,
-        expected_span
+        None,
+        "the declaring parameter's offset cannot identify a requester-local datum"
     );
     let [
         ConstStringPiece::Text(text),

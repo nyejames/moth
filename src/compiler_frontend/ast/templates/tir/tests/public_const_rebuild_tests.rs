@@ -1460,7 +1460,7 @@ fn published_guard_ancestry_round_trips_through_export_and_import() {
         resources: None,
         path_fork: &fixture.paths,
     };
-    let (public_value, _, _) =
+    let (public_value, _, _, _) =
         convert_const_value_to_folded_value_with_sites(&donor_values, donor_value, &export_context)
             .expect("donor template exports");
     let PublicFoldedValue::ConstTemplate {

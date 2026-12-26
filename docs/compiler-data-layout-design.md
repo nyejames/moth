@@ -1623,9 +1623,9 @@ pub struct InfrastructureFailure {
 ```
 
 `InfrastructureFailureKind` distinguishes internal, HIR transformation, LIR transformation, Wasm
-generation, filesystem and development-server failures. `CompilerStage` records the owning
-compiler or host stage, and `InfrastructureDetail` retains only typed primary suggestions and
-output-rejection reasons.
+generation, filesystem, development-server and invalid builder-definition failures. `CompilerStage`
+records the owning compiler or host stage, and `InfrastructureDetail` retains only typed primary
+suggestions and output-rejection reasons.
 
 An infrastructure failure retains no source span or compact compiler identity. `host_path` is
 ordinary owned host-path context, and a missing path is valid for internal or host failures. No

@@ -90,18 +90,18 @@ pub(in crate::compiler_frontend) use export_projection::{
     build_public_source_trait_origin_index,
 };
 #[cfg(test)]
+pub(crate) use model::LocalPublicInterface;
+#[cfg(test)]
 pub(crate) use model::PublicExportDiagnosticProvenance;
 pub(crate) use model::{
-    ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicConstantSemantics,
-    PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicEvidenceRecord, PublicFieldTypeSlot, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicGenericParameterSurface, PublicInterfaceDraft, PublicParameterTypeSlot,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
-    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicChoiceVariantSurface,
+    PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationRecord,
+    PublicDeclarationSemantics, PublicEvidenceRecord, PublicFieldTypeSlot, PublicFunctionCategory,
+    PublicFunctionSemantics, PublicGenericParameterSurface, PublicInterfaceDraft,
+    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
+    PublicTraitRequirementSurface, PublicTraitReturnContract, TraitSurfaceTypeIdentity,
 };
-#[cfg(test)]
-pub(crate) use model::{LocalPublicInterface, PublicChoiceVariantSurface};
 pub(crate) use receiver_projection::CallableSeed;
 
 // Re-export items needed by focused child test modules. They remain confined to this module

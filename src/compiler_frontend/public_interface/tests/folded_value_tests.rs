@@ -81,6 +81,7 @@ fn public_constant_equality_ignores_template_diagnostic_sites() {
         LocalSpan::exact(10, 2, &mut spans).expect("fixture span fits"),
     );
     let original = PublicConstantSemantics {
+        sites: Default::default(),
         type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
         folded_value: PublicFoldedValue::Bool(true),
         template_sites: vec![TemplateSites {
@@ -1156,11 +1157,13 @@ fn provider_with_nested_graph(
         store
             .stage_values(|candidate| {
                 candidate
-                    .insert_imported_allocation_reference(
+                    .insert_imported_allocation_reference::<ConstValueStoreError>(
                         definition,
                         inner_type,
                         location,
+                        None,
                         graph_occurrence_provenance(member),
+                        &mut (),
                     )
                     .map(Some)
             })

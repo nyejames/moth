@@ -1038,9 +1038,10 @@ impl ModuleMaterialisationCapture {
                 continue;
             }
             let type_identity = self.stable_type_identity(row.metadata.type_id)?;
-            let value =
-                self.stable_folded_value_at_path(const_values, row.path, resources, path_fork)?;
+            let (value, sites) =
+                self.stable_sited_value(const_values, row.id, resources, path_fork)?;
             constants.push(StableLocalConstant {
+                sites,
                 local_path: *row.path,
                 type_identity,
                 value,
@@ -1439,13 +1440,19 @@ impl ModuleMaterialisationCapture {
             .collect()
     }
 
-    pub(super) fn stable_folded_value(
+    pub(super) fn stable_sited_value(
         &self,
         const_values: &ConstValueStore,
         value_id: ConstValueId,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> Result<PublicFoldedValue, InfrastructureFailure> {
+    ) -> Result<
+        (
+            PublicFoldedValue,
+            crate::compiler_frontend::folded_value::FoldedSites,
+        ),
+        InfrastructureFailure,
+    > {
         let generic_parameter_origins = FoldedValueGenericParameterResolver;
         let projection_context = CanonicalTypeProjectionContext::new(
             &self.type_environment,
@@ -1459,7 +1466,45 @@ impl ModuleMaterialisationCapture {
             resources: Some(resources),
             path_fork,
         };
-        convert_const_value_to_folded_value(const_values, value_id, &folded_value_context)
+        let (value, mut sites) = crate::compiler_frontend::folded_value::project_sited_value(
+            const_values,
+            value_id,
+            &folded_value_context,
+        )?;
+        // Frozen defaults can be installed independently of their original declaration.
+        if let Some(owner) = self
+            .frozen_identity_handle
+            .domain()
+            .or_else(|| self.module_origin.as_ref().map(|origin| origin.package()))
+        {
+            let mut shared = self.frozen_identity_handle.shared_domain().cloned();
+            for site in sites.iter_sites_mut() {
+                site.owner.get_or_insert_with(|| {
+                    Arc::clone(shared.get_or_insert_with(|| Arc::new(owner.clone())))
+                });
+            }
+        }
+        Ok((value, sites))
+    }
+
+    pub(super) fn stable_default(
+        &self,
+        const_values: &ConstValueStore,
+        id: Option<ConstValueId>,
+        resources: &ModuleResourceTable,
+        path_fork: &PathInternerFork,
+    ) -> Result<
+        (
+            Option<PublicFoldedValue>,
+            crate::compiler_frontend::folded_value::FoldedSites,
+        ),
+        InfrastructureFailure,
+    > {
+        let Some(id) = id else {
+            return Ok((None, Default::default()));
+        };
+        let (value, sites) = self.stable_sited_value(const_values, id, resources, path_fork)?;
+        Ok((Some(value), sites))
     }
     pub(super) fn content_constant_path_for_capture(
         &self,
@@ -1756,15 +1801,13 @@ impl ModuleMaterialisationCapture {
                         "Materialisation function parameter has no defining name",
                     )
                 })?;
+                let (folded_default, default_sites) =
+                    self.stable_default(const_values, parameter.default, resources, path_fork)?;
                 Ok(StableFunctionParameter {
                     name: self.string_table.resolve(name).to_owned(),
                     value_mode: parameter.value_mode,
-                    folded_default: parameter
-                        .default
-                        .map(|value_id| {
-                            self.stable_folded_value(const_values, value_id, resources, path_fork)
-                        })
-                        .transpose()?,
+                    folded_default,
+                    default_sites,
                     parameter_type: match &parameter.callback {
                         Some(contract) => StableParameterType::Callback {
                             signature: Box::new(self.stable_function_signature(

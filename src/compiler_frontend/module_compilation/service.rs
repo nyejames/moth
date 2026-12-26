@@ -27,7 +27,7 @@ use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     FoldedValueGenericParameterResolver, FoldedValueProjectionContext,
-    convert_const_value_to_folded_value, owned_folded_string_from_const_string,
+    owned_folded_string_from_const_string, project_sited_value,
 };
 use crate::compiler_frontend::headers::parse_file_headers::{
     BoundModuleHeaders, HeaderKind, HeaderPreparationFailure, PreparedHeaderSyntax,
@@ -1314,9 +1314,11 @@ fn publish_fragment_value(
         _ => Vec::new(),
     };
 
+    let (value, sites) = project_sited_value(const_values, value, context)?;
     Ok(ResolvedConstFragmentValue::Typed(Box::new(
         ResolvedTypedConstant {
-            value: convert_const_value_to_folded_value(const_values, value, context)?,
+            value,
+            sites,
             type_identity: project_type_id_to_canonical_identity(
                 type_id,
                 context.type_environment,

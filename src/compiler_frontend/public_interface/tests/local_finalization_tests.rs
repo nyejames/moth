@@ -67,6 +67,7 @@ fn public_call_summary_for_access(access: PublicCallParameterAccess) -> PublicCa
 
 fn public_parameter() -> PublicParameterTypeSlot {
     PublicParameterTypeSlot {
+        default_sites: Default::default(),
         name: None,
         type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(
             FixedScalar::I32,

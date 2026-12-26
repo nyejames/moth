@@ -6,7 +6,8 @@
 //! [`PublicLeaves`] owns canonical types, folded values, owned strings and owned keys.
 //! WHY: the donor stores the local form while its constant store is live. Export and import map
 //! the same shape across the boundary, so rebuild reads one representation and no donor-local
-//! identity crosses a module.
+//! identity crosses a module. Sites for embedded values travel beside the folded graph, not in
+//! these semantic leaves.
 
 use std::fmt::Debug;
 use std::hash::Hash;

@@ -148,20 +148,27 @@ fn expanded_occurrences_counts_shared_edges_and_roots() -> Result<(), ConstantFo
 fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<(), ConstantFoldError>
 {
     use super::super::budget::MAX_RETAINED_VALUES;
+    use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+    use crate::compiler_frontend::synthetic_interface_provenance::{
+        SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity,
+    };
 
+    let donor = FrozenIdentityHandle::for_domain(StablePackageIdentity::project_local("producer"));
+    let spans = [4, 8].map(|offset| super::super::tests::inline_span(offset, 1));
     for slots in [3, 2] {
         let mut store = ConstValueStore::default();
         let leaf =
             store.insert_resolved(builtin_type_ids::BOOL, ConstValuePayload::Bool(true), None)?;
-        let mut insert_shape = || {
+        let mut insert_shape = |span| {
             store.insert_resolved(
                 builtin_type_ids::BOOL,
                 ConstValuePayload::OptionSome(leaf),
-                None,
+                Some(span),
             )
         };
-        let shape = insert_shape()?;
-        let alternate = insert_shape()?;
+        let shape = insert_shape(spans[0])?;
+        let alternate = insert_shape(spans[1])?;
+        store.detach_imported_spans::<ConstantFoldError>(1, &donor, &mut ())?;
         let mut budget = ExecutionBudget::new(store.execution_meter());
         let mut storage = LiveStorage::default();
         let live = storage.allocate(
@@ -198,6 +205,34 @@ fn const_freeze_charges_definition_occurrence_and_owned_edge_once() -> Result<()
                 budget.retained_memory_bytes() - before_bytes,
                 5 * std::mem::size_of::<ConstValue>()
             );
+            let default = store.instantiate_default(roots[1], None, None)?;
+            let fresh_definition = store.shared_allocation(default).expect("shared default");
+            assert_ne!(fresh_definition, roots[0]);
+            let provenance =
+                SyntheticInterfaceProvenance::single(SyntheticInterfaceMemberIdentity::new(
+                    SyntheticInterfaceClass::ProjectContext,
+                    "source-config",
+                    "offset",
+                ));
+            let mut copies = [fresh_definition, default];
+            let mut fresh_attempt = ExecutionBudget::new(store.execution_meter());
+            stage_result_provenance(
+                &mut store,
+                &StringTable::new(),
+                &mut fresh_attempt,
+                &mut copies,
+                &provenance,
+            )?;
+            for [definition, occurrence] in
+                [[roots[0], roots[1]], [fresh_definition, default], copies]
+            {
+                for (id, span) in [(definition, spans[0]), (occurrence, spans[1])] {
+                    let site = store
+                        .occurrence_site(store.value(id).unwrap())
+                        .expect("donor site");
+                    assert_eq!((site.owner.as_deref(), site.span), (donor.domain(), span));
+                }
+            }
         } else {
             assert!(matches!(
                 result,

@@ -307,8 +307,8 @@ impl ResolvedConstFragmentValue {
 /// A typed destination constant with no module-local identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedTypedConstant {
+    pub(crate) sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(crate) value: PublicFoldedValue,
-    #[allow(dead_code)] // Read by the builders which declare typed destinations.
     pub(crate) type_identity: CanonicalTypeIdentity,
     /// The authored site of each element, when the value is a collection or an optional one. The
     /// public value graph carries no source positions.

@@ -361,6 +361,31 @@ impl RoutedSlotArgument {
         Self { whole, ..self }
     }
 
+    /// Carry a whole collection through a root fold instead of replaying its contents.
+    pub(super) fn capture_whole_collection(
+        mut self,
+        environment: &mut TypeEnvironment,
+    ) -> Option<Self> {
+        let element_type = self.exact_type()?;
+        let output = self.output();
+        if !self.whole || !output.constructs_collection() || output.result_type() != element_type {
+            return None;
+        }
+        self.receiving.output = ConstructionOutput::Ordered {
+            collection_type: environment.intern_collection(element_type, None),
+            element_type,
+        };
+        Some(self)
+    }
+
+    pub(super) fn stores_whole_collection(self, environment: &TypeEnvironment) -> bool {
+        self.whole
+            && self.exact_type().is_some_and(|exact| {
+                self.output().result_type() != exact
+                    && environment.collection_shape(exact).is_some()
+            })
+    }
+
     /// The contract raw body text supplies. It builds an optional or fixed-size text value, as
     /// an insert body does.
     pub(super) fn for_raw_text(self) -> Self {

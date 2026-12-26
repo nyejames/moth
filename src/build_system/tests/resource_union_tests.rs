@@ -194,6 +194,7 @@ fn typed_const_fragment_elements_keep_one_occurrence_per_use_and_site() {
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("assets")),
             span: site(0),
             value: ResolvedConstFragmentValue::Typed(Box::new(ResolvedTypedConstant {
+                sites: Default::default(),
                 value: PublicFoldedValue::OptionSome(Box::new(elements)),
                 type_identity: CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
                 element_spans: vec![site(1), site(2), site(3)],
@@ -409,6 +410,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                 origin: OriginDeclarationId::Constant(exported_constant.clone()),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                    sites: Default::default(),
                     type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(exported_resource.clone()),
@@ -420,6 +422,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                 origin: OriginDeclarationId::Constant(private_constant),
                 synthetic_interface_provenance: Default::default(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                    sites: Default::default(),
                     type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                         OwnedFoldedStringPiece::Resource(private_resource.clone()),
@@ -473,6 +476,8 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
         "details".to_owned(),
     ));
     let field = |name: &str, resource: &StableResourceOriginId| PublicFieldTypeSlot {
+        default_sites: Default::default(),
+        binding_span: None,
         name: name.to_owned(),
         type_identity: CanonicalTypeIdentity::string(),
         folded_default: Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
@@ -498,6 +503,8 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     fields: vec![
                         field("common", &common),
                         PublicFieldTypeSlot {
+                            default_sites: Default::default(),
+                            binding_span: None,
                             name: "details".to_owned(),
                             type_identity: CanonicalTypeIdentity::SourceNominal(
                                 details_origin.clone(),
@@ -525,11 +532,15 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     generic_parameters: Vec::new(),
                     fields: vec![
                         PublicFieldTypeSlot {
+                            default_sites: Default::default(),
+                            binding_span: None,
                             name: "name".to_owned(),
                             type_identity: CanonicalTypeIdentity::string(),
                             folded_default: None,
                         },
                         PublicFieldTypeSlot {
+                            default_sites: Default::default(),
+                            binding_span: None,
                             name: "metadata".to_owned(),
                             type_identity: CanonicalTypeIdentity::SourceNominal(
                                 nested_origin.clone(),

@@ -1,0 +1,12 @@
+@builder/game/core ActorDef, Resource, ResourceId, Scenario, ScenarioId, Launch
+
+power #= Resource(ResourceId("power"))
+generator #= ActorDef("generator", power.id)
+vehicles #= ActorDef("vehicles", power.id)
+tutorial #= Scenario(ScenarioId("tutorial"))
+battle #= Scenario(ScenarioId("battle"))
+
+[in resources:[power]]
+[in actors:[generator][vehicles]]
+[in scenarios:[tutorial][battle]]
+[in start, Launch::Scenario(battle.id)]

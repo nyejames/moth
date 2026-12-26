@@ -33,8 +33,6 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 ## Sequenced work
 
-- [Typed builder SDK for static content](./plans/typed-builder-sdk-plan.md) - Queued immediately after the HTML route proof. Expose exported nominal receivers, ordered folded data, logical schemas and source diagnostics. Prove an external Rust catalogue builder before any guest execution. Mothagy can use this checkpoint for a first content-only experiment.
-
 - [Resource-only roots](./plans/resource-only-roots-plan.md) - Queued after explicit file selection, direct collections and static output planning. Add scoped, comment-only `@resources.moth` markers. Share raw files through the existing selectors while protecting semantic sources and retaining one resource identity per logical asset.
 
 - [Core Math fast counterparts](./plans/core-math-fast-counterparts-plan.md) - Queued after resource-only roots: Evaluate and implement a small, benchmark-justified set of explicit `fast_*` Core Math helpers, including the distinct `fast_hypot` algorithm. Reuse trusted package contracts, the migrated constraint verifier and existing lowering machinery without changing ordinary Math.

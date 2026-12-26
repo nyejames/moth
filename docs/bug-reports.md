@@ -355,13 +355,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: with `B type T = (v T)` and `P = (v I32)`, `y #= B(2).v` reports `MOTH-RULE-0053`, "Constant 'y' is not compile-time resolvable". `y #= P(2).v`, `y #= B("a").v` and `b #= B(2)` with `y #= b.v` all fold. A parameter default such as `x I32 = B(2).v` is refused in the same way. A field default is stricter: `Z = (x I32 = P(k(1)).v)` with a const function `k` is refused, although a constant and a parameter default both fold it.
 - Investigate: fold the field read once the constructor's numbers are settled.
 
-### An untyped const template refuses a loop over untyped numbers
-
-- Found: 2026-12 value slots slice 3, as a stored insert problem. Narrowed in post-closures hardening: no slot or insert is needed.
-- Where: `forward` handling after body parsing in `src/compiler_frontend/ast/templates/create_template_node.rs`, for a constant with no declared output.
-- Observed: `t #= [:[loop [1, 2] |x|:[x]]]` reports "Const templates can only capture compile-time values in the template head", and so does `[x + 1]`. The same template builds in a function, with `t #[I32]`, with a declared `#[I32]` source or with a range source.
-- Investigate: complete the retained numeric members of an untyped constant's collection, as a function body does. Until then the message should ask for an output type.
-
 ### Const functions accept an optional map in a value slot
 
 - Found: 2026-12 value slots slice 2.

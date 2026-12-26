@@ -1,4 +1,22 @@
 $export
+ResourceId = (key String)
+
+$export
+Resource = (id ResourceId)
+
+$export
+ActorDef = (id String, resource ResourceId, role String = "unit", icon String? = none)
+
+$export
+ScenarioId = (key String)
+
+$export
+Scenario = (id ScenarioId)
+
+$export
+Launch = (: Scenario = (id ScenarioId))
+
+$export
 score {  -> I32:
     return 42
 }

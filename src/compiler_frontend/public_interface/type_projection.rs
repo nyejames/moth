@@ -72,9 +72,7 @@ use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, NominalTypeId, TypeId,
 };
 use crate::compiler_frontend::execution_constraints::ConstraintSet;
-use crate::compiler_frontend::folded_value::{
-    PublicFoldedValue, convert_const_value_to_folded_value,
-};
+use crate::compiler_frontend::folded_value::{FoldedSites, PublicFoldedValue, project_sited_value};
 use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeId,
@@ -1077,6 +1075,8 @@ pub(super) fn project_parameter_slots(
                 })),
                 None => None,
             };
+            let (folded_default, default_sites) =
+                project_folded_default(parameter.default, folded_value_context)?;
             Ok(PublicParameterTypeSlot {
                 name: folded_value_context
                     .path_fork
@@ -1092,7 +1092,8 @@ pub(super) fn project_parameter_slots(
                 } else {
                     PublicCallParameterAccess::Shared
                 },
-                folded_default: project_folded_default(parameter.default, folded_value_context)?,
+                folded_default,
+                default_sites,
                 callback,
             })
         })
@@ -1215,9 +1216,11 @@ fn project_fields_with_defaults(
             context,
         )?;
 
-        let folded_default =
+        let (folded_default, default_sites) =
             project_folded_default(declaration.value.default(), folded_value_context)?;
         projected_fields.push(PublicFieldTypeSlot {
+            default_sites,
+            binding_span: declaration.binding_span,
             name,
             type_identity,
             folded_default,
@@ -1279,16 +1282,16 @@ fn project_choice_variants(
 fn project_folded_default(
     default: Option<ConstValueId>,
     folded_value_context: &FoldedValueJoinContext<'_>,
-) -> Result<Option<PublicFoldedValue>, InfrastructureFailure> {
-    default
-        .map(|value_id| {
-            convert_const_value_to_folded_value(
-                folded_value_context.const_values,
-                value_id,
-                folded_value_context.folded_value_projection_context,
-            )
-        })
-        .transpose()
+) -> Result<(Option<PublicFoldedValue>, FoldedSites), InfrastructureFailure> {
+    let Some(id) = default else {
+        return Ok((None, FoldedSites::default()));
+    };
+    let (value, sites) = project_sited_value(
+        folded_value_context.const_values,
+        id,
+        folded_value_context.folded_value_projection_context,
+    )?;
+    Ok((Some(value), sites))
 }
 
 /// Return the provenance of every default in one signature, including those of callback inputs.

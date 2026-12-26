@@ -90,7 +90,9 @@ use crate::compiler_frontend::datatypes::{
 };
 use crate::compiler_frontend::headers::SyntheticContentPayload;
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
-use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
+use crate::compiler_frontend::headers::parse_file_headers::{
+    Header, HeaderKind, TopLevelConstFragment,
+};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -672,6 +674,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         mut self,
         sorted_headers: Vec<Header>,
         documents: Vec<RetainedDocument>,
+        fragments: &[TopLevelConstFragment],
         string_table: &mut StringTable,
     ) -> Result<AstEmission, PreparedFailure> {
         // The environment owns the single resolved declaration table. Body contexts clone only
@@ -845,6 +848,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                             &header,
                             &template_source,
                             &context,
+                            fragments,
                             string_table
                         )?
                     );
@@ -1771,6 +1775,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         header: &Header,
         template_source: &Arc<SourceTokens>,
         context: &ScopeContext,
+        fragments: &[TopLevelConstFragment],
         string_table: &mut StringTable,
     ) -> Result<PreparedTemplateConstruction, PreparedFailure> {
         let source_path = context.scope;
@@ -1788,6 +1793,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         {
             match RootDestinations::new(
                 slots,
+                fragments,
                 &self.environment.root_receiver_types,
                 &mut type_interner,
                 string_table,
@@ -1981,7 +1987,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             );
         };
         let authored_name = string_table.resolve(name);
-        let Some(slot_name) = schema.resolve(authored_name) else {
+        let Some((slot_name, _)) = schema.resolve(authored_name) else {
             let available_names = schema
                 .iter()
                 .map(|(available, _)| string_table.intern(available.as_str()))
@@ -2088,7 +2094,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
 
         Ok(FoldedConstTemplateResult {
             value,
-            destination: ConstFragmentDestination::Named(slot_name),
+            destination: ConstFragmentDestination::Named(slot_name.clone()),
             value_span,
             provenance,
         })

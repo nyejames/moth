@@ -63,13 +63,29 @@ that destination makes its module depend on the package. The author doesn't have
 to import it and gains no name from it.
 
 Each registered name must tokenize as a single source symbol after `in`.
+An exported receiver must use a legal type name. The compiler resolves the
+export only when a direct insert needs it.
 Builder-definition validation rejects invalid and repeated names, unsupported
 shapes and packages which the builder doesn't ship. A unit test validates the
 built-in HTML surface.
 
+For example, register an ordered sequence of definitions and one required
+launch value after installing the package that exports their types:
+
+[codeblock, $code "rust":
+    .entry_destination(
+        "scenarios",
+        EntryDestination::sequence(EntryType::exported("@builder/game/core", "Scenario")?),
+    )
+    .entry_destination(
+        "start",
+        EntryDestination::value(EntryType::exported("@builder/game/core", "Launch")?).required(),
+    )
+]
+
 Dormant entries still have their inserts checked. Only an entry selected for
-output reports a required destination which it doesn't supply, and only when a
-build assembles its output.
+output owes a required destination. SDK check and build both enforce this
+when assembling the selected project.
 
 Slot meaning stays with the builder. The HTML builder interprets its registered
 `title`, `description`, `lang`, `favicon`, `body_style`, `stylesheets` and

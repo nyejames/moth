@@ -7,10 +7,12 @@
 //! remaining backend-agnostic.
 
 use crate::build_system::build::{
-    BuildBootstrap, BuilderSelection, ProjectCompilation, bootstrap_project_build,
-    finalize_backend_failure, finalize_project_assembly_failure,
-    finish_successful_project_warnings, validate_frontend_facade_boundaries,
+    BackendBuilder, BackendInvocationFailure, BuildBootstrap, BuilderSelection,
+    ProjectAssemblyError, ProjectCompilation, bootstrap_project_build, finalize_backend_failure,
+    finalize_project_assembly_failure, finish_successful_project_warnings,
+    validate_frontend_facade_boundaries,
 };
+use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::build_system::create_project_modules::{
     FrontendCompilationMode, compile_project_frontend_with_inputs,
 };
@@ -23,6 +25,7 @@ use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::finish_command_timing;
+use crate::projects::settings::Config;
 use crate::projects::{ProjectCommandCompletion, ProjectCommandStatus, ProjectDiagnosticCounts};
 use std::time::{Duration, Instant};
 
@@ -182,24 +185,61 @@ fn execute_check_messages_with_warning_owner(
         crate::compiler_frontend::symbols::string_interning::StringTable,
     ) -> BoundaryAccumulator,
 ) -> (CompilationResult<()>, DiagnosticDiscoveryStops) {
-    let valid_path = match check_if_valid_path(normalize_entry_path(path)) {
-        Ok(path) => path,
-        Err(error) => return (Err(error.into()), DiagnosticDiscoveryStops::NONE),
-    };
-    let bootstrap = match bootstrap_project_build(
-        builder_selection.backend.as_ref(),
-        valid_path,
+    let backend = builder_selection.backend.as_ref();
+    check_with_backend(
+        normalize_entry_path(path),
         build_config_inputs,
-        None,
-    ) {
+        backend,
+        create_warning_owner,
+        |frontend, config, strings| {
+            // A site needs the same assembly a build makes. Without one to plan,
+            // proving the facades is enough and avoids assembling unused entries.
+            let site = backend
+                .site_check()
+                .filter(|_| !frontend.project.structure.entry_modules().is_empty());
+            if let Some(check) = site {
+                let compilation = ProjectCompilation::from_frontend(frontend)?;
+                Ok(
+                    check(&compilation, config, strings)
+                        .map_err(BackendInvocationFailure::Prepared),
+                )
+            } else {
+                validate_frontend_facade_boundaries(&frontend)?;
+                Ok(Ok(()))
+            }
+        },
+    )
+    .unwrap_or_else(|never| match never {})
+}
+
+/// Share discovery, check-only consumers and warning finalisation with borrowed SDK
+/// builders. Only the client knows whether validation needs an assembled project.
+pub(crate) fn check_with_backend<E>(
+    path: &str,
+    build_config_inputs: &BuildConfigInputSet,
+    backend: &dyn BackendBuilder<Error = E>,
+    create_warning_owner: impl FnOnce(
+        crate::compiler_frontend::symbols::string_interning::StringTable,
+    ) -> BoundaryAccumulator,
+    validate: impl FnOnce(
+        ProjectFrontendCompilation,
+        &Config,
+        &mut DiagnosticStringBuilder<'_>,
+    ) -> Result<Result<(), BackendInvocationFailure<E>>, ProjectAssemblyError>,
+) -> Result<(CompilationResult<()>, DiagnosticDiscoveryStops), E> {
+    let valid_path = match check_if_valid_path(path) {
+        Ok(path) => path,
+        Err(error) => return Ok((Err(error.into()), DiagnosticDiscoveryStops::NONE)),
+    };
+    let bootstrap = match bootstrap_project_build(backend, valid_path, build_config_inputs, None) {
         Ok(bootstrap) => bootstrap,
         Err(failure) => {
-            return (
+            return Ok((
                 failure
                     .into_diagnostic_reports()
                     .map(CompilationOutcome::Diagnosed),
                 DiagnosticDiscoveryStops::NONE,
-            );
+            ));
         }
     };
     let BuildBootstrap {
@@ -227,7 +267,7 @@ fn execute_check_messages_with_warning_owner(
         FrontendCompilationMode::Check,
     ) {
         Ok(outcome) => outcome,
-        Err(errors) => return (Err(errors), warning_owner.discovery_stops()),
+        Err(errors) => return Ok((Err(errors), warning_owner.discovery_stops())),
     };
     let discovery_stops = warning_owner.discovery_stops();
     let messages = match frontend_outcome {
@@ -237,32 +277,21 @@ fn execute_check_messages_with_warning_owner(
                 .project_source_database
                 .clone()
                 .or(project_source_files.take());
-            // A site needs the same assembly a build makes. Without one to plan, proving the
-            // facades is enough and cheaper.
-            let site_check = builder_selection
-                .backend
-                .site_check()
-                .filter(|_| !value.project.structure.entry_modules().is_empty());
-            let validation = match site_check {
-                Some(site_check) => ProjectCompilation::from_frontend(value).map(|compilation| {
-                    site_check(
-                        &compilation,
-                        &config,
-                        &mut DiagnosticStringBuilder::new(warning_owner.string_table_mut()),
-                    )
-                }),
-                None => {
-                    let validation = validate_frontend_facade_boundaries(&value);
-                    drop(value);
-                    validation.map(Ok)
-                }
-            };
+            let validation = validate(
+                value,
+                &config,
+                &mut DiagnosticStringBuilder::new(warning_owner.string_table_mut()),
+            );
             match validation {
                 Err(error) => {
                     finalize_project_assembly_failure(error, warning_owner, project_source_database)
                         .map(CompilationOutcome::Diagnosed)
                 }
-                Ok(Err(failure)) => {
+                Ok(Err(BackendInvocationFailure::Builder(error))) => {
+                    warning_owner.discard_successful_warnings();
+                    return Err(error);
+                }
+                Ok(Err(BackendInvocationFailure::Prepared(failure))) => {
                     finalize_backend_failure(failure, warning_owner, project_source_database)
                         .map(CompilationOutcome::Diagnosed)
                 }
@@ -274,8 +303,9 @@ fn execute_check_messages_with_warning_owner(
             }
         }
     };
-    (messages, discovery_stops)
+    Ok((messages, discovery_stops))
 }
+
 #[cfg(test)]
 fn execute_check_messages_with_record_limit(
     path: &str,

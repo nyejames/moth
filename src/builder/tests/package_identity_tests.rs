@@ -41,6 +41,8 @@ impl IdentityRecordingBuilder {
 }
 
 impl ProjectBuilder for IdentityRecordingBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         let mut definition = BuilderDefinition::new("game")
             .source_package(SourcePackage::new("@builder/test/ui").from_dir(&self.ui_root));
@@ -51,9 +53,14 @@ impl ProjectBuilder for IdentityRecordingBuilder {
         definition.finish()
     }
 
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn build(
         &self,
         project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         let mut identities = Vec::new();

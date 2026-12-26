@@ -20,7 +20,8 @@ const FACADE: &str = concat!(
     "$export\nRoute = (path String, weight I64 = 1)\n",
     "$export\nMainRoute as Route\n",
     "$export\nMaybeRoute as Route?\n",
-    "$export\nlabel #= \"route\"\n",
+    // Uncased letters can legally name either a type or a value.
+    "$export\n名前 #= \"route\"\n",
     "Hidden = (path String)\n",
 );
 
@@ -193,7 +194,7 @@ fn rejected_receivers_report_the_ordinary_diagnostic_at_the_insert() {
         // Missing, private, and non-type exports fail at the key which demanded them.
         ("Absent", "[in route: x]\n", "MOTH-IMPORT-0011", 0, 4),
         ("Hidden", "[in route: x]\n", "MOTH-IMPORT-0011", 0, 4),
-        ("label", "[in route: x]\n", "MOTH-RULE-0036", 0, 4),
+        ("名前", "[in route: x]\n", "MOTH-RULE-0036", 0, 4),
         // A record of the same shape and name is another type.
         ("Route", look_alike.as_str(), "MOTH-TYPE-0001", 2, 11),
         // The demand gives authored code no name.

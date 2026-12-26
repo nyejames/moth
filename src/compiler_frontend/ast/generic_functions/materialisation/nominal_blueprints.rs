@@ -72,6 +72,7 @@ pub(super) struct NominalMaterialisationDefinition {
 
 #[derive(Clone)]
 pub(super) struct NominalFieldBlueprint {
+    pub(super) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(super) name: String,
     pub(super) field_type: MaterialisationTypeBlueprint,
     pub(super) folded_default: Option<PublicFoldedValue>,
@@ -95,6 +96,9 @@ impl NominalFieldBlueprint {
     fn merge_provenance_from(&mut self, other: &Self) {
         if self.span.is_none() {
             self.span = other.span;
+        }
+        if self.default_sites.is_empty() {
+            self.default_sites.clone_from(&other.default_sites);
         }
     }
 }
@@ -284,7 +288,8 @@ fn materialised_fields(
                     services.budget_span,
                     services.budget_owner.as_ref(),
                     field_span,
-                ),
+                )
+                .with_sites(&blueprint_field.default_sites, None),
             )?;
             DeclarationValue::Default(value_id)
         } else {
@@ -588,16 +593,17 @@ impl ModuleMaterialisationCapture {
                 let field_declaration = declarations
                     .and_then(|fields| fields.get(index))
                     .filter(|declaration| declaration.id == field.name);
-                let folded_default = field_declaration
-                    .and_then(|declaration| declaration.value.default())
-                    .map(|value_id| {
-                        self.stable_folded_value(const_values, value_id, resources, path_fork)
-                    })
-                    .transpose()?;
+                let (folded_default, default_sites) = self.stable_default(
+                    const_values,
+                    field_declaration.and_then(|declaration| declaration.value.default()),
+                    resources,
+                    path_fork,
+                )?;
                 let authored_span = field_declaration
                     .map(|declaration| declaration.binding_span)
                     .unwrap_or(field.span);
                 Ok(NominalFieldBlueprint {
+                    default_sites,
                     name: self.string_table.resolve(name).to_owned(),
                     field_type: self
                         .materialisation_type_blueprint(field.type_id, parameter_slots)?,

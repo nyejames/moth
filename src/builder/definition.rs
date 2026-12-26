@@ -8,14 +8,17 @@
 use super::Error;
 use super::config_section::ConfigSection;
 use super::host_conversion;
+use super::{EntryDestination, EntryType};
 use crate::build_system::output::BuilderIdentity;
 use crate::builder_surface::definition::BuilderSurfaceValidationError;
 use crate::builder_surface::{BuilderSurface, OptionalSourceKind, PackageOrigin};
+use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
 use crate::compiler_frontend::external_packages::ExternalRegistrationError;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use moth_host::HostFunction;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// An immutable, validated builder definition.
 #[derive(Clone)]
@@ -38,6 +41,7 @@ impl BuilderDefinition {
             source_packages: Vec::new(),
             host_packages: Vec::new(),
             source_kinds: Vec::new(),
+            entry_destinations: Vec::new(),
             config_sections: Vec::new(),
         }
     }
@@ -106,6 +110,7 @@ pub struct BuilderDefinitionDraft {
     source_packages: Vec<SourcePackage>,
     host_packages: Vec<HostPackage>,
     source_kinds: Vec<OptionalSourceKind>,
+    entry_destinations: Vec<(Arc<str>, EntryDestination)>,
     config_sections: Vec<ConfigSection>,
 }
 
@@ -125,6 +130,19 @@ impl BuilderDefinitionDraft {
     /// Accepts plain `.md` Markdown content files.
     pub fn markdown(mut self) -> Self {
         self.source_kinds.push(OptionalSourceKind::PlainMarkdown);
+        self
+    }
+
+    /// Registers a destination for direct `[in name: ...]` or `[in name, value]` inserts.
+    ///
+    /// `finish` checks the name, receiving shape and package registration. A destination is
+    /// optional unless marked [`EntryDestination::required`]. Settings have a separate scope.
+    pub fn entry_destination(
+        mut self,
+        name: impl Into<Arc<str>>,
+        destination: EntryDestination,
+    ) -> Self {
+        self.entry_destinations.push((name.into(), destination));
         self
     }
 
@@ -238,6 +256,10 @@ impl BuilderDefinitionDraft {
             surface.source_file_kinds.register(kind);
         }
 
+        for (name, destination) in self.entry_destinations {
+            surface.register_root_slot(name, destination);
+        }
+
         match surface.validate() {
             Ok(()) => {}
             Err(BuilderSurfaceValidationError::InvalidDefinition(message)) => {
@@ -254,6 +276,21 @@ fn package_path_without_introducer(path: &str) -> Result<&str, Error> {
     path.strip_prefix('@').ok_or_else(|| {
         Error::invalid_definition(format!("Source package '{path}' must start with '@'."))
     })
+}
+
+impl EntryType {
+    /// Names a type or alias on the root facade of a builder source package.
+    ///
+    /// Use the same `@` path as [`SourcePackage::new`]. The compiler resolves the export
+    /// only where an insert needs it. This does not import the name into project source.
+    pub fn exported(package: &str, name: &str) -> Result<Self, Error> {
+        Ok(Self::Exported(PackageTypeExport::new(
+            PackageOrigin::Builder,
+            package_path_without_introducer(package)?,
+            "",
+            name,
+        )))
+    }
 }
 
 /// A reusable Moth source package installed with the builder.

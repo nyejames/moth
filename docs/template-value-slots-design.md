@@ -321,6 +321,6 @@ dispatch, implicit dependencies in config or callbacks into the parser.
 
 - Computation on each item of a slot loop. The
   [roadmap](roadmap/roadmap.md#slot-loop-operations) records the evidence it needs.
-- Public SDK registration of root destinations and reads of their values. The
-  [typed builder SDK plan](roadmap/plans/typed-builder-sdk-plan.md) owns both.
+- Public registration and reads of entry destinations. The
+  [Rust builder SDK](developer-docs/project-builders/overview.mtf) owns both.
 - Stored inserts and open wrappers inside a const function.

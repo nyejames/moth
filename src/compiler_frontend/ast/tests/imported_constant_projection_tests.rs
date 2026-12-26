@@ -1547,6 +1547,50 @@ fn imported_payload_memory_limit_refunds_failed_candidates() {
 }
 
 #[test]
+fn imported_defaults_share_one_domain_without_merging_occurrence_sites() {
+    use crate::compiler_frontend::source::{LocalSpan, SourceId};
+    use std::sync::Arc;
+
+    let mut owners = ImportedSiteOwners::default();
+    let mut importer = ConsumerFoldedValueMaterialiser::new();
+    let mut store = ConstValueStore::default();
+    let mut strings = StringTable::new();
+    let mut retained = Vec::new();
+    for (offset, name) in [
+        (1, "producer"),
+        (2, "other"),
+        (3, "producer"),
+        (4, "producer"),
+    ] {
+        let donor = StablePackageIdentity::project_local(name);
+        let span = SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact_inline(offset, 1).unwrap(),
+        );
+        let sites = FoldedSites {
+            occurrences: vec![Some(FoldedSite { owner: None, span })],
+            template_values: Vec::new(),
+        };
+        let id = import_folded_value(
+            &mut importer,
+            &PublicFoldedValue::Bool(true),
+            builtin_type_ids::BOOL,
+            &mut store,
+            &mut strings,
+            ImportedRootMetadata::default().with_sites(&sites, Some((&mut owners, &donor))),
+        )
+        .unwrap();
+        let site = store.occurrence_site(store.value(id).unwrap()).unwrap();
+        assert_eq!(site.span, span);
+        let owner = site.owner.unwrap();
+        assert_eq!(owner.as_ref(), &donor);
+        retained.push(owner);
+    }
+    assert!(Arc::ptr_eq(&retained[0], &retained[2]));
+    assert!(Arc::ptr_eq(&retained[0], &retained[3]));
+}
+
+#[test]
 fn imported_graph_enforces_projection_depth_without_publishing_partial_values() {
     use crate::compiler_frontend::ast::const_values::const_execution::MAX_PROJECTION_DEPTH;
 
@@ -1641,6 +1685,154 @@ fn imported_graph_checks_depth_at_each_shared_occurrence() {
     assert!(
         matches!(constants.payload(root),Some(ConstValuePayload::Collection(items)) if items.len()==2)
     );
+}
+
+#[test]
+fn imported_template_default_and_splice_keep_independent_producer_sites() {
+    use crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext;
+    use crate::compiler_frontend::folded_value::{
+        FoldedValueGenericParameterResolver, FoldedValueProjectionContext,
+        convert_const_value_to_folded_value, project_sited_value,
+    };
+    use crate::compiler_frontend::source::{LocalSpan, SourceId};
+
+    let span = |start| {
+        SourceSpan::new(
+            SourceId::COMPILATION_ROOT,
+            LocalSpan::exact_inline(start, 1).unwrap(),
+        )
+    };
+    let element = builtin_type_ids::BOOL;
+    let mut producer_types = TypeEnvironment::new();
+    let collection = producer_types.intern_collection(element, None);
+    let output = TemplateOutput::Ordered {
+        collection,
+        element,
+    };
+    let mut producer_values = ConstValueStore::default();
+    let [first, unsited, last] = [
+        (true, Some(span(10))),
+        (false, None),
+        (true, Some(span(20))),
+    ]
+    .map(|(value, site)| {
+        producer_values
+            .insert_resolved(element, ConstValuePayload::Bool(value), site)
+            .unwrap()
+    });
+    let default = producer_values
+        .insert_resolved(
+            collection,
+            ConstValuePayload::Collection(vec![first, unsited]),
+            None,
+        )
+        .unwrap();
+    let splice = producer_values
+        .insert_resolved(collection, ConstValuePayload::Collection(vec![last]), None)
+        .unwrap();
+    let template = producer_values
+        .insert_resolved(
+            collection,
+            ConstValuePayload::Template {
+                template: StoredConstTemplate::Portable {
+                    pattern: Box::new(ConstTemplatePattern {
+                        kind: TemplatePatternKind::Wrapper,
+                        output: output.clone(),
+                        receivers: vec![SlotReceiver {
+                            key: SlotKey::Default,
+                            output,
+                            consumes_value: true,
+                            replay_condition: None,
+                            value: None,
+                        }],
+                        pieces: vec![
+                            TemplatePiece::Slot(TemplateSlot {
+                                key: SlotKey::Default,
+                                default: Some(SlotValue {
+                                    type_id: collection,
+                                    value: default,
+                                    provenance: SyntheticInterfaceProvenance::empty(),
+                                }),
+                            }),
+                            TemplatePiece::Splice(splice),
+                        ],
+                        formatted_insert: false,
+                        folded_provenance: SyntheticInterfaceProvenance::empty(),
+                    }),
+                    authored_insert: None,
+                    sites: None,
+                },
+                folded: None,
+            },
+            Some(span(1)),
+        )
+        .unwrap();
+    let registry = ExternalPackageRegistry::new();
+    let projection_context = CanonicalTypeProjectionContext::new(
+        &producer_types,
+        &FoldedValueGenericParameterResolver,
+        &registry,
+    );
+    let projection = FoldedValueProjectionContext {
+        type_environment: &producer_types,
+        string_table: &StringTable::new(),
+        projection_context: &projection_context,
+        resources: None,
+        path_fork: &PathInternerFork::empty(),
+    };
+    let (value, sites) = project_sited_value(&producer_values, template, &projection).unwrap();
+    assert_eq!(sites.get(0), Some((None, span(1))));
+    assert_eq!(
+        value,
+        convert_const_value_to_folded_value(&producer_values, template, &projection).unwrap(),
+    );
+
+    let donor = StablePackageIdentity::project_local("producer");
+    let mut consumer = ConsumerFoldedValueMaterialiser::new();
+    let consumer_collection = consumer.type_environment.intern_collection(element, None);
+    let mut consumer_values = ConstValueStore::default();
+    let imported = import_folded_value(
+        &mut consumer,
+        &value,
+        consumer_collection,
+        &mut consumer_values,
+        &mut StringTable::new(),
+        ImportedRootMetadata::default()
+            .with_sites(&sites, Some((&mut ImportedSiteOwners::default(), &donor))),
+    )
+    .unwrap();
+    let Some(ConstValuePayload::Template { template, .. }) = consumer_values.payload(imported)
+    else {
+        panic!("expected a rebuilt wrapper");
+    };
+    let [TemplatePiece::Slot(slot), TemplatePiece::Splice(splice)] =
+        template.pattern().pieces.as_slice()
+    else {
+        panic!("expected the fallback and splice, in order");
+    };
+    let default = slot.default.as_ref().unwrap().value;
+    let occurrence = |id| consumer_values.occurrence_site(consumer_values.value(id).unwrap());
+    let Some(ConstValuePayload::Collection(default_items)) = consumer_values.payload(default)
+    else {
+        panic!("expected a rebuilt default collection");
+    };
+    let Some(ConstValuePayload::Collection(splice_items)) = consumer_values.payload(*splice) else {
+        panic!("expected a rebuilt splice collection");
+    };
+    let [first, unsited] = default_items.as_slice() else {
+        panic!("expected two default items");
+    };
+    let [last] = splice_items.as_slice() else {
+        panic!("expected one splice item");
+    };
+    assert!(occurrence(*unsited).is_none());
+    for (id, offset) in [(imported, 1), (*first, 10), (*last, 20)] {
+        let site = occurrence(id).expect("the imported value keeps its producer site");
+        assert_eq!(
+            (site.owner.as_deref(), site.span),
+            (Some(&donor), span(offset))
+        );
+    }
 }
 
 #[test]

@@ -23,7 +23,7 @@ use crate::compiler_frontend::ast::ast_nodes::{
 };
 use crate::compiler_frontend::ast::const_values::const_execution::{
     ConstBodyPreparationError, ConstBodyReferenceScope, ConstFunctionExecutable,
-    executable_for_const_declaration,
+    EagerOrderedPublication, executable_for_const_declaration, standalone_template_budget,
 };
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
@@ -44,6 +44,7 @@ use crate::compiler_frontend::ast::receiver_methods::{ReceiverMethodCatalog, Rec
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionSignature, MaterialisedFunctionSignature,
 };
+use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::TemplateIrStore;
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::type_resolution::{
@@ -739,7 +740,8 @@ fn materialise_dependent_constants(
                     target.budget_span,
                     target.budget_owner.as_ref(),
                     constant.span,
-                ),
+                )
+                .with_sites(&constant.sites, None),
             )?;
             if let Some(existing) = target.declaration_table.get_by_path(local_path)
                 && !matches!(
@@ -818,9 +820,35 @@ fn install_materialised_const_executables(
 ) -> Result<(), ExpressionParseError> {
     for materialised in &closure.rows {
         let first_value = target.const_values.value_count();
-        let mut executable = materialise_const_executable(context, materialised, &closure, target)?;
-        target.const_values.forget_imported_spans(first_value);
-        executable.set_donor_identity(materialised.row.body.frozen_identity_handle.clone());
+        let donor = &materialised.row.body.frozen_identity_handle;
+        let result = materialise_const_executable(context, materialised, &closure, target)
+            .and_then(|mut executable| {
+                if target.const_values.value_count() != first_value {
+                    let (_, work) =
+                        standalone_template_budget(target.const_values, target.budget_span);
+                    let mut budget = EagerOrderedPublication::new(&work, target.budget_span);
+                    target
+                        .const_values
+                        .detach_imported_spans(first_value, donor, &mut budget)
+                        .map_err(|error| match error {
+                            TemplateError::Budget(mut exhaustion) => {
+                                exhaustion.span_owner = target.budget_owner.clone();
+                                TemplateError::Budget(exhaustion)
+                            }
+                            error => error,
+                        })?;
+                    budget.commit();
+                }
+                executable.set_donor_identity(donor.clone());
+                Ok(executable)
+            });
+        let executable = match result {
+            Ok(executable) => executable,
+            Err(error) => {
+                target.const_values.clear_imported_spans(first_value);
+                return Err(error);
+            }
+        };
         let function_path = materialised.row.function_path;
         target
             .const_function_executables

@@ -157,6 +157,7 @@ impl ProjectGlobalsInterface {
                 origin: declaration_origin,
                 synthetic_interface_provenance: provenance.clone(),
                 semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                    sites: Default::default(),
                     type_identity,
                     folded_value: value,
                     // Config values hold no templates.

@@ -1,13 +1,9 @@
-//! Project builder driver tests.
-//!
-//! WHAT: runs `build_project` against real project folders with a recording test builder and checks
-//! which trait method runs, how often, and which error reaches the caller.
-//! WHY: the driver alone decides the order of definition, compilation and `build`, and which
-//! failure wins, so those rules are pinned where the driver lives.
+//! Check and build share definition, compilation and validation. Only a successful build
+//! may enter emission. Record each callback against real projects to distinguish these stages.
 
 use crate::builder::{
     BuildArtifacts, BuildContext, BuildRequest, BuilderDefinition, CompiledProject, Error,
-    ErrorKind, ProjectBuilder, build_project,
+    ErrorKind, ProjectBuilder, build_project, check_project,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -77,6 +73,7 @@ struct RecordingBuilder {
     definition_failure: Option<&'static str>,
     build_behaviour: BuildBehaviour,
     definition_calls: Cell<usize>,
+    validation_calls: Cell<usize>,
     build_calls: Cell<usize>,
 }
 
@@ -86,12 +83,15 @@ impl RecordingBuilder {
             definition_failure: None,
             build_behaviour,
             definition_calls: Cell::new(0),
+            validation_calls: Cell::new(0),
             build_calls: Cell::new(0),
         }
     }
 }
 
 impl ProjectBuilder for RecordingBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         self.definition_calls.set(self.definition_calls.get() + 1);
         match self.definition_failure {
@@ -100,9 +100,15 @@ impl ProjectBuilder for RecordingBuilder {
         }
     }
 
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        self.validation_calls.set(self.validation_calls.get() + 1);
+        Ok(())
+    }
+
     fn build(
         &self,
         _project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         self.build_calls.set(self.build_calls.get() + 1);
@@ -134,11 +140,15 @@ fn definition_error_is_returned_without_building() {
         ..RecordingBuilder::new(BuildBehaviour::Succeed)
     };
 
-    let error = build_project(&builder, BuildRequest::new(temp_dir.path()))
-        .expect_err("invalid definition should fail the build");
+    let request = BuildRequest::new(temp_dir.path());
+    let checked = check_project(&builder, request.clone()).expect_err("invalid definition");
+    assert_eq!(builder.definition_calls.get(), 1);
+    let error = build_project(&builder, request).expect_err("invalid definition");
 
     assert_eq!(error, Error::invalid_definition(INVALID_DEFINITION_MESSAGE));
-    assert_eq!(builder.definition_calls.get(), 1);
+    assert_eq!(checked, error);
+    assert_eq!(builder.definition_calls.get(), 2);
+    assert_eq!(builder.validation_calls.get(), 0);
     assert_eq!(builder.build_calls.get(), 0);
 }
 
@@ -158,6 +168,7 @@ fn successful_build_returns_project_without_warnings() {
             .is_empty()
     );
     assert_eq!(builder.definition_calls.get(), 1);
+    assert_eq!(builder.validation_calls.get(), 1);
     assert_eq!(builder.build_calls.get(), 1);
 }
 
@@ -167,10 +178,13 @@ fn missing_project_root_returns_infrastructure_error_without_building() {
     let project_root = temp_dir.path().join("missing-project");
     let builder = RecordingBuilder::new(BuildBehaviour::Succeed);
 
-    let error = build_project(&builder, BuildRequest::new(&project_root))
-        .expect_err("missing project root should fail the build");
+    let request = BuildRequest::new(&project_root);
+    let checked = check_project(&builder, request.clone()).expect_err("missing project root");
+    let error = build_project(&builder, request).expect_err("missing project root");
 
+    assert_eq!(checked.kind(), ErrorKind::Infrastructure);
     assert_eq!(error.kind(), ErrorKind::Infrastructure);
+    assert_eq!(builder.validation_calls.get(), 0);
     assert_eq!(builder.build_calls.get(), 0);
 }
 
@@ -180,9 +194,12 @@ fn source_diagnostics_return_compilation_error_without_building() {
     write_project(temp_dir.path(), UNTERMINATED_RECORD_PAGE_SOURCE);
     let builder = RecordingBuilder::new(BuildBehaviour::Succeed);
 
-    let error = build_project(&builder, BuildRequest::new(temp_dir.path()))
-        .expect_err("source with diagnostics should fail the build");
+    let request = BuildRequest::new(temp_dir.path());
+    let checked = check_project(&builder, request.clone()).expect_err("invalid entry");
+    let error = build_project(&builder, request).expect_err("invalid entry");
 
+    assert_eq!(builder.validation_calls.get(), 0);
+    assert_eq!(checked, error);
     assert_eq!(error.kind(), ErrorKind::Compilation);
     assert!(
         error
@@ -204,6 +221,35 @@ fn source_diagnostics_return_compilation_error_without_building() {
         "complete checking must render only the summary and diagnostics"
     );
     assert_eq!(builder.build_calls.get(), 0);
+}
+
+#[test]
+fn check_diagnoses_an_orphan_without_adding_it_to_the_build() {
+    let root = project_temp_dir();
+    write_project(root.path(), PAGE_SOURCE);
+    fs::write(
+        root.path().join("orphan.moth"),
+        UNTERMINATED_RECORD_PAGE_SOURCE,
+    )
+    .expect("write unreferenced source");
+    let builder = RecordingBuilder::new(BuildBehaviour::Succeed);
+    let request = BuildRequest::new(root.path());
+
+    let error = check_project(&builder, request.clone()).expect_err("invalid check-only source");
+    assert_eq!(error.kind(), ErrorKind::Compilation);
+    assert!(
+        error
+            .messages()
+            .iter()
+            .any(|line| line.split('|').nth(2) == Some("orphan.moth")),
+        "{error}"
+    );
+    assert_eq!(builder.validation_calls.get(), 0);
+    assert_eq!(builder.build_calls.get(), 0);
+
+    build_project(&builder, request).expect("only the canonical entry should build");
+    assert_eq!(builder.validation_calls.get(), 1);
+    assert_eq!(builder.build_calls.get(), 1);
 }
 
 #[test]
@@ -281,13 +327,20 @@ fn warnings_are_returned_as_rendered_lines() {
     write_project(temp_dir.path(), DUPLICATE_LITERAL_PAGE_SOURCE);
     let builder = RecordingBuilder::new(BuildBehaviour::Succeed);
 
-    let built = build_project(&builder, BuildRequest::new(temp_dir.path()))
-        .expect("warning-only project should build");
+    let request = BuildRequest::new(temp_dir.path());
+    let checked = check_project(&builder, request.clone()).expect("warning-only check");
+    assert_eq!(builder.definition_calls.get(), 1);
+    assert_eq!(builder.validation_calls.get(), 1);
+    assert_eq!(builder.build_calls.get(), 0);
+
+    let built = build_project(&builder, request).expect("warning-only project should build");
 
     let warnings = built
         .into_warnings()
         .expect("warning finalisation should succeed");
 
+    assert_eq!(checked, warnings);
+    assert_eq!(builder.validation_calls.get(), 2);
     assert_eq!(
         warnings.len(),
         3,

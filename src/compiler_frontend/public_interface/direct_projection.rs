@@ -692,7 +692,7 @@ fn project_declaration_records<'a>(
                         &mut declarations,
                     )?;
                 }
-                let (folded_value, synthetic_interface_provenance, template_sites) =
+                let (folded_value, synthetic_interface_provenance, template_sites, sites) =
                     fold_constant_value(
                         root.path,
                         state.consumed_const_values,
@@ -705,6 +705,7 @@ fn project_declaration_records<'a>(
                         type_identity,
                         folded_value,
                         template_sites,
+                        sites,
                     }),
                 });
             }
@@ -1219,6 +1220,8 @@ fn project_literal_types(
             )?;
             enqueue(&type_identity, &mut pending);
             fields.push(PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: context.string_table.resolve(component).to_owned(),
                 type_identity,
                 folded_default: None,
@@ -1256,6 +1259,7 @@ fn fold_constant_value(
         PublicFoldedValue,
         SyntheticInterfaceProvenance,
         Vec<PublicTemplateSites>,
+        crate::compiler_frontend::folded_value::FoldedSites,
     ),
     InfrastructureFailure,
 > {

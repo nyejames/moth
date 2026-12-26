@@ -29,7 +29,9 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::public_interface::PublicCallableReturnContract;
-use crate::compiler_frontend::semantic_identity::{GeneratedDeclarationIdentity, OriginFunctionId};
+use crate::compiler_frontend::semantic_identity::{
+    GeneratedDeclarationIdentity, OriginFunctionId, StablePackageIdentity,
+};
 use crate::compiler_frontend::source::SourceSpan;
 
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -72,6 +74,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 function_type_id,
             } = self.project_imported_callable_signature(
                 &local_path,
+                origin.module_origin().package(),
                 &function.parameters,
                 &function.return_contract,
                 string_table,
@@ -417,6 +420,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     function_type_id,
                 } = self.project_imported_callable_signature(
                     &method_path,
+                    method.method_origin.module_origin().package(),
                     &method.parameters,
                     &method.return_contract,
                     string_table,
@@ -614,6 +618,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_callable_signature(
         &mut self,
         function_path: &PathId,
+        owner: &StablePackageIdentity,
         parameter_surfaces: &[PublicParameterTypeSlot],
         return_surfaces: &PublicCallableReturnContract,
         string_table: &mut StringTable,
@@ -621,6 +626,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ) -> Result<MaterialisedFunctionSignature, ExpressionParseError> {
         let parameters = self.project_imported_parameters(
             function_path,
+            owner,
             parameter_surfaces,
             string_table,
             span,
@@ -661,6 +667,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_parameters(
         &mut self,
         callable_path: &PathId,
+        owner: &StablePackageIdentity,
         surfaces: &[PublicParameterTypeSlot],
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
@@ -684,6 +691,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let default = match &parameter.folded_default {
                 Some(default) => Some(self.project_imported_folded_value(
                     default,
+                    Some((&parameter.default_sites, owner)),
                     type_id,
                     string_table,
                     span,
@@ -694,6 +702,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 Some(contract) => {
                     let parameters = self.project_imported_parameters(
                         &id,
+                        owner,
                         &contract.parameters,
                         string_table,
                         span,

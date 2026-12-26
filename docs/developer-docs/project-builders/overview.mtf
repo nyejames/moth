@@ -15,8 +15,8 @@ crate placement doesn't change compiler, builder or runtime ownership.
   `host-packages.mtf`
 - Configuration, metadata directives, builder root slot destinations, formatters,
   source adapters and import providers: `capabilities-and-directives.mtf`
-- Assemblies, template fragments, entry errors, lifecycles, lowering, resources,
-  output and testing: `assemblies-and-runtime.mtf`
+- Assemblies, static catalogues, template fragments, entry errors, lifecycles,
+  lowering, resource reservations, output and testing: `assemblies-and-runtime.mtf`
 
 ## Shared authorities
 

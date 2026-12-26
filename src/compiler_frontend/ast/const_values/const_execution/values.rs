@@ -22,9 +22,8 @@ use crate::compiler_frontend::ast::const_eval::{
     fold_completed_content, fold_value_with_constants,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstMemoryCharge, ConstRowDestination, ConstValue, ConstValueCandidate, ConstValueField,
-    ConstValueId, ConstValueMetadata, ConstValuePayload, ConstValueStore, StagedRoots,
-    StagedValueBudget,
+    ConstValue, ConstValueCandidate, ConstValueField, ConstValueId, ConstValueMetadata,
+    ConstValuePayload, ConstValueStore, StagedDestination, StagedRoots, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::expressions::expression_kind::Operator;
 use crate::compiler_frontend::ast::expressions::expression_store::{
@@ -45,7 +44,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{DiagnosticPlace, InvalidMutableAccessReason};
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -233,14 +232,25 @@ impl StagedValueBudget<ConstantFoldError> for PublicationBudget<'_> {
         self.execution.release_memory_bytes(bytes);
     }
 
-    fn prepare_destination(
+    fn prepare_destinations(
         &mut self,
-        previous_spare: &mut Option<ConstMemoryCharge>,
-        live_bytes: usize,
-        destination: ConstRowDestination,
+        destinations: &mut [StagedDestination<'_>],
     ) -> Result<(), ConstantFoldError> {
-        self.execution
-            .prepare_destination(previous_spare, live_bytes, destination, self.scratch)
+        self.execution.prepare_destinations(destinations)
+    }
+}
+
+impl ConstInterpreter<'_> {
+    pub(super) fn detach_imported_result_sites(
+        &mut self,
+        first: usize,
+        donor: &FrozenIdentityHandle,
+    ) -> Result<(), ConstantFoldError> {
+        self.budget.with_scratch(|execution, scratch| {
+            let mut publication = PublicationBudget { execution, scratch };
+            self.constants
+                .detach_imported_spans(first, donor, &mut publication)
+        })
     }
 }
 
@@ -380,6 +390,7 @@ fn freeze_staged(
         budget.reserve_table_scratch(&mut memo.occurrences, &mut memo.scratch_bytes)?;
         candidate.reserve_staged_row(publication)?;
         let id = candidate.insert_shared_occurrence(metadata, definition.root)?;
+        candidate.inherit_site(id, value.shape);
         memo.occurrences.insert((allocation, value.shape), id);
         return Ok(Subtree {
             root: id,
@@ -445,6 +456,7 @@ fn freeze_staged(
     budget.reserve_table_scratch(&mut memo.allocations, &mut memo.scratch_bytes)?;
     candidate.reserve_staged_row(publication)?;
     let definition = candidate.insert_value(metadata, payload)?;
+    candidate.inherit_site(definition, value.shape);
     let frozen = Subtree {
         root: definition,
         height,

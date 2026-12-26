@@ -21,7 +21,7 @@ use crate::builder_surface::config_schema::{ConfigSchemaField, NamedConfigSectio
 use crate::builder_surface::{BuilderSurface, OptionalSourceKind, PackageOrigin};
 use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::builder_root_slots::{
-    PackageTypeExport, RootSlotContract, RootSlotSupply, RootSlotType,
+    PackageTypeExport, RootSlotContract, RootSlotType,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -320,18 +320,12 @@ impl BackendBuilder for HtmlProjectBuilder {
         }
         builder_surface.register_root_slot(
             ROUTES_ROOT_SLOT,
-            RootSlotContract {
-                received: RootSlotType::Collection(Box::new(RootSlotType::Exported(
-                    PackageTypeExport::new(
-                        PackageOrigin::Builder,
-                        WEB_SITE_SOURCE_PACKAGE_PREFIX,
-                        "",
-                        "Route",
-                    ),
-                ))),
-                supply: RootSlotSupply::Collect,
-                required: false,
-            },
+            RootSlotContract::sequence(RootSlotType::Exported(PackageTypeExport::new(
+                PackageOrigin::Builder,
+                WEB_SITE_SOURCE_PACKAGE_PREFIX,
+                "",
+                "Route",
+            ))),
         );
 
         // `.mtf` is compiler-supported under every builder. The HTML builder only selects the

@@ -102,9 +102,8 @@ impl ValueSupplies<'_> {
 /// WHAT: the same single-target routing an insert gets when applied to a wrapper, against the
 ///       builder's destination schema. `supplied` persists across one module's root inserts, so a
 ///       second supply to a single-value destination reports both sites.
-/// Returns the typed payload nodes in authored order and where the authored value starts. Typing
-/// wraps some payloads, such as a present optional, in nodes which carry no authored source, so
-/// that site is read first.
+/// Returns the typed payload, its authored starting site before typing wraps it, and a carrying
+/// lane when the root must publish a collection as one value rather than flattening it.
 #[allow(
     clippy::too_many_arguments,
     reason = "routing keeps the store, destination schema and typing resources apart"
@@ -118,7 +117,11 @@ pub(in crate::compiler_frontend::ast::templates::tir) fn route_root_insert(
     environment: &mut TypeEnvironment,
     scope: &ScopeContext,
     strings: &StringTable,
-) -> ContributionResult<(Vec<TemplateIrNodeId>, Option<SourceSpan>)> {
+) -> ContributionResult<(
+    Vec<TemplateIrNodeId>,
+    Option<SourceSpan>,
+    Option<ConstructionOutput>,
+)> {
     let mut contributions = TirSlotContributions {
         application_span: store.get_template(insert).and_then(|insert| insert.span),
         ..Default::default()
@@ -143,13 +146,22 @@ pub(in crate::compiler_frontend::ast::templates::tir) fn route_root_insert(
         .authored_nodes()
         .next()
         .and_then(|(_, node)| first_authored_span(store, node));
+    let carrying_lane = if let [payload] = contributions.authored_nodes.as_mut_slice()
+        && let Some(argument) = payload.argument
+        && let Some(captured) = argument.capture_whole_collection(environment)
+    {
+        payload.argument = Some(captured);
+        Some(captured.output())
+    } else {
+        None
+    };
     // No loop body is pending at a root, so typing never returns a replacement.
     contributions.type_arguments(store, expressions, environment, scope, strings, None)?;
     let nodes = contributions
         .authored_nodes()
         .map(|(_, node)| node)
         .collect();
-    Ok((nodes, value_span))
+    Ok((nodes, value_span, carrying_lane))
 }
 
 /// The span of the first authored leaf below a routed payload. An empty body has none.
@@ -737,6 +749,9 @@ impl RoutedPayloadTyping<'_> {
         };
         let role =
             argument.member_role(contributed, evidence, self.environment, self.scope, span)?;
+        // The root publishes this complete operand even if an inline render would emit nothing.
+        let keep_whole =
+            !node.ordinary_head_item && argument.stores_whole_collection(self.environment);
         let id = match argument.exact_type() {
             Some(exact) if exact != contributed => {
                 let origin = match &self.node(id)?.kind {
@@ -752,11 +767,12 @@ impl RoutedPayloadTyping<'_> {
                 };
                 self.wrapped_in_option(id, exact, origin)?
             }
-            _ if role == original_role => return Ok(id),
+            _ if role == original_role && !keep_whole => return Ok(id),
             _ => id,
         };
         let mut typed = self.node(id)?.clone();
         typed.ordered_role = role;
+        typed.ordinary_head_item |= keep_whole;
         Ok(self.store.push_node(typed))
     }
 

@@ -7,18 +7,21 @@
 //! WHY: builders receive only these typed handles, so compiler-private compilation, HIR and
 //! string-table types never appear in the public SDK surface.
 
-use super::{BuildProfile, Error};
-use crate::build_system::build::{FileKind, OutputFile, ProjectCompilation};
-use crate::build_system::output::manifest::BUILD_MANIFEST_FILENAME;
-use crate::build_system::output::{
-    component_identity_prefixes, parse_relative_path, path_starts_with_component_identity,
+use super::{BuildProfile, CompiledEntry, DiagnosticSite, Error, ResourceOrigin};
+use crate::build_system::build::{
+    DeferredResourceOutput, FileKind, OutputFile, ProjectCompilation,
 };
-use crate::compiler_frontend::compiler_messages::InvalidOutputFolderReason;
+use crate::build_system::output::manifest::BUILD_MANIFEST_FILENAME;
+use crate::build_system::output::{parse_relative_path, path_starts_with_component_identity};
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidOutputFolderReason};
+use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::settings::BuilderSettings;
 use std::fmt;
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 /// The builder-facing sentence for a build with no project package facade.
 ///
@@ -27,13 +30,16 @@ use std::path::Path;
 pub(super) const NO_PACKAGE_FACADE_MESSAGE: &str =
     "This project has no package facade. Add an `@package.moth` file at the project root.";
 
-/// One successfully compiled project, borrowed for a single `ProjectBuilder::build` call.
+/// One successfully compiled project, borrowed during validation and emission.
 pub struct CompiledProject {
     pub(super) compilation: ProjectCompilation,
     /// The builder's declared section name, absent when the definition declares no section.
     config_section: Option<String>,
     /// The values the project's config validation stored for its builder sections.
     builder_settings: BuilderSettings,
+    // An owned reservation can outlive this callback. Allocate an identity only
+    // when one is requested, without retaining the compilation or its sources.
+    resource_owner: LazyLock<Arc<()>>,
 }
 
 impl CompiledProject {
@@ -46,7 +52,38 @@ impl CompiledProject {
             compilation,
             config_section,
             builder_settings,
+            resource_owner: LazyLock::new(|| Arc::new(())),
         }
+    }
+
+    /// Lifetimes prevent escaping the callback, but two nested builds can still be live.
+    pub(super) fn require_owner(&self, other: &Self) -> Result<(), Error> {
+        if std::ptr::eq(self, other) {
+            Ok(())
+        } else {
+            Err(Error::build(
+                "Cannot compare handles from different compilations.",
+            ))
+        }
+    }
+
+    /// Number of project entries selected for output. A package-only build has none.
+    ///
+    /// Importing a package never adds its own entries to this count.
+    pub fn entry_count(&self) -> usize {
+        self.compilation.entry_count()
+    }
+
+    /// Selected entries in assembly order. No backend linkage or guest execution is needed.
+    pub fn entries(
+        &self,
+    ) -> impl ExactSizeIterator<Item = CompiledEntry<'_>> + DoubleEndedIterator {
+        self.compilation
+            .entry_metadata()
+            .map(|metadata| CompiledEntry {
+                project: self,
+                metadata,
+            })
     }
 
     /// Returns the handle for the project's package facade.
@@ -212,12 +249,23 @@ impl fmt::Debug for WasmModule {
 #[derive(Default)]
 pub struct BuildArtifacts {
     artifacts: Vec<BuildArtifact>,
+    resource_owner: Option<Arc<()>>,
+    resource_count: usize,
 }
 
-/// One recorded artefact with the deterministic identity its path registered.
 struct BuildArtifact {
-    identity: Vec<String>,
-    file: OutputFile,
+    path: PathBuf,
+    content: ArtifactContent,
+}
+
+enum ArtifactContent {
+    Bytes(Vec<u8>),
+    Resource(Box<ResourceClaim>),
+}
+
+struct ResourceClaim {
+    origin: StableResourceOriginId,
+    site: Option<DiagnosticSite>,
 }
 
 impl BuildArtifacts {
@@ -239,7 +287,45 @@ impl BuildArtifacts {
     /// This records bytes only. It does not write a file or decide the output root; the central
     /// output writer validates destinations, writes the batch and applies manifest cleanup.
     pub fn add(&mut self, path: impl AsRef<Path>, bytes: impl Into<Vec<u8>>) -> Result<(), Error> {
-        let path = path.as_ref();
+        self.reserve(path.as_ref(), None, || ArtifactContent::Bytes(bytes.into()))
+    }
+
+    /// Reserve a resource at a portable relative path. Repeating the same origin and
+    /// destination emits one file. Other collisions follow [`Self::add`].
+    ///
+    /// This does not read the resource or render a URL. The central writer resolves
+    /// its bytes after destination preflight. Reservations belong to one compilation.
+    pub fn add_resource(
+        &mut self,
+        path: impl AsRef<Path>,
+        origin: ResourceOrigin<'_>,
+    ) -> Result<(), Error> {
+        self.check_owner(origin.1)?;
+        self.reserve(path.as_ref(), Some(origin), || {
+            ArtifactContent::Resource(Box::new(ResourceClaim {
+                origin: origin.0.clone(),
+                site: origin.2.map(DiagnosticSite::from),
+            }))
+        })
+    }
+
+    fn check_owner(&self, project: &CompiledProject) -> Result<(), Error> {
+        if let Some(owner) = &self.resource_owner
+            && !Arc::ptr_eq(owner, &project.resource_owner)
+        {
+            return Err(Error::build(
+                "Cannot publish resources from different compilations.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn reserve(
+        &mut self,
+        path: &Path,
+        resource: Option<ResourceOrigin<'_>>,
+        content: impl FnOnce() -> ArtifactContent,
+    ) -> Result<(), Error> {
         let raw = path.to_str().ok_or_else(|| {
             Error::build(format!(
                 "The build artefact path {path:?} is not valid UTF-8."
@@ -260,44 +346,97 @@ impl BuildArtifacts {
             )));
         }
 
-        let identity = portable.identity_components();
-        if let Some(existing) = self.artifacts.iter().find(|artifact| {
-            artifact.identity == identity
-                || component_identity_prefixes(&identity)
-                    .any(|prefix| prefix == artifact.identity.as_slice())
-                || component_identity_prefixes(&artifact.identity)
-                    .any(|prefix| prefix == identity.as_slice())
-        }) {
-            let existing_path = existing.file.relative_output_path();
-            let message = if existing.identity == identity {
-                format!(
-                    "The build artefact path '{}' collides with the already registered artefact '{}'.",
-                    portable_path_text(&relative_path),
-                    portable_path_text(existing_path)
-                )
+        for existing in &self.artifacts {
+            // The first unequal component decides whether two subtrees are disjoint.
+            // A case-only difference is a conflict even when the leaf names differ.
+            let difference = relative_path
+                .iter()
+                .zip(existing.path.iter())
+                .find(|(a, b)| a != b);
+            if let Some((left, right)) = difference
+                && !left.eq_ignore_ascii_case(right)
+            {
+                continue;
+            }
+            if relative_path == existing.path
+                && let (Some(origin), ArtifactContent::Resource(other)) =
+                    (resource, &existing.content)
+                && origin.0 == &other.origin
+            {
+                return Ok(());
+            }
+            let path = portable_path_text(&relative_path);
+            let previous = portable_path_text(&existing.path);
+            let reason = if difference.is_some() {
+                "shared files and directories must have one spelling"
+            } else if relative_path == existing.path {
+                "the path is already in use"
             } else {
-                format!(
-                    "The build artefact path '{}' conflicts with the already registered artefact '{}': one path is a file and the other is its descendant.",
-                    portable_path_text(&relative_path),
-                    portable_path_text(existing_path)
-                )
+                "one path is a file and the other is its descendant"
             };
-            return Err(Error::build(message));
+            if let (Some(origin), ArtifactContent::Resource(other)) = (resource, &existing.content)
+            {
+                let previous_origin = ResourceOrigin(&other.origin, origin.1, None);
+                let sites = origin
+                    .2
+                    .map(DiagnosticSite::from)
+                    .into_iter()
+                    .chain(other.site.clone())
+                    .collect();
+                return Err(Error::build_with_sites(
+                    format!(
+                        "Resource '{}' at '{path}' conflicts with '{}' at '{previous}': {reason}.",
+                        origin.describe(),
+                        previous_origin.describe(),
+                    ),
+                    sites,
+                ));
+            }
+            return Err(Error::build(format!(
+                "The build artefact path '{path}' conflicts with '{previous}': {reason}."
+            )));
         }
 
+        if let Some(ResourceOrigin(_, project, _)) = resource {
+            self.resource_owner
+                .get_or_insert_with(|| Arc::clone(&project.resource_owner));
+            self.resource_count += 1;
+        }
         self.artifacts.push(BuildArtifact {
-            identity,
-            file: OutputFile::new(relative_path, FileKind::Bytes(bytes.into())),
+            path: relative_path,
+            content: content(),
         });
         Ok(())
     }
 
-    /// Hands the recorded artefacts to the build system's output records.
-    pub(super) fn into_output_files(self) -> Vec<OutputFile> {
-        self.artifacts
-            .into_iter()
-            .map(|artifact| artifact.file)
-            .collect()
+    /// Resolve only through the issuing registry. The writer still owns every physical read.
+    pub(super) fn into_outputs(
+        self,
+        project: &CompiledProject,
+    ) -> Result<(Vec<OutputFile>, Vec<DeferredResourceOutput>), Error> {
+        self.check_owner(project)?;
+        let mut files = Vec::with_capacity(self.artifacts.len() - self.resource_count);
+        let mut resources = Vec::with_capacity(self.resource_count);
+        for artifact in self.artifacts {
+            match artifact.content {
+                ArtifactContent::Bytes(bytes) => {
+                    files.push(OutputFile::new(artifact.path, FileKind::Bytes(bytes)));
+                }
+                ArtifactContent::Resource(claim) => {
+                    let origin = &claim.origin;
+                    let source_id = project.compilation.resource_inputs.source_for_origin(origin)
+                        .ok_or_else(|| Error::from_infrastructure_errors(InfrastructureFailure::internal(
+                            CompilerStage::ProjectBuildAssembly,
+                            format!("SDK resource origin {origin:?} has no registered source attachment"),
+                        ).into()))?;
+                    resources.push(DeferredResourceOutput {
+                        relative_output_path: artifact.path,
+                        source_id,
+                    });
+                }
+            }
+        }
+        Ok((files, resources))
     }
 }
 
@@ -305,11 +444,7 @@ impl fmt::Debug for BuildArtifacts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_list()
-            .entries(
-                self.artifacts
-                    .iter()
-                    .map(|artifact| artifact.file.relative_output_path()),
-            )
+            .entries(self.artifacts.iter().map(|artifact| &artifact.path))
             .finish()
     }
 }

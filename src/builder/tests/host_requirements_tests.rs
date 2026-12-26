@@ -201,13 +201,20 @@ impl RequirementBuilder {
 }
 
 impl ProjectBuilder for RequirementBuilder {
+    type Validated = ();
+
     fn definition(&self) -> Result<BuilderDefinition, Error> {
         Ok(self.definition.clone())
+    }
+
+    fn validate(&self, _: &CompiledProject) -> Result<(), Error> {
+        Ok(())
     }
 
     fn build(
         &self,
         project: &CompiledProject,
+        (): Self::Validated,
         _context: &mut BuildContext,
     ) -> Result<BuildArtifacts, Error> {
         let requirements = host_requirements(&project.compilation, &self.selection);

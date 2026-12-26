@@ -34,6 +34,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::utilities::token_scan::BracketHead;
@@ -55,7 +56,6 @@ pub(crate) struct RootDestinations {
 pub(crate) struct RootSupply {
     /// The template which builds the contribution through the destination's lane.
     pub(crate) root: TemplateIrId,
-    lane: ConstructionOutput,
     /// The type of the published constant: the value type, or the collected collection.
     declared: TypeId,
     /// Where the authored value starts, absent for an empty body.
@@ -63,15 +63,14 @@ pub(crate) struct RootSupply {
 }
 
 impl RootDestinations {
-    /// Builds a receiver for every destination this module can address.
-    ///
-    /// A destination built from a package export has none unless the module bound the export,
-    /// which it does for each of its direct inserts.
+    /// Build one receiver per distinct direct insert key. Two destinations can demand
+    /// the same export but wrap it differently, so a bound export alone isn't a demand.
     pub(crate) fn new(
         slots: &BuilderRootSlotSchema,
+        fragments: &[TopLevelConstFragment],
         exported: &[(PackageTypeExport, TypeId)],
         type_interner: &mut AstTypeInterner<'_>,
-        strings: &mut StringTable,
+        strings: &StringTable,
     ) -> Result<Self, InfrastructureFailure> {
         // Destinations are declared by the builder, so they have no authored site.
         let site = TemplateSite {
@@ -79,9 +78,17 @@ impl RootDestinations {
             owner: None,
         };
         let mut schema = TirSlotSchema::default();
-        for (name, contract) in slots.iter() {
+        for insert in fragments.iter().filter_map(|fragment| fragment.root_insert) {
+            let key = SlotKey::named(insert.name);
+            if schema.receiving_type(&key).is_some() {
+                continue;
+            }
+            let Some((name, contract)) = slots.resolve(strings.resolve(insert.name)) else {
+                // Unknown keys are diagnosed at the authored insert during emission.
+                continue;
+            };
             let environment = type_interner.environment_mut_for_derived_types();
-            let Some(type_id) = contract.received.type_id(environment, exported)? else {
+            let Some(type_id) = contract.received.type_id(name, environment, exported)? else {
                 continue;
             };
             let receiver = match contract.supply {
@@ -95,7 +102,7 @@ impl RootDestinations {
                     TirSlotReceivingType::for_value(parameter.lane, parameter, None, site)
                 }
             };
-            schema.record_receiver(&SlotKey::named(strings.intern(name.as_str())), receiver);
+            schema.record_receiver(&key, receiver);
         }
 
         Ok(Self {
@@ -159,7 +166,7 @@ impl RootDestinations {
             )
             .into());
         };
-        let (children, value_span) = route_root_insert(
+        let (children, value_span, carrying_lane) = route_root_insert(
             store,
             insert,
             &self.schema,
@@ -182,11 +189,10 @@ impl RootDestinations {
             summary,
             span,
         );
-        template.output = receiver.output;
+        template.output = carrying_lane.unwrap_or(receiver.output);
 
         Ok(RootSupply {
             root: store.push_template(template),
-            lane: receiver.output,
             declared: receiver.value_type(),
             value_span,
         })
@@ -196,8 +202,8 @@ impl RootDestinations {
 impl RootSupply {
     /// Turns the folded lane into the constant this destination receives.
     ///
-    /// Text keeps its structural string. A value whose lane only carries it, such as a scalar or
-    /// an optional, is that single member rather than a synthetic one-item collection.
+    /// Text keeps its structural string. A lane that only carries the value publishes that member
+    /// unchanged, including the producer site of an empty or nonempty whole collection.
     pub(crate) fn publish(
         self,
         result: TemplateFoldResult,
@@ -221,9 +227,10 @@ impl RootSupply {
             }
             TemplateEmission::Collection {
                 items: OrderedTemplateItems::Folded(items),
+                collection_type,
                 ..
             } => {
-                if self.lane.result_type() == self.declared {
+                if collection_type == self.declared {
                     let mut metadata = ConstValueMetadata::resolved(
                         self.declared,
                         span,

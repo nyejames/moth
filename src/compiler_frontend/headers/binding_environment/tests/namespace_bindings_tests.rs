@@ -2284,6 +2284,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: alpha_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                sites: Default::default(),
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     "alpha".to_owned(),
@@ -2322,6 +2323,7 @@ fn differing_evidence_records_with_one_identity_fail_before_projection() {
             origin: beta_value,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                sites: Default::default(),
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
                 template_sites: Vec::new(),
@@ -2445,6 +2447,7 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+                sites: Default::default(),
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
                     (*name).to_owned(),
@@ -3868,6 +3871,7 @@ fn differing_provider_declarations_with_one_origin_fail_as_infrastructure_failur
         origin: origin.clone(),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
+            sites: Default::default(),
             type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("first".to_owned())),
             template_sites: Vec::new(),

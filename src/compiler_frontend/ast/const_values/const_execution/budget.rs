@@ -15,8 +15,8 @@ use crate::compiler_frontend::ast::const_eval::{
     ConstBudgetCategory, ConstBudgetUnit, ConstantFoldError,
 };
 use crate::compiler_frontend::ast::const_values::store::{
-    ConstAttemptCounters, ConstMemoryCharge, ConstRowDestination, ConstStringPiece, ConstValue,
-    ConstValueField, ConstValueMetadata, StagedValueBudget,
+    ConstAttemptCounters, ConstMemoryCharge, ConstStringPiece, ConstValue, ConstValueField,
+    ConstValueMetadata, StagedDestination, StagedValueBudget,
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::folded_template::LocalTemplateSites;
@@ -186,18 +186,11 @@ impl StagedValueBudget<TemplateError> for EagerOrderedPublication {
         self.execution.release_memory_bytes(bytes);
     }
 
-    fn prepare_destination(
+    fn prepare_destinations(
         &mut self,
-        previous_spare: &mut Option<ConstMemoryCharge>,
-        live_bytes: usize,
-        destination: ConstRowDestination,
+        destinations: &mut [StagedDestination<'_>],
     ) -> Result<(), TemplateError> {
-        Ok(self.execution.prepare_destination(
-            previous_spare,
-            live_bytes,
-            destination,
-            &mut self.scratch,
-        )?)
+        Ok(self.execution.prepare_destinations(destinations)?)
     }
 }
 
@@ -463,51 +456,53 @@ impl ExecutionBudget {
         Ok(value)
     }
 
-    pub(super) fn prepare_destination(
+    pub(super) fn prepare_destinations(
         &mut self,
-        previous_spare: &mut Option<ConstMemoryCharge>,
-        live_bytes: usize,
-        destination: ConstRowDestination,
-        scratch: &mut usize,
+        destinations: &mut [StagedDestination<'_>],
     ) -> Result<(), ConstantFoldError> {
-        // Preserve the original owner of unused spare and never charge existing
-        // unmetered backing unless a new allocation actually replaces it.
-        let preserved = previous_spare.as_ref().map_or(0, |spare| {
-            if destination.grows {
-                0
-            } else {
-                spare.bytes().min(destination.spare_bytes)
+        // Each reallocation finishes before the next one starts. Keep old charges in
+        // the peak until their backing is replaced or their spare is consumed.
+        let mut attempt_credit = 0usize;
+        let mut total_credit = 0usize;
+        let mut retained = 0usize;
+        let mut attempt_peak = 0;
+        let mut total_peak = 0;
+        let meter = self.meter.borrow();
+        let attempt_memory = self.retained_memory_bytes();
+        for destination in destinations.iter() {
+            if let Some(spare) = destination.previous_spare.as_ref() {
+                let reused = spare.bytes() - destination.preserved_spare();
+                attempt_credit += reused.min(spare.attempt_bytes(&self.attempt));
+                total_credit += reused;
             }
-        });
-        let (attempt_credit, total_credit) = previous_spare.as_ref().map_or((0, 0), |spare| {
-            let reused = spare.bytes() - preserved;
-            (reused.min(spare.attempt_bytes(&self.attempt)), reused)
-        });
-        let peak = if destination.grows {
-            live_bytes
-                .saturating_add(destination.spare_bytes)
-                .saturating_add(destination.overlap_bytes)
-        } else {
-            live_bytes
-        };
-        {
-            let meter = self.meter.borrow();
-            Self::check_memory_bytes(
-                &meter,
-                (self.retained_memory_bytes() - attempt_credit).saturating_add(peak),
-                (meter.retained_memory_bytes - total_credit).saturating_add(peak),
-                self.span,
-            )?;
+            let geometry = destination.geometry;
+            retained = retained.saturating_add(destination.live_bytes);
+            if geometry.grows {
+                retained = retained.saturating_add(geometry.spare_bytes);
+            }
+            let overlap = retained.saturating_add(geometry.overlap_bytes);
+            attempt_peak =
+                attempt_peak.max((attempt_memory - attempt_credit).saturating_add(overlap));
+            total_peak = total_peak
+                .max((meter.retained_memory_bytes - total_credit).saturating_add(overlap));
         }
-        if let Some(spare) = previous_spare {
-            spare.release_to(preserved);
+        Self::check_memory_bytes(&meter, attempt_peak, total_peak, self.span)?;
+        drop(meter);
+
+        // No operation after admission can refuse. Commit only retained backing;
+        // the temporary overlap ends within the caller's consecutive reserves.
+        for destination in destinations {
+            let preserved = destination.preserved_spare();
+            if let Some(spare) = destination.previous_spare.as_mut() {
+                spare.release_to(preserved);
+            }
+            let geometry = destination.geometry;
+            if geometry.grows {
+                *destination.previous_spare =
+                    (geometry.spare_bytes != 0).then(|| self.memory_charge(geometry.spare_bytes));
+            }
         }
-        self.add_memory_bytes(&mut self.meter.borrow_mut(), peak);
-        *scratch += destination.overlap_bytes;
-        if destination.grows {
-            *previous_spare =
-                (destination.spare_bytes != 0).then(|| self.memory_charge(destination.spare_bytes));
-        }
+        self.add_memory_bytes(&mut self.meter.borrow_mut(), retained);
         Ok(())
     }
 

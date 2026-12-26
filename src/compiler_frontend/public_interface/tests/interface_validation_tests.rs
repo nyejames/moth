@@ -130,6 +130,7 @@ fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
             method_origin: method_origin.clone(),
             category: PublicReceiverMethodCategory::ConcreteLocal,
             parameters: vec![PublicParameterTypeSlot {
+                default_sites: Default::default(),
                 name: Some("this".to_owned()),
                 type_identity: CanonicalTypeIdentity::SourceNominal(target_origin.clone()),
                 access: PublicCallParameterAccess::Shared,
@@ -464,6 +465,8 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
             semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: vec![PublicFieldTypeSlot {
+                    default_sites: Default::default(),
+                    binding_span: None,
                     name: "handle".to_owned(),
                     type_identity: CanonicalTypeIdentity::Option(Box::new(external_identity)),
                     folded_default: None,
@@ -868,6 +871,8 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
                 bounds: Vec::new(),
             }],
             fields: vec![PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: "payload".to_owned(),
                 type_identity: CanonicalTypeIdentity::Option(Box::new(
                     CanonicalTypeIdentity::GenericParameter(parameter),
@@ -885,6 +890,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
     };
     let string = CanonicalTypeIdentity::string();
     function.parameters.push(PublicParameterTypeSlot {
+        default_sites: Default::default(),
         name: None,
         type_identity: CanonicalTypeIdentity::GenericInstance {
             base: envelope,
@@ -1016,6 +1022,8 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: "field".to_owned(),
                 type_identity: string.clone(),
                 folded_default: None,
@@ -1037,6 +1045,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         ]
         .into_iter()
         .map(|type_identity| PublicParameterTypeSlot {
+            default_sites: Default::default(),
             name: None,
             type_identity,
             access: PublicCallParameterAccess::Shared,
@@ -1182,6 +1191,8 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: "field".to_owned(),
                 type_identity,
                 folded_default: None,
@@ -1223,6 +1234,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         .parameters
         .extend(
             [holder, local_holder.clone()].map(|origin| PublicParameterTypeSlot {
+                default_sites: Default::default(),
                 name: None,
                 type_identity: CanonicalTypeIdentity::SourceNominal(origin),
                 access: PublicCallParameterAccess::Mutable,
@@ -1496,6 +1508,7 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
         unreachable!("function declaration fixture");
     };
     function.parameters.push(PublicParameterTypeSlot {
+        default_sites: Default::default(),
         name: None,
         type_identity: CanonicalTypeIdentity::string(),
         access: PublicCallParameterAccess::Shared,
@@ -1572,6 +1585,8 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: "text".to_owned(),
                 type_identity: CanonicalTypeIdentity::string(),
                 folded_default: None,
@@ -1586,6 +1601,8 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                default_sites: Default::default(),
+                binding_span: None,
                 name: "label".to_owned(),
                 type_identity: CanonicalTypeIdentity::SourceNominal(hidden_origin.clone()),
                 folded_default: None,
@@ -1922,6 +1939,7 @@ fn rejects_reusable_evidence_method_on_another_receiver() {
                 method_origin: other_method_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
                 parameters: vec![PublicParameterTypeSlot {
+                    default_sites: Default::default(),
                     name: Some("this".to_owned()),
                     type_identity: CanonicalTypeIdentity::SourceNominal(other_origin),
                     access: PublicCallParameterAccess::Shared,

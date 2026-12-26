@@ -124,6 +124,7 @@ pub(crate) enum InfrastructureFailureKind {
     WasmGeneration,
     Filesystem,
     DevelopmentServer,
+    InvalidBuilderDefinition,
 }
 
 impl InfrastructureFailureKind {
@@ -133,7 +134,9 @@ impl InfrastructureFailureKind {
             | Self::HirTransformation
             | Self::LirTransformation
             | Self::WasmGeneration => InfrastructureClass::CompilerBug,
-            Self::Filesystem | Self::DevelopmentServer => InfrastructureClass::Operational,
+            Self::Filesystem | Self::DevelopmentServer | Self::InvalidBuilderDefinition => {
+                InfrastructureClass::Operational
+            }
         }
     }
 
@@ -145,6 +148,7 @@ impl InfrastructureFailureKind {
             Self::WasmGeneration => "Wasm Generation Bug",
             Self::Filesystem => "Filesystem Failure",
             Self::DevelopmentServer => "Dev Server Failure",
+            Self::InvalidBuilderDefinition => "Invalid Builder Definition",
         }
     }
 }
@@ -193,6 +197,19 @@ impl InfrastructureFailure {
 
     pub(crate) fn internal(stage: CompilerStage, message: impl Into<Box<str>>) -> Self {
         Self::new(InfrastructureFailureKind::Internal, stage, None, message)
+    }
+
+    /// A builder contract that could only be checked against a completed package interface.
+    pub(crate) fn invalid_builder_definition(
+        stage: CompilerStage,
+        message: impl Into<Box<str>>,
+    ) -> Self {
+        Self::new(
+            InfrastructureFailureKind::InvalidBuilderDefinition,
+            stage,
+            None,
+            message,
+        )
     }
 
     pub(crate) fn hir_transformation(message: impl Into<Box<str>>) -> Self {

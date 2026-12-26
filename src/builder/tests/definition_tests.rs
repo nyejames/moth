@@ -5,7 +5,9 @@
 //! WHY: `finish` is the only path from builder-authored descriptions into compiler-owned
 //! registries, so every rejection must happen there rather than during a later build.
 
-use crate::builder::{BuilderDefinition, ErrorKind, HostPackage, SourcePackage};
+use crate::builder::{
+    BuilderDefinition, EntryDestination, EntryType, ErrorKind, HostPackage, SourcePackage,
+};
 use crate::builder_surface::PackageOrigin;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalSignatureType,
@@ -24,6 +26,77 @@ fn invalid_definition_message(
     let error = result.expect_err(&format!("{case}: definition should be rejected"));
     assert_eq!(error.kind(), ErrorKind::InvalidDefinition, "{case}");
     error.to_string()
+}
+
+#[test]
+fn finish_rejects_unaddressable_or_repeated_destinations_and_unknown_packages() {
+    let draft = || BuilderDefinition::new("game");
+    for name in ["_", "if", "two words"] {
+        let message = invalid_definition_message(
+            name,
+            draft()
+                .entry_destination(name, EntryDestination::collected_text())
+                .finish(),
+        );
+        assert!(message.contains(&format!("{name:?}")), "{message}");
+    }
+
+    let repeated = invalid_definition_message(
+        "two contracts for the same name",
+        draft()
+            .entry_destination("title", EntryDestination::collected_text())
+            .entry_destination("title", EntryDestination::value(EntryType::Bool))
+            .finish(),
+    );
+    assert!(
+        repeated.contains("title") && repeated.contains("more than once"),
+        "{repeated}"
+    );
+
+    let package = "@builder/game/ui";
+    let missing = invalid_definition_message(
+        "a host package cannot supply a source type",
+        draft()
+            .host_package(HostPackage::new(package))
+            .entry_destination(
+                "messages",
+                EntryDestination::sequence(EntryType::exported(package, "Message").unwrap()),
+            )
+            .finish(),
+    );
+    assert!(
+        missing.contains(package) && missing.contains("does not ship"),
+        "{missing}"
+    );
+
+    let root = package_dir();
+    for export in [
+        "Bad Name",
+        "Config",
+        "String",
+        "Dec3",
+        "NOT_FAIL",
+        "message",
+        "Message_Type",
+        "Error",
+        "File",
+    ] {
+        let invalid = invalid_definition_message(
+            "a receiver needs a publishable type name",
+            draft()
+                .source_package(SourcePackage::new(package).from_dir(root.path()))
+                .entry_destination(
+                    "message",
+                    EntryDestination::value(EntryType::exported(package, export).unwrap()),
+                )
+                .finish(),
+        );
+        assert!(invalid.contains(export), "{invalid}");
+    }
+    draft()
+        .entry_destination("String", EntryDestination::collected_text())
+        .finish()
+        .expect("an insert key is not a declaration");
 }
 
 #[test]

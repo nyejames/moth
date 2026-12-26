@@ -1138,7 +1138,14 @@ impl Template {
         if let Some(forward) = forward
             && (receiver_shape.is_some() || finish.construction_context.output().is_none())
         {
-            if preparation_mode == TemplatePreparationMode::ConstRequired {
+            // An inferred constant expression owns its numeric domain. Replay
+            // can establish its members before const preparation. A joined
+            // template cannot complete its parent's pending positions here.
+            if preparation_mode == TemplatePreparationMode::ConstRequired
+                && !(finish.complete_independent_body
+                    && receiving.retain_inferred_output
+                    && receiver_shape.is_none())
+            {
                 let construction = &finish.construction_context;
                 let store = construction.store();
                 let retained_control = construction
@@ -1267,6 +1274,9 @@ impl Template {
                 })
                 .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
 
+            // Replay runs inside numeric completion, including for a constant
+            // initializer. Finishing this template must not start it again.
+            finish.complete_independent_body = false;
             return Err(TemplateError::DeferredConstruction(std::rc::Rc::new(
                 DeferredTemplateConstruction {
                     shape,
@@ -1947,8 +1957,10 @@ fn finish_replayed_template(
     value_mode: ValueMode,
     services: DeferredExpressionServices<'_, '_>,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    // Ordinary const-function expressions execute against live operands. A local
+    // `#` initializer must publish its value now, just as on the non-replay path.
     if closed_ordered
-        && !services.context.is_const_body()
+        && (!services.context.is_const_body() || services.context.kind.is_constant_context())
         && let Some(folded) = try_fold_template_expression(
             &template,
             template.span,

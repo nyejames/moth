@@ -107,6 +107,11 @@ impl FrozenIdentityHandle {
         self.domain.as_deref()
     }
 
+    /// Retain the source domain without keeping the whole frozen context alive.
+    pub(crate) fn shared_domain(&self) -> Option<&Arc<StablePackageIdentity>> {
+        self.domain.as_ref()
+    }
+
     pub(crate) fn path_display(&self) -> FrozenSitePathDisplay {
         self.path_display
     }

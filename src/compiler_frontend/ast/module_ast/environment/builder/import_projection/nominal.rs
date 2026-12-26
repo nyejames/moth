@@ -267,6 +267,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             };
             self.project_imported_custom_defaults(
                 self.imported_type_ids_by_origin[origin],
+                origin.module_origin().package(),
                 semantics,
                 string_table,
                 self.imported_nominal_consumer_spans
@@ -583,6 +584,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_custom_defaults(
         &mut self,
         type_id: TypeId,
+        owner: &crate::compiler_frontend::semantic_identity::StablePackageIdentity,
         semantics: &PublicCustomSemantics,
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
@@ -606,6 +608,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
         let fields = self.project_imported_field_declarations(
             type_id,
+            owner,
             None,
             &semantics.fields,
             string_table,
@@ -623,6 +626,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .name;
             let fields = self.project_imported_field_declarations(
                 type_id,
+                owner,
                 Some(index),
                 &variant.payload_fields,
                 string_table,
@@ -661,6 +665,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_field_declarations(
         &mut self,
         type_id: TypeId,
+        owner: &crate::compiler_frontend::semantic_identity::StablePackageIdentity,
         variant: Option<usize>,
         fields: &[PublicFieldTypeSlot],
         string_table: &mut StringTable,
@@ -701,6 +706,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let value = match &field.folded_default {
                 Some(default) => DeclarationValue::Default(self.project_imported_folded_value(
                     default,
+                    Some((&field.default_sites, owner)),
                     field_type_id,
                     string_table,
                     span,

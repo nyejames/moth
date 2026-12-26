@@ -585,6 +585,7 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
                 ]
                 .into_iter()
                 .map(|type_identity| PublicParameterTypeSlot {
+                    default_sites: Default::default(),
                     name: None,
                     type_identity,
                     access: shared,

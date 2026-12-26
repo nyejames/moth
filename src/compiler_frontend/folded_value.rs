@@ -16,6 +16,7 @@ use crate::compiler_frontend::ast::const_values::store::{
     ConstValuePayload, ConstValueStore, ConstValueVisit, StoredConstTemplate,
 };
 use crate::compiler_frontend::ast::expressions::expression_store::MapEntry;
+use crate::compiler_frontend::ast::templates::template_control_flow::BindingTest;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTypeIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     GenericParameterOriginResolver, project_type_id_to_canonical_identity,
@@ -33,10 +34,49 @@ use crate::compiler_frontend::folded_template::{
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
+use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use moth_lexical::numeric::fixed_scalar::FixedScalarValue;
+use std::sync::Arc;
+
+/// The donor is relative to the enclosing declaration until it crosses a package
+/// boundary. A forwarded site keeps its first owner, not the forwarding module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FoldedSite {
+    pub(crate) owner: Option<Arc<StablePackageIdentity>>,
+    pub(crate) span: SourceSpan,
+}
+
+/// Diagnostic sidecar in physical postorder. A reference has its own site; the
+/// definition wrapper and its payload are one occurrence. Not a semantic fact.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FoldedSites {
+    pub(crate) occurrences: Vec<Option<FoldedSite>>,
+    /// Template operands have independent allocation numbers. Keep their sites in import order
+    /// without changing the occurrence ordinals visible in the surrounding graph.
+    pub(crate) template_values: Vec<Option<FoldedSite>>,
+}
+
+impl FoldedSites {
+    pub(crate) fn get(&self, index: usize) -> Option<(Option<&StablePackageIdentity>, SourceSpan)> {
+        let site = self.occurrences.get(index)?.as_ref()?;
+        Some((site.owner.as_deref(), site.span))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.occurrences.is_empty() && self.template_values.is_empty()
+    }
+
+    pub(crate) fn iter_sites_mut(&mut self) -> impl Iterator<Item = &mut FoldedSite> {
+        self.occurrences
+            .iter_mut()
+            .chain(&mut self.template_values)
+            .flatten()
+    }
+}
 
 // ===========================================================================
 //  Owned folded-value vocabulary
@@ -264,6 +304,75 @@ pub(crate) struct FoldedAllocationDefinition {
 }
 
 impl PublicFoldedValue {
+    /// Visit physical occurrences in the projection's postorder, without following
+    /// references or entering templates' independent embedded value graphs.
+    pub(crate) fn visit_occurrences<'a>(&'a self, visit: impl FnMut(&'a Self)) {
+        self.walk_graph(|_| {}, visit);
+    }
+
+    pub(crate) fn allocation_definitions(&self) -> Vec<&FoldedAllocationDefinition> {
+        let mut definitions = Vec::new();
+        self.walk_graph(|definition| definitions.push(definition), |_| {});
+        definitions
+    }
+
+    fn walk_graph<'a>(
+        &'a self,
+        mut define: impl FnMut(&'a FoldedAllocationDefinition),
+        mut finish: impl FnMut(&'a Self),
+    ) {
+        let mut pending = vec![(self, false)];
+        let mut next_definition = 0;
+        while let Some((node, visited)) = pending.pop() {
+            if visited {
+                finish(node);
+                continue;
+            }
+            let value = if let Self::AllocationDefinition { index, definition } = node {
+                if *index != next_definition {
+                    crate::compiler_bug!(
+                        CompilerStage::ConstantEvaluation,
+                        "folded allocation definitions are not in graph order"
+                    );
+                }
+                next_definition += 1;
+                define(definition);
+                &definition.value
+            } else {
+                node
+            };
+            pending.push((node, true));
+            match value {
+                Self::AllocationCoercion { value, .. } | Self::OptionSome(value) => {
+                    pending.push((value, false));
+                }
+                Self::Collection(items) => pending.extend(items.iter().rev().map(|v| (v, false))),
+                Self::Map(entries) => pending.extend(
+                    entries
+                        .iter()
+                        .rev()
+                        .flat_map(|entry| [(&entry.value, false), (&entry.key, false)]),
+                ),
+                Self::Record(fields) | Self::Choice { fields, .. } => {
+                    pending.extend(fields.iter().rev().map(|field| (&field.value, false)));
+                }
+                Self::Range { start, end } => {
+                    pending.push((end, false));
+                    pending.push((start, false));
+                }
+                Self::AllocationDefinition { .. } => unreachable!("a definition owns its payload"),
+                Self::Number(_)
+                | Self::FixedScalar(_)
+                | Self::Bool(_)
+                | Self::Char(_)
+                | Self::String(_)
+                | Self::ConstTemplate { .. }
+                | Self::OptionNone
+                | Self::AllocationReference { .. } => {}
+            }
+        }
+    }
+
     /// Visit every canonical type identity retained by this folded value.
     ///
     /// Most folded leaves are intrinsically typed by their enclosing declaration. Choice values
@@ -529,6 +638,27 @@ pub(crate) fn convert_const_value_to_folded_value_with_provenance(
     project_folded_value(const_values, value_id, context, true, None)
 }
 
+/// Retain producer sites only at boundaries which publish authored data.
+pub(crate) fn project_sited_value(
+    const_values: &ConstValueStore,
+    value_id: ConstValueId,
+    context: &FoldedValueProjectionContext<'_>,
+) -> Result<(PublicFoldedValue, FoldedSites), InfrastructureFailure> {
+    let mut sites = FoldedSites::default();
+    let (value, _) = project_folded_value(
+        const_values,
+        value_id,
+        context,
+        true,
+        Some(SiteProjection {
+            declarations: None,
+            occurrences: &mut sites,
+            embedded: false,
+        }),
+    )?;
+    Ok((value, sites))
+}
+
 /// Convert one exported declaration value and collect the declaration sites of each template it
 /// holds, in the order an import meets them.
 pub(crate) fn convert_const_value_to_folded_value_with_sites(
@@ -540,13 +670,24 @@ pub(crate) fn convert_const_value_to_folded_value_with_sites(
         PublicFoldedValue,
         SyntheticInterfaceProvenance,
         Vec<PublicTemplateSites>,
+        FoldedSites,
     ),
     InfrastructureFailure,
 > {
     let mut sites = Vec::new();
-    let (value, provenance) =
-        project_folded_value(const_values, value_id, context, true, Some(&mut sites))?;
-    Ok((value, provenance, sites))
+    let mut occurrences = FoldedSites::default();
+    let (value, provenance) = project_folded_value(
+        const_values,
+        value_id,
+        context,
+        true,
+        Some(SiteProjection {
+            declarations: Some(&mut sites),
+            occurrences: &mut occurrences,
+            embedded: false,
+        }),
+    )?;
+    Ok((value, provenance, sites, occurrences))
 }
 
 /// Read-only configuration metadata consumes a value tree; it has no allocation semantics.
@@ -558,14 +699,20 @@ pub(crate) fn convert_const_value_to_folded_tree(
     project_folded_value(const_values, value_id, context, false, None).map(|(value, _)| value)
 }
 
-/// Templates are leaves of the value graph, so this fold and an import's descent meet them in
-/// the same order. `sites` gains one entry per template it reaches.
+struct SiteProjection<'a> {
+    declarations: Option<&'a mut Vec<PublicTemplateSites>>,
+    occurrences: &'a mut FoldedSites,
+    embedded: bool,
+}
+
+/// Visit the value graph in physical postorder. At each template, publish the declaration sites
+/// before folding its independently rooted operands, as the import meets those sites in preorder.
 fn project_folded_value(
     const_values: &ConstValueStore,
     value_id: ConstValueId,
     context: &FoldedValueProjectionContext<'_>,
     preserve_sharing: bool,
-    mut sites: Option<&mut Vec<PublicTemplateSites>>,
+    mut sites: Option<SiteProjection<'_>>,
 ) -> Result<(PublicFoldedValue, SyntheticInterfaceProvenance), InfrastructureFailure> {
     let type_environment = context.type_environment;
     let string_table = context.string_table;
@@ -580,7 +727,8 @@ fn project_folded_value(
         project_type_id_to_canonical_identity(type_id, type_environment, projection_context)
     };
     let mut visitor = |metadata: &ConstValueMetadata,
-                       event: ConstValueGraphVisit<'_, PublicFoldedValue>| {
+                       event: ConstValueGraphVisit<'_, PublicFoldedValue>,
+                       mut sites: Option<&mut SiteProjection<'_>>| {
         provenance.merge(&metadata.synthetic_interface_provenance);
         increment_frontend_counter(FrontendCounter::PublicFoldedValueConversions);
 
@@ -707,14 +855,18 @@ fn project_folded_value(
             }
             ConstValueVisit::OptionNone => Ok(PublicFoldedValue::OptionNone),
             ConstValueVisit::Template { template, folded } => {
-                if let Some(sites) = sites.as_deref_mut() {
-                    sites.push(public_template_sites(template));
+                if let Some(declarations) = sites
+                    .as_mut()
+                    .and_then(|sites| sites.declarations.as_deref_mut())
+                {
+                    declarations.push(public_template_sites(template));
                 }
                 Ok(PublicFoldedValue::ConstTemplate {
                     template: Box::new(export_template_pattern(
                         template.pattern(),
                         const_values,
                         context,
+                        sites,
                     )?),
                     folded: folded.map(owned_string).transpose()?,
                 })
@@ -733,7 +885,32 @@ fn project_folded_value(
         })
     };
     let value = if preserve_sharing {
-        const_values.fold_value_graph(value_id, &mut visitor)?
+        const_values.fold_value_graph(value_id, &mut |row, event| {
+            let coercion = matches!(
+                &event,
+                ConstValueGraphVisit::Value {
+                    visit: ConstValueVisit::Coerced(_),
+                    ..
+                }
+            );
+            let value = visitor(&row.metadata, event, sites.as_mut())?;
+            if let Some(sites) = &mut sites
+                && (!coercion
+                    || matches!(
+                        &value,
+                        PublicFoldedValue::AllocationCoercion { .. }
+                            | PublicFoldedValue::AllocationDefinition { .. }
+                    ))
+            {
+                let occurrences = if sites.embedded {
+                    &mut sites.occurrences.template_values
+                } else {
+                    &mut sites.occurrences.occurrences
+                };
+                occurrences.push(const_values.occurrence_site(row));
+            }
+            Ok::<_, InfrastructureFailure>(value)
+        })?
     } else {
         const_values.fold_value(value_id, &mut |metadata, visit| {
             visitor(
@@ -743,6 +920,7 @@ fn project_folded_value(
                     definition: None,
                     coerced_inner_type: None,
                 },
+                None,
             )
         })?
     };
@@ -800,22 +978,25 @@ fn export_template_pattern(
     pattern: &ConstTemplatePattern<LocalLeaves>,
     const_values: &ConstValueStore,
     context: &FoldedValueProjectionContext<'_>,
+    sites: Option<&mut SiteProjection<'_>>,
 ) -> Result<PublicConstTemplate, InfrastructureFailure> {
-    let export = TemplateExport {
+    TemplateExport {
         const_values,
         context,
-    };
-    export.pattern(pattern)
+        sites,
+    }
+    .pattern(pattern)
 }
 
-struct TemplateExport<'a, 'c> {
+struct TemplateExport<'a, 'c, 's> {
     const_values: &'a ConstValueStore,
     context: &'a FoldedValueProjectionContext<'c>,
+    sites: Option<&'a mut SiteProjection<'s>>,
 }
 
-impl TemplateExport<'_, '_> {
+impl TemplateExport<'_, '_, '_> {
     fn pattern(
-        &self,
+        &mut self,
         pattern: &ConstTemplatePattern<LocalLeaves>,
     ) -> Result<PublicConstTemplate, InfrastructureFailure> {
         Ok(ConstTemplatePattern {
@@ -859,14 +1040,14 @@ impl TemplateExport<'_, '_> {
     }
 
     fn pieces(
-        &self,
+        &mut self,
         pieces: &[TemplatePiece<LocalLeaves>],
     ) -> Result<Vec<PublicConstTemplatePiece>, InfrastructureFailure> {
         pieces.iter().map(|piece| self.piece(piece)).collect()
     }
 
     fn piece(
-        &self,
+        &mut self,
         piece: &TemplatePiece<LocalLeaves>,
     ) -> Result<PublicConstTemplatePiece, InfrastructureFailure> {
         Ok(match piece {
@@ -883,22 +1064,12 @@ impl TemplateExport<'_, '_> {
                 default: slot
                     .default
                     .as_ref()
-                    .map(|default| {
-                        Ok::<_, InfrastructureFailure>(SlotValue {
-                            type_id: self.type_identity(default.type_id)?,
-                            value: self.value(default.value)?,
-                            provenance: default.provenance.clone(),
-                        })
-                    })
+                    .map(|default| self.slot_value(default))
                     .transpose()?,
             }),
             TemplatePiece::InsertValue { whole, value } => TemplatePiece::InsertValue {
                 whole: *whole,
-                value: SlotValue {
-                    type_id: self.type_identity(value.type_id)?,
-                    value: self.value(value.value)?,
-                    provenance: value.provenance.clone(),
-                },
+                value: self.slot_value(value)?,
             },
             TemplatePiece::InsertChild { body } => TemplatePiece::InsertChild {
                 body: self.pieces(body)?,
@@ -953,16 +1124,16 @@ impl TemplateExport<'_, '_> {
             TemplatePiece::LoopAggregate => TemplatePiece::LoopAggregate,
             TemplatePiece::BindingTest { read, test, body } => TemplatePiece::BindingTest {
                 read: read.try_map(|type_id| self.type_identity(*type_id))?,
-                test: test.try_map(
-                    |type_id| self.type_identity(*type_id),
-                    |constant| {
-                        Ok(SlotValue {
-                            type_id: self.type_identity(constant.type_id)?,
-                            value: self.value(constant.value)?,
-                            provenance: constant.provenance.clone(),
-                        })
+                test: match test {
+                    BindingTest::Is(value) => BindingTest::Is(*value),
+                    BindingTest::Present(type_id) => {
+                        BindingTest::Present(self.type_identity(*type_id)?)
+                    }
+                    BindingTest::Equals { value, negated } => BindingTest::Equals {
+                        value: self.slot_value(value)?,
+                        negated: *negated,
                     },
-                )?,
+                },
                 body: self.pieces(body)?,
             },
             TemplatePiece::LoopItem { role, read } => TemplatePiece::LoopItem {
@@ -983,8 +1154,25 @@ impl TemplateExport<'_, '_> {
         })
     }
 
-    fn value(&self, value: ConstValueId) -> Result<PublicFoldedValue, InfrastructureFailure> {
-        convert_const_value_to_folded_value(self.const_values, value, self.context)
+    fn slot_value(
+        &mut self,
+        value: &SlotValue<LocalLeaves>,
+    ) -> Result<SlotValue<PublicLeaves>, InfrastructureFailure> {
+        Ok(SlotValue {
+            type_id: self.type_identity(value.type_id)?,
+            value: self.value(value.value)?,
+            provenance: value.provenance.clone(),
+        })
+    }
+
+    fn value(&mut self, value: ConstValueId) -> Result<PublicFoldedValue, InfrastructureFailure> {
+        let sites = self.sites.as_deref_mut().map(|sites| SiteProjection {
+            declarations: sites.declarations.as_deref_mut(),
+            occurrences: &mut *sites.occurrences,
+            embedded: true,
+        });
+        project_folded_value(self.const_values, value, self.context, true, sites)
+            .map(|(value, _)| value)
     }
 
     fn type_identity(

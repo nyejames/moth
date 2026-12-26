@@ -103,6 +103,12 @@ fn cause_of_kind(kind: InfrastructureFailureKind, message: &str) -> Infrastructu
         InfrastructureFailureKind::DevelopmentServer => {
             InfrastructureFailure::development_server(Path::new("cause.moth"), message)
         }
+        InfrastructureFailureKind::InvalidBuilderDefinition => {
+            InfrastructureFailure::invalid_builder_definition(
+                CompilerStage::AstConstruction,
+                message,
+            )
+        }
     }
 }
 
@@ -139,6 +145,7 @@ fn every_cause_type_has_truthful_introduction_in_all_views() {
         (InfrastructureFailureKind::WasmGeneration, true),
         (InfrastructureFailureKind::Filesystem, false),
         (InfrastructureFailureKind::DevelopmentServer, false),
+        (InfrastructureFailureKind::InvalidBuilderDefinition, false),
     ] {
         let error = cause_of_kind(kind, "original cause detail").with_detail(
             InfrastructureDetail::PrimarySuggestion("specific next action".into()),

@@ -38,6 +38,57 @@ fn colon_templates_choose_their_receiver_before_materialising() {
 }
 
 #[test]
+fn inferred_const_loops_complete_their_numeric_source_before_folding() {
+    for prefix in DECLARATION_SCHEDULE_PREFIXES {
+        for (template, expected) in [
+            ("[:[loop [1, 2] |x|:[x]]]", [1, 2]),
+            ("[:[loop [1, 2] |x|:[x + 1]]]", [2, 3]),
+            ("[loop [1, 2] by -1 |x|:[x]]", [2, 1]),
+        ] {
+            for source in [
+                format!("{prefix}t #= {template}\nresult = t\n"),
+                format!(
+                    "{prefix}read #{{-> [I32]:\n    t #= {template}\n    return t\n}}\nitems #= read()\nresult = items\n"
+                ),
+            ] {
+                let (ast, _, _) = parse_single_file_ast(&source);
+                assert_i32_items(
+                    &ast.const_values,
+                    folded_collection(&ast, &source),
+                    &expected,
+                );
+            }
+        }
+    }
+
+    // The local constant must finish without defaulting the enclosing body's
+    // still-unconstrained integer before its U64 use.
+    let source = "use_wide {n U64 -> U64: return n}\n\
+        read {-> U64:\n value = 4294967296\n t #= [:[loop [1, 2] |x|:[x]]]\n return use_wide(value)\n}\n";
+    parse_single_file_ast(source);
+}
+
+#[test]
+fn inferred_const_loops_keep_declaration_defaults_and_reject_runtime_sources() {
+    let source = "t #= [:[loop [1, 2147483648] |x|:[x]]]\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0008",
+        Some("invalid_number_literal.outside_fixed_scalar_range"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "2147483648", 10);
+    let source = "read {items [I32]:\n t #= [:[loop items |x|:[x]]]\n}\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0053",
+        Some("compile_time_evaluation_error.non_constant_reference_in_constant"),
+    );
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "items |", 5);
+}
+
+#[test]
 fn empty_nested_row_completes_under_an_ordered_receiver() {
     let source = "rows #[[I32]] = [:[]]\nresult = rows\n";
     let (ast, _, _) = parse_single_file_ast(source);
@@ -402,6 +453,7 @@ fn receiverless_ordinary_head_and_body_share_evidence() {
 fn receiverless_splices_join_numeric_literals_before_defaulting() {
     for (entries, expected) in [
         ("[[3, 2.5]]", [3.0, 2.5]),
+        ("[loop [3, 2.5] |x|:[x]]", [3.0, 2.5]),
         ("[[2.5, 3]]", [2.5, 3.0]),
         ("[([3, 2.5])]", [3.0, 2.5]),
         ("[(([3, 2.5]))]", [3.0, 2.5]),
