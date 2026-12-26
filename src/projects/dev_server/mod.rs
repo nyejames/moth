@@ -36,6 +36,8 @@ use crate::compiler_frontend::build_config::BuildConfigInputSet;
 // The validation/path helpers remain production-private; integration-style unit tests exercise
 // them through this narrow re-export instead of making the runtime API wider.
 #[cfg(test)]
+pub(crate) use build_loop::capture_served_artifacts;
+#[cfg(test)]
 pub(crate) use server::{resolve_dev_runtime_paths, validate_dev_entry_path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

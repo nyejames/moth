@@ -9,7 +9,8 @@ use super::manifest::{BUILD_MANIFEST_FILENAME, validate_relative_output_path};
 use super::output_path::{
     OutputPathIdentity, canonicalize_output_path, component_identity_prefixes,
     is_lossless_portable_relative_path, output_path_component_identities, output_path_identity,
-    path_starts_with_component_identity,
+    parse_native_relative_path, path_starts_with_component_identity,
+    relative_path_contains_symlink_component,
 };
 use crate::build_system::build::{FileKind, Project};
 use crate::build_system::output::{OutputPlan, WriteMode};
@@ -56,6 +57,7 @@ pub(crate) enum OutputRejectionReason {
     ManifestInspectionFailed,
     DirectoryCreationFailed,
     ParentDirCreationFailed,
+    DestinationRenameFailed,
     FileWriteFailed,
     InvalidRelativeOutputPath,
     OutputRootDanglingSymlink,
@@ -93,6 +95,7 @@ impl OutputRejectionReason {
             Self::ManifestInspectionFailed => "manifest-inspection-failed",
             Self::DirectoryCreationFailed => "directory-creation-failed",
             Self::ParentDirCreationFailed => "parent-dir-creation-failed",
+            Self::DestinationRenameFailed => "destination-rename-failed",
             Self::FileWriteFailed => "file-write-failed",
             Self::InvalidRelativeOutputPath => "invalid-relative-output-path",
             Self::OutputRootDanglingSymlink => "output-root-dangling-symlink",
@@ -105,8 +108,16 @@ impl OutputRejectionReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct PlannedCaseRename {
+    depth: usize,
+    from: PathBuf,
+    to: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedOutputWrite {
     destinations: Vec<PreparedDestination>,
+    planned_case_renames: Vec<PlannedCaseRename>,
     pub(super) canonical_output_root: PathBuf,
     pub(crate) managed_artifact_paths: HashSet<PathBuf>,
     pub(crate) explicit_directory_paths: HashSet<PathBuf>,
@@ -132,6 +143,7 @@ struct DestinationPreparation<'a> {
     output_root: &'a Path,
     canonical_output_root: &'a Path,
     destinations: &'a mut Vec<PreparedDestination>,
+    planned_case_renames: &'a mut HashMap<OutputPathIdentity, PlannedCaseRename>,
     managed_artifact_paths: &'a mut HashSet<PathBuf>,
     explicit_directory_paths: &'a mut HashSet<PathBuf>,
     identities: &'a mut HashMap<OutputPathIdentity, PathBuf>,
@@ -157,6 +169,7 @@ pub(crate) fn prepare_output_write(
         )
     })?;
     let mut destinations = Vec::new();
+    let mut planned_case_renames: HashMap<OutputPathIdentity, PlannedCaseRename> = HashMap::new();
     let mut managed_artifact_paths = HashSet::new();
     let mut explicit_directory_paths = HashSet::new();
     let mut identities: HashMap<OutputPathIdentity, PathBuf> = HashMap::new();
@@ -164,6 +177,7 @@ pub(crate) fn prepare_output_write(
         output_root,
         canonical_output_root: &canonical_output_root,
         destinations: &mut destinations,
+        planned_case_renames: &mut planned_case_renames,
         managed_artifact_paths: &mut managed_artifact_paths,
         explicit_directory_paths: &mut explicit_directory_paths,
         identities: &mut identities,
@@ -206,9 +220,18 @@ pub(crate) fn prepare_output_write(
 
     reject_canonical_destination_conflicts(&destinations)?;
     let manifest_destination = prepare_manifest_destination(output_root, &canonical_output_root)?;
+    let mut planned_case_renames: Vec<PlannedCaseRename> =
+        planned_case_renames.into_values().collect();
+    planned_case_renames.sort_by(|left, right| {
+        left.depth
+            .cmp(&right.depth)
+            .then_with(|| left.to.cmp(&right.to))
+            .then_with(|| left.from.cmp(&right.from))
+    });
 
     Ok(PreparedOutputWrite {
         destinations,
+        planned_case_renames,
         canonical_output_root,
         managed_artifact_paths,
         explicit_directory_paths,
@@ -329,6 +352,17 @@ fn prepare_one_destination(
     }
 
     validate_existing_destination(&canonical_destination, &relative_path, is_directory)?;
+    let (canonical_relative_path, canonical_destination) = if plan_case_only_renames(
+        preparation.canonical_output_root,
+        &relative_path,
+        &canonical_relative_path,
+        preparation.planned_case_renames,
+    ) {
+        let planned_destination = preparation.canonical_output_root.join(&relative_path);
+        (relative_path.clone(), planned_destination)
+    } else {
+        (canonical_relative_path, canonical_destination)
+    };
     if is_directory {
         preparation
             .explicit_directory_paths
@@ -347,6 +381,63 @@ fn prepare_one_destination(
         is_directory,
     });
     Ok(())
+}
+
+/// Record case-only renames for non-symlink components whose on-disk spelling differs from the
+/// planned output path.
+///
+/// WHY: on case-insensitive filesystems, `canonicalize` returns the existing directory entry's
+/// spelling instead of the planned route spelling, leaving links pointing at the new case while
+/// disk and the manifest keep the old case. Symlinked paths keep their canonical target untouched.
+fn plan_case_only_renames(
+    canonical_output_root: &Path,
+    relative_path: &Path,
+    canonical_relative_path: &Path,
+    planned_renames: &mut HashMap<OutputPathIdentity, PlannedCaseRename>,
+) -> bool {
+    if canonical_relative_path == relative_path {
+        return false;
+    }
+    if !matches!(
+        relative_path_contains_symlink_component(canonical_output_root, relative_path),
+        Ok(false)
+    ) {
+        return false;
+    }
+    let Ok(planned) = parse_native_relative_path(relative_path) else {
+        return false;
+    };
+    let Ok(canonical) = parse_native_relative_path(canonical_relative_path) else {
+        return false;
+    };
+    if planned.components().len() != canonical.components().len() {
+        return false;
+    }
+
+    let mut planned_prefix = PathBuf::new();
+    let mut planned_parent = canonical_output_root.to_path_buf();
+    for (index, (planned_component, canonical_component)) in planned
+        .components()
+        .iter()
+        .zip(canonical.components())
+        .enumerate()
+    {
+        planned_prefix.push(planned_component);
+        if canonical_component != planned_component
+            && let Ok(prefix_identity) = output_path_identity(&planned_prefix)
+        {
+            planned_renames
+                .entry(prefix_identity)
+                .or_insert_with(|| PlannedCaseRename {
+                    depth: index + 1,
+                    from: planned_parent.join(canonical_component),
+                    to: planned_parent.join(planned_component),
+                });
+        }
+        planned_parent.push(planned_component);
+    }
+
+    true
 }
 
 fn prepare_manifest_destination(
@@ -651,6 +742,20 @@ pub(crate) fn emit_prepared_output_files(
     prepared_write: &PreparedOutputWrite,
     write_mode: WriteMode,
 ) -> Result<OutputWriteSummary, InfrastructureFailure> {
+    for rename in &prepared_write.planned_case_renames {
+        fs::rename(&rename.from, &rename.to).map_err(|error| {
+            file_error_with_rejection_reason(
+                &rename.to,
+                format!(
+                    "Failed to rename output path '{}' to '{}': {error}",
+                    portable_path_text(&rename.from),
+                    portable_path_text(&rename.to)
+                ),
+                OutputRejectionReason::DestinationRenameFailed,
+            )
+        })?;
+    }
+
     let mut destinations = Vec::with_capacity(prepared_write.destinations.len());
 
     for prepared_destination in &prepared_write.destinations {

@@ -8,7 +8,9 @@ use crate::build_system::build::{FileKind, OutputFile};
 use crate::build_system::output::manifest::{
     BuildManifest, ManifestReadResult, ManifestRecoveryReason,
 };
-use crate::build_system::output::{BuilderIdentity, OutputOwner, WriteMode, WriteOptions};
+use crate::build_system::output::{
+    BuilderIdentity, OutputOwner, OutputWriteOutcome, WriteMode, WriteOptions,
+};
 use crate::compiler_frontend::compiler_errors::CompilationResult;
 use crate::compiler_frontend::compiler_messages::DiagnosticSeverity;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::{
@@ -1917,4 +1919,170 @@ fn manifest_writer_rejects_duplicate_portable_paths_before_replacing_valid_manif
         read_html_manifest(output_root),
         valid_manifest(vec![PathBuf::from("page.html")], BuildProfile::Dev)
     );
+}
+
+#[test]
+fn case_only_directory_rename_preserves_unmanaged_files_and_skips_unchanged() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_dir = temp.path().join("project");
+    fs::create_dir(&project_dir).expect("should create project dir");
+    let output_root = project_dir.join("_dev");
+    let options = skip_unchanged_options(output_root.clone(), Some(project_dir));
+
+    let original = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("blog/fourth/index.html"),
+            FileKind::Html("<html>fourth</html>".into()),
+        )],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&original, &options));
+
+    let unmanaged_path = output_root.join("blog/fourth/keep.txt");
+    fs::write(&unmanaged_path, b"mine").expect("should write unmanaged file");
+    let case_insensitive = output_root.join("Blog/Fourth").exists();
+
+    let renamed = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("Blog/Fourth/index.html"),
+            FileKind::Html("<html>fourth</html>".into()),
+        )],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&renamed, &options));
+
+    let child_names = |dir: &Path| {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("should read directory")
+            .map(|entry| {
+                entry
+                    .expect("should read entry")
+                    .file_name()
+                    .into_string()
+                    .expect("UTF-8 name")
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let root_entries = child_names(&output_root);
+    assert!(root_entries.iter().any(|name| name == "Blog"));
+    assert!(!root_entries.iter().any(|name| name == "blog"));
+    let blog_entries = child_names(&output_root.join("Blog"));
+    assert!(blog_entries.iter().any(|name| name == "Fourth"));
+    assert!(!blog_entries.iter().any(|name| name == "fourth"));
+    let kept_path = if case_insensitive {
+        output_root.join("Blog/Fourth/keep.txt")
+    } else {
+        unmanaged_path
+    };
+    assert_eq!(
+        fs::read(&kept_path).expect("unmanaged file should remain"),
+        b"mine"
+    );
+    assert_eq!(
+        read_html_manifest(&output_root),
+        valid_manifest(
+            vec![PathBuf::from("Blog/Fourth/index.html")],
+            BuildProfile::Dev
+        )
+    );
+
+    let unchanged = successful_compilation_value(write_project_outputs(&renamed, &options));
+    assert_eq!(
+        unchanged.outcome_for(Path::new("Blog/Fourth/index.html")),
+        Some(OutputWriteOutcome::SkippedUnchanged)
+    );
+    assert_eq!(unchanged.emitted_count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_directory_with_different_case_is_not_renamed() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_dir = temp.path().join("project");
+    let output_root = project_dir.join("_dev");
+    let real_dir = output_root.join("real_dir");
+    fs::create_dir_all(&real_dir).expect("should create real target dir");
+    symlink(&real_dir, output_root.join("blog")).expect("should create symlink");
+    if !output_root.join("Blog").exists() {
+        // This check requires a case-insensitive filesystem where `Blog` resolves to `blog`.
+        return;
+    }
+
+    let options = always_write_options(output_root.clone(), Some(project_dir));
+    let project = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("Blog/index.html"),
+            FileKind::Html("<html>via-symlink</html>".into()),
+        )],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&project, &options));
+
+    let names: Vec<String> = fs::read_dir(&output_root)
+        .expect("should read output root")
+        .map(|entry| {
+            entry
+                .expect("should read entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 name")
+        })
+        .collect();
+    assert!(names.iter().any(|name| name == "blog"));
+    assert!(!names.iter().any(|name| name == "Blog"));
+    assert!(
+        fs::symlink_metadata(output_root.join("blog"))
+            .expect("symlink should remain")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read(real_dir.join("index.html")).expect("target file should be written"),
+        b"<html>via-symlink</html>"
+    );
+}
+
+#[test]
+fn foreign_manifest_owner_performs_no_case_only_rename() {
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let project_dir = temp.path().join("project");
+    let output_root = project_dir.join("_dev");
+    fs::create_dir_all(output_root.join("notes")).expect("should create notes dir");
+    fs::write(output_root.join("notes/index.html"), "<html>old</html>")
+        .expect("should write existing page");
+    write_v4_manifest_text(
+        &output_root,
+        "html",
+        "release",
+        ".html,.js,.wasm",
+        &["notes/index.html"],
+    );
+
+    let options = always_write_options(output_root.clone(), Some(project_dir));
+    let project = html_project(
+        vec![OutputFile::new(
+            PathBuf::from("Notes/index.html"),
+            FileKind::Html("<html>new</html>".into()),
+        )],
+        Vec::new(),
+    );
+    let failure = write_project_outputs(&project, &options);
+    assert_output_owner_conflict(&failure, &output_root);
+
+    let names: Vec<String> = fs::read_dir(&output_root)
+        .expect("should read output root")
+        .map(|entry| {
+            entry
+                .expect("should read entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 name")
+        })
+        .collect();
+    assert!(names.iter().any(|name| name == "notes"));
+    assert!(!names.iter().any(|name| name == "Notes"));
 }

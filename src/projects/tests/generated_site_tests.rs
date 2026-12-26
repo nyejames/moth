@@ -444,3 +444,102 @@ fn a_repaired_conflict_and_new_addresses_replan_the_whole_site() {
         default.keys().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn case_only_directory_renames_update_output_spelling_and_preserve_unmanaged_files() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let mut site = blog();
+    site.write(
+        "@entry.moth",
+        "[:<h1>Home</h1><a href=\"/notes/\">Notes</a>]\n",
+    );
+    site.write("blog/posts/fourth.mtf", "# Fourth\n");
+    site.write("notes/@entry.moth", "[:<h1>Notes</h1>]\n");
+
+    let initial = site.rebuild();
+    assert!(initial.contains_key("blog/fourth/index.html"));
+    assert!(initial.contains_key("notes/index.html"));
+    assert!(text(&initial, "blog/index.html").contains("href=\"/blog/fourth/\""));
+
+    let output_root = site.root.path().join("_dev");
+    let case_insensitive = output_root.join("blog/Fourth").exists();
+    fs::write(output_root.join("blog/fourth/keep.txt"), b"keep-post")
+        .expect("write unmanaged file in generated route directory");
+    fs::write(output_root.join("notes/keep.txt"), b"keep-note")
+        .expect("write unmanaged file in authored directory");
+
+    // Two-step rename so case-insensitive filesystems always commit the new spelling.
+    let mut rename_source = |from: &str, tmp: &str, to: &str| {
+        let from_path = site.root.path().join(from);
+        let tmp_path = site.root.path().join(tmp);
+        let to_path = site.root.path().join(to);
+        fs::rename(&from_path, &tmp_path).expect("move source to temp spelling");
+        fs::rename(&tmp_path, &to_path).expect("move source to target spelling");
+        let bytes = site.sources.remove(from).expect("tracked source entry");
+        site.sources.insert(to.to_owned(), bytes);
+    };
+    rename_source(
+        "blog/posts/fourth.mtf",
+        "blog/posts/fourth.tmp",
+        "blog/posts/Fourth.mtf",
+    );
+    fs::rename(
+        site.root.path().join("notes"),
+        site.root.path().join("notes.tmp"),
+    )
+    .expect("move notes directory to temp spelling");
+    fs::rename(
+        site.root.path().join("notes.tmp"),
+        site.root.path().join("Notes"),
+    )
+    .expect("move notes directory to target spelling");
+    let note_bytes = site
+        .sources
+        .remove("notes/@entry.moth")
+        .expect("tracked note entry");
+    site.sources
+        .insert("Notes/@entry.moth".to_owned(), note_bytes);
+
+    build(site.root.path(), &[]).expect("incremental rebuild after case-only renames");
+    let mut after = site.outputs();
+    let served = crate::projects::dev_server::capture_served_artifacts(&output_root)
+        .expect("capture served artifacts");
+
+    assert!(text(&after, "blog/index.html").contains("href=\"/blog/Fourth/\""));
+    assert!(after.contains_key("blog/Fourth/index.html"));
+    assert!(!after.contains_key("blog/fourth/index.html"));
+    assert!(after.contains_key("Notes/index.html"));
+    assert!(!after.contains_key("notes/index.html"));
+    assert!(served.contains_key(Path::new("blog/Fourth/index.html")));
+    assert!(!served.contains_key(Path::new("blog/fourth/index.html")));
+    assert!(served.contains_key(Path::new("Notes/index.html")));
+    assert!(!served.contains_key(Path::new("notes/index.html")));
+
+    let manifest = text(&after, ".moth_manifest");
+    assert!(manifest.contains("blog/Fourth/index.html"));
+    assert!(!manifest.contains("blog/fourth/index.html"));
+    assert!(manifest.contains("Notes/index.html"));
+    assert!(!manifest.contains("notes/index.html"));
+
+    let (post_keep, note_keep) = if case_insensitive {
+        ("blog/Fourth/keep.txt", "Notes/keep.txt")
+    } else {
+        ("blog/fourth/keep.txt", "notes/keep.txt")
+    };
+    assert_eq!(after.remove(post_keep).as_deref(), Some(&b"keep-post"[..]));
+    assert_eq!(after.remove(note_keep).as_deref(), Some(&b"keep-note"[..]));
+    assert_same(&after, &site.first_build(&[], "_dev"));
+
+    // A normal rebuild with the already-correct case keeps outputs and unmanaged files identical.
+    build(site.root.path(), &[]).expect("unchanged rebuild after case-only renames");
+    let mut unchanged = site.outputs();
+    assert_eq!(
+        unchanged.remove(post_keep).as_deref(),
+        Some(&b"keep-post"[..])
+    );
+    assert_eq!(
+        unchanged.remove(note_keep).as_deref(),
+        Some(&b"keep-note"[..])
+    );
+    assert_same(&unchanged, &after);
+}
