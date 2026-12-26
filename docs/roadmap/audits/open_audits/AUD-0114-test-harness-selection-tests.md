@@ -117,7 +117,7 @@ Accepted as a test-only fix and resolved on `fix/bounded-regressions-dec24` (aft
 
 ### AUD-0114-F03: Filtered execution and no-match rejection lack runner coverage
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -152,9 +152,13 @@ Run `cargo test -p moth --lib integration_test_runner::tests::runner`.
 
 Lead L01 concerns how the CLI documents the current empty-run and empty-list outcomes, not whether they should change.
 
+#### Resolution
+
+Accepted and verified in `ddcc5d5e0`. `tests/runner.rs` runs one selected case with wrong-case and wrong-backend decoys and checks the resulting triage record. The same unmatched filter lists zero results but returns `Selection` on execution. Neither path runs a case or writes triage. Independent review traced both outcomes to CLI exit status; the runner and CLI tests passed on integration.
+
 ### AUD-0114-F04: Suite order across cases and backends lacks a combined test
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -188,6 +192,10 @@ Run `cargo test -p moth --lib integration_test_runner::tests::manifest` and the 
 #### Linked findings
 
 Lead L02 concerns what the standards mean by backend order.
+
+#### Resolution
+
+Accepted and verified in `ddcc5d5e0`. The suite-loader test `manifest_order_is_preserved_with_canonical_backend_order_per_case` passed on integration. Independent review confirmed that its two dual-backend cases and reversed backend tables distinguish manifest case order, canonical `html` then `html_wasm` order within each case, and backend-major grouping.
 
 ### AUD-0114-F05: Duplicate manifest IDs lack a rejection test
 

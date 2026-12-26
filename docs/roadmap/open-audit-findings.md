@@ -314,10 +314,6 @@ None.
 - [AUD-0064-F02: One `StagingError` enum spans stage and take, forcing unreachable mappings](./audits/open_audits/AUD-0064-lappet-style.md#aud-0064-f02-one-stagingerror-enum-spans-stage-and-take-forcing-unreachable-mappings)
   - `Style` | `crates.lappet`
 
-- [AUD-0114-F03: Filtered execution and no-match rejection lack runner coverage](./audits/open_audits/AUD-0114-test-harness-selection-tests.md#aud-0114-f03-filtered-execution-and-no-match-rejection-lack-runner-coverage)
-  - `Tests` | `tests.harness`
-- [AUD-0114-F04: Suite order across cases and backends lacks a combined test](./audits/open_audits/AUD-0114-test-harness-selection-tests.md#aud-0114-f04-suite-order-across-cases-and-backends-lacks-a-combined-test)
-  - `Tests` | `tests.harness`
 - [AUD-0114-F05: Duplicate manifest IDs lack a rejection test](./audits/open_audits/AUD-0114-test-harness-selection-tests.md#aud-0114-f05-duplicate-manifest-ids-lack-a-rejection-test)
   - `Tests` | `tests.harness`
 

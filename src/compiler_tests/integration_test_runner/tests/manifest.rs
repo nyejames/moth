@@ -206,12 +206,22 @@ fn retains_unclassified_manifest_metadata_as_optional() {
 }
 
 #[test]
-fn manifest_order_is_preserved() {
+fn manifest_order_is_preserved_with_canonical_backend_order_per_case() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
 
-    write_success_fixture(&root, "case_a");
-    write_success_fixture(&root, "case_b");
+    // Reverse the authored tables to distinguish backend order from TOML source order.
+    for name in ["case_a", "case_b"] {
+        write_success_fixture(&root, name);
+        fs::write(
+            root.join(name).join(EXPECT_FILE_NAME),
+            concat!(
+                "[backends.html_wasm]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"acceptance_only\"\n",
+                "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"acceptance_only\"\n",
+            ),
+        )
+        .expect("should write backend matrix");
+    }
     write_success_fixture(&root, "case_c");
 
     fs::write(
@@ -228,7 +238,13 @@ fn manifest_order_is_preserved() {
         .collect::<Vec<_>>();
     assert_eq!(
         names,
-        vec!["case_b [html]", "case_a [html]", "case_c [html]"]
+        [
+            "case_b [html]",
+            "case_b [html_wasm]",
+            "case_a [html]",
+            "case_a [html_wasm]",
+            "case_c [html]",
+        ]
     );
 }
 
@@ -285,15 +301,20 @@ fn rejects_unsafe_manifest_case_paths() {
 }
 
 #[test]
-fn rejects_whitespace_padded_manifest_metadata() {
-    let padded_fields = [
-        ("id", " case "),
-        ("path", " case "),
-        ("tags", " tag "),
-        ("contract", " contract "),
+fn rejects_padded_metadata_and_reserved_selector_prefixes() {
+    let padding = "leading or trailing whitespace";
+    let reserved = "must not start with '--'";
+    let invalid_fields = [
+        ("id", " case ", padding),
+        ("path", " case ", padding),
+        ("tags", " tag ", padding),
+        ("contract", " contract ", padding),
+        ("id", "--probe", reserved),
+        ("tags", "--tagged", reserved),
+        ("contract", "--contracted", reserved),
     ];
 
-    for (field, value) in padded_fields {
+    for (field, value, reason) in invalid_fields {
         let source = match field {
             "tags" => format!("[[case]]\nid = \"case\"\npath = \"case\"\ntags = [\"{value}\"]\n"),
             "contract" => format!(
@@ -306,15 +327,13 @@ fn rejects_whitespace_padded_manifest_metadata() {
                 format!("[[case]]\n{field} = \"{value}\"\npath = \"case\"\ntags = [\"coverage\"]\n")
             }
         };
-        let result = parse_manifest_source("manifest_padded_metadata", &source);
+        let result = parse_manifest_source("manifest_invalid_metadata", &source);
         let Err(error) = result else {
-            panic!("padded manifest metadata should be rejected: {field}");
+            panic!("invalid manifest {field} should be rejected: {value:?}");
         };
         assert_manifest_kind(&error);
-        assert!(
-            error.message.contains("leading or trailing whitespace"),
-            "unexpected: {error}"
-        );
+        assert!(error.message.contains(reason), "unexpected: {error}");
+        assert!(error.message.contains(value), "unexpected: {error}");
     }
 }
 
@@ -342,13 +361,16 @@ fn accepts_nested_manifest_path_and_preserves_metadata_order() {
     write_success_fixture(&root, "nested/case");
     fs::write(
         root.join(MANIFEST_FILE_NAME),
-        "[[case]]\nid = \"case\"\npath = \"nested/case\"\ntags = [\"zeta\", \"alpha\"]\n",
+        "[[case]]\nid = \"-case-id\"\npath = \"nested/case\"\ntags = [\"zeta-tag\", \"-alpha\"]\ncontract = \"-case.contract\"\n",
     )
     .expect("should write manifest");
 
     let suite = load_test_suite_from_root(&root).expect("nested manifest path should load");
-    assert_eq!(suite.cases[0].manifest_relative_path, "nested/case");
-    assert_eq!(suite.cases[0].tags, vec!["zeta", "alpha"]);
+    let case = &suite.cases[0];
+    assert_eq!(case.manifest_relative_path, "nested/case");
+    assert_eq!(case.case_id, "-case-id");
+    assert_eq!(case.tags, ["zeta-tag", "-alpha"]);
+    assert_eq!(case.contract.as_deref(), Some("-case.contract"));
 }
 
 #[cfg(unix)]

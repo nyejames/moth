@@ -289,13 +289,13 @@ fn tests_command_parses_composable_selection_options() {
     let command = get_command(&args(&[
         "tests",
         "--tag",
-        "integration",
+        "-integration",
         "--case",
-        "arithmetic_operator_precedence",
+        "-arithmetic-operator-precedence",
         "--tag",
-        "language",
+        "language-tests",
         "--contract",
-        "language.operator_precedence",
+        "-language.operator-precedence",
         "--backend",
         "html",
         "--list",
@@ -307,9 +307,9 @@ fn tests_command_parses_composable_selection_options() {
         Command::CompilerTests {
             options: TestRunnerOptions {
                 show_warnings: true,
-                case_id: Some(String::from("arithmetic_operator_precedence")),
-                tag_filters: vec![String::from("integration"), String::from("language")],
-                contract: Some(String::from("language.operator_precedence")),
+                case_id: Some(String::from("-arithmetic-operator-precedence")),
+                tag_filters: args(&["-integration", "language-tests"]),
+                contract: Some(String::from("-language.operator-precedence")),
                 backend_filter: Some(BackendId::Html),
                 list: true,
                 ..TestRunnerOptions::default()
@@ -374,9 +374,28 @@ fn tests_command_rejects_duplicate_tag_values() {
 #[test]
 fn tests_command_rejects_missing_selection_values() {
     for option in ["--case", "--tag", "--contract", "--backend"] {
-        let error = get_command(&args(&["tests", option]))
-            .expect_err("missing selection value should fail");
-        assert!(error.contains("Missing value"), "unexpected error: {error}");
+        for value in [None, Some(" "), Some("--list"), Some("--probe")] {
+            let mut arguments = args(&["tests", option]);
+            arguments.extend(value.map(str::to_owned));
+            let error = get_command(&arguments).expect_err("missing selection value should fail");
+            assert_eq!(
+                error,
+                format!("Missing value for {option}."),
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tests_command_rejects_padded_selection_values() {
+    for option in ["--case", "--tag", "--contract", "--backend"] {
+        for value in [" html", "html\t"] {
+            let error = get_command(&args(&["tests", option, value]))
+                .expect_err("padded filters must fail before selection");
+            assert!(error.contains(option), "{error}");
+            assert!(error.contains("leading or trailing whitespace"), "{error}");
+        }
     }
 }
 
@@ -725,6 +744,14 @@ fn integration_run_status_reflects_suite_correctness() {
         unexpected_successes: 0,
     };
     assert_eq!(integration_run_status(correct), CommandStatus::Success);
+
+    let listing = IntegrationRunSummary {
+        total_tests: 0,
+        passed_tests: 0,
+        expected_failures: 0,
+        ..correct
+    };
+    assert_eq!(integration_run_status(listing), CommandStatus::Success);
 
     let incorrect = IntegrationRunSummary {
         total_tests: 5,

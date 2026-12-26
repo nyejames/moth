@@ -225,6 +225,42 @@ fn fixed_arguments_are_proved_at_capture_even_without_a_slot_replay() {
 }
 
 #[test]
+fn guarded_value_supplies_keep_their_bound_without_a_read() {
+    for (element, output, body) in [("I32", "[I32]", "[3]"), ("Char", "String", "y")] {
+        let source = format!(
+            "w #{output} = [:[if from b:{body}][if from c:[from b [1 {element}]]]]\n\
+             read #{{z {element} -> {output}: return [w:[in b:[z][z]]]}}\n"
+        );
+        // The uncalled const function must reject the same supply as a
+        // runtime function or an application that keeps the read.
+        for invalid in [
+            source.clone(),
+            source.replace("read #{", "read {"),
+            source.replace("[z][z]]", "[z][z]][in c:]"),
+        ] {
+            let failure = parse_single_file_ast_diagnostic(&invalid);
+            let (diagnostic, facts) = assert_capacity_overflow(&failure);
+            assert_eq!((facts.capacity, facts.length), (Some(1), Some(2)));
+            assert_eq!(ast_error_count(&failure), 1, "{invalid}");
+            assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &invalid, "[in b:", 1);
+        }
+        let valid = source.replace("[z][z]", "[z]");
+        if element == "Char" {
+            assert_folded_text_result(
+                &format!("{valid}items #String = read('x')\nresult = items\n"),
+                "y",
+            );
+        } else {
+            // Only the guard's 3 counts toward the enclosing fixed receiver.
+            let valid = valid.replace("w #[I32]", "w #[1 I32]");
+            let source = format!("{valid}items #[I32] = read(7)\nresult = items\n");
+            let (ast, _, _) = parse_single_file_ast(&source);
+            assert_i32_items(&ast.const_values, folded_collection(&ast, &source), &[3]);
+        }
+    }
+}
+
+#[test]
 fn selected_proofs_do_not_retire_independent_numeric_receivers() {
     let header = "label #{-> String: return \"a\"}\nframe #[2 Char] = [:x[from]]\n\
         read {n I32, text String -> String:\n amount = 2\n";
@@ -428,6 +464,48 @@ fn fixed_ordered_construction_folds_bounded_ranges_and_const_spreads() {
     let source = "prefix #[I32] = [4, 5]\nitems #[2 I32] = [loop prefix |i|:[i]]\nresult = items\n";
     let (ast, _, _) = parse_single_file_ast(source);
     assert_i32_items(&ast.const_values, folded_collection(&ast, source), &[4, 5]);
+}
+
+#[test]
+fn loop_source_sums_splices_and_individual_members_before_repetition() {
+    let source = "numbers #[I32] = [:[from, [3 I32]]]\n\
+        read {pair [2 I32] -> [I32]: return [numbers, loop [..pair, 3] |i|:[i]]}\n";
+    parse_single_file_ast(source);
+    // The static maximum is three, but a shorter argument adds no padding.
+    let called = format!(
+        "{}items #[I32] = read([1])\nresult = items\n",
+        source.replace("read {", "read #{")
+    );
+    let (ast, _, _) = parse_single_file_ast(&called);
+    assert_i32_items(&ast.const_values, folded_collection(&ast, &called), &[1, 3]);
+
+    for (invalid, capacity, length) in [
+        (source.replace("[3 I32]", "[2 I32]"), 2, 3),
+        (source.replace("..pair, 3", "..pair, 3, ..pair"), 3, 5),
+        (source.replace(":[i]", ":[i][i]"), 3, 6),
+    ] {
+        let failure = parse_single_file_ast_diagnostic(&invalid);
+        let (diagnostic, facts) = assert_capacity_overflow(&failure);
+        assert_eq!(
+            (facts.capacity, facts.length),
+            (Some(capacity), Some(length))
+        );
+        assert_eq!(ast_error_count(&failure), 1, "{invalid}");
+        assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &invalid, "loop", 4);
+    }
+    let unknown = source.replace("[2 I32]", "[I32]");
+    let failure = parse_single_file_ast_diagnostic(&unknown);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0016",
+        Some("invalid_collection_type.unproven_fixed_capacity"),
+    );
+    let facts = diagnostic
+        .family_view::<InvalidCollectionTypeView>()
+        .unwrap();
+    assert_eq!((facts.capacity, facts.length), (Some(3), None));
+    assert_eq!(ast_error_count(&failure), 1);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), &unknown, "loop", 4);
 }
 
 #[test]

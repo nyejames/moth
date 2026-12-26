@@ -21,26 +21,13 @@ Unmeasured structural lead from Phase 5 staging review. Trace `read {n I32 -> I3
 ### Timer tests can report `CollectorBusy` under the parallel gate
 
 - `projects::check::tests::config_ast_timers_use_dedicated_identities` panicked with `CollectorBusy` in a parallel gate and passed in isolation. The test already acquires `lock_instrumentation_tests`.
-- Unverified suspicion: a concurrent command test can start a collection without that lock. For example, `check_only_provider_discovery_does_not_change_the_canonical_artefact` in `src/projects/tests/check_tests.rs` invokes `run_build_command` without the lock; `src/projects/build_command.rs` starts a command timing scope when collection is enabled. Check which tests opened a session in the failing process before attributing the failure to this call path.
+- `check_only_provider_discovery_does_not_change_the_canonical_artefact` used to call `run_build_command` twice without the shared lock. It now holds the lock across both builds and the intervening check. The competing session in the original failure is unknown. Parallel stress remains unverified; if this recurs, identify the active session in the failing process.
 
 ### Receiver-dependent template operands need an operand draft
 
 - The parser looks ahead over existing tokens to tell a complete insert operand from an ordinary expression. The lookahead carries the classified key through grouping and insert-only body wrappers; the parser still parses the operand once, and routing still owns validation and presence.
 - Whole empty slot arguments now use the selected store-or-splice receiver just like empty body arguments. Nested literal entries must still wait for sibling evidence. Preserve both behaviours when changing receiver intake.
 - A receiver-owned operand draft, or deferred literal recipes covering empty and nonnumeric entries, would remove parse-time lending. `apply_head_receiver` and `type_arguments` now take `&mut TypeEnvironment` and a mutable TIR store. Expression replay also needs mutable expression and const services and can re-enter the TIR store. Separate those lifetimes before moving operand selection to routing.
-
-
-### Unmatched integration filters have different list and run exit statuses
-
-On `17eaa6626`, `moth tests --list --case aud_0114_no_such_case` printed that no cases matched and exited 0. `moth tests --case aud_0114_no_such_case --terse` reported a selection error and exited 1 (`src/compiler_tests/integration_test_runner/runner.rs:85-96`). [Testing standards](./developer-docs/style-guide/testing.mtf) describe shared selection but not the exit distinction. Clarify the two outcomes for scripts that use listing to preflight focused runs. The reproduction does not establish that the statuses should agree.
-
-### Integration testing standards leave backend order unspecified
-
-On `17eaa6626`, an isolated fixture with `[backends.html_wasm]` before `[backends.html]` listed `html` first. The expectation loader iterates backend keys in sorted order (`src/compiler_tests/integration_test_runner/expectations.rs:40,187-195`). [Testing standards](./developer-docs/style-guide/testing.mtf) require filters to preserve backend order at line 331 but do not distinguish canonical backend order from authored table order. Clarify that contract before making either interpretation a regression requirement.
-
-### Integration manifests accept metadata the CLI cannot select
-
-On `17eaa6626`, an isolated manifest with `id = "--probe"`, a tag `--tagged` and `contract = "--contracted"` loaded and listed all three values. `--case --probe`, `--tag --tagged` and `--contract --contracted` each exited 1 with a missing-value error. The CLI also accepted a padded ordinary tag argument but found no matches, whereas the unpadded tag selected the case. Compare manifest validation (`src/compiler_tests/integration_test_runner/manifest.rs:54-65,92-135`) with value parsing (`crates/moth-cli/src/cli.rs:770-813`). No registered metadata currently uses a `--` prefix. Decide which values are valid at both boundaries before changing either parser.
 
 ### Generic capture treats a body-local record label as a module reference
 
@@ -389,31 +376,12 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: `x #= Error("abc").message` reports `MOTH-RULE-0053`, because `Error` isn't a constant. `[: [Error("abc").message]]` folds, and so does `[in version, Error("abc").message]` in `@config.moth`.
 - Investigate: which rule is right, then apply it in both positions.
 
-### A const function skips the bound of a value slot nothing reads
-
-- Found: 2026-12 value slots final review.
-- Where: const function capacity checks in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
-- Observed: with `w #[I32] = [:[if from b:[3]][if from c:[from b [1 I32]]]]`, `[w:[in b:[z][z]]]` for an `I32` parameter `z` is accepted inside a const function. It's rejected in an ordinary function and in a const function which also supplies `c`.
-- Investigate: prove the bound from the supply itself instead of from its reads.
-
-### A splice inside a collection literal hides a loop's length
-
-- Found: 2026-12 value slots slice 6. It predates value slots.
-- Where: loop sources in `src/compiler_frontend/ast/templates/tir/capacity_proof.rs`.
-- Observed: with a `[3 I32]` value slot, `[numbers, loop [..pair, 3] |i|:[i]]` for a `[2 I32]` value `pair` reports "no proven bound for fixed capacity 3". It holds three items.
-- Investigate: whether the loop bound can add the lengths of a literal's splices when each one is known.
-
 ### Many distinct generic types compile far worse than linearly
 
 - Found: 2026-12 constraint contracts measurement. It predates that work: `bf97dd981` gives the same times.
 - Where: not located. Generic materialisation is the first place to look.
 - Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
 - Investigate: which stage repeats work over every other template or instance. The roadmap schedules this after structural matching and reusable generics, so don't optimise the Alpha generic paths for it.
-
-### A whole division in a constant collection depends on the position of a typed peer
-
-- Confirmed on `64fbe4577` with `moth check --terse`. With `price #Dec2 = 0.50`, `values #= [price, 1 / 3]` passes but `[1 / 3, price]` reports `MOTH-TYPE-0001`: expected `F64`, found `Dec2`. The same split occurs with `F32`.
-- Investigate when a peer supplies a destination for division operands. Without a peer, a whole division must not use its own `F64` result to type its integer operands.
 
 ### A constant map infers different value types depending on entry order
 

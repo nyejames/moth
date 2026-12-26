@@ -6,6 +6,7 @@
 
 use super::path_validation::{CurrentDirectoryRule, validate_relative_path};
 use super::{CaseRole, ManifestCaseSpec};
+use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::compiler_tests::integration_test_runner::errors::FixtureLoadError;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -30,6 +31,18 @@ pub(crate) struct ManifestCaseToml {
     pub contract: Option<String>,
     #[serde(default)]
     pub role: Option<String>,
+}
+
+// Every selectable field must survive exact matching as a separate CLI argument.
+// The tests command treats a leading `--` as the next option, even after a filter.
+fn selector_restriction(value: &str) -> Option<&'static str> {
+    if value != value.trim() {
+        Some("must not have leading or trailing whitespace")
+    } else if value.starts_with("--") {
+        Some("must not start with '--'")
+    } else {
+        None
+    }
 }
 
 pub(crate) fn parse_manifest_file(path: &Path) -> Result<Vec<ManifestCaseSpec>, FixtureLoadError> {
@@ -57,10 +70,10 @@ pub(crate) fn parse_manifest_file(path: &Path) -> Result<Vec<ManifestCaseSpec>, 
                 path.display()
             )));
         }
-        if case.id != case.id.trim() {
+        if let Some(reason) = selector_restriction(&case.id) {
             return Err(FixtureLoadError::manifest(format!(
-                "Manifest '{}' case id '{}' must not have leading or trailing whitespace.",
-                path.display(),
+                "Manifest '{}' case id '{}' {reason}.",
+                portable_path_text(path),
                 case.id
             )));
         }
@@ -98,12 +111,11 @@ pub(crate) fn parse_manifest_file(path: &Path) -> Result<Vec<ManifestCaseSpec>, 
                     case.id
                 )));
             }
-            if tag != tag.trim() {
+            if let Some(reason) = selector_restriction(tag) {
                 return Err(FixtureLoadError::manifest(format!(
-                    "Manifest '{}' case '{}' tag '{}' must not have leading or trailing whitespace.",
-                    path.display(),
-                    case.id,
-                    tag
+                    "Manifest '{}' case '{}' tag '{tag}' {reason}.",
+                    portable_path_text(path),
+                    case.id
                 )));
             }
             if !seen_tags.insert(tag) {
@@ -124,12 +136,11 @@ pub(crate) fn parse_manifest_file(path: &Path) -> Result<Vec<ManifestCaseSpec>, 
                     case.id
                 )));
             }
-            if contract != contract.trim() {
+            if let Some(reason) = selector_restriction(contract) {
                 return Err(FixtureLoadError::manifest(format!(
-                    "Manifest '{}' case '{}' contract '{}' must not have leading or trailing whitespace.",
-                    path.display(),
-                    case.id,
-                    contract
+                    "Manifest '{}' case '{}' contract '{contract}' {reason}.",
+                    portable_path_text(path),
+                    case.id
                 )));
             }
         }

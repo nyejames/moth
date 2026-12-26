@@ -297,7 +297,8 @@ Canonical fixture shape:
   current-directory components. Canonicalised fixture roots must remain inside `tests/cases/`,
   including through symlinks.
 - IDs, paths, tags, contracts, roles and configured entries reject leading or trailing whitespace.
-  Tags within one case must be unique.
+  Case IDs, tags and contracts cannot start with `--` because the CLI reserves that prefix for
+  options. A single leading hyphen and internal hyphens are valid. Tags within one case must be unique.
 - Every canonical case declares a `role`. Supported roles are `primary`, `boundary`, `backend`,
   `adversarial` and `smoke`.
 - Every non-smoke case declares a `contract`. A whole-case acceptance-only smoke may remain
@@ -332,9 +333,14 @@ Use the canonical case ID and retained metadata for local iteration:
 
 - `--case` and `--contract` are exact matches.
 - Repeatable `--tag` filters compose as logical AND.
-- Case, tag, contract and backend filters compose and preserve manifest/backend order.
+- Case, tag, contract and backend filters compose. Listings and results follow manifest case order.
+  Within each case, selected backends appear in backend ID order (`html` then `html_wasm`),
+  regardless of the table order in `expect.toml`. Parallel execution can finish in any order.
 - `--list` accepts selection filters and reports canonical ID, selected backend blocks, tags,
-  contract and role without compiling cases.
+  contract and role without compiling cases. If no cases match, it prints a no-match message and
+  exits 0. A filtered run with no matches exits 1 before executing any case. Scripts checking for
+  matches need to inspect the listing because its exit status only signals whether the query succeeded.
+- Filter values reject leading or trailing whitespace. A following `--` option leaves the value missing.
 - Duplicate singleton options, duplicate tag values, missing values, unknown flags and positional
   arguments are errors.
 

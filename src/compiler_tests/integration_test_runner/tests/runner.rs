@@ -1,7 +1,7 @@
 //! Self-tests for runner policy enforcement boundaries.
 //!
-//! WHAT: protects audit persistence and pre-execution hard-policy rejection.
-//! WHY: policy failures must be observable without compiling or executing a case.
+//! WHAT: protects report persistence, selection and pre-execution policy rejection.
+//! WHY: runner outcomes must be observable without compiling real cases.
 
 use super::super::errors::TestRunnerErrorKind;
 use super::super::runner::run_loaded_suite;
@@ -42,11 +42,8 @@ fn suite_with_case(role: Option<CaseRole>, contract: Option<&str>) -> TestSuiteS
     }
 }
 
-/// Callback that panics if called. Tests in this file use audit mode, which returns
-/// before execution, so the callback should never run. Panicking here catches a
-/// regression where the runner accidentally calls the callback before policy rejection.
 fn panic_if_called(_case: &TestCaseSpec) -> CaseExecutionResult {
-    panic!("execution callback should not be called: audit mode returns before execution")
+    panic!("the runner should have returned before case execution")
 }
 
 #[test]
@@ -118,6 +115,35 @@ fn normal_and_list_execution_reject_hard_findings_before_callback() {
             TestRunnerErrorKind::SuitePolicy,
             "normal/list runs should fail at suite policy: {error}"
         );
+    }
+}
+
+#[test]
+fn unmatched_filters_allow_listing_but_reject_execution() {
+    let root = tempfile::tempdir().expect("temporary report directory");
+    let inventory = root.path().join("inventory.json");
+    let triage = root.path().join("triage.json");
+    for list in [true, false] {
+        let result = run_loaded_suite(
+            suite_with_case(Some(CaseRole::Primary), Some("language.case")),
+            TestRunnerOptions {
+                list,
+                case_id: Some("absent".to_owned()),
+                ..TestRunnerOptions::default()
+            },
+            panic_if_called,
+            inventory.to_str().expect("UTF-8 inventory path"),
+            triage.to_str().expect("UTF-8 triage path"),
+        );
+        if list {
+            let summary = result.expect("an empty listing is a successful query");
+            assert_eq!(summary.total_tests, 0);
+            assert_eq!(summary.incorrect_results(), 0);
+        } else {
+            let error = result.expect_err("a focused run must execute a matching case");
+            assert_eq!(error.kind, TestRunnerErrorKind::Selection);
+        }
+        assert!(!triage.exists());
     }
 }
 
@@ -239,20 +265,35 @@ fn triage_report_write_failure_returns_error() {
 }
 
 #[test]
-fn the_triage_report_says_the_run_is_incomplete_until_execution_finishes() {
+fn triage_stays_incomplete_until_the_selected_case_finishes() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();
     let inventory_path = root.join("inventory.json");
     let triage_path = root.join("triage.json");
     let observed_during_execution = triage_path.clone();
 
+    // Only the selected case and backend may reach the callback or count in the report.
+    let mut suite = suite_with_case(Some(CaseRole::Backend), Some("backend.lowering.shared"));
+    let mut other_backend = suite.cases[0].clone();
+    other_backend.backend_id = BackendId::HtmlWasm;
+    other_backend.display_name = "policy_case [html_wasm]".to_owned();
+    suite.cases.push(other_backend);
+    let mut other_case = suite.cases[0].clone();
+    other_case.case_id = "other".to_owned();
+    other_case.display_name = "other [html]".to_owned();
+    suite.cases.insert(0, other_case);
+
     let result = run_loaded_suite(
-        suite_with_case(Some(CaseRole::Backend), Some("backend.lowering.shared")),
+        suite,
         TestRunnerOptions {
+            case_id: Some("policy_case".to_owned()),
+            backend_filter: Some(BackendId::Html),
             terse: true,
             ..TestRunnerOptions::default()
         },
-        move |_| {
+        move |case| {
+            assert_eq!(case.case_id, "policy_case");
+            assert_eq!(case.backend_id, BackendId::Html);
             // Read the report from inside execution: this is exactly the window in which an
             // interrupted run would otherwise leave the previous run's result standing.
             let during = fs::read_to_string(&observed_during_execution)

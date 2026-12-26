@@ -275,9 +275,8 @@ fn finish_collected_fragment(
     };
     let retained = match input.numeric_retention {
         NumericFragmentRetention::ConstantElement => {
-            // A whole division supplies its result to siblings, not its own
-            // operands. A concrete peer still supplies a destination (e.g. Dec)
-            // unless the expression needs integer operands for `//`.
+            // A comparison stops numeric context. A raw whole division can still
+            // receive a sibling's type unless `//` needs integer operands.
             if nodes.iter().all(item_is_literal_recipe_shape)
                 && raw_fragment_result_is_independently_fixed(
                     &nodes,
@@ -294,8 +293,14 @@ fn finish_collected_fragment(
                     )
                 }) {
                     *input.expected_type = ExpectedType::Infer;
+                    false
+                } else {
+                    matches!(input.expected_type, ExpectedType::Infer)
+                        && !raw_fragment_result_is_independently_fixed(
+                            &nodes,
+                            NumericFamily::Decimal,
+                        )
                 }
-                false
             } else if matches!(input.expected_type, ExpectedType::Infer) {
                 items_contain_pending(&nodes)
             } else {
@@ -1149,6 +1154,7 @@ pub(crate) fn typed_error_summary_from_operands(
                 collect_expression_facts(expression_builder, *expression, failures)?;
             }
             DeferredLiteralValue::Fragment(fragment)
+            | DeferredLiteralValue::WholeDivision { fragment, .. }
             | DeferredLiteralValue::Joined { fragment, .. } => {
                 failures.record_suffix(fragment.suffix);
                 collect(expression_builder, &fragment.items, failures)?;

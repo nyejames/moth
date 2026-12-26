@@ -262,10 +262,16 @@ pub(super) fn compose_wrapper_application(
             inputs.string_table,
         )?
     } else {
-        // An absent guard can erase the last use of a consumed argument.
-        // Prepare captured runtime sources even when no required call remains:
-        // otherwise a closed result can fold past a hidden runtime effect.
-        let retain_sources = if inputs.allow_runtime_plans && routed.leaves_open_occurrences {
+        // A consumed argument still owns its fixed bound when an absent guard
+        // erases its last read. Keep its source available to preparation and
+        // proof even in a const body with no pending calls.
+        let hidden_argument = schema.has_guarded_consumers()
+            && routed.authored_nodes().any(|(key, _)| {
+                !schema.replays_slot(*key, |guard| routed.slot_has_routed_presence(&guard))
+            });
+        // Open runtime sources can carry effects even without a required call.
+        let open_runtime = inputs.allow_runtime_plans && routed.leaves_open_occurrences;
+        let retain_sources = if hidden_argument || open_runtime {
             true
         } else if routed.check_required_calls {
             let child = receiver.composed(wrapper);

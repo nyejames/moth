@@ -848,6 +848,7 @@ fn check_only_provider_discovery_does_not_change_the_canonical_artefact() {
         fs::read_to_string(&artefact_path).expect("the canonical artefact should be readable")
     };
 
+    let _test_guard = crate::timing::lock_instrumentation_tests();
     let before = build_once();
     assert!(
         before.contains("entry-only"),

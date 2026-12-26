@@ -758,6 +758,19 @@ fn parse_build_command(args: &[String]) -> Result<Command, String> {
     })
 }
 
+fn test_selection_value<'a>(option: &str, argument: Option<&'a String>) -> Result<&'a str, String> {
+    let Some(value) = argument.filter(|value| !value.starts_with("--") && !value.trim().is_empty())
+    else {
+        return Err(format!("Missing value for {option}."));
+    };
+    if value != value.trim() {
+        return Err(format!(
+            "Invalid value for {option}: '{value}' must not have leading or trailing whitespace."
+        ));
+    }
+    Ok(value)
+}
+
 fn parse_tests_command(args: &[String]) -> Result<Command, String> {
     let mut options = TestRunnerOptions {
         show_warnings: true,
@@ -768,12 +781,7 @@ fn parse_tests_command(args: &[String]) -> Result<Command, String> {
     while let Some(arg) = args.get(index) {
         match arg.as_str() {
             "--case" => {
-                let Some(case_id) = args.get(index + 1) else {
-                    return Err(String::from("Missing value for --case."));
-                };
-                if case_id.starts_with("--") || case_id.trim().is_empty() {
-                    return Err(String::from("Missing value for --case."));
-                }
+                let case_id = test_selection_value(arg, args.get(index + 1))?;
                 if options.case_id.is_some() {
                     return Err(String::from(
                         "Tests command accepts at most one --case value.",
@@ -783,12 +791,7 @@ fn parse_tests_command(args: &[String]) -> Result<Command, String> {
                 index += 2;
             }
             "--tag" => {
-                let Some(tag) = args.get(index + 1) else {
-                    return Err(String::from("Missing value for --tag."));
-                };
-                if tag.starts_with("--") || tag.trim().is_empty() {
-                    return Err(String::from("Missing value for --tag."));
-                }
+                let tag = test_selection_value(arg, args.get(index + 1))?;
                 if options.tag_filters.iter().any(|value| value == tag) {
                     return Err(format!(
                         "Tests command does not accept duplicate --tag value '{tag}'."
@@ -798,12 +801,7 @@ fn parse_tests_command(args: &[String]) -> Result<Command, String> {
                 index += 2;
             }
             "--contract" => {
-                let Some(contract) = args.get(index + 1) else {
-                    return Err(String::from("Missing value for --contract."));
-                };
-                if contract.starts_with("--") || contract.trim().is_empty() {
-                    return Err(String::from("Missing value for --contract."));
-                }
+                let contract = test_selection_value(arg, args.get(index + 1))?;
                 if options.contract.is_some() {
                     return Err(String::from(
                         "Tests command accepts at most one --contract value.",
@@ -813,12 +811,7 @@ fn parse_tests_command(args: &[String]) -> Result<Command, String> {
                 index += 2;
             }
             "--backend" => {
-                let Some(backend_value) = args.get(index + 1) else {
-                    return Err(String::from("Missing value for --backend."));
-                };
-                if backend_value.starts_with("--") || backend_value.trim().is_empty() {
-                    return Err(String::from("Missing value for --backend."));
-                }
+                let backend_value = test_selection_value(arg, args.get(index + 1))?;
                 if options.backend_filter.is_some() {
                     return Err(String::from(
                         "Tests command accepts at most one --backend value.",

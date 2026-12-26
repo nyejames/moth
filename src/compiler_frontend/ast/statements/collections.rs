@@ -14,7 +14,9 @@ use crate::compiler_frontend::ast::expressions::error::{ExpressionParseError, Nu
 use crate::compiler_frontend::ast::expressions::expression::{
     CollectionExpressionType, MapLiteralExpressionType,
 };
-use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::ast::expressions::expression_rpn::{
+    ExpressionRpnItem, single_operand,
+};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionView, MapEntry, OwnedExpr,
 };
@@ -31,7 +33,8 @@ use crate::compiler_frontend::ast::numeric_construction::{
     DeferredCollectionLiteral, DeferredCollectionReceiver, DeferredExpression,
     DeferredExpressionCompletion, DeferredExpressionSuffix, DeferredLiteralValue, DeferredMapEntry,
     DeferredMapLiteral, DeferredNumericExpression, IncompleteBracketEntries,
-    IncompleteBracketLiteral, deferred_numeric_expression,
+    IncompleteBracketLiteral, NumericFamily, deferred_numeric_expression,
+    item_is_literal_recipe_shape, raw_fragment_result_is_independently_fixed,
 };
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeId, fragment_shape, register_open_literal_shape_hint,
@@ -1182,9 +1185,8 @@ fn side_expectation(
 
 /// Parses one literal entry, retaining a pending numeric fragment instead of failing.
 ///
-/// WHAT: a parsed entry is `Ready`. A child that defers numeric completion (`NumericDeferral`) is
-///       always captured as a `Fragment` owned by the literal, whether or not the literal retains
-///       literal-only recipes; `retain` controls only that literal-only retention.
+/// The literal captures unfinished producers regardless of whether `retain` also
+/// keeps literal-only recipes for peer inference.
 fn parse_literal_entry(
     resources: &mut ExpressionParseResources<'_, '_, '_>,
     expectation: &mut EntryExpectation,
@@ -1322,9 +1324,24 @@ fn parse_literal_entry(
                 suffix,
                 complete_fragment: _,
             } = *deferral;
-            Ok(DeferredLiteralValue::Fragment(deferred_numeric_expression(
-                items, expected, value_mode, span, suffix,
-            )))
+            let fragment = deferred_numeric_expression(items, expected, value_mode, span, suffix);
+            if retain == NumericFragmentRetention::ConstantElement
+                && fragment.items.iter().all(item_is_literal_recipe_shape)
+                && raw_fragment_result_is_independently_fixed(
+                    &fragment.items,
+                    NumericFamily::of_items(&fragment.items),
+                )
+            {
+                // Comparisons and divisions containing `//` have already completed.
+                // The result contributes the floating default to raw siblings,
+                // while the operands keep their own whole-number spelling.
+                let mut state = context.numeric_state_mut();
+                let class = state.create_class()?;
+                state.note_class_family(class, NumericFamily::Decimal);
+                let shape = state.intern_shape(KnownShape::Numeric(class))?;
+                return Ok(DeferredLiteralValue::WholeDivision { fragment, shape });
+            }
+            Ok(DeferredLiteralValue::Fragment(fragment))
         }
         Err(error) => Err(error),
     }
@@ -1442,6 +1459,7 @@ fn literal_entry_mismatch_context(
 pub(crate) struct CollectionBuild {
     element: LiteralSide,
     entries: CollectionEntries,
+    has_whole_division: bool,
 }
 
 pub(crate) struct MapBuild {
@@ -1811,7 +1829,25 @@ fn settle_side_value(
 
             Ok(DeferredLiteralValue::Ready(expression))
         }
+        DeferredLiteralValue::WholeDivision { shape, .. } => {
+            join_fragment_shape(context, type_interner, side, shape)?;
+            Ok(value)
+        }
         DeferredLiteralValue::Fragment(fragment) => {
+            // A cast back to this side consumes the existing shape. Treating it
+            // as a forward producer would feed its own default back as evidence.
+            if let Some(ExpressionRpnItem::PendingNumericCast {
+                destination: CastDestination::PendingOrderedEntry(shape),
+                ..
+            }) = single_operand(&fragment.items)
+                && Some(*shape) == side.shape
+            {
+                return Ok(DeferredLiteralValue::Joined {
+                    shape: *shape,
+                    fragment,
+                    forward: false,
+                });
+            }
             let incoming = fragment_shape(
                 context,
                 type_interner.environment_mut_for_derived_types(),
@@ -1887,6 +1923,10 @@ fn complete_entry_value<'env>(
     receiver: ValueReceiverContext,
     mismatch_context: TypeMismatchContext,
 ) -> Result<OwnedExpr, ExpressionParseError> {
+    let destination = match &value {
+        DeferredLiteralValue::WholeDivision { shape, .. } => session.shape_receiver(*shape)?,
+        _ => Some(side_type),
+    };
     let expression = match value {
         DeferredLiteralValue::Incomplete(literal) if literal.needs_numeric_completion => {
             return complete_incomplete_numeric_entry(
@@ -1923,11 +1963,9 @@ fn complete_entry_value<'env>(
             })?
         }
         DeferredLiteralValue::Fragment(fragment)
+        | DeferredLiteralValue::WholeDivision { fragment, .. }
         | DeferredLiteralValue::Joined { fragment, .. } => {
-            let expected = {
-                let services = session.session_services();
-                parse_expectation_for_type_id(side_type, services.type_interner.environment())
-            };
+            let expected = entry_expectation(session, destination).unwrap_or(ExpectedType::Infer);
             let result = complete_fragment_expression(session, fragment, expected);
             DirectiveFrame::retain(result, || {
                 DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Entry(
@@ -2224,7 +2262,7 @@ fn complete_forward_value<'env>(
 ) -> Result<DeferredLiteralValue, ExpressionParseError> {
     match value {
         DeferredLiteralValue::Forward { producer, .. } => {
-            let expected = forward_entry_expectation(session, explicit_type);
+            let expected = entry_expectation(session, explicit_type);
             let result = session.take_forward_producer(producer, expected);
             let expression = DirectiveFrame::retain(result, || {
                 DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Forward(
@@ -2249,8 +2287,7 @@ fn complete_forward_value<'env>(
                 });
             }
 
-            let expected =
-                forward_entry_expectation(session, explicit_type).unwrap_or(ExpectedType::Infer);
+            let expected = entry_expectation(session, explicit_type).unwrap_or(ExpectedType::Infer);
             let result = complete_fragment_expression(session, fragment, expected);
             let expression = DirectiveFrame::retain(result, || {
                 DirectiveFrame::NumericCollection(Box::new(NumericCollectionFrame::Forward(
@@ -2289,16 +2326,16 @@ fn finish_forward_expression<'env>(
     Ok(())
 }
 
-/// The explicit type a forward entry completes against, when the side authored one.
+/// The destination an entry completes against, when the side supplies one.
 ///
-/// WHAT: `None` when no explicit type exists, so the producer completes with its own destination.
+/// WHAT: `None` leaves the producer with its own destination.
 /// WHY: an immediate result may already have given the producer a literal destination; an `Infer`
 ///      expectation here would overwrite it and default the forward leaf before its class is solved.
-fn forward_entry_expectation<'env>(
+fn entry_expectation<'env>(
     session: &mut impl DeferredExpressionCompletion<'env>,
-    explicit_type: Option<TypeId>,
+    destination: Option<TypeId>,
 ) -> Option<ExpectedType> {
-    explicit_type.map(|type_id| {
+    destination.map(|type_id| {
         let services = session.session_services();
         parse_expectation_for_type_id(type_id, services.type_interner.environment())
     })
@@ -2364,6 +2401,7 @@ fn parse_collection_literal(
                 site.mismatch_context,
             ),
             entries: CollectionEntries::Ready(Vec::new()),
+            has_whole_division: false,
         }
     };
     let mut position = resources.token_stream.position();
@@ -2575,6 +2613,15 @@ fn parse_collection_entries(
                     expectation.cast_target_context =
                         CastTargetContext::Target(CastDestination::PendingOrderedEntry(entry));
                     expectation.ordered = Some(nested);
+                } else if build.has_whole_division
+                    && build.element.known_type.is_none()
+                    && let Some(result) = build.element.shape
+                {
+                    // A whole division used to supply its result to subsequent casts
+                    // immediately. Wait for the same result without making the cast
+                    // an independent floating-point witness for the operands.
+                    expectation.cast_target_context =
+                        CastTargetContext::Target(CastDestination::PendingOrderedEntry(result));
                 }
                 let parsed_item =
                     parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;
@@ -2586,6 +2633,8 @@ fn parse_collection_entries(
 
                 let settled =
                     settle_side_value(&mut build.element, parsed_item, candidates, resources)?;
+                build.has_whole_division |=
+                    matches!(settled, DeferredLiteralValue::WholeDivision { .. });
                 build.entries.push(settled);
 
                 awaiting_item = false;

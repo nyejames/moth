@@ -1049,6 +1049,12 @@ pub(crate) enum DeferredLiteralValue {
     Incomplete(IncompleteBracketLiteral),
     /// A retained numeric fragment whose shape has not joined its side yet.
     Fragment(DeferredNumericExpression),
+    /// A constant element whose result defaults to F64. Only an actual sibling
+    /// witness on this shape may supply a destination for the whole operands.
+    WholeDivision {
+        fragment: DeferredNumericExpression,
+        shape: KnownShapeId,
+    },
     /// A retained numeric fragment joined to its side; `shape` is the fragment's own entry shape.
     /// `forward` records whether that shape held a forward leaf before it joined, because joining
     /// ORs a forward peer's flag into the shared root and must not make a raw literal look forward.

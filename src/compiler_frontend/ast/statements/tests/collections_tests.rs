@@ -1047,6 +1047,11 @@ fn rejects_mixed_item_types_in_inferred_collection() {
 fn inferred_constant_collections_keep_whole_division_operands_in_their_own_domain() {
     let header = "half #{x I32 -> F64:\n    divisor I32 = 2\n    return x / divisor\n}\n";
     for (items, expected) in [
+        ("[1 / 3]", "[F64]"),
+        ("[1 / 3, cast 2]", "[F64]"),
+        ("[1 / 3, 1, cast 2]", "[F64]"),
+        ("[1, 1 / 3]", "[F64]"),
+        ("[1 / 3, 1]", "[F64]"),
         ("[(1 // 2) / 2]", "[F64]"),
         ("[1, (1 // 2) / 2]", "[F64]"),
         ("[(1 // 2) / 2, half(3)]", "[F64]"),
@@ -1071,7 +1076,13 @@ fn inferred_constant_collections_keep_whole_division_operands_in_their_own_domai
             "{source}"
         );
     }
-    for items in ["[4_294_967_296 / 2]", "[[4_294_967_296 / 2]]"] {
+    for items in [
+        "[4_294_967_296 / 2]",
+        "[4_294_967_296 / 2, cast 2]",
+        "[[4_294_967_296 / 2]]",
+        "[1, 4_294_967_296 / 2]",
+        "[4_294_967_296 / 2, 1]",
+    ] {
         let source = format!("{header}values #= {items}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(
@@ -1088,10 +1099,46 @@ fn inferred_constant_collections_keep_whole_division_operands_in_their_own_domai
 }
 
 #[test]
-fn constant_collection_division_respects_an_established_element_type() {
+fn division_supplies_the_next_cast_after_a_selected_method_wait() {
+    let source = "Point = (value I32)\n\
+        values #= [1 / 3, cast Point(1).size([1, 2]), cast 3]\n\
+        width #I32 = 2\n\
+        size #{this Point, n [width I32] -> I32: return n.length()}\n\
+        result = values\n";
+    let (ast, paths, strings) = parse_single_file_ast(source);
+    assert!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions
+            >= 1,
+        "the middle cast must wait for the selected method's parameter width"
+    );
+    let NodeKind::VariableDeclaration(result) = &start_function_body(&ast)[0].kind else {
+        panic!("expected the completed collection");
+    };
+    assert_eq!(
+        display_type_with_resolver(
+            result.type_id,
+            &ast.type_environment,
+            &strings,
+            &paths.snapshot_table(),
+        ),
+        "[F64]"
+    );
+}
+
+#[test]
+fn constant_collection_division_uses_a_typed_peer_in_either_order() {
     for (binding, items, expected) in [
         ("price #Dec2 = 0.50", "[price, 1 / 3]", "[Dec2]"),
+        ("price #Dec2 = 0.50", "[1 / 3, price]", "[Dec2]"),
+        ("price #Dec2 = 0.50", "[1, (1 / 3) * 3, price]", "[Dec2]"),
         ("price #F32 = 0.50", "[price, 1 / 3]", "[F32]"),
+        ("price #F32 = 0.50", "[1 / 3, price]", "[F32]"),
+        ("wide #F64 = 0.50", "[4_294_967_296 / 2, wide]", "[F64]"),
+        ("wide #F64 = 0.50", "[wide, 4_294_967_296 / 2]", "[F64]"),
+        ("seed #[Dec2] = [0.50]", "[[1 / 3], seed]", "[[Dec2]]"),
         ("seed #[Dec2] = [0.50]", "[seed, [1 / 3]]", "[[Dec2]]"),
         (
             "seed #[String = Dec2] = [\"a\" = 0.50]",
@@ -1123,9 +1170,14 @@ fn constant_collection_peers_cannot_retype_concrete_numbers() {
         ("values #= [count, half(3)]", "I32", "F64"),
         ("values #= [1, half(3), count]", "F64", "I32"),
         ("values #[I32] = [1, half(3)]", "I32", "F64"),
+        ("values #[I32] = [1 / 3]", "I32", "F64"),
+        ("values #= [count, 1 / 3]", "I32", "F64"),
+        ("values #= [1 / 3, count]", "I32", "F64"),
+        ("values #= [count / count, price]", "F64", "Dec2"),
+        ("values #= [price, count / count]", "Dec2", "F64"),
     ] {
         let source = format!(
-            "half #{{x I32 -> F64:\n    divisor I32 = 2\n    return x / divisor\n}}\ncount #= 1\n{declaration}\n"
+            "half #{{x I32 -> F64:\n    divisor I32 = 2\n    return x / divisor\n}}\ncount #= 1\nprice #Dec2 = 0.50\n{declaration}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_eq!(ast_error_count(&failure), 1, "{declaration}");

@@ -715,7 +715,7 @@ impl<'a> Proof<'a> {
     }
 
     fn loop_count(
-        &self,
+        &mut self,
         view: &TirView<'_>,
         header: &TemplateLoopHeader,
     ) -> Result<Option<u128>, TemplateError> {
@@ -729,7 +729,16 @@ impl<'a> Proof<'a> {
                 self.constants,
             )?),
             TemplateLoopHeader::Collection { iterable, .. } => {
-                let bound = self.sequence(view, self.expressions.view(*iterable)?)?;
+                // A literal with splices is a nested construction. Its ordered
+                // roles already distinguish single members from whole sequences.
+                let value = uncoerced(self.expressions.view(*iterable)?);
+                let bound = match value.operation() {
+                    ExpressionOperationView::Template(template) => self.template(
+                        &view.nested_template_value(template.tir_reference)?,
+                        Input::default(),
+                    )?,
+                    _ => self.sequence(view, value)?,
+                };
                 Ok(match bound.maximum {
                     CapacityBound::Known(length) => Some(length as u128),
                     _ => None,

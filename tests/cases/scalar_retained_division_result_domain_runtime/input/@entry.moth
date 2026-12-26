@@ -29,6 +29,23 @@ receive_f16 {value F16  -> String:
     return cast widened
 }
 
+price #Dec2 = 0.50
+narrow #F32 = 0.50
+prices #= [1 / 3, (1 / 3) * 3, price]
+reversed_prices #= [price, 1 / 3, 1 / 3 * 3]
+samples #= [1 / 3, narrow]
+reversed_samples #= [narrow, 1 / 3]
+explicit #[Dec2] = [1 / 3, 1 / 3 * 3]
+standalone #= [1 / 3]
+
+read_prices {values [Dec2] -> String:
+    return [loop values |item|:([item])]
+}
+
+read_samples {values [F32] -> String:
+    return [loop values |item|:([receive_f32(item)])]
+}
+
 grouped = (1 / 2)
 chained = 1 / 2 / 3
 added = 1 / 2 + 1
@@ -39,3 +56,5 @@ thirds_f16 = 1.0 / 3.0
 
 $runtime
 [:scalar retained division grouped=[receive_f64(grouped)] chained=[receive_f64(chained)] added=[receive_f64(added)] halves=[receive_f32(halves)] f32=[receive_f32(thirds_f32)] f16=[receive_f16(thirds_f16)]]
+$runtime
+[:prices=[read_prices(prices)]/[read_prices(reversed_prices)] samples=[read_samples(samples)]/[read_samples(reversed_samples)] explicit=[read_prices(explicit)] standalone=[loop standalone |item|:[receive_f64(item)]]]
