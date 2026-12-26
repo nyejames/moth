@@ -25,7 +25,7 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Release CI and open audit remediation](./plans/ci-and-open-audit-remediation-plan.md) - **ACTIVE.** Qualify macOS release packaging first, then fix verified open findings in bounded checkpoints without blocking independent work on design questions.
 
-- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED**
+- [First-party Core and Builder package programme](./plans/packages/first-party-package-programme.md). Partially complete and underway. **PAUSED.** The accepted Core HTML/CSS v1 slice separately requires complete HTML escaping, template and name correctness, resource and route qualification and HTML-JS runtime support before activation.
 
 - [Boracle research](./plans/boracle-next-research-plans) and [production borrow checker development](./plans/production-borrow-checker.md): BC-06 B2 is accepted and supports C4 shared publication. Generated-relay targets remain unmet and unwaived. The owner deferred ordered width-12/16 work. Both optimisation proposals remain uncommissioned. Boracle research packages still need explicit activation. **ONGOING, RESEARCH RESTART PAUSED**
 
@@ -50,6 +50,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 - Bounded generic scaling - **Queued.** Start after structural matching and reusable generics have replaced the Alpha generic paths, and finish before the work below that uses them. Rewrite the [reported case](../bug-reports.md#many-distinct-generic-types-compile-far-worse-than-linearly) in the delivered syntax. Measure release `moth check` time, peak memory and work per stage at 20, 40, 80 and 160 distinct bundles. Compare them with matched files that share one generic type or use no bounds. Remove the repeated work this finds, then add a scaling check for distinct bundles. Keep the existing `generic_scaling` benchmark, which covers many uses of shared generics.
 
 - [File-backed JavaScript, WAT and generic Core Math](./plans/file-backed-js-wat-and-core-math-plan.md) - **Accepted design, queued.** Consume concrete binding contracts. Share annotation semantics, validate adapters and execute scalar WAT through real imports. Deliver generic min, max, clamp and uniformly fallible abs before general mixed-Wasm work.
+
+- [HTML template prerequisites](./plans/html-template-prerequisites.md) - **Accepted design, queued.** Fully implement `$escape_html` over composed text, preserving deferred resource and route identity until placement. Resolve the relevant template correctness and publication gaps and qualify the accepted Core HTML/CSS surface against delivered generated routes, released `type`, the template prelude, supported static paths and HTML-JS runtime support. This is a hard prerequisite for that package slice, not package activation. Experimental HTML-Wasm runtime gaps limit backend support only. Escaping and isolated bug fixes can be scheduled earlier with their compiler owners.
 
 - [Trait composition feasibility](./plans/trait-composition-checkpoint.md) - Design checkpoint only. Use the delivered structural field evidence, reusable limits and second builder to test [immutable compositions](../trait-composition-design.md). Runtime selection of a whole composition is the proposed behaviour. Direct specialisation is optional. Later work can proceed if this waits.
 
@@ -259,7 +261,7 @@ performs semantic symbol resolution or syntax diagnostics.
 - final builder selection syntax and a possible Moth-native build script system
 - package acquisition, admission and registry work is tracked only in the [Lappet roadmap](../../crates/lappet/roadmap.md)
 - persistent build artefact formats and precompiled package caches, separate from process-local compiler identity
-- explicit output transformation pipeline syntax
+- optional builder optimisation for release output, including HTML and CSS minification with external libraries. Keep the [ordered output pipeline](../build-system-design.md#deliberate-output-pipelines) separate from template semantics and source formatting. Pipeline syntax remains open.
 - cross-page browser chunk sharing beyond physical variant reuse
 - direct normal-sibling dependencies if real project evidence justifies them
 - UI event delivery, subscription teardown and redraw scheduling beyond the constrained callback surface
