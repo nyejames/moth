@@ -765,3 +765,45 @@ fn bare_row_selects_the_optional_splice_candidate_in_either_order() {
         assert_i32_items(&ast.const_values, items, &[1]);
     }
 }
+
+#[test]
+fn empty_inline_list_in_string_slot_contributes_zero_items() {
+    for (source, expected_len) in [
+        (
+            "w #[String] = [:[from]]\nitems #= [w, []]\nresult = items\n",
+            0,
+        ),
+        (
+            "w #[String] = [:[from k]]\nitems #= [w:[in k, []]]\nresult = items\n",
+            0,
+        ),
+        (
+            "w #[String] = [:[from]]\nitems #= [w:[]]\nresult = items\n",
+            0,
+        ),
+        (
+            "w #[String] = [:[from]]\nitems #= [w:[\"\"]]\nresult = items\n",
+            1,
+        ),
+        (
+            "w #[I32] = [:[from]]\nitems #= [w, []]\nresult = items\n",
+            0,
+        ),
+        (
+            "w #[[I32]] = [:[from]]\nitems #= [w, []]\nresult = items\n",
+            1,
+        ),
+    ] {
+        let (ast, _, strings) = parse_single_file_ast(source);
+        let items = folded_collection(&ast, source);
+        assert_eq!(items.len(), expected_len, "{source}");
+        if expected_len == 1 && source.contains("[String]") {
+            let Some(ConstValuePayload::String(ConstStringValue::Text(text))) =
+                ast.const_values.payload(items[0])
+            else {
+                panic!("expected one empty String in {source}");
+            };
+            assert_eq!(strings.resolve(*text), "", "{source}");
+        }
+    }
+}

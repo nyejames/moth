@@ -37,3 +37,15 @@ flagged #= [in flag, 1]
 
 $export
 named #[I32] = [1, 2, 3:[from r]]
+$export
+string_named #= [:([loop from r [String] |s|:.])]
+$export
+string_free #= [:([loop from [String] |s|:.])]
+$export
+strings #[String] = [:[from r]]
+$export
+strings_free #[String] = [:[from]]
+$export
+no_strings #[String] = [in r, []]
+$export
+empty_string_insert #= [in r, ""]

@@ -6,6 +6,6 @@ mode = "success"
 warnings = "forbid"
 rendered_output_exact = """
 default <L><l><L><l>|<R><r>
-empty .|<><>.
+empty .|.
 body <a><b><a><b>|<a><b><a><b>
 whole <c><c>|<c><c>"""

@@ -167,10 +167,11 @@ pub(crate) struct OrderedLiteralReceiver {
 }
 
 impl OrderedLiteralReceiver {
-    /// An empty contribution stores one empty member when possible. Only
-    /// a scalar member requires the empty sequence to splice instead.
+    /// An empty contribution stores one empty non-text collection member when
+    /// possible. Scalar and `String` members splice the empty sequence instead,
+    /// so `[]` contributes zero strings while `""` supplies one empty text.
     pub(crate) fn empty_collection_target(self, types: &TypeEnvironment) -> TypeId {
-        if types.collection_shape(self.store).is_some() {
+        if self.store != types.builtins().string && types.collection_shape(self.store).is_some() {
             self.store
         } else {
             self.splice

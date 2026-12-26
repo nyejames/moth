@@ -323,13 +323,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
   - Refused only when imported: a guard in unselected content loses its key. With `w #[I32] = [:[from r]]` and `i #= [in r:[if false:[if from zz:[4]]][3]]`, `[[w:[i]]:[in zz, 1]]` holds `3` at home. Imported, `zz` has no slot, so it reports `MOTH-SYNTAX-0022`.
 - Investigate: a contract for content which is never evaluated. Publishing item types alone leaves most of these cases, so an insert must also record guard keys, raw text, formatter limits and nested slot-loop reads, and the importer must check them without folding them. Decide first whether a type used only in unselected content joins the public interface.
 
-### An inline empty list supplies one empty item to an ordered `String` slot
-
-- Found: 2026-12 template publication hardening. It predates that work.
-- Where: not located. The literal takes the ordinary bracket path in `parse_expression_dispatch.rs`, which already chooses the spliced `[String]` type.
-- Observed: with `c #= [:([loop from k [String] |s|:.])]`, `[c:[in k, []]]` renders `(.)`. An empty `#[String]` constant passed the same way renders `()`, and so does `[]` for an `[I32]` slot. A head argument such as `[d, []]` and an `#[String]` template do the same as `[in k, []]`, in one module, imported or at runtime. The slot loop guide says an empty list contributes none. **This is silent wrong output.**
-- Investigate: where a whole `String` argument turns an empty literal into empty text.
-
 ### A constant slot loop nested in an open application crashes in a function
 
 - Found: 2026-12 template publication hardening review. It predates that work.

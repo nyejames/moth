@@ -4,6 +4,14 @@
 named #[I32] = [1, 2, 3:[from r]]
 table #[[I32]] = [:[from r]]
 free_table #[[I32]] = [:[from]]
+string_named #= [:([loop from r [String] |s|:.])]
+string_free #= [:([loop from [String] |s|:.])]
+strings #[String] = [:[from r]]
+strings_free #[String] = [:[from]]
+strings_defaulted #[String] = [:[from r = ["fallback"]]]
+no_strings #[String] = [in r, []]
+empty_string_insert #= [in r, ""]
+empty_string_list #[String] = []
 wide #[U64] = [:[from r]]
 options #[I32?] = [:[from r]]
 points #[Point] = [:[from r]]
@@ -165,3 +173,35 @@ $runtime
 $runtime
 [:runtime [runtime_probe()]
 ]
+
+count_strings { values [String] -> I32 :
+    return values.length()
+}
+
+runtime_empty_strings {-> String :
+    a = [strings_free, []]
+    b = [lib.strings_free, []]
+    c = [strings, [in r, []]]
+    d = [lib.strings, [in r, []]]
+    e = [strings_defaulted, [in r, []]]
+    f = [strings_defaulted:]
+    return [:[string_named:[in r, []]]|[string_named, [in r, []]]|[string_free, []]|[string_named:[in r:[]]]|[string_free:[]]|[string_named, no_strings]|[string_named:[in r, empty_string_list]]|[string_named:[in r:]]|[lib.string_named:[in r, []]]|[lib.string_named, [in r, []]]|[lib.string_free, []]|[lib.string_named:[in r:[]]]|[lib.string_free:[]]|[string_named, lib.no_strings]|[a.length()]|[b.length()]|[c.length()]|[d.length()]|[e.length()]|[f.length()]|[string_named:[in r, ""]]|[string_named, [in r, ""]]|[string_free, ""]|[string_free:[""]]|[string_named, empty_string_insert]|[lib.string_named, lib.empty_string_insert]]
+}
+
+str_free_empty #[String] = [strings_free, []]
+str_lib_free_empty #[String] = [lib.strings_free, []]
+str_named_empty #[String] = [strings, [in r, []]]
+str_lib_named_empty #[String] = [lib.strings, [in r, []]]
+str_default_empty #[String] = [strings_defaulted, [in r, []]]
+str_default_kept #[String] = [strings_defaulted:]
+str_const_text #String = [:[string_named:[in r, []]]|[string_named, [in r, []]]|[string_free, []]|[string_named:[in r:[]]]|[string_free:[]]|[string_named, no_strings]|[string_named:[in r, empty_string_list]]|[string_named:[in r:]]|[lib.string_named:[in r, []]]|[lib.string_named, [in r, []]]|[lib.string_free, []]|[lib.string_named:[in r:[]]]|[lib.string_free:[]]|[string_named, lib.no_strings]]
+str_ctrl_text #String = [:[string_named:[in r, ""]]|[string_named, [in r, ""]]|[string_free, ""]|[string_free:[""]]|[string_named, empty_string_insert]|[lib.string_named, lib.empty_string_insert]|[loop str_default_kept |s|:[s]]|[loop str_default_empty |s|:[s]]]
+
+$runtime
+[:str_const [str_const_text]]
+$runtime
+[:str_ctrl [str_ctrl_text]]
+$runtime
+[:str_len [count_strings(str_free_empty)]|[count_strings(str_lib_free_empty)]|[count_strings(str_named_empty)]|[count_strings(str_lib_named_empty)]|[count_strings(str_default_empty)]|[count_strings(str_default_kept)]]
+$runtime
+[:str_rt [runtime_empty_strings()]]
