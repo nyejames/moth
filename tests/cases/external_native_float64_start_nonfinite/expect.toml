@@ -3,5 +3,5 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = ""
+rendered_output_exact = "read 1\nread 2"
 runtime_error_contains = ["External floating-point boundary produced a non-finite value"]

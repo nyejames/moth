@@ -89,8 +89,9 @@ recovers its instant while a parsed instant need not reproduce its original text
 
 ### Finite-result boundary
 
-The shared boundary `__moth_float_validate` (builtin code 304) consumes resolved F64 success
-results for `as_seconds`, `as_milliseconds`, `unix_seconds` and `unix_milliseconds`.
+The shared float guard checks F64 success results for `as_seconds`, `as_milliseconds`,
+`unix_seconds` and `unix_milliseconds`. An invalid result returns code 304 through a declared
+builtin `Error!` channel and traps otherwise.
 Opaque-returning functions bypass that result check. Duration arithmetic overflow
 remains observable at the read rather than at the arithmetic: `duration_scale`
 can produce a host infinity, and the boundary rejects it when the duration is read.

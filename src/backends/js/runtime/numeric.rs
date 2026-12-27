@@ -8,8 +8,8 @@
 //! WHY: HIR numeric statements already own operator domains and failure modes; this runtime only
 //!      enforces each selected domain's exact semantics at its operation boundary.
 //!
-//! Every checked helper returns `{ tag, value }`. Trap-mode lowering extracts the success value or
-//! throws, while builtin `Error!` lowering keeps the carrier for normal HIR recovery. Total
+//! Checked arithmetic and formatting return `{ tag, value }`. Trap-mode lowering extracts the
+//! success value or throws. External float guards only build this carrier for recovery. Total
 //! ordinary operations (`Dec` add/subtract/negate/multiply and binary-float negation) lower to
 //! inline scalar expressions and own no helper; `Dec` multiplication calls the same half-even
 //! kernel its fallible division and power family uses. Fast arithmetic never builds a carrier:
@@ -29,15 +29,21 @@ use moth_lexical::numeric::precision::BinaryFloatPrecision;
 
 /// How one generated numeric helper reports a failure.
 ///
-/// WHAT: checked helpers return the recoverable `{ tag, value }` carrier, while fast helpers
-///       throw the canonical fatal cause message directly.
-/// WHY: both modes must round, trap zero divisors and reject non-finite results identically, so
-///      one generator owns the operation bodies and only the failure delivery differs. Reusing
-///      the checked carrier for fast arithmetic would make a fast trap catchable as a Moth Error.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Arithmetic and external validation share their rounding and validity checks across delivery
+/// modes. Fast arithmetic and trapping boundary guards throw without building a result carrier.
+#[derive(Clone, Copy)]
 enum NumericHelperDelivery {
     CheckedCarrier,
-    FastFatal,
+    Fatal,
+}
+
+impl NumericHelperDelivery {
+    fn failure_statement(self, code: BuiltinErrorCode) -> String {
+        match self {
+            Self::CheckedCarrier => format!("return {};", error_result_source(code)),
+            Self::Fatal => fatal_numeric_trap_throw(code),
+        }
+    }
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -140,7 +146,7 @@ impl<'hir> JsEmitter<'hir> {
             self.emit_float_helpers(
                 fast_float_helper_family(BinaryFloatPrecision::Binary16),
                 BinaryFloatPrecision::Binary16,
-                NumericHelperDelivery::FastFatal,
+                NumericHelperDelivery::Fatal,
                 usage.fast_binary16_power,
             );
         }
@@ -149,7 +155,7 @@ impl<'hir> JsEmitter<'hir> {
             self.emit_float_helpers(
                 fast_float_helper_family(BinaryFloatPrecision::Binary32),
                 BinaryFloatPrecision::Binary32,
-                NumericHelperDelivery::FastFatal,
+                NumericHelperDelivery::Fatal,
                 usage.fast_binary32_power,
             );
         }
@@ -158,7 +164,7 @@ impl<'hir> JsEmitter<'hir> {
             self.emit_float_helpers(
                 fast_float_helper_family(BinaryFloatPrecision::Binary64),
                 BinaryFloatPrecision::Binary64,
-                NumericHelperDelivery::FastFatal,
+                NumericHelperDelivery::Fatal,
                 usage.fast_binary64_power,
             );
         }
@@ -168,7 +174,10 @@ impl<'hir> JsEmitter<'hir> {
         }
 
         if usage.validate_float {
-            self.emit_float_validate_helper();
+            self.emit_float_validate_helper(NumericHelperDelivery::CheckedCarrier);
+        }
+        if usage.validate_float_trap {
+            self.emit_float_validate_helper(NumericHelperDelivery::Fatal);
         }
 
         // Fast compound write-backs own their runtime helpers. They are demanded only by a
@@ -783,17 +792,11 @@ impl<'hir> JsEmitter<'hir> {
             BinaryFloatPrecision::Binary32 => Some("Math.fround"),
             BinaryFloatPrecision::Binary64 => None,
         };
-        let emit_failure = |emitter: &mut Self, code: BuiltinErrorCode| match delivery {
-            NumericHelperDelivery::CheckedCarrier => {
-                emitter.emit_line(&format!("return {};", error_result_source(code)));
-            }
-            NumericHelperDelivery::FastFatal => {
-                emitter.emit_line(&fatal_numeric_trap_throw(code));
-            }
-        };
+        let divide_by_zero = delivery.failure_statement(BuiltinErrorCode::DivideByZero);
+        let non_finite = delivery.failure_statement(BuiltinErrorCode::FloatNonFinite);
         let success_line = match delivery {
             NumericHelperDelivery::CheckedCarrier => "return { tag: \"ok\", value: result };",
-            NumericHelperDelivery::FastFatal => "return result;",
+            NumericHelperDelivery::Fatal => "return result;",
         };
 
         for (operation, expression, checks_zero) in [
@@ -813,7 +816,7 @@ impl<'hir> JsEmitter<'hir> {
             self.with_indent(|emitter| {
                 if checks_zero {
                     emitter.emit_line("if (b === 0) {");
-                    emitter.with_indent(|em| emit_failure(em, BuiltinErrorCode::DivideByZero));
+                    emitter.with_indent(|em| em.emit_line(&divide_by_zero));
                     emitter.emit_line("}");
                 }
                 if let Some(round) = round {
@@ -822,7 +825,7 @@ impl<'hir> JsEmitter<'hir> {
                     emitter.emit_line(&format!("const result = {expression};"));
                 }
                 emitter.emit_line("if (!Number.isFinite(result)) {");
-                emitter.with_indent(|em| emit_failure(em, BuiltinErrorCode::FloatNonFinite));
+                emitter.with_indent(|em| em.emit_line(&non_finite));
                 emitter.emit_line("}");
                 emitter.emit_line(success_line);
             });
@@ -833,17 +836,23 @@ impl<'hir> JsEmitter<'hir> {
 
     /// Emits the exact-precision finite-boundary validator for raw external float carriers.
     ///
-    /// WHAT: rejects non-Number carriers, rounds at the caller-supplied binary precision, and
-    ///       reports the shared binary-float boundary failure (code 304) for non-finite results.
-    /// WHY: the caller owns the source's exact precision, so one helper serves every validated
-    ///      boundary. The `typeof` gate must precede rounding because JS rounding coerces
-    ///      numeric strings, booleans and objects into values that were never Moth binary floats.
-    fn emit_float_validate_helper(&mut self) {
-        let non_finite = format!(
-            "return {};",
-            error_result_source(BuiltinErrorCode::FloatBoundaryNonFinite)
-        );
-        self.emit_line("function __moth_float_validate(value, precision) {");
+    /// WHAT: rejects non-Number carriers and non-finite rounded results. The recoverable form
+    ///       returns code 304, while the trapping form throws the same message directly.
+    /// WHY: the `typeof` gate must precede rounding because JS rounding coerces numeric strings,
+    ///      booleans and objects into values that were never Moth binary floats.
+    fn emit_float_validate_helper(&mut self, delivery: NumericHelperDelivery) {
+        let (signature, success) = match delivery {
+            NumericHelperDelivery::CheckedCarrier => (
+                "function __moth_float_validate(value, precision) {",
+                "return { tag: \"ok\", value: rounded };",
+            ),
+            NumericHelperDelivery::Fatal => (
+                "function __moth_float_validate_trap(value, precision) {",
+                "return rounded;",
+            ),
+        };
+        let non_finite = delivery.failure_statement(BuiltinErrorCode::FloatBoundaryNonFinite);
+        self.emit_line(signature);
         self.with_indent(|emitter| {
             emitter.emit_line("if (typeof value !== \"number\") {");
             emitter.with_indent(|em| em.emit_line(&non_finite));
@@ -854,7 +863,7 @@ impl<'hir> JsEmitter<'hir> {
             emitter.emit_line("if (!Number.isFinite(rounded)) {");
             emitter.with_indent(|em| em.emit_line(&non_finite));
             emitter.emit_line("}");
-            emitter.emit_line("return { tag: \"ok\", value: rounded };");
+            emitter.emit_line(success);
         });
         self.emit_line("}");
         self.emit_line("");

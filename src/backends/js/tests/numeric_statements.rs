@@ -488,7 +488,8 @@ function attempt(value) {{
         const produced = {function_name}(value);
         return "value:" + String(produced) + ":signedZero=" + Object.is(produced, -0);
     }} catch (error) {{
-        return error instanceof Error ? "trap" : "threw:" + typeof error;
+        if (!(error instanceof Error) || error.message !== {message:?}) throw error;
+        return "trap";
     }}
 }}
 let coercions = 0;
@@ -511,6 +512,7 @@ console.log([
 ].join("\n"));
 "#,
         function_name = lowered.function_name,
+        message = BuiltinErrorCode::FloatBoundaryNonFinite.default_message(),
     );
 
     assert_eq!(
@@ -544,6 +546,8 @@ fn recoverable_float_boundary_reports_304_and_keeps_fixed_f64_precision() {
         NumericScalar::Fixed(FixedScalar::F64),
         FloatBoundaryLane::Fallible,
     );
+    assert!(!lowered.source.contains("__moth_float_validate_trap("));
+    assert!(!lowered.source.contains("__moth_numeric_trap("));
     let boundary_code = BuiltinErrorCode::FloatBoundaryNonFinite.as_u32();
     let driver = format!(
         r#"
@@ -559,7 +563,7 @@ function attempt(value) {{
     }}
     return "err:" + __moth_error_code(result.value)
         + ":tag=" + result.tag
-        + ":message=" + (__moth_error_message(result.value).length > 0);
+        + ":message=" + (__moth_error_message(result.value) === {message:?});
 }}
 let coercions = 0;
 const hostileCarrier = {{ valueOf() {{ coercions += 1; return 0; }} }};
@@ -581,6 +585,7 @@ console.log([
 ].join("\n"));
 "#,
         function_name = lowered.function_name,
+        message = BuiltinErrorCode::FloatBoundaryNonFinite.default_message(),
     );
     let rejected = format!("err:{boundary_code}:tag=err:message=true");
 
@@ -743,19 +748,15 @@ fn format_float_helper_emitted_when_format_float_reachable() {
         source.contains("function __moth_format_float("),
         "modules with FormatFloat must emit __moth_format_float"
     );
-    assert!(
-        !source.contains("function __moth_float_validate("),
-        "FormatFloat should not emit the separate boundary-validation helper"
-    );
+    assert!(!source.contains("function __moth_float_validate"));
     assert!(
         source.contains("function __moth_numeric_trap("),
         "modules with FormatFloat must emit __moth_numeric_trap"
     );
 }
 
-/// Verifies that the binary-float validation helper is emitted when `ValidateFloat` is reachable.
 #[test]
-fn validate_float_helper_emitted_when_validate_float_reachable() {
+fn trapping_float_validation_needs_no_result_carrier() {
     let mut expressions = HirExpressionStore::default();
     let region = RegionId(0);
     let (_, types) = build_type_environment();
@@ -768,18 +769,12 @@ fn validate_float_helper_emitted_when_validate_float_reachable() {
         expressions,
     );
 
-    assert!(
-        source.contains("function __moth_float_validate("),
-        "modules with ValidateFloat must emit __moth_float_validate"
-    );
-    assert!(
-        !source.contains("function __moth_format_float("),
-        "ValidateFloat should not emit the separate formatting helper"
-    );
-    assert!(
-        source.contains("function __moth_numeric_trap("),
-        "modules with ValidateFloat must emit __moth_numeric_trap"
-    );
+    let validator = helper_source(&source, "__moth_float_validate_trap");
+    assert!(!validator.contains("tag:"));
+    assert!(!validator.contains("__moth_error_result("));
+    assert!(!source.contains("__moth_float_validate("));
+    assert!(!source.contains("__moth_numeric_trap("));
+    assert!(!source.contains("__moth_format_float("));
 }
 
 /// Verifies that binary-float helpers are not emitted for modules without binary-float statements.
@@ -792,7 +787,7 @@ fn float_helpers_not_emitted_without_float_statement() {
         "modules without binary-float statements must not emit __moth_format_float"
     );
     assert!(
-        !source.contains("function __moth_float_validate("),
+        !source.contains("function __moth_float_validate"),
         "modules without binary-float statements must not emit __moth_float_validate"
     );
 }
@@ -965,7 +960,7 @@ fn numeric_helpers_emitted_when_numeric_op_reachable() {
         "NumericOp should not emit the binary-float formatting helper"
     );
     assert!(
-        !source.contains("function __moth_float_validate("),
+        !source.contains("function __moth_float_validate"),
         "NumericOp should not emit the binary-float boundary-validation helper"
     );
 }

@@ -608,24 +608,19 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_numeric_carrier_assignment(helper_call, result)
     }
 
-    /// Lower a `HirStatementKind::ValidateFloat` into the exact-precision finite binary-float helper.
-    ///
-    /// WHAT: derives the validated source's own binary-float precision and emits it as the
-    ///       helper's precision argument.
-    /// WHY: a validated boundary value carries a fixed `F16`/`F32`/`F64` type, so the exact
-    ///      source type owns the rounding step.
+    /// Both `Trap` and `Fatal` statements produce a scalar or throw. Only `Invoke` can recover.
     fn emit_validate_float_statement(
         &mut self,
         source: HirValueId,
         result: HirLocalDestination,
     ) -> Result<(), InfrastructureFailure> {
         let source_expr = self.lower_expr(source)?;
-        let (_scalar, precision) = self.float_source_scalar(source, "binary-float validation");
+        let (_, precision) = self.float_source_scalar(source, "ValidateFloat");
         let helper_call = format!(
-            "__moth_float_validate({source_expr}, {})",
+            "__moth_float_validate_trap({source_expr}, {})",
             binary_float_precision_bits(precision)
         );
-        self.emit_numeric_carrier_assignment(helper_call, result)
+        self.emit_value_destination(result, &helper_call)
     }
 
     /// The exact binary-float domain and precision of one float statement's source expression.

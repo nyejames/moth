@@ -1,6 +1,7 @@
 /**
- * @moth.sig fallible_nan {-> F64, Error!}
+ * @moth.sig read_sample {index I32 -> F64, Error!}
  */
-export function fallibleNan() {
-    return { ok: true, value: Number.NaN };
+export function readSample(index) {
+    console.log(`read ${index}`);
+    return { ok: true, value: index === 2 ? Number.NaN : index };
 }

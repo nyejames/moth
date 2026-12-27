@@ -5,6 +5,12 @@ rendered_output_contains = [
     "core_math_float_boundary_validation finite=4 namespace=4 alias=true errors=304/304/304/304/304/304/304/304/304/304/304/304/304",
 ]
 
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ["function __moth_float_validate(", "function __moth_float_validate_trap("]
+must_not_contain = ["__moth_numeric_trap(__moth_float_validate("]
+
 [backends.html_wasm]
 mode = "failure"
 warnings = "forbid"

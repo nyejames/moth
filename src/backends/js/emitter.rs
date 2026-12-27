@@ -321,10 +321,7 @@ impl<'hir> JsEmitter<'hir> {
                             usage.require_float_formatter(precision);
                             usage.numeric_trap = true;
                         }
-                        HirStatementKind::ValidateFloat { .. } => {
-                            usage.validate_float = true;
-                            usage.numeric_trap = true;
-                        }
+                        HirStatementKind::ValidateFloat { .. } => usage.validate_float_trap = true,
                         // A checked loop guard consumes the trap carrier; a fast guard throws its
                         // canonical cause directly and demands no helper.
                         HirStatementKind::LoopStepFailure { semantics, .. }

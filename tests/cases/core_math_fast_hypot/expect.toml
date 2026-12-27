@@ -8,7 +8,8 @@ rendered_output_exact = "left\nright\nnear_five=true underflows=true regular_non
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain_exactly_once = ["function __moth_math_fast_hypot("]
+must_contain_exactly_once = ["function __moth_math_fast_hypot(", "function __moth_float_validate_trap("]
+must_not_contain = ["__moth_float_validate("]
 
 [backends.html_wasm]
 mode = "failure"

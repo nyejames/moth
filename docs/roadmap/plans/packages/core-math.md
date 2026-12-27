@@ -95,13 +95,12 @@ const-eval metadata - and keep it package-local, not a cross-Core registration f
 
 ### Finite-result boundary
 
-Math does not own numeric failure. Under the exact contract, a non-finite external F64 result is rejected by the shared
-boundary: `__moth_float_validate` in `src/backends/js/runtime/numeric.rs` returns builtin error code
-304, and `src/compiler_frontend/hir/hir_expression/numeric.rs` selects the enclosing function's
-failure mode. A builtin `Error!` enclosing function recovers through that channel. A function
-without that compatible route and a custom fallible channel use the fatal integrity guard. A trusted
-callee with fast semantics always uses the fatal guard. HIR reads that from the registered contract,
-never from the function name.
+HIR selects failure delivery from the enclosing function and the registered numeric contract,
+never from a Math function name. In JavaScript, `__moth_float_validate` returns a result carrier
+for `Invoke`, with builtin code 304 on failure. `__moth_float_validate_trap` returns the scalar
+or throws the same message directly. The latter covers entry, no-slot and custom-error callers
+and trusted fast callees even in a declared `Error!` caller. Both check the raw Number type
+before rounding and finiteness after rounding.
 
 Keep the shared finite guard. The later `abs` error slot belongs to signed
 minimum overflow. Do not add a recoverable error slot to model a finite guard.
@@ -139,9 +138,9 @@ call. The trap-only forms rewrote emitted callers, because no fast row existed y
 - The first four would call the same host function. In a caller without an error slot their emitted
   JavaScript is identical to the regular call. Trap-only delivery made none of them faster, so a
   second name had no reason to exist.
-- `pow` and `hypot` run slower without an error slot. In the traced `pow` run V8 inlined
-  `__moth_numeric_trap` but not `__moth_float_validate`. That cost belongs to the shared trap path and
-  is in `docs/bug-reports.md`.
+- `pow` and `hypot` ran slower without an error slot. In the traced `pow` run V8 inlined
+  `__moth_numeric_trap` but not `__moth_float_validate`. The shared guard measurements below
+  supersede these timings.
 - `fast_hypot` has a different algorithm and contract. Alone, with every finite check, it took 3.5
   against 11.3 for `Math.hypot`. In a caller without an error slot it took 38.2 against 45.2. In an
   `Error!` caller it was about 10% slower than regular `hypot`. Loop results changed direction
@@ -157,6 +156,40 @@ call. The trap-only forms rewrote emitted callers, because no fast row existed y
 
 Reconsider an omitted name only if it gains a material measured advantage or a different accepted
 algorithm or numerical contract.
+
+### Direct trapping guard on emitted JavaScript
+
+Compared `c075f8711` with direct throwing validation on an Apple M1 Pro, Node 24.21.0.
+Both compilers built the same Moth source with `moth build ops.moth --release`. Timings use
+the emitted prelude, package helper where needed and one unmodified caller per Node process.
+Each cell gives before → after in ns per successful call or loop element. `Error!` describes
+the caller's signature, not the guard: `fast_hypot` still traps in both columns.
+
+| Call | Scalar | Scalar `Error!` | Moth loop | Moth loop `Error!` |
+|---|---:|---:|---:|---:|
+| `sqrt` | 13.04 → 12.97 | 13.03 → 13.00 | 105.95 → 100.84 | 106.20 → 107.13 |
+| `log` | 21.66 → 21.66 | 21.68 → 21.71 | 124.14 → 116.99 | 122.81 → 123.11 |
+| `exp` | 23.51 → 23.45 | 23.50 → 23.59 | 127.36 → 121.80 | 126.82 → 126.72 |
+| `pow` | 56.34 → 35.06 | 47.30 → 47.33 | 139.41 → 133.40 | 139.44 → 139.44 |
+| `hypot` | 41.11 → 27.70 | 35.83 → 35.87 | 129.62 → 118.00 | 125.52 → 125.39 |
+| `fast_hypot` | 39.39 → 26.24 | 39.46 → 26.22 | 121.38 → 111.94 | 116.99 → 116.34 |
+
+Scalar callers return the operation on F64 parameters. The driver sums results over 1,024
+pairs in `[0.5, 5)`, unwrapping successful `Error!` calls. Generate alternating x and y with
+JS Number arithmetic, starting at `s = 12345` and taking `0.5 + 4.5 * (s = (s * 1103515245 +
+12345) % 2147483648) / 2147483648`. Loop callers iterate the x array in Moth, use the same
+element for both arguments and return the last result. After 110 ms warm-up and 30 ms
+calibration, take the median of nine batches of about 10 ms, then the median of seven fresh
+processes per form, alternating which build runs first. Entry output and checksums matched.
+
+All seven pairs improved for the trapping binary scalar calls. Unary scalar times barely
+changed. The largest slowdown was under 1% in the unchanged `sqrt` recovery loop. Measured
+separately, `__moth_format_float(x, 64, "F64")` took 242.23 → 243.25 ns, template interpolation
+275.03 → 274.67 and `Error!` interpolation 274.42 → 275.42, consuming string lengths.
+Formatting still uses its carrier.
+
+The mixed page grew from 65,051 to 65,239 bytes because it needs both guards. A single
+no-slot `sqrt` script shrank by 349 bytes. Its `Error!` counterpart was byte-identical.
 
 ## Design rationale worth preserving
 

@@ -1,6 +1,7 @@
 @core/math sqrt, exp as exponential, log, log1p, asin, acos, acosh, atanh, abs
 @core/math
 
+must NOT_USE_FAST_MATH
 finite_direct = sqrt(16.0)
 finite_namespace = math.sqrt(16.0)
 

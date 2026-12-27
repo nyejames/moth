@@ -71,7 +71,8 @@ pub(crate) struct NumericRuntimeHelperUsage {
     pub(crate) format_binary32: bool,
     pub(crate) format_binary64: bool,
     pub(crate) validate_float: bool,
-    /// A trap-delivered statement consumes the checked `{ tag, value }` helper carrier.
+    pub(crate) validate_float_trap: bool,
+    /// A statement or cast consumes a checked `{ tag, value }` helper carrier.
     pub(crate) numeric_trap: bool,
     /// A fast Number-carried integer wraps at its semantic result width.
     pub(crate) fast_number_integer_wrap: bool,
