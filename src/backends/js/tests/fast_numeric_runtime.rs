@@ -1,4 +1,4 @@
-//! Executable behavior tests for JavaScript fast scalar arithmetic.
+//! Executable behavior tests for JavaScript fast scalar arithmetic and Core Math `fast_hypot`.
 //!
 //! WHAT: lowers one reachable fast operation so the prelude carries its helper family, then runs
 //!       the emitted helpers and lowered expressions under Node with boundary values.
@@ -8,6 +8,7 @@
 //!       divisors. Source inspection alone cannot distinguish wrapping from checked arithmetic.
 
 use super::support::*;
+use crate::backends::js::package_bindings::core::core_javascript_helpers;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -41,6 +42,49 @@ const capture = operation => {
     }
 };
 "#;
+
+#[test]
+fn fast_hypot_traps_at_the_first_non_finite_intermediate() {
+    let helper = core_javascript_helpers()
+        .into_iter()
+        .find(|helper| helper.name == "__moth_math_fast_hypot")
+        .expect("Core Math helper should be available to the emitter");
+    let source = format!(
+        r#"{}
+const isFinite = Number.isFinite;
+let checks;
+Number.isFinite = (value) => {{
+    const finite = isFinite(value);
+    checks.push(finite);
+    return finite;
+}};
+const cases = [
+    [1e200, 4, [false]],
+    [3, 1e200, [true, false]],
+    [1.3e154, 1.3e154, [true, true, false]],
+];
+for (const [x, y, expected] of cases) {{
+    checks = [];
+    try {{
+        __moth_math_fast_hypot(x, y);
+        throw new Error("expected an overflow trap");
+    }} catch (error) {{
+        if (error.message !== "Floating-point operation produced a non-finite value") throw error;
+    }}
+    if (JSON.stringify(checks) !== JSON.stringify(expected)) {{
+        throw new Error(`fast_hypot(${{x}}, ${{y}}): ${{checks}} != ${{expected}}`);
+    }}
+}}
+console.log("all three overflow steps trapped");
+"#,
+        helper.source
+    );
+    // Observing checks distinguishes a skipped square guard from a trap at the sum.
+    assert_eq!(
+        run_javascript(&source).trim(),
+        "all three overflow steps trapped"
+    );
+}
 
 fn fast_op(operator: NumericOperator, scalar: FixedScalar) -> HirNumericOp {
     HirNumericOp {

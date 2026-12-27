@@ -206,7 +206,7 @@ listed = sync_navigation(sidebar_id)!
             [: Core math package]
             [:[status_partial]]
             [: HTML-JS, constants compile-time (Wasm rejected)]
-            [$md: All 31 registered `F64` functions and 6 compile-time constants require an explicit dependency. Generic `min`, `max`, `clamp` and uniformly fallible `abs` wait on trusted scalar bindings and JS/WAT delivery. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
+            [$md: All 32 registered `F64` functions and 6 compile-time constants require an explicit dependency. `fast_hypot` is the only fast counterpart. Its failures always trap. Coverage includes direct, alias, namespace and re-exported calls, constraints and Wasm rejection. Generic `min`, `max`, `clamp` and uniformly fallible `abs` wait on trusted scalar bindings and JS/WAT delivery. HTML-Wasm lowering and const evaluation of function calls stay unsupported. See @../../packages/core/math (@core/math).]
         ]
 
         [matrix_data:

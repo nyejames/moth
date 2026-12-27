@@ -36,6 +36,7 @@ values. Use them directly in expressions.
 - `floor`, `ceil`, `round`, `trunc` for rounding
 - `asin`, `acos`, `atan` for inverse trigonometry
 - `cbrt`, `hypot(x, y)` for roots and norms
+- `fast_hypot(x, y)` for a shorter `hypot` calculation that traps on overflow
 - `expm1`, `log1p` for precise small-value helpers
 - `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` for the hyperbolics
 - `min(a, b)`, `max(a, b)`, `clamp(x, min, max)` for comparisons
@@ -56,6 +57,6 @@ Other functions take `F64` values and return `F64`. Angles use radians.
 Undefined or infinite results fail the shared finite-result boundary rather
 than returning `NaN` or infinity. That boundary is a fatal integrity guard,
 not an ordinary `catch`able failure: it halts execution unless an enclosing
-declared builtin `Error!` contract returns it.
+declared builtin `Error!` contract returns it. A `fast_hypot` failure always halts.
 For the full function list, see @./
 (Core math advanced).

@@ -5,6 +5,7 @@
 //! prevents the generic runtime prelude from becoming a package implementation dump.
 
 pub(crate) mod io;
+mod math;
 pub(crate) mod random;
 pub(crate) mod text;
 pub(crate) mod time;
@@ -30,6 +31,7 @@ pub(crate) fn core_javascript_helpers() -> Vec<CoreJsHelper> {
     helpers.extend_from_slice(random::CORE_RANDOM_JS_HELPERS);
     helpers.extend_from_slice(io::CORE_IO_JS_HELPERS);
     helpers.push(io::core_io_input_js_helper());
+    helpers.push(math::core_math_js_helper());
     helpers.extend(
         time::core_time_js_helpers()
             .iter()
@@ -47,6 +49,7 @@ impl<'hir> JsEmitter<'hir> {
         self.emit_core_io_helpers();
         self.emit_core_random_helpers();
         self.emit_core_time_helpers();
+        self.emit_core_math_helpers();
     }
 
     pub(super) fn referenced_external_runtime_function(&self, js_name: &str) -> bool {

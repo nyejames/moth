@@ -10,6 +10,11 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 - Confirmed: with `CARGO_TARGET_DIR` pointing to a shared target, `just validate-full` builds the release compiler there but `xtask/src/compiler_binary.rs` looks for `target/release/moth` under the worktree and reports a missing binary. Use Cargo's resolved executable path for launch and check the profiling path too.
 
+### Trapping float validation allocates a result carrier
+
+- Measured during Core Math work on Node 24.21.0. A no-slot caller emits `__moth_numeric_trap(__moth_float_validate(value, 64))`. In the traced `pow` run V8 inlined `__moth_numeric_trap` but not `__moth_float_validate`, so the carrier probably escapes. Regular `pow` takes 58.8 ns there against 45.9 ns in an `Error!` caller. `hypot` takes 45.2 against 34.8.
+- A prototype trapping validator that throws directly took 46.3 ns for `pow` and 32.5 ns for `hypot`. Replace the statement form's carrier in `src/backends/js/runtime/numeric.rs` and `js_statement.rs` for every caller, keeping the same finite predicate and messages. Measure `__moth_format_float` separately.
+
 ### Retained map key conflicts point at the map declaration
 
 - Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String -> I32] = ["Huw" -> 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.

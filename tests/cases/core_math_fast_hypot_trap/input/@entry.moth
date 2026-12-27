@@ -1,0 +1,16 @@
+@core/math fast_hypot
+
+measure {
+    x F64, y F64, divisor F64 -> F64, Error!
+:
+    io.line("before overflow")
+    result = fast_hypot(x, y) / divisor catch |error| {
+        io.line([:caught [error.code]])
+        then 0.0
+    }
+    io.line("after overflow")
+    return result
+}
+
+result = measure(1e200, 4.0, 1.0) catch then -1.0
+io.line([:returned [result]])

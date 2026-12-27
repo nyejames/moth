@@ -3,6 +3,8 @@
 //! WHAT: covers how typed AST expressions become HIR values, preludes, and places.
 //! WHY: expression lowering is broad and subtle enough that behavior changes need focused regression tests.
 
+use crate::builder_surface::PackageOrigin;
+use crate::builder_surface::core_packages::register_core_math_package;
 use crate::compiler_frontend::ast::ast_nodes::DeclarationValue;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, LoopBindings, NodeKind, RangeEndKind, RangeLoopSpec,
@@ -50,7 +52,11 @@ use crate::compiler_frontend::datatypes::definitions::{
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
+use crate::compiler_frontend::external_packages::{
+    CallTarget, ExternalAbiType, ExternalFunctionId, ExternalFunctionLowerings,
+    ExternalFunctionSpec, ExternalPackageRegistry, ExternalReturnAlias, ExternalSignatureType,
+    ExternalSuspension, external_returns, external_success_returns, trusted_numeric_contract,
+};
 use crate::compiler_frontend::folded_value::OwnedFoldedString;
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expression_store::{HirConstructionFailure, HirProjection};
@@ -67,12 +73,13 @@ use crate::compiler_frontend::hir::ids::{
     ChoiceId, FieldId, FunctionId, HirValueId, LocalId, RegionId, StructId,
 };
 use crate::compiler_frontend::hir::module::HirModule;
+use crate::compiler_frontend::hir::numeric::NumericFailureMode;
 use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::statements::{
     HirLocalDestination, HirStatement, HirStatementKind, HirWriteTarget,
 };
-use crate::compiler_frontend::hir::terminators::HirTerminator;
+use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -4896,86 +4903,63 @@ fn lowers_option_none_to_hir_variant_construct() {
     }
 }
 
-#[test]
-fn external_float_call_emits_validate_float_in_current_block() {
-    let mut path_fork = super::PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let span = None;
-    let mut builder = setup_builder(&mut string_table, &mut path_fork);
-    let float_type = builder
-        .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
-        .expect("fixed F64 TypeId should lower in test context");
+fn math_call_registry() -> ExternalPackageRegistry {
+    let mut registry = ExternalPackageRegistry::new();
+    register_core_math_package(&mut registry);
+    registry
+}
 
+fn lower_math_float_call(builder: &mut HirBuilder<'_>, id: ExternalFunctionId) -> HirValueId {
     let mut expressions = AstExpressionBuilder::new().unwrap();
-    let call_expr = expressions
+    let x = float_expr(
+        &mut expressions,
+        &mut builder.module_const_values,
+        3.0,
+        None,
+    );
+    let y = float_expr(
+        &mut expressions,
+        &mut builder.module_const_values,
+        4.0,
+        None,
+    );
+    let args = vec![
+        CallArgument::positional(expressions.own(x), CallAccessMode::Shared, None),
+        CallArgument::positional(expressions.own(y), CallAccessMode::Shared, None),
+    ];
+    let call = expressions
         .host_function_call_with_typed_arguments(
-            ExternalFunctionId::Synthetic(0),
-            vec![],
+            id,
+            args,
             vec![builtin_type_ids::fixed_scalar(FixedScalar::F64)],
             true,
-            span,
+            None,
         )
         .expect("external F64 call should construct");
-
-    let lowered = builder
+    builder
         .lower_expression_value_to_current_block(
             expressions
-                .view_owned(call_expr)
+                .view_owned(call)
                 .expect("external F64 call view should resolve"),
         )
-        .expect("external F64 call should lower");
-
-    assert_eq!(expression_row(&builder, lowered).ty, float_type);
-
-    let statements = builder.test_current_block_statements();
-    assert!(
-        statements.iter().any(|statement| matches!(
-            &statement.kind,
-            HirStatementKind::Call {
-                target: CallTarget::External(ExternalFunctionId::Synthetic(0)),
-                ..
-            }
-        )),
-        "external F64 call should emit the raw Call statement"
-    );
-    assert!(
-        statements
-            .iter()
-            .any(|statement| matches!(&statement.kind, HirStatementKind::ValidateFloat { .. })),
-        "external F64 call should emit ValidateFloat after the raw call"
-    );
+        .expect("external F64 call should lower")
 }
 
 #[test]
-fn external_fixed_f64_call_allocates_and_validates_its_exact_type() {
+fn external_float_call_validates_its_raw_result_in_the_current_block() {
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
-    let span = None;
+    let registry = math_call_registry();
+    let (id, _) = registry
+        .resolve_package_function("@core/math", "hypot")
+        .unwrap();
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
-    let f64_type_id =
-        builtin_type_ids::fixed_scalar(moth_lexical::numeric::fixed_scalar::FixedScalar::F64);
+    builder.external_packages = Some(&registry);
     let f64_type = builder
-        .lower_type_id(f64_type_id)
+        .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
         .expect("fixed F64 TypeId should lower in test context");
 
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let call_expr = expressions
-        .host_function_call_with_typed_arguments(
-            ExternalFunctionId::Synthetic(0),
-            vec![],
-            vec![f64_type_id],
-            true,
-            span,
-        )
-        .expect("raw fixed F64 external call should construct");
-
-    let lowered = builder
-        .lower_expression_value_to_current_block(
-            expressions
-                .view_owned(call_expr)
-                .expect("raw fixed F64 external call view should resolve"),
-        )
-        .expect("raw fixed F64 external call should lower");
+    let lowered = lower_math_float_call(&mut builder, id);
 
     assert_eq!(
         expression_row(&builder, lowered).ty,
@@ -4983,14 +4967,39 @@ fn external_fixed_f64_call_allocates_and_validates_its_exact_type() {
         "the validated value must keep the resolved fixed F64 type"
     );
 
-    let validate_result_local = builder
-        .test_current_block_statements()
-        .iter()
+    let mut statements = builder.test_current_block_statements().iter();
+    let raw_local = statements
         .find_map(|statement| match &statement.kind {
-            HirStatementKind::ValidateFloat { result, .. } => Some(result.local()),
+            HirStatementKind::Call {
+                target: CallTarget::External(target_id),
+                results,
+                ..
+            } if *target_id == id => {
+                let [result] = results.as_slice() else {
+                    panic!("external F64 call should produce one result");
+                };
+                Some(result.local())
+            }
             _ => None,
         })
-        .expect("raw fixed F64 external call should emit ValidateFloat");
+        .expect("external F64 call should emit the raw Call statement");
+    let (source, validate_result_local) = statements
+        .find_map(|statement| match &statement.kind {
+            HirStatementKind::ValidateFloat { source, result, .. } => {
+                Some((*source, result.local()))
+            }
+            _ => None,
+        })
+        .expect("external F64 call should emit ValidateFloat after the raw call");
+    assert!(matches!(
+        &expression_row(&builder, source).kind,
+        HirExpressionKind::Load(place) if place.root == raw_local && super::is_local_place(place)
+    ));
+    assert!(matches!(
+        &expression_row(&builder, lowered).kind,
+        HirExpressionKind::Load(place)
+            if place.root == validate_result_local && super::is_local_place(place)
+    ));
 
     let result_local_type = builder
         .module
@@ -5007,58 +5016,62 @@ fn external_fixed_f64_call_allocates_and_validates_its_exact_type() {
 }
 
 #[test]
-fn external_float_call_in_builtin_error_function_validates_through_invoke() {
-    let mut path_fork = super::PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let function_name = super::symbol("external_float_boundary", &mut path_fork, &mut string_table);
-    let span = None;
-    let mut builder = setup_builder(&mut string_table, &mut path_fork);
-    let float_type = builder
-        .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
-        .expect("fixed F64 TypeId should lower in test context");
-    let int_type = builder
-        .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::I32))
-        .expect("fixed I32 TypeId should lower in test context");
-    let error_type = builder.test_register_builtin_error_type();
-    builder.test_register_function_with_returns(
-        function_name,
-        FunctionId(98),
-        vec![int_type],
-        Some(error_type),
-    );
-    builder.test_set_current_function(FunctionId(98));
+fn external_float_call_in_builtin_error_function_uses_registered_validation_lane() {
+    let registry = math_call_registry();
+    for (name, fatal) in [("hypot", false), ("fast_hypot", true)] {
+        let mut path_fork = super::PathInternerFork::empty();
+        let mut string_table = StringTable::new();
+        let function_name =
+            super::symbol("external_float_boundary", &mut path_fork, &mut string_table);
+        let (id, _) = registry
+            .resolve_package_function("@core/math", name)
+            .unwrap();
+        let mut builder = setup_builder(&mut string_table, &mut path_fork);
+        builder.external_packages = Some(&registry);
+        let float_type = builder
+            .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
+            .expect("fixed F64 TypeId should lower in test context");
+        let error_type = builder.test_register_builtin_error_type();
+        builder.test_register_function_with_returns(
+            function_name,
+            FunctionId(98),
+            vec![float_type],
+            Some(error_type),
+        );
+        builder.test_set_current_function(FunctionId(98));
 
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let call_expr = expressions
-        .host_function_call_with_typed_arguments(
-            ExternalFunctionId::Synthetic(1),
-            vec![],
-            vec![builtin_type_ids::fixed_scalar(FixedScalar::F64)],
-            true,
-            span,
-        )
-        .expect("external F64 call should construct");
+        let lowered = lower_math_float_call(&mut builder, id);
+        assert_eq!(expression_row(&builder, lowered).ty, float_type);
 
-    let lowered = builder
-        .lower_expression_value_to_current_block(
-            expressions
-                .view_owned(call_expr)
-                .expect("external F64 call view should resolve"),
-        )
-        .expect("external F64 call should lower in builtin Error function");
-
-    assert_eq!(expression_row(&builder, lowered).ty, float_type);
-
-    assert!(
-        builder.module.blocks.iter().any(|block| matches!(
-            &block.terminator,
-            HirTerminator::Invoke {
-                operation: crate::compiler_frontend::hir::terminators::HirFallibleOperation::ValidateFloat { .. },
-                ..
-            }
-        )),
-        "external F64 boundary validation inside builtin Error! functions should be recoverable"
-    );
+        let blocks = &builder.module.blocks;
+        let invokes_validation = blocks.iter().any(|block| {
+            matches!(
+                &block.terminator,
+                HirTerminator::Invoke {
+                    operation: HirFallibleOperation::ValidateFloat { .. },
+                    ..
+                }
+            )
+        });
+        let validates_fatally =
+            blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        HirStatementKind::ValidateFloat {
+                            failure_mode: NumericFailureMode::Fatal,
+                            ..
+                        }
+                    )
+                });
+        assert_eq!(
+            (invokes_validation, validates_fatally),
+            (!fatal, fatal),
+            "{name} should select only its registered validation lane in a builtin Error! function"
+        );
+    }
 }
 
 #[test]
@@ -5102,88 +5115,142 @@ fn external_int_call_does_not_emit_validate_float() {
     );
 }
 
-#[test]
-fn external_fallible_float_call_propagation_validates_success() {
-    let mut path_fork = super::PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let function_name = super::symbol("fallible_float", &mut path_fork, &mut string_table);
-    let span = None;
-    let mut builder = setup_builder(&mut string_table, &mut path_fork);
-    let float_type = builder
-        .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
-        .expect("fixed F64 TypeId should lower in test context");
-    let error_type = builder.test_register_builtin_error_type();
-    builder.test_register_function_with_returns(
-        function_name,
-        FunctionId(99),
-        vec![float_type],
-        Some(error_type),
-    );
-    builder.test_set_current_function(FunctionId(99));
-
-    let mut expressions = AstExpressionBuilder::new().unwrap();
-    let handled_call_expr = expressions
-        .handled_fallible_host_function_call_with_typed_arguments(
-            HandledFallibleHostFunctionCallInput {
-                id: ExternalFunctionId::Synthetic(1),
-                args: vec![],
-                result_type_ids: vec![builtin_type_ids::fixed_scalar(FixedScalar::F64)],
-                requires_external_float_validation: true,
-                error_type_id: error_type,
-                handling: FallibleExpressionHandling::Propagate,
-                span,
+fn fallible_float_call_registry(fast: bool) -> (ExternalPackageRegistry, ExternalFunctionId) {
+    let mut registry = ExternalPackageRegistry::new();
+    let package = registry
+        .register_package("@core/test/float", PackageOrigin::Core)
+        .expect("test package should register");
+    let id = registry
+        .register_external_function(
+            package,
+            ExternalFunctionSpec {
+                name: "value".to_owned(),
+                parameters: vec![],
+                return_contract: external_returns(
+                    external_success_returns(
+                        ExternalAbiType::Fixed(FixedScalar::F64),
+                        ExternalReturnAlias::Fresh,
+                    ),
+                    Some(ExternalSignatureType::BuiltinError),
+                ),
+                const_eval: None,
+                numeric_contract: trusted_numeric_contract(fast, fast, true),
+                suspension: ExternalSuspension::Never,
+                lowerings: ExternalFunctionLowerings::default(),
             },
         )
-        .expect("fallible external F64 call should construct");
+        .expect("test fallible external should register");
+    (registry, id)
+}
 
-    let lowered = builder
-        .lower_expression_value_to_current_block(
-            expressions
-                .view_owned(handled_call_expr)
-                .expect("fallible external F64 call view should resolve"),
-        )
-        .expect("fallible external F64 call should lower");
+#[test]
+fn external_fallible_float_call_propagates_error_and_uses_registered_validation_lane() {
+    for fast in [false, true] {
+        let (registry, id) = fallible_float_call_registry(fast);
+        let mut path_fork = super::PathInternerFork::empty();
+        let mut string_table = StringTable::new();
+        let function_name = super::symbol("fallible_float", &mut path_fork, &mut string_table);
+        let mut builder = setup_builder(&mut string_table, &mut path_fork);
+        builder.external_packages = Some(&registry);
+        let float_type = builder
+            .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
+            .expect("fixed F64 TypeId should lower in test context");
+        let error_type = builder.test_register_builtin_error_type();
+        builder.test_register_function_with_returns(
+            function_name,
+            FunctionId(99),
+            vec![float_type],
+            Some(error_type),
+        );
+        builder.test_set_current_function(FunctionId(99));
 
-    assert_eq!(expression_row(&builder, lowered).ty, float_type);
+        let mut expressions = AstExpressionBuilder::new().unwrap();
+        let call = expressions
+            .handled_fallible_host_function_call_with_typed_arguments(
+                HandledFallibleHostFunctionCallInput {
+                    id,
+                    args: vec![],
+                    result_type_ids: vec![builtin_type_ids::fixed_scalar(FixedScalar::F64)],
+                    requires_external_float_validation: true,
+                    error_type_id: error_type,
+                    handling: FallibleExpressionHandling::Propagate,
+                    span: None,
+                },
+            )
+            .expect("fallible external F64 call should construct");
 
-    let call_success = builder
-        .module
-        .blocks
-        .iter()
-        .find_map(|block| match &block.terminator {
+        let lowered = builder
+            .lower_expression_value_to_current_block(
+                expressions
+                    .view_owned(call)
+                    .expect("call view should resolve"),
+            )
+            .expect("fallible external F64 call should lower");
+
+        assert_eq!(expression_row(&builder, lowered).ty, float_type);
+
+        let blocks = &builder.module.blocks;
+        let (success, failure, error_local) = blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                HirTerminator::Invoke {
+                    operation:
+                        HirFallibleOperation::Call {
+                            target: CallTarget::External(target),
+                            ..
+                        },
+                    success,
+                    failure,
+                    error_result,
+                    ..
+                } if *target == id => Some((*success, *failure, *error_result)),
+                _ => None,
+            })
+            .expect("fallible external F64 call should invoke the raw ABI call");
+
+        let HirTerminator::ReturnError(error) = blocks[failure.0 as usize].terminator else {
+            panic!("the callee's Error must still propagate when fast={fast}");
+        };
+        assert!(matches!(
+            &expression_row(&builder, error).kind,
+            HirExpressionKind::Load(place)
+                if place.root == error_local && super::is_local_place(place)
+        ));
+
+        let success = &blocks[success.0 as usize];
+        let invokes_validation = matches!(
+            &success.terminator,
             HirTerminator::Invoke {
-                operation:
-                    crate::compiler_frontend::hir::terminators::HirFallibleOperation::Call {
-                        target: CallTarget::External(ExternalFunctionId::Synthetic(1)),
-                        ..
-                    },
-                success,
+                operation: HirFallibleOperation::ValidateFloat { .. },
                 ..
-            } => Some(*success),
-            _ => None,
-        })
-        .expect("fallible external F64 call should invoke the raw ABI call");
-    let success_block = &builder.module.blocks[call_success.0 as usize];
-    assert!(
-        matches!(
-            &success_block.terminator,
-            HirTerminator::Invoke {
-                operation: crate::compiler_frontend::hir::terminators::HirFallibleOperation::ValidateFloat { .. }, ..
             }
-        ) || success_block.statements.iter().any(|statement|
-            matches!(&statement.kind, HirStatementKind::ValidateFloat { .. })
-        ),
-        "fallible external F64 call must validate only its successful result"
-    );
+        );
+        let validates_fatally = success.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                HirStatementKind::ValidateFloat {
+                    failure_mode: NumericFailureMode::Fatal,
+                    ..
+                }
+            )
+        });
+        assert_eq!(
+            (invokes_validation, validates_fatally),
+            (!fast, fast),
+            "only the success value uses the registered validation lane (fast={fast})"
+        );
+    }
 }
 
 #[test]
 fn external_fallible_float_call_catch_validates_success() {
+    let (registry, id) = fallible_float_call_registry(false);
     let mut path_fork = super::PathInternerFork::empty();
     let mut string_table = StringTable::new();
     let function_name = super::symbol("fallible_float_catch", &mut path_fork, &mut string_table);
     let span = None;
     let mut builder = setup_builder(&mut string_table, &mut path_fork);
+    builder.external_packages = Some(&registry);
     let float_type = builder
         .lower_type_id(builtin_type_ids::fixed_scalar(FixedScalar::F64))
         .expect("fixed F64 TypeId should lower in test context");
@@ -5199,7 +5266,7 @@ fn external_fallible_float_call_catch_validates_success() {
     let handled_call_expr = expressions
         .handled_fallible_host_function_call_with_typed_arguments(
             HandledFallibleHostFunctionCallInput {
-                id: ExternalFunctionId::Synthetic(2),
+                id,
                 args: vec![],
                 result_type_ids: vec![builtin_type_ids::fixed_scalar(FixedScalar::F64)],
                 requires_external_float_validation: true,
@@ -5265,13 +5332,13 @@ fn external_fallible_float_call_catch_validates_success() {
         .find_map(|block| match &block.terminator {
             HirTerminator::Invoke {
                 operation:
-                    crate::compiler_frontend::hir::terminators::HirFallibleOperation::Call {
-                        target: CallTarget::External(ExternalFunctionId::Synthetic(2)),
+                    HirFallibleOperation::Call {
+                        target: CallTarget::External(target),
                         ..
                     },
                 success,
                 ..
-            } => Some(*success),
+            } if *target == id => Some(*success),
             _ => None,
         })
         .expect("fallible external F64 catch should invoke the raw ABI call");

@@ -26,6 +26,11 @@ impl<'a> HirBuilder<'a> {
         error_type_id: TypeId,
         span: &Option<SourceSpan>,
     ) -> Result<EmittedFallibleResults, HirConstructionFailure> {
+        let validation = if requires_external_float_validation {
+            Some(self.external_float_validation(id)?)
+        } else {
+            None
+        };
         let (args, site) = self.lower_invoke_arguments(
             CallOperandCallee::Callable(CallTarget::External(id)),
             args,
@@ -44,7 +49,7 @@ impl<'a> HirBuilder<'a> {
             error,
             span,
         )?;
-        results.validate_float_success = requires_external_float_validation;
+        results.validate_float_success = validation;
         Ok(results)
     }
 }

@@ -1,0 +1,7 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "before overflow"
+runtime_error_contains = ["Floating-point operation produced a non-finite value"]

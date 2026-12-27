@@ -39,6 +39,7 @@ risks independently rather than silently expanding this directive.
 Confirm these paths at activation rather than relying on stale line numbers:
 
 - `src/compiler_frontend/external_packages/definitions.rs`: `ExternalNumericContract::{Unknown, Trusted}` and `TrustedExternalNumericContract` already describe independent fast, trap and failure facts.
+- `src/compiler_frontend/hir/hir_expression/numeric.rs`: a trusted `uses_fast_semantics` fact also makes HIR validate the callable's successful float results in `NumericFailureMode::Fatal`. `lower_validate_float` in `src/backends/wasm/hir_to_lir/stmt.rs` accepts only `Trap` and reports a compiler bug for other modes. Support `Fatal` there before an approved fast callable that returns a float gets a Wasm lowering.
 - `src/compiler_frontend/external_packages/registry.rs`: registration currently permits trusted numeric contracts only for Core origin and validates a fallible return contract when `may_fail` is declared. Core constant-evaluator trust has a separate policy and must not expand incidentally.
 - `src/builder_surface/package_metadata.rs`: `PackageOrigin` and `PackageBacking` describe distribution and implementation, not permission to prove constraints.
 - `src/compiler_frontend/hir/constraint_verification.rs`: external leaves enter monotone call summaries and their reachable proof checks. Keep this owner instead of adding a parallel effect graph.

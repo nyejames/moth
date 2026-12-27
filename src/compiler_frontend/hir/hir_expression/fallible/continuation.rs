@@ -22,6 +22,8 @@ use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTermin
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::type_coercion::compatibility::is_postfix_error_compatible;
 
+use super::super::numeric::ExternalFloatValidation;
+
 pub(crate) struct EmittedFallibleResults {
     pub(crate) success_block: BlockId,
     pub(crate) error_block: BlockId,
@@ -29,7 +31,7 @@ pub(crate) struct EmittedFallibleResults {
     pub(crate) success_types: Vec<TypeId>,
     pub(crate) error_local: LocalId,
     pub(crate) err_type: TypeId,
-    pub(crate) validate_float_success: bool,
+    pub(super) validate_float_success: Option<ExternalFloatValidation>,
 }
 
 impl<'a> HirBuilder<'a> {
@@ -114,7 +116,7 @@ impl<'a> HirBuilder<'a> {
             success_types: success_types.to_vec(),
             error_local,
             err_type,
-            validate_float_success: false,
+            validate_float_success: None,
         })
     }
 
@@ -128,8 +130,10 @@ impl<'a> HirBuilder<'a> {
         let mut values = Vec::with_capacity(results.success_locals.len());
         for (local, ty) in results.success_locals.iter().zip(&results.success_types) {
             let mut value = self.make_local_load_expression(*local, *ty, &None, region)?;
-            if results.validate_float_success && self.type_id_is_exact_binary_float(*ty) {
-                value = self.emit_validated_float_value(value, span)?;
+            if let Some(validation) = results.validate_float_success
+                && self.type_id_is_exact_binary_float(*ty)
+            {
+                value = self.emit_external_float_validation(value, validation, span)?;
             }
             values.push(value);
         }

@@ -25,8 +25,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::ids::TypeId as FrontendTypeId;
-use crate::compiler_frontend::external_packages::CallTarget;
-use crate::compiler_frontend::external_packages::ExternalFunctionId;
+use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp, ValueKind};
 use crate::compiler_frontend::hir::functions::HirFunctionReturnContract;
@@ -168,6 +167,8 @@ impl<'a> HirBuilder<'a> {
         result_type_ids: &[FrontendTypeId],
         span: &Option<SourceSpan>,
     ) -> Result<LoweredExpression, HirConstructionFailure> {
+        let validation = self.external_float_validation(id)?;
+
         let target = CallTarget::External(id);
         let LoweredCallOperands {
             mut prelude,
@@ -202,7 +203,7 @@ impl<'a> HirBuilder<'a> {
         let no_span = None;
         let raw_value =
             self.make_local_load_expression(result_local, result_type, &no_span, region)?;
-        let validated_value = self.emit_validated_float_value(raw_value, span)?;
+        let validated_value = self.emit_external_float_validation(raw_value, validation, span)?;
 
         Ok(LoweredExpression {
             prelude: vec![],

@@ -20,6 +20,7 @@ must_not_contain = [
     "function __moth_math_cos(",
     "function __moth_math_pow(",
     "function __moth_math_clamp(",
+    "function __moth_math_fast_hypot(",
     "function __moth_time_duration_from_seconds(",
     "function __moth_time_timestamp_from_unix_milliseconds(",
 ]

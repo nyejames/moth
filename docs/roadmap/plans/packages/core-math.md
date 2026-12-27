@@ -17,7 +17,7 @@ an explicit dependency clause.
 
 ```text
 STATUS: the accepted scalar expansion is delivered. The main roadmap controls when package work resumes.
-CURRENT_SLICE: exact F64-only API migration delivered through shared numeric/binding owners
+CURRENT_SLICE: `fast_hypot` delivered as the only justified fast counterpart
 BLOCKERS: Math folding needs an accepted compile-time F64 precision and numeric-failure contract
 NEXT_ACTION: preserve the constants and finite guards through the four-function generic cutover, then verify remaining Wasm coverage
 ```
@@ -29,19 +29,21 @@ tracker records that reason.
 
 ## Current surface
 
-Thirty-one functions and six constants are registered, all on the existing external ABI. The
+Thirty-two functions and six constants are registered, all on the existing external ABI. The
 canonical reference owns the signature table and the numerical contract; the
 implementation-relevant facts are:
 
 - `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `log`, `log2`, `log10`, `log1p`, `exp`, `expm1`,
   `sqrt`, `cbrt`, `abs`, `floor`, `ceil`, `round`, `trunc`, `sinh`, `cosh`, `tanh`, `asinh`,
-  `acosh`, `atanh` are unary; `atan2(y, x)`, `pow(base, exponent)`, `hypot(x, y)`, `min(a, b)`,
+  `acosh`, `atanh` are unary; `atan2(y, x)`, `pow(base, exponent)`, `hypot(x, y)`, `fast_hypot(x, y)`, `min(a, b)`,
   `max(a, b)` are binary; `clamp(x, min, max)` is ternary.
 - Every parameter and result has exact Moth `F64` and ABI `F64`, positional-only arguments, shared access and a fresh result. No function declares an error channel.
 - The current compiler registers `PI`, `TAU`, `E`, `SQRT_2`, `LN_2` and `LN_10` as compile-time `F64` constants that fold into
   expressions and produce no runtime lookup.
-- Each function lowers to one `ExternalJsLowering::InlineExpression` over the host `Math` object;
-  `clamp` lowers to `Math.min(Math.max(x, min), max)`. No Math runtime helper module exists.
+- Each regular function lowers to one `ExternalJsLowering::InlineExpression` over the host `Math`
+  object; `clamp` lowers to `Math.min(Math.max(x, min), max)`. `fast_hypot` lowers to the
+  demand-only helper in `src/backends/js/package_bindings/core/math.rs`, which binds each argument
+  once.
 - No function has a Wasm lowering, so HTML-Wasm rejects any reachable Math call before lowering.
 
 ### Accepted source-name cutover
@@ -87,9 +89,9 @@ support. Wasm scalar arithmetic alone does not implement these helpers.
 ### Registration shape
 
 `src/builder_surface/core_packages/math.rs` owns one package-local table plus a registration loop.
-It is the right shape while every function has the same homogeneous signature. Replace it only when
-signatures actually diverge - an error channel, a non-F64 parameter or const-eval metadata - and
-then with the smallest package-local spec, not a cross-Core registration framework.
+Each row states its lowering and trusted numeric contract. Every row still shares the F64 signature.
+Extend the spec only when signatures actually diverge - an error channel, a non-F64 parameter or
+const-eval metadata - and keep it package-local, not a cross-Core registration framework.
 
 ### Finite-result boundary
 
@@ -97,7 +99,9 @@ Math does not own numeric failure. Under the exact contract, a non-finite extern
 boundary: `__moth_float_validate` in `src/backends/js/runtime/numeric.rs` returns builtin error code
 304, and `src/compiler_frontend/hir/hir_expression/numeric.rs` selects the enclosing function's
 failure mode. A builtin `Error!` enclosing function recovers through that channel. A function
-without that compatible route and a custom fallible channel use the fatal integrity guard.
+without that compatible route and a custom fallible channel use the fatal integrity guard. A trusted
+callee with fast semantics always uses the fatal guard. HIR reads that from the registered contract,
+never from the function name.
 
 Keep the shared finite guard. The later `abs` error slot belongs to signed
 minimum overflow. Do not add a recoverable error slot to model a finite guard.
@@ -115,6 +119,44 @@ The shared Core evaluator is available. Math folding still needs an accepted com
 contract for exact F64 semantics and numeric failure. An eligible scalar signature alone does not settle
 that contract. Add no Math-local interpreter, callback registry, package-name dispatch or
 placeholder evaluator metadata.
+
+## Why only `fast_hypot` has a fast counterpart
+
+Five candidates were measured before any row was registered: `fast_sqrt`, `fast_log`, `fast_exp`,
+`fast_pow` and `fast_hypot`. Node 24.21.0 ran real release JavaScript on an Apple M1 Pro, with one
+form per process and at least seven repeats. Values are median nanoseconds per successful scalar
+call. The trap-only forms rewrote emitted callers, because no fast row existed yet. The shipped
+`fast_hypot` later confirmed them: 38.1 in both caller kinds, against 45.3 and 34.7 for `hypot`.
+
+| Operation | Regular, no error slot | Regular, `Error!` caller | Trap-only, `Error!` caller |
+|---|---|---|---|
+| `sqrt` | 12.7 | 12.6 | 12.6 |
+| `log` | 21.0 | 21.0 | 21.1 |
+| `exp` | 22.7 | 23.3 | 23.0 |
+| `pow` | 58.8 | 45.9 | 58.8 |
+| `hypot`, sequential when trap-only | 45.2 | 34.8 | 38.2 |
+
+- The first four would call the same host function. In a caller without an error slot their emitted
+  JavaScript is identical to the regular call. Trap-only delivery made none of them faster, so a
+  second name had no reason to exist.
+- `pow` and `hypot` run slower without an error slot. In the traced `pow` run V8 inlined
+  `__moth_numeric_trap` but not `__moth_float_validate`. That cost belongs to the shared trap path and
+  is in `docs/bug-reports.md`.
+- `fast_hypot` has a different algorithm and contract. Alone, with every finite check, it took 3.5
+  against 11.3 for `Math.hypot`. In a caller without an error slot it took 38.2 against 45.2. In an
+  `Error!` caller it was about 10% slower than regular `hypot`. Loop results changed direction
+  between runs. The name therefore promises a contract, not a speedup.
+- Source can write the same sequence as `sqrt(x * x + y * y)` under `$fast_math`. That took 92.1,
+  because each step passes through separate Moth storage and a separate call.
+- Over 100,000 ordinary samples the sequential form's worst error was 1.07 ulp, against 1.80 for
+  `Math.hypot`. It can lose precision once a square is subnormal, reaches zero for smaller operands
+  and traps once a square or the sum overflows.
+- Release text for the measured `Error!` caller fell from 570 to 374 bytes and grew from 326 to 352
+  without an error slot. The helper adds 460 bytes. Like every other runtime helper it is emitted at
+  most once per JavaScript module, because linked modules carry isolated preludes.
+
+Reconsider an omitted name only if it gains a material measured advantage or a different accepted
+algorithm or numerical contract.
 
 ## Design rationale worth preserving
 

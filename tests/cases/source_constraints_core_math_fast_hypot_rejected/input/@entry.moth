@@ -1,0 +1,53 @@
+@core/math fast_hypot, hypot
+@core/math fast_hypot as quick_distance
+@core/math as math
+@facade distance
+
+direct {
+    must NOT_USE_FAST_MATH,
+    x F64, y F64 -> F64
+:
+    return fast_hypot(x, y)
+}
+
+private_distance {
+    x F64, y F64 -> F64
+:
+    return distance(x, y)
+}
+
+transitive {
+    must NOT_USE_FAST_MATH,
+    x F64, y F64 -> F64
+:
+    return private_distance(x, y)
+}
+
+strict {
+    must NOT_FAIL,
+    x F64, y F64 -> F64
+:
+    return fast_hypot(x, y)
+}
+
+$fast_math
+regular {
+    must NOT_USE_FAST_MATH,
+    x F64, y F64 -> F64
+:
+    return hypot(x, y)
+}
+
+aliased {
+    must NOT_USE_FAST_MATH,
+    x F64, y F64 -> F64
+:
+    return quick_distance(x, y)
+}
+
+namespaced {
+    must NOT_USE_FAST_MATH,
+    x F64, y F64 -> F64
+:
+    return math.fast_hypot(x, y)
+}

@@ -2634,33 +2634,44 @@ fn trusted_numeric_registration_preserves_the_registered_contract() {
 }
 
 #[test]
-fn core_math_registers_total_ordinary_contracts_for_every_f64_function() {
+fn core_math_registers_ordinary_and_fast_f64_contracts() {
     use crate::compiler_frontend::external_packages::trusted_numeric_contract;
 
     let mut registry = ExternalPackageRegistry::default();
     crate::builder_surface::core_packages::register_core_math_package(&mut registry);
 
-    let mut count = 0usize;
-    for (_, definition) in registry.functions() {
-        assert_eq!(
-            definition.numeric_contract,
-            trusted_numeric_contract(false, false, false),
-            "Core Math `{}` must certify ordinary semantics, no trap and no error channel",
-            definition.name
-        );
+    let (fast_hypot, fast_definition) = registry
+        .resolve_package_function("@core/math", "fast_hypot")
+        .expect("Core Math must register fast_hypot");
+    let float = ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::F64));
+    assert_eq!(
+        fast_definition.numeric_contract,
+        trusted_numeric_contract(true, true, false)
+    );
+    assert_eq!(fast_definition.parameters.len(), 2);
+    for parameter in &fast_definition.parameters {
+        assert_eq!(parameter.language_type, float);
+        assert_eq!(parameter.access_kind, ExternalAccessKind::Shared);
+    }
+
+    let mut ordinary_count = 0;
+    for (id, definition) in registry.functions() {
+        if id != fast_hypot {
+            assert_eq!(
+                definition.numeric_contract,
+                trusted_numeric_contract(false, false, false),
+                "Core Math `{}` must certify ordinary semantics, no trap and no error channel",
+                definition.name
+            );
+            ordinary_count += 1;
+        }
         let returns = ordinary_returns(definition);
         assert_eq!(returns.success.len(), 1);
         assert!(returns.error.is_none());
-        assert_eq!(
-            returns.success[0].value_type,
-            ExternalSignatureType::Abi(ExternalAbiType::Fixed(FixedScalar::F64))
-        );
-        count += 1;
+        assert_eq!(returns.success[0].value_type, float);
+        assert_eq!(returns.success[0].alias, ExternalReturnAlias::Fresh);
     }
-    assert_eq!(
-        count, 31,
-        "every registered Core Math function must be checked"
-    );
+    assert_eq!(ordinary_count, 31);
 }
 
 #[test]

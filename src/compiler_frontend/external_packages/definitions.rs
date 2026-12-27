@@ -33,7 +33,8 @@ pub enum ExternalNumericContract {
 /// The three numeric facts a trusted external callable contract may certify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrustedExternalNumericContract {
-    /// Whether the callable selects fast numeric semantics internally.
+    /// Whether the callable selects fast numeric semantics. Its successful external float
+    /// results trap on non-finite values at the caller's validation boundary.
     pub uses_fast_semantics: bool,
     /// Whether the callable can execute a Moth semantic trap.
     pub may_trap: bool,

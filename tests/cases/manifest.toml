@@ -12959,6 +12959,20 @@ contract = "language.dependencies.core_math_float_boundary_validation"
 role = "primary"
 
 [[case]]
+id = "core_math_fast_hypot"
+path = "core_math_fast_hypot"
+tags = ["integration", "math", "numeric", "dependencies", "js-backend"]
+contract = "language.dependencies.core_math_fast_hypot_acceptance"
+role = "primary"
+
+[[case]]
+id = "core_math_fast_hypot_trap"
+path = "core_math_fast_hypot_trap"
+tags = ["integration", "math", "numeric", "runtime", "js-backend"]
+contract = "language.dependencies.core_math_fast_hypot_trap_bypasses_catch"
+role = "primary"
+
+[[case]]
 id = "core_math_old_std_namespace_rejected"
 path = "core_math_old_std_namespace_rejected"
 tags = ["integration", "math", "dependencies", "diagnostics"]
@@ -13780,7 +13794,7 @@ role = "boundary"
 [[case]]
 id = "core_time_unused_wasm_wrapper_success"
 path = "core_time_unused_wasm_wrapper_success"
-tags = ["integration", "language", "external-packages", "core-packages", "time", "wasm", "reachability", "js"]
+tags = ["integration", "language", "external-packages", "core-packages", "time", "math", "wasm", "reachability", "js"]
 contract = "backend.html_wasm.unreachable_core_time_ignored"
 role = "backend"
 
@@ -24457,6 +24471,13 @@ id = "source_constraints_core_math_trusted_rejected"
 path = "source_constraints_core_math_trusted_rejected"
 tags = ["integration", "directives", "numeric", "diagnostics", "constraints", "external", "trusted-contracts"]
 contract = "language.directives.core_math_trust_still_requires_caller_float_validation"
+role = "primary"
+
+[[case]]
+id = "source_constraints_core_math_fast_hypot_rejected"
+path = "source_constraints_core_math_fast_hypot_rejected"
+tags = ["integration", "math", "directives", "numeric", "diagnostics", "constraints", "external", "trusted-contracts"]
+contract = "language.directives.core_math_fast_hypot_rejects_fast_use_and_traps"
 role = "primary"
 
 [[case]]

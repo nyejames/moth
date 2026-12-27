@@ -228,6 +228,12 @@ The other functions keep their `F64` signatures.
     ]
 
     [td:
+        [: `fast_hypot(x, y)`]
+        [: `F64, F64`]
+        [: `F64`]
+    ]
+
+    [td:
         [: `expm1(x)`]
         [: `F64`]
         [: `F64`]
@@ -292,7 +298,8 @@ This guard adds no recoverable adapter for a foreign implementation that throws
 unexpectedly or otherwise violates its declared value contract.
 
 Authored safety-catch eligibility does not manufacture a recoverable failure
-or make this fatal integrity guard catchable.
+or make this fatal integrity guard catchable. `fast_hypot` never uses the
+`Error!` route. See @./#math-fast-hypot (Fast hypotenuse).
 
 ### Numerical contract
 
@@ -332,7 +339,7 @@ The sign of a zero result is not part of this contract.
 
 A result too small to be a normal `F64` stays finite. It becomes a
 subnormal value or zero and never fails the finite boundary. Which of the
-two occurs is unspecified.
+two occurs is unspecified, except for `fast_hypot`.
 
 Transcendental results are approximations with target-defined accuracy, so
 comparisons use a tolerance. These identities are exact: `exp(0)` is `1`,
@@ -341,6 +348,47 @@ An approximating function may still round when its mathematical result is
 exactly representable, so a result that happens to be a whole number is not
 guaranteed exact: `hypot(20, 99)` need not be exactly `101`. Every constant is
 the nearest `F64` to its mathematical value.
+
+[$html:<h3 id="math-fast-hypot">Fast hypotenuse</h3>]
+
+Use `fast_hypot` when both squares and their sum fit in `F64`, losing very
+small values is acceptable and a failed calculation should end the program.
+
+[codeblock, $code "moth":
+    @core/math fast_hypot
+
+    distance = fast_hypot(3.0, 4.0)
+]
+
+`fast_hypot(x, y)` evaluates each argument once in call order, then
+calculates these steps in order:
+
+- `x * x`
+- `y * y`
+- the sum of both squares
+- the square root of that sum
+
+Each step rounds to `F64`. No step is reassociated, fused with another or
+rescaled. A non-finite step stops the program with a semantic trap. An
+enclosing `Error!` function doesn't return it and `catch` doesn't recover it.
+The name alone selects this behaviour, with or without `$fast_math` on the
+caller. Regular functions such as `hypot` keep their ordinary failure
+delivery inside a `$fast_math` body.
+
+The two functions differ at the edges of the range:
+
+- `hypot(1e200, 1e200)` returns a finite result. `fast_hypot(1e200, 1e200)`
+  traps because the first square overflows.
+- `fast_hypot` can lose precision when a square is subnormal. That starts
+  when an operand's magnitude falls below about `1.5e-154`.
+- `fast_hypot(1e-200, 1e-200)` returns zero because both squares round to
+  zero.
+
+A function that reaches `fast_hypot` can't satisfy `must NOT_USE_FAST_MATH`
+or `must NOT_FAIL`. See @../../../directives/#constraints (Constraints).
+
+The name describes the shorter calculation, not a speed guarantee. Measure
+both functions in the program that needs them.
 
 ### Access and return contracts
 

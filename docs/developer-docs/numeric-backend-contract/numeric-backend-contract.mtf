@@ -259,10 +259,13 @@ fast use and trap hazards, and reports an unknown-evidence leaf. Trust is
 registered per callable on `ExternalFunctionDef`, Core-origin only and validated
 like const evaluation. A package or function name never supplies trust.
 
-Core Math's registered contract uses ordinary semantics, has no
-provider-internal trap and has no recoverable error channel. A caller-side
-float validation of a returned value remains a trap hazard for `must NOT_FAIL`.
-Unclassified provider callables default to unknown.
+Regular Core Math functions use ordinary semantics, have no provider-internal
+trap and have no recoverable error channel. A caller-side float validation of a
+returned value remains a trap hazard for `must NOT_FAIL`. `fast_hypot` registers
+fast semantics and a provider trap. A trusted contract with fast semantics makes
+HIR emit that caller-side validation in fatal mode, so no handler, `Error!`
+function or private lane recovers it. An `Error` the callee itself returns stays
+recoverable. Unclassified provider callables default to unknown.
 
 A trusted contract records `uses_fast_semantics`, `may_trap` and `may_fail` for
 one callable. `may_trap` means a reachable Moth semantic trap in the provider
@@ -281,9 +284,15 @@ Core classification is:
     ]
     [td:
         [: `@core/math`]
-        [: every registered F64 function]
+        [: every registered F64 function except `fast_hypot`]
         [: false, false, false]
         [: JS `Math` inline expressions cannot raise a Moth trap or return an error. Caller-side float validation stays separate.]
+    ]
+    [td:
+        [: `@core/math`]
+        [: `fast_hypot`]
+        [: true, true, false]
+        [: The helper traps when either square or their sum is non-finite. It returns no error.]
     ]
     [td:
         [: `@core/io`]

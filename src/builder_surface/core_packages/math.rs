@@ -7,15 +7,27 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantValue, ExternalFunctionLowerings, ExternalFunctionSpec,
-    ExternalJsLowering, ExternalParameter, ExternalSuspension, external_success_returns,
-    trusted_numeric_contract,
+    ExternalJsLowering, ExternalNumericContract, ExternalParameter, ExternalSuspension,
+    external_success_returns, trusted_numeric_contract,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 struct MathFunctionSpec {
     name: &'static str,
-    js_lowering: &'static str,
+    js_lowering: ExternalJsLowering,
     parameter_count: usize,
+    numeric_contract: ExternalNumericContract,
+}
+
+impl MathFunctionSpec {
+    fn inline(name: &'static str, expression: &str, parameter_count: usize) -> Self {
+        Self {
+            name,
+            js_lowering: ExternalJsLowering::InlineExpression(expression.to_owned()),
+            parameter_count,
+            numeric_contract: trusted_numeric_contract(false, false, false),
+        }
+    }
 }
 
 pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
@@ -29,160 +41,42 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
     };
 
     let math_functions = [
+        MathFunctionSpec::inline("sin", "Math.sin(#0)", 1),
+        MathFunctionSpec::inline("cos", "Math.cos(#0)", 1),
+        MathFunctionSpec::inline("tan", "Math.tan(#0)", 1),
+        MathFunctionSpec::inline("atan2", "Math.atan2(#0, #1)", 2), // y, x
+        MathFunctionSpec::inline("log", "Math.log(#0)", 1),
+        MathFunctionSpec::inline("log2", "Math.log2(#0)", 1),
+        MathFunctionSpec::inline("log10", "Math.log10(#0)", 1),
+        MathFunctionSpec::inline("exp", "Math.exp(#0)", 1),
+        MathFunctionSpec::inline("pow", "Math.pow(#0, #1)", 2), // base, exponent
+        MathFunctionSpec::inline("sqrt", "Math.sqrt(#0)", 1),
+        MathFunctionSpec::inline("abs", "Math.abs(#0)", 1),
+        MathFunctionSpec::inline("floor", "Math.floor(#0)", 1),
+        MathFunctionSpec::inline("ceil", "Math.ceil(#0)", 1),
+        MathFunctionSpec::inline("round", "Math.round(#0)", 1),
+        MathFunctionSpec::inline("trunc", "Math.trunc(#0)", 1),
+        MathFunctionSpec::inline("min", "Math.min(#0, #1)", 2),
+        MathFunctionSpec::inline("max", "Math.max(#0, #1)", 2),
+        MathFunctionSpec::inline("clamp", "Math.min(Math.max(#0, #1), #2)", 3), // x, min, max
+        MathFunctionSpec::inline("asin", "Math.asin(#0)", 1),
+        MathFunctionSpec::inline("acos", "Math.acos(#0)", 1),
+        MathFunctionSpec::inline("atan", "Math.atan(#0)", 1),
+        MathFunctionSpec::inline("cbrt", "Math.cbrt(#0)", 1),
+        MathFunctionSpec::inline("hypot", "Math.hypot(#0, #1)", 2),
+        MathFunctionSpec::inline("expm1", "Math.expm1(#0)", 1),
+        MathFunctionSpec::inline("log1p", "Math.log1p(#0)", 1),
+        MathFunctionSpec::inline("sinh", "Math.sinh(#0)", 1),
+        MathFunctionSpec::inline("cosh", "Math.cosh(#0)", 1),
+        MathFunctionSpec::inline("tanh", "Math.tanh(#0)", 1),
+        MathFunctionSpec::inline("asinh", "Math.asinh(#0)", 1),
+        MathFunctionSpec::inline("acosh", "Math.acosh(#0)", 1),
+        MathFunctionSpec::inline("atanh", "Math.atanh(#0)", 1),
         MathFunctionSpec {
-            name: "sin",
-            js_lowering: "Math.sin(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "cos",
-            js_lowering: "Math.cos(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "tan",
-            js_lowering: "Math.tan(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "atan2",
-            js_lowering: "Math.atan2(#0, #1)",
-            parameter_count: 2, // y, x
-        },
-        MathFunctionSpec {
-            name: "log",
-            js_lowering: "Math.log(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "log2",
-            js_lowering: "Math.log2(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "log10",
-            js_lowering: "Math.log10(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "exp",
-            js_lowering: "Math.exp(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "pow",
-            js_lowering: "Math.pow(#0, #1)",
-            parameter_count: 2, // base, exponent
-        },
-        MathFunctionSpec {
-            name: "sqrt",
-            js_lowering: "Math.sqrt(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "abs",
-            js_lowering: "Math.abs(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "floor",
-            js_lowering: "Math.floor(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "ceil",
-            js_lowering: "Math.ceil(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "round",
-            js_lowering: "Math.round(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "trunc",
-            js_lowering: "Math.trunc(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "min",
-            js_lowering: "Math.min(#0, #1)",
-            parameter_count: 2, // a, b
-        },
-        MathFunctionSpec {
-            name: "max",
-            js_lowering: "Math.max(#0, #1)",
-            parameter_count: 2, // a, b
-        },
-        MathFunctionSpec {
-            name: "clamp",
-            js_lowering: "Math.min(Math.max(#0, #1), #2)",
-            parameter_count: 3, // x, min, max
-        },
-        MathFunctionSpec {
-            name: "asin",
-            js_lowering: "Math.asin(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "acos",
-            js_lowering: "Math.acos(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "atan",
-            js_lowering: "Math.atan(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "cbrt",
-            js_lowering: "Math.cbrt(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "hypot",
-            js_lowering: "Math.hypot(#0, #1)",
-            parameter_count: 2, // x, y
-        },
-        MathFunctionSpec {
-            name: "expm1",
-            js_lowering: "Math.expm1(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "log1p",
-            js_lowering: "Math.log1p(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "sinh",
-            js_lowering: "Math.sinh(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "cosh",
-            js_lowering: "Math.cosh(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "tanh",
-            js_lowering: "Math.tanh(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "asinh",
-            js_lowering: "Math.asinh(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "acosh",
-            js_lowering: "Math.acosh(#0)",
-            parameter_count: 1, // x
-        },
-        MathFunctionSpec {
-            name: "atanh",
-            js_lowering: "Math.atanh(#0)",
-            parameter_count: 1, // x
+            name: "fast_hypot",
+            js_lowering: ExternalJsLowering::RuntimeFunction("__moth_math_fast_hypot".to_owned()),
+            parameter_count: 2,
+            numeric_contract: trusted_numeric_contract(true, true, false),
         },
     ];
 
@@ -205,16 +99,12 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
                         None,
                     ),
                     const_eval: None,
-                    // Every callable in this table takes F64 parameters and returns one F64, and
-                    // its JS `Math.*` lowering is total with no recoverable error channel. A
-                    // future callable that differs must state its own contract instead of relying
-                    // on this loop. Caller-side float validation remains a separate hazard.
-                    numeric_contract: trusted_numeric_contract(false, false, false),
+                    // The provider's contract describes the callable, not the separate
+                    // caller-side validation of its F64 result.
+                    numeric_contract: function.numeric_contract,
                     suspension: ExternalSuspension::Never,
                     lowerings: ExternalFunctionLowerings {
-                        js: Some(ExternalJsLowering::InlineExpression(
-                            function.js_lowering.to_owned(),
-                        )),
+                        js: Some(function.js_lowering),
                     },
                 },
             )

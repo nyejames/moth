@@ -13,6 +13,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::{
     NumericOperator, NumericSemantics, numeric_operation_cannot_fail,
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
+use crate::compiler_frontend::external_packages::{ExternalFunctionId, ExternalNumericContract};
 use crate::compiler_frontend::hir::expression_store::HirConstructionFailure;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, ValueKind};
 use crate::compiler_frontend::hir::hir_builder::HirBuilder;
@@ -32,6 +33,15 @@ use crate::compiler_frontend::source::SourceSpan;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 use super::fallible::EmittedFallibleResults;
+
+/// Delivery for a successful external float result, independent of the callee's error slot.
+#[derive(Clone, Copy)]
+pub(super) enum ExternalFloatValidation {
+    /// Follows the enclosing function: a builtin `Error!` slot recovers the failure.
+    EnclosingLane,
+    /// Always traps, because the callee's trusted contract uses fast semantics.
+    Fatal,
+}
 
 impl<'a> HirBuilder<'a> {
     /// Realises only the conversion retained by AST resolution. Exact integer
@@ -285,6 +295,41 @@ impl<'a> HirBuilder<'a> {
         self.lower_numeric_results_to_success_value(results, span)
     }
 
+    pub(super) fn external_float_validation(
+        &self,
+        id: ExternalFunctionId,
+    ) -> Result<ExternalFloatValidation, HirConstructionFailure> {
+        let external_packages = self.external_packages.ok_or_else(|| {
+            InfrastructureFailure::hir_transformation("HIR lowering has no external registry")
+        })?;
+        let definition = external_packages.get_function_by_id(id).ok_or_else(|| {
+            InfrastructureFailure::hir_transformation(format!(
+                "HIR lowering has no external function definition for {id:?}"
+            ))
+        })?;
+        Ok(match definition.numeric_contract {
+            ExternalNumericContract::Trusted(contract) if contract.uses_fast_semantics => {
+                ExternalFloatValidation::Fatal
+            }
+            _ => ExternalFloatValidation::EnclosingLane,
+        })
+    }
+
+    pub(super) fn emit_external_float_validation(
+        &mut self,
+        source: HirValueId,
+        validation: ExternalFloatValidation,
+        span: &Option<SourceSpan>,
+    ) -> Result<HirValueId, HirConstructionFailure> {
+        match validation {
+            ExternalFloatValidation::EnclosingLane => self.emit_validated_float_value(source, span),
+            // Fast external validation must not join a catch or the caller's error lane.
+            ExternalFloatValidation::Fatal => {
+                self.emit_trapping_validated_float_value(source, NumericFailureMode::Fatal, span)
+            }
+        }
+    }
+
     /// Validates an external/backend-boundary binary float before ordinary Moth code observes it.
     ///
     /// The source row owns the exact result precision. Only successful external values
@@ -294,12 +339,11 @@ impl<'a> HirBuilder<'a> {
         source: HirValueId,
         span: &Option<SourceSpan>,
     ) -> Result<HirValueId, HirConstructionFailure> {
-        let recoverable = self.float_integrity_failure_is_recoverable()?;
-        let float_type = self.module.expressions.expression(source).ty;
-        if recoverable {
+        if self.float_integrity_failure_is_recoverable()? {
+            let float_type = self.module.expressions.expression(source).ty;
             self.emit_recoverable_validated_float_value(source, float_type, span)
         } else {
-            self.emit_trapping_validated_float_value(source, float_type, span)
+            self.emit_trapping_validated_float_value(source, NumericFailureMode::Trap, span)
         }
     }
 
@@ -307,11 +351,12 @@ impl<'a> HirBuilder<'a> {
     fn emit_trapping_validated_float_value(
         &mut self,
         source: HirValueId,
-        float_type: TypeId,
+        failure_mode: NumericFailureMode,
         span: &Option<SourceSpan>,
     ) -> Result<HirValueId, HirConstructionFailure> {
+        let float_type = self.module.expressions.expression(source).ty;
         let result_local = self.allocate_temp_local(float_type, None)?;
-        self.emit_validate_float_statement(source, NumericFailureMode::Trap, result_local, span)?;
+        self.emit_validate_float_statement(source, failure_mode, result_local, span)?;
 
         let region = self.current_region_or_error()?;
         let no_span = None;

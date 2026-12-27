@@ -298,6 +298,7 @@ Flow: [CLI](crates/moth-cli/src/) → [projects](src/projects/) → [build_syste
     - [runtime/numeric.rs](src/backends/js/runtime/numeric.rs): demand-emitted numeric helpers, including explicit-precision external binary-float validation with carrier rejection before rounding.
     - [runtime](src/backends/js/runtime/): helpers for strings/maps/casts.
         - [float_power.js](src/backends/js/runtime/float_power.js): demand-emitted fdlibm binary64 power shared by checked Float32/Float64 operations.
+    - [package_bindings/core](src/backends/js/package_bindings/core/mod.rs): demand-emitted Core package helpers and their first-party inventory. [math.rs](src/backends/js/package_bindings/core/math.rs) holds the sequential `fast_hypot` body.
 - [Wasm backend](src/backends/wasm/): experimental core Wasm. kw — HIR→LIR, linear memory, emit.
     - [backend.rs](src/backends/wasm/backend.rs): Wasm backend driver and request handling.
     - [hir_to_lir](src/backends/wasm/hir_to_lir/): semantic lowering to Wasm LIR.
