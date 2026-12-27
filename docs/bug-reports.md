@@ -6,10 +6,6 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
-### Benchmark launcher ignores Cargo's target directory
-
-- Confirmed: with `CARGO_TARGET_DIR` pointing to a shared target, `just validate-full` builds the release compiler there but `xtask/src/compiler_binary.rs` looks for `target/release/moth` under the worktree and reports a missing binary. Use Cargo's resolved executable path for launch and check the profiling path too.
-
 ### Trapping float validation allocates a result carrier
 
 - Measured during Core Math work on Node 24.21.0. A no-slot caller emits `__moth_numeric_trap(__moth_float_validate(value, 64))`. In the traced `pow` run V8 inlined `__moth_numeric_trap` but not `__moth_float_validate`, so the carrier probably escapes. Regular `pow` takes 58.8 ns there against 45.9 ns in an `Error!` caller. `hypot` takes 45.2 against 34.8.

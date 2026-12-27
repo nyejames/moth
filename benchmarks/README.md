@@ -24,6 +24,8 @@ just bench-data-layout
 
 `just bench-validate` preflights every case without measuring it. Use this when you only need to check the benchmark inventory and execution contracts.
 
+CLI benchmarks and profiling launch the executable Cargo reports for that build. This respects `CARGO_TARGET_DIR`, Cargo's `build.target-dir` and `build.target` settings and the target's executable suffix. Select a single runnable target. Keep build output outside the worktree or in a Git-ignored directory so it doesn't trip the unchanged-worktree check.
+
 `just bench-scaling` runs only the cases named by the manifest's scaling series and reports the fitted growth exponent of each. It answers a question the other modes cannot: not "did this change" but "how does this grow". See **Scaling Series** below.
 
 `just bench-check` runs the full end-to-end CLI suite without writing local history or tracked summaries.
@@ -461,7 +463,7 @@ just profile <filter>         # named filter: terse, normal, deep, raw-index
 just profile-case <case-id> [filter]     # profile one manifest case ID
 just profile-symbolicated [filter]       # request Samply presymbolication
 just profile-case-symbolicated <case-id> [filter] # request presymbolication for one case
-just profile-build            # build the profiling binary (target/profiling/moth)
+just profile-build            # build the profiling binary without running Samply
 ```
 
 Run `just bench-report` first to identify which case and stage are worth profiling.
@@ -625,16 +627,16 @@ The Samply pass provides call-stack evidence.
 
 ### Profiling binary
 
-The profiling binary is built to `target/profiling/moth` using
-`just profile-build`. It uses release settings with full debug info and
+`just profile-build` builds the profiling binary (`target/profiling/moth` by
+default on Unix). It uses release settings with full debug info and
 `detailed_timers` for verbose timing evidence. `detailed_timers` no longer
 enables high-volume counters by itself. Profile runs prepare symbol directories
 for the profiling binary where available. On macOS the xtask path also tries to
-materialize `target/profiling/moth.dSYM` with `dsymutil` and reports whether its
+create a `.dSYM` bundle beside the executable with `dsymutil` and reports whether its
 UUID matches the binary when `dwarfdump` is available. Do not commit the binary
 or `.dSYM` bundle.
 
-A profiling run whose hot functions came back as raw addresses fails the command. Artifacts are still written, because they are what a symbolication problem is diagnosed from, but the run reports no attribution and must not be read as if it had. On macOS, `sample <pid>` against `target/profiling/moth` symbolicates this binary correctly and is the working fallback; it attaches by process name, so it needs a workload that runs long enough to catch.
+A profiling run whose hot functions came back as raw addresses fails the command. Artifacts are still written, because they are what a symbolication problem is diagnosed from, but the run reports no attribution and must not be read as if it had. On macOS, use `sample <pid>` with the profiling binary shown in the smoke diagnostic and a workload that runs long enough to attach to.
 
 `--presymbolicate` remains an explicit profiling option. Use `just profile-symbolicated` or `just profile-case-symbolicated <case-id>` when a normal profile reports raw-address function names. xtask maps that request to the Samply flag supported by the installed CLI (`--presymbolicate` or `--unstable-presymbolicate`) and warns when neither flag is available.
 

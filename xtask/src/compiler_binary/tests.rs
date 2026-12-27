@@ -1,97 +1,78 @@
+//! Cargo artifact selection and symbol lookup for benchmark compiler builds.
+
 use super::*;
-use std::path::{Path, PathBuf};
-
-// ----------------------------
-//  Release compiler path
-// ----------------------------
+use serde_json::json;
+use std::fs;
 
 #[test]
-fn release_compiler_path_without_suffix_uses_unix_name() {
-    assert_eq!(release_compiler_path(""), Path::new("target/release/moth"));
-}
+fn selects_the_fresh_moth_binary_among_other_build_messages() {
+    let target = tempfile::tempdir().unwrap();
+    let release = target.path().join("custom output/release");
+    fs::create_dir_all(&release).unwrap();
+    let binary = release.join("moth");
+    fs::write(&binary, []).unwrap();
 
-#[test]
-fn release_compiler_path_with_suffix_uses_platform_extension() {
-    assert_eq!(
-        release_compiler_path(".exe"),
-        Path::new("target/release/moth.exe")
+    let messages = format!(
+        r#"build tool output
+{{"stage":"rustc"}}
+{{"reason":"compiler-artifact","target":{{"name":"moth","kind":["lib"]}},"executable":null}}
+{{"reason":"compiler-artifact","target":{{"name":"other","kind":["bin"]}},"executable":"other"}}
+{{"reason":"compiler-artifact","target":{{"name":"moth","kind":["bin"]}},"executable":{},"fresh":true}}
+{{"reason":"compiler-artifact","target":{{"name":"moth","kind":["example"]}},"executable":"example"}}
+{{"reason":"build-finished","success":true}}"#,
+        json!(binary)
     );
+
+    assert_eq!(compiler_executable(messages.as_bytes()).unwrap(), binary);
 }
 
-// ----------------------------
-//  Profiling compiler path
-// ----------------------------
-
 #[test]
-fn profiling_compiler_path_without_suffix_uses_unix_name() {
+fn profiling_symbol_search_follows_the_target_and_executable_suffix() {
+    let target = tempfile::tempdir().unwrap();
+    let profile = target
+        .path()
+        .join("configured/x86_64-pc-windows-msvc/profiling");
+    let binary = profile.join("moth.exe");
+    let bundle = profile.join("moth.exe.dSYM");
+    let dwarf = bundle.join("Contents/Resources/DWARF");
+    fs::create_dir_all(&dwarf).unwrap();
+    fs::write(&binary, []).unwrap();
+
+    let artifact = json!({
+        "reason": "compiler-artifact",
+        "target": {"name": "moth", "kind": ["bin"]},
+        "filenames": [profile.join("moth.pdb"), binary],
+        "executable": binary,
+    });
+    let path = compiler_executable(artifact.to_string().as_bytes()).unwrap();
+    assert_eq!(path, binary);
     assert_eq!(
-        profiling_compiler_path(""),
-        Path::new("target/profiling/moth")
-    );
-}
-
-#[test]
-fn profiling_compiler_path_with_suffix_uses_platform_extension() {
-    assert_eq!(
-        profiling_compiler_path(".exe"),
-        Path::new("target/profiling/moth.exe")
-    );
-}
-
-// ----------------------------
-//  CompilerBinary wrapper
-// ----------------------------
-
-#[test]
-fn compiler_binary_exposes_borrowed_path() {
-    let binary = CompilerBinary {
-        path: PathBuf::from("target/release/moth.exe"),
-        symbol_dirs: Vec::new(),
-        profiling_symbols: None,
-    };
-
-    assert_eq!(binary.as_path(), Path::new("target/release/moth.exe"));
-}
-
-#[test]
-fn compiler_binary_clones_release_path() {
-    let binary = CompilerBinary {
-        path: PathBuf::from("target/release/moth"),
-        symbol_dirs: Vec::new(),
-        profiling_symbols: None,
-    };
-    let cloned = binary.clone();
-
-    assert_eq!(binary.as_path(), cloned.as_path());
-}
-
-#[test]
-fn compiler_binary_clones_profiling_path() {
-    let binary = CompilerBinary {
-        path: PathBuf::from("target/profiling/moth"),
-        symbol_dirs: vec![PathBuf::from("target/profiling")],
-        profiling_symbols: Some(ProfilingSymbolDiagnostics {
-            debug_info_setting: "debug = true",
-            dsym_path: PathBuf::from("target/profiling/moth.dSYM"),
-            dsym_uuid_match: DsymUuidMatch::Unknown,
-        }),
-    };
-    let cloned = binary.clone();
-
-    assert_eq!(binary.as_path(), cloned.as_path());
-    assert_eq!(binary.symbol_dirs, cloned.symbol_dirs);
-    assert_eq!(
-        cloned.profiling_symbols.unwrap().debug_info_setting,
-        "debug = true"
+        candidate_symbol_dirs_for_binary(&path, &path.with_added_extension("dSYM")),
+        [profile, bundle, dwarf]
     );
 }
 
 #[test]
-fn dsym_bundle_path_uses_binary_file_name() {
-    assert_eq!(
-        dsym_bundle_path(Path::new("target/profiling/moth")),
-        Path::new("target/profiling/moth.dSYM")
-    );
+fn missing_executable_record_never_falls_back_to_filenames() {
+    let target = tempfile::tempdir().unwrap();
+    let stale = target.path().join("moth");
+    fs::write(&stale, []).unwrap();
+    let artifact = json!({
+        "reason": "compiler-artifact",
+        "target": {"name": "moth", "kind": ["bin"]},
+        "filenames": [stale],
+        "executable": null,
+    });
+    let error = compiler_executable(artifact.to_string().as_bytes()).unwrap_err();
+    assert!(error.contains("did not report an executable"), "{error}");
+}
+
+#[test]
+fn refuses_to_guess_between_multiple_build_targets() {
+    let messages = br#"{"reason":"compiler-artifact","target":{"name":"moth","kind":["bin"]},"executable":"one/release/moth"}
+{"reason":"compiler-artifact","target":{"name":"moth","kind":["bin"]},"executable":"two/release/moth"}"#;
+    let error = compiler_executable(messages).unwrap_err();
+    assert!(error.contains("multiple moth executables"), "{error}");
 }
 
 #[test]

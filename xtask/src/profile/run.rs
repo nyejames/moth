@@ -414,9 +414,8 @@ fn fail_on_unsymbolicated_cases(
          The artifacts above are kept for diagnosing the symbolication itself.\n\
          Remedies, in order: retry with 'just profile-symbolicated' or \n\
          'just profile-case-symbolicated <case-id>'; confirm the dSYM UUID line in the smoke \n\
-         diagnostic above matches the binary; on macOS fall back to 'sample <pid>' against \n\
-         target/profiling/moth, which symbolicates this binary correctly but needs a workload \n\
-         that runs long enough to attach to.",
+         diagnostic above matches the binary; on macOS use 'sample <pid>' with the profiling \n\
+         binary shown above and a workload that runs long enough to attach to.",
         unsymbolicated.len(),
         unsymbolicated.join(", ")
     ))
@@ -436,8 +435,6 @@ pub(crate) fn collect_profile_run(
     profiling_binary: &CompilerBinary,
     samply_capabilities: &SamplyRecordCapabilities,
 ) -> Result<CollectedProfileRun, String> {
-    let moth_path = profiling_binary.as_path().to_path_buf();
-    let symbol_dirs = profiling_binary.symbol_dirs.clone();
     let execution_context =
         BenchmarkExecutionContext::new(&prepared.manifest, profiling_binary.as_path(), workspace);
 
@@ -493,7 +490,7 @@ pub(crate) fn collect_profile_run(
 
         // Samply recording pass (stack samples for hotspot extraction).
         let samply_input = SamplyRunInput {
-            moth_path: moth_path.clone(),
+            moth_path: profiling_binary.path.clone(),
             current_directory: invocation.current_directory.clone(),
             command: invocation.command.as_str().to_owned(),
             args: invocation.args.clone(),
@@ -501,7 +498,7 @@ pub(crate) fn collect_profile_run(
             samply_rate_hz: options.samply_rate_hz,
             presymbolicate: options.presymbolicate,
             presymbolication_flag: samply_capabilities.presymbolication_flag,
-            symbol_dirs: symbol_dirs.clone(),
+            symbol_dirs: profiling_binary.symbol_dirs.clone(),
         };
 
         let samply_run = run_samply(&samply_input)?;
