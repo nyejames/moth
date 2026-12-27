@@ -101,7 +101,7 @@ fn snapshot_spelling_matches_live_for_every_shape() {
         (box_of_i32, "Box of I32"),
         (fixed_collection, "[3 I32]"),
         (open_collection, "[I32]"),
-        (map_type, "[String = I32]"),
+        (map_type, "[String -> I32]"),
         (option_type, "I32?"),
         (function_type, "{I32 -> Bool}"),
         (external_type, "External(7)"),
@@ -159,13 +159,13 @@ fn snapshot_spelling_matches_live_for_nested_combinations() {
         (higher_order, "{{I32 -> I32}, String -> Bool}"),
         (fallible, "{I32 -> Config, String!}"),
         (optional_collection, "[3 I32]?"),
-        (map_of_box, "[String = Box of I32]"),
+        (map_of_box, "[String -> Box of I32]"),
         (box_of_two, "Box of I32, String"),
         (collection_of_option, "[I32?]"),
         (fixed_collection_of_option, "[3 I32?]"),
         (
             dual_parameter_function,
-            "{Box of I32, [String = Box of I32] -> I32, Bool, String!}",
+            "{Box of I32, [String -> Box of I32] -> I32, Bool, String!}",
         ),
     ];
     assert_snapshot_spellings(&environment, &strings, paths.paths(), &cases);

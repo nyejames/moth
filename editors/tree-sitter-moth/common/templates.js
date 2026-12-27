@@ -77,7 +77,7 @@ function balancedRules(name) {
 const templateRules = {
     construction: $ => construction(choice(
         seq(optional(field("head", choice(
-            "=", $.map_entries,
+            "->", $.map_entries,
             alias($._slot_read_head, $.construction_head),
             alias($._whole_insert_head, $.construction_head),
             $.construction_head,

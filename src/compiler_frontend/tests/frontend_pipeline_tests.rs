@@ -3783,7 +3783,7 @@ fn deferred_catch_reports_propagation_before_incompatible_producers() {
 
 #[test]
 fn deferred_catch_labels_nested_producers_in_evaluation_order() {
-    for expression in ["outer(inner(n))", "[inner(n) = outer(n)]"] {
+    for expression in ["outer(inner(n))", "[inner(n) -> outer(n)]"] {
         let source = "Failure = (detail I32)\nOther = (other I32)\n\
         inner {n I32 -> I32, Failure!: return n }\n\
         outer {n I32 -> I32, Other!: return n }\n\
@@ -3830,7 +3830,7 @@ fn deferred_collection_catch_preserves_nested_typed_producer() {
     );
     project.ast();
 
-    for entries in ["load(n) = n", "n = load(n)"] {
+    for entries in ["load(n) -> n", "n -> load(n)"] {
         let mut map = failure_project(&format!(
             "Failure = (detail I32)\n\
              load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
@@ -5356,11 +5356,11 @@ fn implicit_failure_dormant_custom_error_generic_receiver_uses_closed_trait_requ
 fn implicit_failure_typed_map_catch_resolves_infallible_private_arguments_in_both_orders() {
     let helper = "key {value String  -> String:\n    return [:[value]]\n}\n";
     let caller = "recover {value String  -> I32:\n\
-                      set_values ~= [\"key\" = 1]\n\
+                      set_values ~= [\"key\" -> 1]\n\
                       ~set_values.set(key(value), 2) catch {\n    }\n\
-                      get_values = [\"key\" = 1]\n\
+                      get_values = [\"key\" -> 1]\n\
                       found = get_values.get(key(value)) catch then 0\n\
-                      remove_values ~= [\"key\" = 1]\n\
+                      remove_values ~= [\"key\" -> 1]\n\
                       removed = ~remove_values.remove(key(value)) catch then 0\n\
                       return removed\n}\n";
     for helper_first in [true, false] {
@@ -5381,7 +5381,7 @@ fn implicit_failure_typed_map_catch_recovers_failing_private_argument() {
     let mut project = failure_project(
         "key {value I32  -> I32:\n    return value * 2\n}\n\
          recover {value I32  -> I32:\n\
-             values = [0 = 1]\n    return values.get(key(value)) catch then 0\n}\n",
+             values = [0 -> 1]\n    return values.get(key(value)) catch then 0\n}\n",
     );
     let ast = project.ast();
     assert_catch_lowering_succeeds(&mut project, ast);

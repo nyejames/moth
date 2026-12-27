@@ -206,7 +206,7 @@ fn hidden_bracket_closer_bounds_head_lookahead_without_becoming_a_cursor_target(
     for tag in [
         TokenTag::TEMPLATE_HEAD,
         TokenTag::TEMPLATE_CLOSE,
-        TokenTag::ASSIGN,
+        TokenTag::ARROW,
     ] {
         builder.push_static(tag, LocalSpan::source_start()).unwrap();
     }
@@ -223,8 +223,8 @@ fn hidden_bracket_closer_bounds_head_lookahead_without_becoming_a_cursor_target(
     let mut clipped = AstCursor::from_source_sequence(&owner, sequence).unwrap();
     let head = classify_ast_bracket(&clipped);
     assert!(
-        head.direct_assignment.is_none(),
-        "the assignment belongs to the next segment"
+        head.map_arrow.is_none(),
+        "the arrow belongs to the next segment"
     );
     assert!(!head.is_empty);
     assert!(!clipped.skip_current_bracket().unwrap());
@@ -234,7 +234,7 @@ fn hidden_bracket_closer_bounds_head_lookahead_without_becoming_a_cursor_target(
         AstCursor::from_source_tokens(&owner, TokenRange::from_raw(source, 0, 3).unwrap()).unwrap();
     assert!(classify_ast_bracket(&whole).is_empty);
     assert!(whole.skip_current_bracket().unwrap());
-    assert_eq!(whole.current().unwrap().tag(), TokenTag::ASSIGN);
+    assert_eq!(whole.current().unwrap().tag(), TokenTag::ARROW);
 }
 
 #[test]

@@ -327,7 +327,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
         ])),
     ));
 
-    let map_value = r#"["if" = 1, "true" = 2, "case" = 3, "from" = 4, "in" = 5, "into" = 6, "through" = 7, "when" = 8]"#;
+    let map_value = r#"["if" -> 1, "true" -> 2, "case" -> 3, "from" -> 4, "in" -> 5, "into" -> 6, "through" -> 7, "when" -> 8]"#;
     let map_literal = format!("map = {map_value}");
     let map_expected = Value::Record(vec![(
         "map".into(),
@@ -358,7 +358,7 @@ fn reserved_name_fixtures() -> Vec<ParityFixture> {
     );
     let string_keyed_map = string_keyed_map
         .with_source_override(format!(
-            "MapHolder = ( map [String = I32] )\ndata = MapHolder(map = {map_value})\n"
+            "MapHolder = ( map [String -> I32] )\ndata = MapHolder(map = {map_value})\n"
         ))
         .with_source_nominal_type("", "MapHolder");
     fixtures.push(string_keyed_map);

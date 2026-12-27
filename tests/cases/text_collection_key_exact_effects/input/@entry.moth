@@ -1,4 +1,4 @@
-Graph = (text String, table [String = I32], other String, count I32)
+Graph = (text String, table [String -> I32], other String, count I32)
 edit_field {record ~Graph:
     ~record.other.push('!')
 }
@@ -8,7 +8,7 @@ edit_distinct_args {record ~Graph, other ~String:
 }
 run {seed String -> String:
     key = [..seed]
-    graph = Graph(key, [key = 1], [..seed], 0)
+    graph = Graph(key, [key -> 1], [..seed], 0)
     owned ~= copy graph
     edit_field(~owned)
     unrelated ~= [..seed]

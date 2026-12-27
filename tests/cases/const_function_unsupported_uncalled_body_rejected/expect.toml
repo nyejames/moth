@@ -11,5 +11,5 @@ code = "MOTH-RULE-0053"
 reason = "compile_time_evaluation_error.const_function_execution_unsupported"
 path = "input/@entry.moth"
 line = 2
-column = 30
+column = 31
 count = 1

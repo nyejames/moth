@@ -343,7 +343,7 @@ set_name |this Label, name String|:
 -- collections
 numbers #= [1, 2, 3, 4, 5]
 names #= ["Priya", "Rob", "Emmy", "Huw"]
-scores #= ["alpha" = 10, "beta" = 20, "gamma" = 30]
+scores #= ["alpha" -> 10, "beta" -> 20, "gamma" -> 30]
 nested #= [[1, 2], [3, 4], [5, 6]]
 
 -- loops over collections
@@ -367,7 +367,7 @@ pair type A, B = |
 -- aliases
 type Name = String
 type Index = I32
-type Lookup = [String = I32]
+type Lookup = [String -> I32]
 
 -- casts
 as_int = value as I32
@@ -1189,7 +1189,7 @@ join |parts [String], separator String| -> String:
 ;
 
 -- Example: lookup table
-find |table [String = I32], key String| -> Maybe I32:
+find |table [String -> I32], key String| -> Maybe I32:
     if key in table:
         return Some(table[key])
     return Empty
@@ -1227,7 +1227,7 @@ next_state |current String, event String| -> String:
 -- Example: cache with fixed capacity
 cache = |
     capacity I32,
-    entries [String = String],
+    entries [String -> String],
 |
 
 insert_cache |this cache, key String, value String|:

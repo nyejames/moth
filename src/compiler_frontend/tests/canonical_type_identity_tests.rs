@@ -791,7 +791,7 @@ fn projects_ordered_map_preserving_key_value_order() {
     };
     assert_eq!(
         identity, expected,
-        "[String = I32] must preserve key/value order"
+        "[String -> I32] must preserve key/value order"
     );
 
     // Swapping key and value must produce a distinct identity.

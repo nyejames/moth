@@ -2,7 +2,7 @@
 Construction empties retain their delimiter and body roles
 ==================
 empty String = []
-lookup [String = I32] = [=]
+lookup [String -> I32] = [->]
 blank [I32] = [:   ]
 no_body String = [:]
 ---
@@ -49,7 +49,7 @@ words [String] = [:
 ==================
 Construction map and body delimiters are local to their owner
 ==================
-output = [["key" = [:inner: value]], render(label = "[:not a body]"):outer [name]]
+output = [["key" -> [:inner: value]], render(label = "[:not a body]"):outer [name]]
 ---
 
 (source_file
@@ -68,21 +68,35 @@ output = [["key" = [:inner: value]], render(label = "[:not a body]"):outer [name
 Construction cannot mix ordered entries into a map
 :error
 ==================
-invalid = ["key" = 1, 2]
+invalid = ["key" -> 1, 2]
 ---
 
 ==================
 Construction cannot mix keyed entries into an ordered head
 :error
 ==================
-invalid = [2, "key" = 1]
+invalid = [2, "key" -> 1]
 ---
 
 ==================
 Construction map cannot open a template body
 :error
 ==================
-invalid = ["key" = 1:body]
+invalid = ["key" -> 1:body]
+---
+
+==================
+Construction no longer accepts equals as a map entry separator
+:error
+==================
+invalid = ["Priya" = 10]
+---
+
+==================
+Construction no longer uses equals for an empty map
+:error
+==================
+invalid = [=]
 ---
 
 ==================
@@ -256,7 +270,7 @@ values = [:
     [loop from [[4 I32]] |row|:[row]]
     [loop from [[capacity I32]] |row|:[row]]
     [loop from [Box of I32] |box|:[box]]
-    [loop from [[String = I32]] |map|:[map]]
+    [loop from [[String -> I32]] |map|:[map]]
     [loop from nodes [html.Node] |node|:[from]]
 ]
 ---
@@ -533,7 +547,7 @@ value = [loop from [4 I32] |row|:[row]]
 Construction slot loop source rejects a map type
 :error
 ==================
-value = [loop from [String = I32] |row|:[row]]
+value = [loop from [String -> I32] |row|:[row]]
 ---
 
 ==================
@@ -739,8 +753,8 @@ Construction head comments end at the line or before the head closer
 ==================
 wrapped = [a -- one: "two", [three]
     + b]
-map = ["a" = 1 -- count: "x]
-empty = [= -- typed [map]]
+map = ["a" -> 1 -- count: "x]
+empty = [-> -- typed [map]]
 note = [card, -- title
     [in label, "x" -- y],
     -- last
@@ -780,7 +794,7 @@ plain = 1 -- ends ] at the line
 Construction slot reads take one type after a key or an empty-key comma
 ==================
 link #String = [:<a href="[from 1 String]"[from title String?]>[from Title][from, Title]</a>]
-rows #[I32] = [:[from rows [I32]][from pair [2 I32]][from table [String = I32]]]
+rows #[I32] = [:[from rows [I32]][from pair [2 I32]][from table [String -> I32]]]
 sized #String = [:[from width U32 = 800][from, U32 = 0,][from node html.Node][from
   box
   Boxed of I32
@@ -1074,12 +1088,12 @@ bad = [loop: body]
 ==================
 Construction heads allow compound and map-key inferred choices
 ==================
-m = [::Ready = 1]
+m = [::Ready -> 1]
 eq = [::Ready is ::Other]
 label = [::Ready.label]
 opt = [::Ready?]
 call_opt = [::Failed(x)?]
-pair = [a = 1, ::Ready = 2]
+pair = [a -> 1, ::Ready -> 2]
 multiline = [
     ::Ready,
     ::Failed(x),

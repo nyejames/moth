@@ -159,7 +159,7 @@ test("head comments run to the line ending or the head closer in every template 
             ["[name ", "-- a: \"b, [c]", "]", " tail", ""],
             ["[", "-- a $md: b", "]", " tail", ""],
             ["[from title String ", "-- c: d", "]", " tail", ""],
-            ["[a = 1 ", "-- c: d", "]", " tail", ""],
+            ["[a -> 1 ", "-- c: d", "]", " tail", ""],
             ["[$raw, ", "-- open [ $css: x]", "", ":Ready]", "Ready"],
             ["[", "-- $css \"inline", "", "$raw:Ready]", "Ready"],
         ]) {
@@ -211,10 +211,16 @@ test("traits are declared with = and braces, and retired directives stay unknown
     }
 });
 
-test("MON uses literal string escapes, not template interpolation", async () => {
-    const [line] = await tokenize("source.mon", ['name = "\\u{41}[name]",']);
+test("MON keeps escaped text and quoted arrows apart from field and map operators", async () => {
+    const map = 'scores = ["Priya ->" -> -10], empty = [->]';
+    const [line, scores] = await tokenize("source.mon", ['name = "\\u{41}[name]",', map]);
     assert.ok(line.some(token => token.scopes.includes("constant.character.escape.mon")));
     assert.ok(!line.some(token => token.scopes.includes("meta.template.moth")));
+    assertToken(scores, 0, "scores", "variable.other.property.mon");
+    for (const [text, start] of [["=", map.indexOf("=")], ["->", map.indexOf('" ->') + 2], ["->", map.lastIndexOf("->")]]) {
+        assertToken(scores, start, text, "keyword.operator.mon");
+    }
+    assertToken(scores, map.indexOf("Priya"), "Priya ->", "string.quoted.double.mon");
 });
 
 test("native HTML and CSS retain their exact scopes around Moth children and siblings", async () => {

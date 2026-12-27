@@ -2,7 +2,7 @@ run {action {}, -> Error!:
     action()
 }
 
-table ~[String = I32] = [=]
+table ~[String -> I32] = [->]
 names ~[String] = []
 word = [:w]
 ~names.push(word)

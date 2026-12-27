@@ -588,7 +588,7 @@ fn compound_types_do_not_change_outer_signature_boundaries() {
         ("[ Char ]", Some(collection)),
         ("[4 Char]", Some(collection)),
         ("[[Char]]", Some(collection)),
-        ("[I32 = [Char]]", Some(collection)),
+        ("[I32 -> [Char]]", Some(collection)),
         (
             "{callback {x I32 -> I32}, y I32 -> I32}",
             Some("Callback types are not supported in Moth JS module signatures."),

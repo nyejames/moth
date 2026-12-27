@@ -1,5 +1,5 @@
 -- A runtime copy of a folded map retains an inserted key like any runtime map.
-named #[String = I32] = ["Huw" = 4]
+named #[String -> I32] = ["Huw" -> 4]
 
 run {-> Bool:
     key ~= "Rob"

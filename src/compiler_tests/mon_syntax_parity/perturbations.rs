@@ -287,14 +287,14 @@ struct MapSpacingCase {
     position: &'static str,
     prefix: &'static str,
     key: &'static str,
-    literal_equals: usize,
-    source_equals: usize,
+    literal_arrow: usize,
+    source_arrow: usize,
     value: &'static str,
     path: Vec<PathSegment>,
 }
 
 #[test]
-fn missing_equals_spacing_is_rejected_by_source_and_mon() {
+fn missing_separator_spacing_is_rejected_by_source_and_mon() {
     let _guard = lock_counter_test();
     let named_cases = [
         NamedSpacingCase {
@@ -391,8 +391,8 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
     let mut fixtures = Vec::new();
 
     for case in named_cases {
-        for spelling in SHARED_EQUALS_SPELLINGS {
-            fixtures.push(named_spacing_fixture(&case, spelling));
+        for spacing in SHARED_SEPARATOR_SPACINGS {
+            fixtures.push(named_spacing_fixture(&case, spacing));
         }
     }
 
@@ -401,34 +401,34 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
             position: "first",
             prefix: "",
             key: "\"alpha\"",
-            literal_equals: 2,
-            source_equals: 5,
+            literal_arrow: 1,
+            source_arrow: 2,
             value: "1",
             path: vec![PathSegment::Field("items".into())],
         },
         MapSpacingCase {
             position: "later",
-            prefix: "\"alpha\" = 10, ",
+            prefix: "\"alpha\" -> 10, ",
             key: "\"beta\"",
-            literal_equals: 3,
-            source_equals: 6,
+            literal_arrow: 2,
+            source_arrow: 3,
             value: "2",
             path: vec![PathSegment::Field("items".into()), PathSegment::Index(1)],
         },
     ];
     for case in map_cases {
-        for spelling in SHARED_EQUALS_SPELLINGS
+        for spacing in SHARED_SEPARATOR_SPACINGS
             .iter()
-            .chain(&MAP_KEY_GAP_EQUALS_SPELLINGS)
+            .chain(&MAP_KEY_GAP_SPACINGS)
         {
-            fixtures.push(map_spacing_fixture(&case, *spelling));
+            fixtures.push(map_spacing_fixture(&case, *spacing));
         }
     }
 
     assert_eq!(
         fixtures.len(),
-        5 * SHARED_EQUALS_SPELLINGS.len()
-            + 2 * (SHARED_EQUALS_SPELLINGS.len() + MAP_KEY_GAP_EQUALS_SPELLINGS.len()),
+        5 * SHARED_SEPARATOR_SPACINGS.len()
+            + 2 * (SHARED_SEPARATOR_SPACINGS.len() + MAP_KEY_GAP_SPACINGS.len()),
         "each named-entry context and map-entry position covers every missing-side spelling"
     );
     for fixture in fixtures {
@@ -436,66 +436,77 @@ fn missing_equals_spacing_is_rejected_by_source_and_mon() {
     }
 }
 
-/// One malformed `=` spelling between an entry label or key and its value.
+/// One malformed gap around the separator between an entry label or key and its value.
 #[derive(Clone, Copy)]
-struct EqualsSpelling {
+struct SeparatorSpacing {
     name: &'static str,
-    separator: &'static str,
+    before: &'static str,
+    after: &'static str,
     missing: MissingWhitespace,
 }
 
-/// A line break after a compact `=` still leaves the left side unspaced.
-const SHARED_EQUALS_SPELLINGS: [EqualsSpelling; 4] = [
-    EqualsSpelling {
+/// A line break after a compact separator still leaves the left side unspaced.
+const SHARED_SEPARATOR_SPACINGS: [SeparatorSpacing; 4] = [
+    SeparatorSpacing {
         name: "before",
-        separator: "= ",
+        before: "",
+        after: " ",
         missing: MissingWhitespace::Before,
     },
-    EqualsSpelling {
+    SeparatorSpacing {
         name: "after",
-        separator: " =",
+        before: " ",
+        after: "",
         missing: MissingWhitespace::After,
     },
-    EqualsSpelling {
+    SeparatorSpacing {
         name: "both",
-        separator: "=",
+        before: "",
+        after: "",
         missing: MissingWhitespace::Both,
     },
-    EqualsSpelling {
+    SeparatorSpacing {
         name: "before_with_line_break_value",
-        separator: "=\n",
+        before: "",
+        after: "\n",
         missing: MissingWhitespace::Before,
     },
 ];
 
-/// Map keys may reach `=` across a line break or comment, which still leaves `=` needing
+/// Map keys may reach `->` across a line break or comment, which still leaves `->` needing
 /// whitespace after it.
-const MAP_KEY_GAP_EQUALS_SPELLINGS: [EqualsSpelling; 2] = [
-    EqualsSpelling {
+const MAP_KEY_GAP_SPACINGS: [SeparatorSpacing; 2] = [
+    SeparatorSpacing {
         name: "after_line_break_key",
-        separator: "\n=",
+        before: "\n",
+        after: "",
         missing: MissingWhitespace::After,
     },
-    EqualsSpelling {
+    SeparatorSpacing {
         name: "after_comment_key",
-        separator: " -- gap\n=",
+        before: " -- gap\n",
+        after: "",
         missing: MissingWhitespace::After,
     },
 ];
 
 fn named_spacing_fixture(
     case: &NamedSpacingCase,
-    spelling: EqualsSpelling,
+    spacing: SeparatorSpacing,
 ) -> super::support::ParityFixture {
-    let entry = format!("{}{}{}", case.field, spelling.separator, case.value);
+    let entry = format!(
+        "{}{}={}{}",
+        case.field, spacing.before, spacing.after, case.value
+    );
     let literal = format!("{}{entry}{}", case.prefix, case.suffix);
     fixture(
-        format!("{}_named_spacing_missing_{}", case.context, spelling.name),
+        format!("{}_named_spacing_missing_{}", case.context, spacing.name),
         literal.clone(),
         case.declarations,
         case.schema.clone(),
-        source_equals_spacing_error(
-            spelling.missing,
+        source_spacing_error(
+            SymbolicSpacingConstruct::Assignment,
+            spacing.missing,
             in_literal(&literal, "=", case.equals_occurrence),
         ),
         MonExpectation::Reject {
@@ -508,13 +519,16 @@ fn named_spacing_fixture(
 
 fn map_spacing_fixture(
     case: &MapSpacingCase,
-    spelling: EqualsSpelling,
+    spacing: SeparatorSpacing,
 ) -> super::support::ParityFixture {
-    let entry = format!("{}{}{}", case.key, spelling.separator, case.value);
+    let entry = format!(
+        "{}{}->{}{}",
+        case.key, spacing.before, spacing.after, case.value
+    );
     let map_literal = format!("[{}{entry}]", case.prefix);
     let literal = format!("items = {map_literal}");
     let source = format!(
-        "MapHolder = ( items [String = I32] )\n\
+        "MapHolder = ( items [String -> I32] )\n\
          data = MapHolder(items = {map_literal})\n"
     );
     let schema = Schema::record(vec![Field::required(
@@ -528,18 +542,19 @@ fn map_spacing_fixture(
     fixture(
         format!(
             "map_{}_entry_spacing_missing_{}",
-            case.position, spelling.name
+            case.position, spacing.name
         ),
         literal.clone(),
         "",
         schema,
-        source_equals_spacing_error(
-            spelling.missing,
-            in_declarations(&source, "=", case.source_equals),
+        source_spacing_error(
+            SymbolicSpacingConstruct::MapArrow,
+            spacing.missing,
+            in_declarations(&source, "->", case.source_arrow),
         ),
         MonExpectation::Reject {
             code: MonErrorCode::UnexpectedToken,
-            span: mon_span(&literal, "=", case.literal_equals),
+            span: mon_span(&literal, "->", case.literal_arrow),
             path: case.path.clone(),
         },
     )
@@ -547,7 +562,8 @@ fn map_spacing_fixture(
     .with_source_nominal_type("", "MapHolder")
 }
 
-fn source_equals_spacing_error(
+fn source_spacing_error(
+    construct: SymbolicSpacingConstruct,
     missing: MissingWhitespace,
     site: super::support::SourceSite,
 ) -> SourceExpectation {
@@ -555,10 +571,7 @@ fn source_equals_spacing_error(
         code: "MOTH-SYNTAX-0031",
         reason: SourceReason::CommonSyntaxMistake(
             CommonSyntaxMistakeReason::InvalidSymbolicSpacing {
-                error: SymbolicSpacingError {
-                    construct: SymbolicSpacingConstruct::Assignment,
-                    missing,
-                },
+                error: SymbolicSpacingError { construct, missing },
             },
         ),
         site,

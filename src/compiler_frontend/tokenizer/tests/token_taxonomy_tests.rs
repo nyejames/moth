@@ -134,7 +134,7 @@ fn schema_has_all_explicit_tags_once() {
         );
     }
     // Flag bits stay confined to tags whose meaning depends on authored spelling: numeric
-    // literal kind, binding-marker and double-colon attachment, directive-call attachment of `(`, source-directive
+    // literal kind, binding-marker, double-colon and arrow attachment, directive-call attachment of `(`, source-directive
     // adjacency and whether a line-break run contains a blank physical line.
     assert_eq!(
         tags.iter()
@@ -145,6 +145,7 @@ fn schema_has_all_explicit_tags_once() {
                         | TokenTag::MUTABLE
                         | TokenTag::HASH
                         | TokenTag::DOUBLE_COLON
+                        | TokenTag::ARROW
                         | TokenTag::OPEN_PARENTHESIS
                         | TokenTag::STYLE_DIRECTIVE
                         | TokenTag::NEWLINE

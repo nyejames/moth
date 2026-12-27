@@ -19,16 +19,55 @@ function namedRange(source, role, spelling, from = 0) {
 }
 
 test("MON operators and comments exclude surrounding trivia", (t) => {
-    const text = 'λ²\u00a0= 1,\r\nitems = ["🦋" --comment\r\n = 2],\rnext\u0085=\n3';
+    const text = 'λ²\u00a0= 1,\r\nitems = ["🦋 ->" --comment\r\n -> 2],\rnext\u0085=\n3,\rblank = [->]';
     const captures = captureRanges(parserFixture(t, "mon"), text)
         .filter(([role]) => role === "operator" || role === "comment");
     assert.deepEqual(captures, [
         ["operator", 6, 7],
         ["operator", 18, 19],
-        ["comment", 28, 37],
-        ["operator", 40, 41],
-        ["operator", 52, 53],
+        ["comment", 31, 40],
+        ["operator", 43, 45],
+        ["operator", 56, 57],
+        ["operator", 67, 68],
+        ["operator", 70, 72],
     ]);
+});
+
+test("map arrows keep callable, assignment, minus and literal boundaries in Moth and MTF", (t) => {
+    const construction = '[from scores [String -> I32] = [->]]' +
+        '[[-1\r\n-> -- note\r\n-2], [1 - 2]]' +
+        '[key(name = "Priya") -> Player(score = 10)]' +
+        '["quoted -> arrow"][$raw:text -> arrow]';
+    const cases = [
+        ["moth", 'make { callback {value I32 -> I32} -> [String\r\n->\r\nI32]:\n    return [->]\n}\n' +
+            `example = [:${construction}]`, [
+            ["->", "I32 ->"], ["->", "} ->"], ["->", "->\r\nI32"], ["->", "->]\n"], ["=", "= [:"],
+        ]],
+        ["mtf", construction, []],
+    ];
+    for (const [language, text, prefix] of cases) {
+        const source = Buffer.from(text);
+        const expected = [...prefix,
+            ["->", "-> I32]"], ["=", "= [->]]"], ["->", "->]]"], ["->", "-> -- note"], ["-", "- 2"],
+            ["=", '= "Priya"'], ["->", "-> Player"], ["=", "= 10"],
+        ].map(([spelling, context]) => namedRange(source, "operator", spelling, source.indexOf(context)));
+        assert.deepEqual(captureRanges(parserFixture(t, language), text).filter(([role]) => role === "operator"), expected, language);
+    }
+});
+
+test("map entries in source and templates reject broken arrow boundaries", (t) => {
+    const cases = [
+        "[1-> 2]", "[1 ->2]", "[1 - > 2]", "[1 ->-- note\n2]",
+        "[1 -> 2 -> 3]", "[-> 1]", "[1 ->]", "[->,]",
+    ];
+    for (const language of ["moth", "mtf"]) {
+        const fixture = parserFixture(t, language);
+        for (const entry of cases) {
+            fixture.write(Buffer.from(language === "moth" ? `scores = ${entry}` : entry));
+            const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
+            assert.equal(parsed.status, 1, `${language}: ${JSON.stringify(entry)}\n${parsed.stdout}${parsed.stderr}`);
+        }
+    }
 });
 
 test("numeric and quoted literal captures use original UTF-8 ranges", (t) => {
@@ -199,7 +238,7 @@ test("template references have exact UTF-8 ranges without displacing specific ro
         "[call(alpha, beta, gamma)] [call(alpha, 1, beta, 2, gamma)]",
         "[cast température] [copy réserve] [~stock] [option?] [gauche + droite?]",
         "[if étalon + témoin: x] [if choix?: x] [borne * intervalle + marge] [facultatif? + rayon]",
-        "[(libellé = contenu)] [clef = donnée]",
+        "[(libellé = contenu)] [clef -> donnée]",
         "[if présence: x] [if possibilité is |capture|: x]",
         "[loop début to fin by pas: x] [loop série: x]",
         "[réf: body] [left, suivant: body] [$html, contenu_html: body]",
@@ -641,7 +680,7 @@ test("$escape_html captures its directive and leaves its text and interpolation 
 test("head-local operands, targets and balanced modes have independent ranges", (t) => {
     const listing = ' let letters = "[é]"; -- [literal]\r\n';
     const comment = "-- old [command] ";
-    const text = "cartão = [:[=][]" +
+    const text = "cartão = [:[->][]" +
         `[codeblock, in resumo, $code language:${listing}][${comment}]` +
         '[$html, if from present:<b>[from label = "Default"]</b>]' +
         '[loop from linhas [String] |item|:[item]]]';
@@ -649,7 +688,7 @@ test("head-local operands, targets and balanced modes have independent ranges", 
     const fixture = parserFixture(t, "moth");
     const query = `${fixture.sourcePath}.scm`;
     writeFileSync(query, `
-(construction head: "=" @empty_map)
+(construction head: "->" @empty_map)
 (construction body: (listing_body) @listing)
 (comment) @comment
 (construction_head formatter: (code_directive operand: (_) @language))
@@ -657,7 +696,7 @@ test("head-local operands, targets and balanced modes have independent ranges", 
 (slot_source type: (_) @source_type)
 `);
     assert.deepEqual(captureRanges(fixture, text, 0, query), [
-        namedRange(bytes, "empty_map", "=", bytes.indexOf("[=]")),
+        namedRange(bytes, "empty_map", "->", bytes.indexOf("[->]")),
         namedRange(bytes, "language", "language"),
         namedRange(bytes, "listing", listing),
         namedRange(bytes, "comment", comment),

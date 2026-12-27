@@ -313,14 +313,16 @@ impl<'a> TokenStream<'a> {
         )
     }
 
-    pub(crate) fn emit_double_colon(
+    /// Emit a separator while recording whether authored text touches either side.
+    pub(crate) fn emit_separator(
         &mut self,
-        qualifier_attached: bool,
-        variant_attached: bool,
+        tag: TokenTag,
+        left_attached: bool,
+        right_attached: bool,
     ) -> Result<TokenTag, TokenEmitError> {
         self.emit_payload(
-            TokenTag::DOUBLE_COLON,
-            TokenShape::double_colon_adjacency_flags(qualifier_attached, variant_attached),
+            tag,
+            TokenShape::adjacency_flags(left_attached, right_attached),
             0,
         )
     }

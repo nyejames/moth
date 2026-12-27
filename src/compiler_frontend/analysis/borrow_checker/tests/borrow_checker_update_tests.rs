@@ -1962,7 +1962,7 @@ fn duplicate_collection_children_remain_aliased_after_removal() {
     for (binding, removed, surviving) in [
         ("entries ~= [child, child]", "0", "0"),
         (
-            r#"entries ~[String = [I32]] = ["first" = child, "second" = child]"#,
+            r#"entries ~[String -> [I32]] = ["first" -> child, "second" -> child]"#,
             r#""first""#,
             r#""second""#,
         ),
@@ -2002,7 +2002,7 @@ fn scalar_lookup_survives_write_through_until_exact_replacement() {
     let fixture = |replacement| {
         format!(
             r#"
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 slot ~= 0
 writer ~= slot
 score = scores.get("k")!
@@ -2029,7 +2029,7 @@ fn lookup_observations_distinguish_direct_and_conditional_overwrite() {
         format!(
             r#"
 probe {{flag Bool  -> I32, Error!:
-    scores ~[String = I32] = ["k" = 7]
+    scores ~[String -> I32] = ["k" -> 7]
     score ~= scores.get("k")!
     ~scores.clear()
     {replacement}
@@ -2052,9 +2052,9 @@ fn construction_retains_lookup_on_the_selected_field_only() {
     let fixture = |replacement, observed| {
         format!(
             r#"
-Bucket = (scores [String = [I32]])
+Bucket = (scores [String -> [I32]])
 Saved = (item [I32], count I32)
-bucket ~= Bucket(["k" = [1, 2]])
+bucket ~= Bucket(["k" -> [1, 2]])
 score ~= bucket.scores.get("k")!
 saved ~= Saved(score, 3)
 ~score = [0]

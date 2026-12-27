@@ -1148,19 +1148,19 @@ stop {  -> !:
     loop true {
     }
 }
-failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
+failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String -> I32]  -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
 }
-bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
+bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String -> I32]  -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
 }
 probe {  -> I32:
     pair ~= Pair(Leaf(1), Leaf(2))
     saved ~= Saved([1])
-    map ~= ["present" = 9]
+    map ~= ["present" -> 9]
     result = failed(~pair, ~saved, [2], ~map) catch then 0
     return result + pair.left.n + map.length
 }
@@ -3206,7 +3206,7 @@ fn a_definite_mutation_through_an_absent_receiver_does_not_publish_later_stores(
     // would publish the `rows` store from a path that cannot run.
     for (holder, mutation) in [
         ("[[I32]]", "~holder.push(child)"),
-        ("[String = [I32]]", "~holder.clear()"),
+        ("[String -> [I32]]", "~holder.clear()"),
     ] {
         with_results(
             &format!(

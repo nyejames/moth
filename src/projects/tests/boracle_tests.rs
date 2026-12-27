@@ -2755,7 +2755,7 @@ result = shared
 fn boracle_source_map_get_keeps_receiver_protected_while_live() {
     let output = run_source_dump(
         r#"
-scores ~[String = I32] = ["Priya" = 10]
+scores ~[String -> I32] = ["Priya" -> 10]
 score = scores.get("Priya") catch {
     then 0
 }
@@ -2776,7 +2776,7 @@ result = score
 fn boracle_source_map_get_report_keeps_receiver_loan_live() {
     let report = solve_source(
         r#"
-scores ~[String = I32] = ["Priya" = 10]
+scores ~[String -> I32] = ["Priya" -> 10]
 score = scores.get("Priya") catch {
     then 0
 }
@@ -2808,7 +2808,7 @@ result = score
 fn boracle_source_map_remove_is_not_fresh_provenance() {
     let output = run_source_dump(
         r#"
-scores ~[String = I32] = ["Priya" = 10]
+scores ~[String -> I32] = ["Priya" -> 10]
 removed = ~scores.remove("Priya") catch {
     then 0
 }
@@ -2827,7 +2827,7 @@ result = removed
 fn boracle_source_map_remove_report_is_unknown_not_fresh() {
     let report = solve_source(
         r#"
-scores ~[String = I32] = ["Priya" = 10]
+scores ~[String -> I32] = ["Priya" -> 10]
 removed = ~scores.remove("Priya") catch {
     then 0
 }

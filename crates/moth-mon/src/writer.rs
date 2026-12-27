@@ -266,11 +266,10 @@ impl<'a> Writer<'a> {
         value_ty: &PreparedType,
         depth: usize,
     ) -> Result<(), MonError> {
-        self.push_str("[")?;
         if entries.is_empty() {
-            self.push_str("=")?;
-            return self.push_str("]");
+            return self.push_str("[->]");
         }
+        self.push_str("[")?;
         if self.options.pretty {
             self.push_str("\n")?;
         }
@@ -288,7 +287,7 @@ impl<'a> Writer<'a> {
             }
             self.path.push(PathSegment::Index(index));
             self.write_value(key_value, key, depth + 1)?;
-            self.push_str(" = ")?;
+            self.push_str(" -> ")?;
             self.write_value(value, value_ty, depth + 1)?;
             self.path.pop();
         }

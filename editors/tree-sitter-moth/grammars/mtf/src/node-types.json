@@ -842,7 +842,7 @@
         "required": false,
         "types": [
           {
-            "type": "=",
+            "type": "->",
             "named": false
           },
           {
@@ -4034,6 +4034,10 @@
   },
   {
     "type": "-",
+    "named": false
+  },
+  {
+    "type": "->",
     "named": false
   },
   {

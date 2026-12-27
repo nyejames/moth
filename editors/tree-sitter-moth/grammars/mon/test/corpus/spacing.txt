@@ -24,7 +24,7 @@ name= 1
 
 ---
 
-(document (ERROR (identifier) (number)))
+(document (ERROR (identifier) (UNEXPECTED '=') (number)))
 
 ==================
 Named entry missing whitespace after equals
@@ -33,7 +33,7 @@ name =1
 
 ---
 
-(document (ERROR (identifier) (number)))
+(document (ERROR (identifier) (UNEXPECTED '=') (number)))
 
 ==================
 Named entry split before equals by LF
@@ -43,7 +43,7 @@ name
 
 ---
 
-(document (ERROR (identifier) (number)))
+(document (ERROR (identifier) (UNEXPECTED '=') (number)))
 
 ==================
 Named entry split before equals by lone CR
@@ -52,7 +52,7 @@ name = 1
 
 ---
 
-(document (ERROR (identifier) (number)))
+(document (ERROR (identifier) (UNEXPECTED '=') (number)))
 
 ==================
 Comment cannot bridge a named label to equals
@@ -62,7 +62,7 @@ name --x
 
 ---
 
-(document (ERROR (identifier) (comment) (number)))
+(document (ERROR (identifier) (comment) (UNEXPECTED '=') (number)))
 
 ==================
 Comment cannot replace whitespace after named equals
@@ -72,7 +72,7 @@ name =--x
 
 ---
 
-(document (ERROR (identifier) (comment) (number)))
+(document (ERROR (identifier) (UNEXPECTED '=') (comment) (number)))
 
 ==================
 BOM is not horizontal whitespace before equals
@@ -87,11 +87,15 @@ name﻿= 1
 Map key trivia preserves comments and neighboring sequence items
 ==================
 items = ["a" --x
- = 1, "b"--y
- = 2],
-sequence = ["a" -- not a map
+ -> 1, "b"--y
+ -> -- after the arrow
+ 2],
+sequence = ["a -> b" -- not a map
  , "b" ],
-empty = [=]
+empty = [-- before the arrow
+ -> -- after the arrow
+],
+negative = [-1 -> -2]
 
 ---
 
@@ -100,14 +104,15 @@ empty = [=]
     (record_field (identifier) (field_separator)
       (map (map_entries
         (map_entry (string) (comment) (map_separator) (number))
-        (map_entry (string) (comment) (map_separator) (number)))))
+        (map_entry (string) (comment) (map_separator) (comment) (number)))))
     (record_field (identifier) (field_separator) (sequence (string) (comment) (string)))
-    (record_field (identifier) (field_separator) (map))))
+    (record_field (identifier) (field_separator) (map (comment) (comment)))
+    (record_field (identifier) (field_separator) (map (map_entries (map_entry (number) (map_separator) (number)))))))
 
 ==================
-Map entry missing trivia before equals
+Map entry missing whitespace before arrow
 ==================
-items = ["a"= 1]
+items = ["a"-> 1]
 
 ---
 
@@ -116,9 +121,9 @@ items = ["a"= 1]
     (record_field (identifier) (field_separator) (sequence (string) (ERROR (number))))))
 
 ==================
-Map entry missing whitespace after equals
+Map entry missing whitespace after arrow
 ==================
-items = ["a" =1]
+items = ["a" ->1]
 
 ---
 
@@ -127,9 +132,9 @@ items = ["a" =1]
     (record_field (identifier) (field_separator) (sequence (string) (ERROR (number))))))
 
 ==================
-Comment cannot replace whitespace after map equals
+Comment cannot replace whitespace after map arrow
 ==================
-items = ["a" =--x
+items = ["a" ->--x
 1]
 
 ---
@@ -137,3 +142,31 @@ items = ["a" =--x
 (document
   (record_fields
     (record_field (identifier) (field_separator) (sequence (ERROR (string)) (comment) (number)))))
+
+==================
+Map entry arrow cannot split across whitespace
+:error
+==================
+items = [-1 - > -2]
+---
+
+==================
+Equals cannot separate map entries
+:error
+==================
+items = ["Priya" = 10]
+---
+
+==================
+Equals cannot mark an empty map
+:error
+==================
+items = [=]
+---
+
+==================
+Map entries cannot chain arrows
+:error
+==================
+items = ["Priya" -> 10 -> 20]
+---

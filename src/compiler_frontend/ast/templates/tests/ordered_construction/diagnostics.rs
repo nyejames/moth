@@ -77,8 +77,8 @@ fn ordered_empty_body_repairs_belong_to_the_authored_boundary() {
 #[test]
 fn ordered_map_child_keeps_keyed_syntax_and_const_diagnostics() {
     for source in [
-        "maps #[[I32 = I32]] = [:[[=]]]\n",
-        "staff #[[String = I32]] = [:[[\"name\" = 1]]]\n",
+        "maps #[[I32 -> I32]] = [:[[->]]]\n",
+        "staff #[[String -> I32]] = [:[[\"name\" -> 1]]]\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
@@ -88,7 +88,7 @@ fn ordered_map_child_keeps_keyed_syntax_and_const_diagnostics() {
         );
     }
     let failure =
-        parse_single_file_ast_diagnostic("staff #[[String = I32]] = [: [\"name\" = 1]]\n");
+        parse_single_file_ast_diagnostic("staff #[[String -> I32]] = [: [\"name\" -> 1]]\n");
     assert_ast_diagnostic(
         &failure,
         "MOTH-SYNTAX-0022",
@@ -257,9 +257,9 @@ fn ordinary_head_arithmetic_does_not_receive_a_named_slot_contract() {
 #[test]
 fn named_slot_without_a_map_shape_preserves_the_map_entry_diagnostic() {
     for application in [
-        "wrap, [in key, [1 = true, 2 = 4]:]:",
-        "wrap, ([in key, [1 = true, 2 = 4]:]):",
-        "wrap:[([in key, [1 = true, 2 = 4]:])]",
+        "wrap, [in key, [1 -> true, 2 -> 4]:]:",
+        "wrap, ([in key, [1 -> true, 2 -> 4]:]):",
+        "wrap:[([in key, [1 -> true, 2 -> 4]:])]",
     ] {
         let source = format!("wrap #[I32] = [:[if from key:[7]]]\nout #[I32] = [{application}]\n");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -466,8 +466,8 @@ fn ordered_operand_errors_and_casts_use_value_bracket_rules() {
 #[test]
 fn known_character_list_and_quoted_map_keys_compare_by_content() {
     for source in [
-        "bad = [\"Hi\" = 1, ['H', 'i'] = 2]\n",
-        "word #{-> String: return \"Hi\"}\nbad [String = I32] = [\"Hi\" = 1, [:[word()]] = 2]\n",
+        "bad = [\"Hi\" -> 1, ['H', 'i'] -> 2]\n",
+        "word #{-> String: return \"Hi\"}\nbad [String -> I32] = [\"Hi\" -> 1, [:[word()]] -> 2]\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(

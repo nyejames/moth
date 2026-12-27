@@ -12,7 +12,7 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ### Retained map key conflicts point at the map declaration
 
-- Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String = I32] = ["Huw" = 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
+- Unverified as a design question. `run {-> Bool: key ~= "Rob" table ~[String -> I32] = ["Huw" -> 4] ~table.set(key, 5) catch: ; ~key.push('!') return table.contains("Rob")}` reports `MOTH-BORROW-0007` at the push with the secondary label "earlier conflicting access here" on the `table` declaration. The insertion that retained `key` is the `set` call. `text_collection_copied_map_key_rejected` instead names the retained key. Check which retained-key path chooses the declaration site.
 
 ### HIR lowering of a wide folded constant grows faster than its width
 
@@ -109,7 +109,7 @@ Replace the two loop bodies with `~out = id([:x[out]])` and `~out = if flag then
 - A mutable call must preserve a retained map key if the caller or callee may still look it up. The checker does not yet distinguish the order of key observations and writes inside a callee. It therefore rejects `edit(~owned, seed)` below even though `contains` runs before the mutation and the caller never uses the table again. Ordered key-observation summaries could distinguish this from the unsafe reversed order.
 
 ```moth
-Graph = |text String, table [String = I32]|
+Graph = |text String, table [String -> I32]|
 edit {graph ~Graph, seed String -> Bool:
     found = graph.table.contains(seed)
     ~graph.text.push('!')
@@ -117,7 +117,7 @@ edit {graph ~Graph, seed String -> Bool:
 }
 run {seed String -> String:
     key = [..seed]
-    graph = Graph(key, [key = 1])
+    graph = Graph(key, [key -> 1])
     owned ~= copy graph
     found = edit(~owned, seed)
     return [:[found]/[owned.text]]
@@ -128,15 +128,15 @@ run {seed String -> String:
 The checker also assumes a callee may read keys whenever it receives the map. It rejects each call below even though `count` reads only the entry count and `ignore` reads nothing. A helper that only clears the map has the same gap. A per-parameter key-observation summary could rule out those reads without requiring ordering information for these helpers.
 
 ```moth
-Graph = |text String, table [String = I32]|
-count {table [String = I32] -> I32:
+Graph = |text String, table [String -> I32]|
+count {table [String -> I32] -> I32:
     return table.length
 }
-ignore {table [String = I32]:
+ignore {table [String -> I32]:
 }
 run {seed String -> I32:
     key = [..seed]
-    graph = Graph(key, [key = 1])
+    graph = Graph(key, [key -> 1])
     owned ~= copy graph
     ~owned.text.push('!')
     ignore(owned.table)
@@ -156,7 +156,7 @@ For example, repeat each numbered line below for `0` through `255`, keeping the 
 ```moth
 run {seed String -> String:
     key0 = [..seed]
-    tab0 = [key0 = 0]
+    tab0 = [key0 -> 0]
     edit0 ~= [..seed]
     ~edit0.push('!')
     read0 = tab0.contains(seed)
@@ -349,7 +349,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 
 - Found: 2026-12 post-closures hardening review. It predates that work.
 - Where: `signature_member_to_unresolved_type_declaration` in `src/compiler_frontend/ast/statements/functions.rs`, which parses a default before its generic type resolves.
-- Observed: `x T? = none` reports `MOTH-RULE-0053` and suggests the optional annotation it already has. `x [T] = []` and `x [String = T] = [=]` report `MOTH-TYPE-0002`. `x T = 2` reports the real cause, that a default can't depend on a generic parameter.
+- Observed: `x T? = none` reports `MOTH-RULE-0053` and suggests the optional annotation it already has. `x [T] = []` and `x [String -> T] = [->]` report `MOTH-TYPE-0002`. `x T = 2` reports the real cause, that a default can't depend on a generic parameter.
 - Investigate: refuse the default before parsing it.
 
 ### A constant can't project from a generic constructor over a number
@@ -363,7 +363,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 
 - Found: 2026-12 value slots slice 2.
 - Where: `RoutedSlotArgument::member_role` in `src/compiler_frontend/ast/templates/tir/slot_layout.rs`.
-- Observed: with `w #[[String = I32]?] = [:[from r [String = I32]?]]`, a const function can declare `v = [w, [in r, m]]` for a map parameter `m`. The same function with a non-optional map slot is rejected at its definition.
+- Observed: with `w #[[String -> I32]?] = [:[from r [String -> I32]?]]`, a const function can declare `v = [w, [in r, m]]` for a map parameter `m`. The same function with a non-optional map slot is rejected at its definition.
 - Investigate: check the type inside the option without rejecting an explicit `none`.
 
 ### A constant refuses an `Error` which a template folds
@@ -382,7 +382,7 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 
 ### A constant map infers different value types depending on entry order
 
-- Confirmed on `64fbe4577` with `moth check --terse`. With a const function `half` taking `I32` and returning `F64`, `values #= ["a" = 1, "b" = half(3)]` reports `MOTH-TYPE-0001`: expected `I32`, found `F64`. Swapping the two entries passes.
+- Confirmed on `64fbe4577` with `moth check --terse`, using that revision's `=` map separator. The arrow form below reproduces it after the separator change. With a const function `half` taking `I32` and returning `F64`, `values #= ["a" -> 1, "b" -> half(3)]` reports `MOTH-TYPE-0001`: expected `I32`, found `F64`. Swapping the two entries passes.
 - Investigate numeric evidence between map values independently of key typing and duplicate-key checks. The collection change covers ordered elements only.
 
 ### An inferred collection from an `if` loses its `get` method

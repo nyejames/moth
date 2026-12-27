@@ -14,7 +14,7 @@ list_probe {trace ~I32  -> I32, Error!:
 }
 
 map_probe {trace ~I32  -> I32, Error!:
-    map = [stamp(~trace, 1) = fail(~trace)!, stamp(~trace, 3) = stamp(~trace, 4)]
+    map = [stamp(~trace, 1) -> fail(~trace)!, stamp(~trace, 3) -> stamp(~trace, 4)]
     return map.length
 }
 

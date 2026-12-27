@@ -11,12 +11,12 @@ added {names ~[String]:
 }
 
 -- Clearing a map leaves nothing of its old keys or values.
-cleared {kids ~[String = Kid]:
+cleared {kids ~[String -> Kid]:
     run({: ~kids.clear()})
 }
 
 keyed {-> I32:
-    kids ~[String = Kid] = [=]
+    kids ~[String -> Kid] = [->]
     run({:
         ~kids.set("a", Kid("z")) catch {}
     })
@@ -28,7 +28,7 @@ keyed {-> I32:
 several {-> String:
     first ~[Kid] = []
     second ~[Kid] = []
-    kids ~[String = Kid] = [=]
+    kids ~[String -> Kid] = [->]
     last ~= Kid("last")
     total ~I32 = 0
     run({:
@@ -79,7 +79,7 @@ ticked {tick {} -> String:
 
 names ~[String] = []
 added(~names)
-kids ~[String = Kid] = ["a" = Kid("b")]
+kids ~[String -> Kid] = ["a" -> Kid("b")]
 cleared(~kids)
 
 io.line([: containers

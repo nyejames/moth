@@ -1,5 +1,5 @@
 Kid = (title String)
-Graph = (table [String = Kid], last Kid)
+Graph = (table [String -> Kid], last Kid)
 
 -- The callback may change any text it can reach, and one of them is now a key.
 edit {change {target ~Graph}, target ~Graph:
@@ -9,6 +9,6 @@ edit {change {target ~Graph}, target ~Graph:
     change(~target)
 }
 
-graph ~= Graph([=], Kid("start"))
+graph ~= Graph([->], Kid("start"))
 edit({target: ~target.last.title.push('!')}, ~graph)
 io.line([:[graph.table.length]])

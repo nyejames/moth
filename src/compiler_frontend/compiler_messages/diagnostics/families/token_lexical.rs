@@ -477,6 +477,7 @@ unit_code! {
         InvalidChoiceVariantSpacing = 21,
         InvalidUnaryNegationSpacing = 22,
         UnsupportedUnaryPlus = 23,
+        MapEqualsSeparator = 24,
     }
 }
 
@@ -547,6 +548,9 @@ impl CommonSyntaxMistakeCode {
             CommonSyntaxMistakeReason::UnsupportedUnaryPlus => {
                 (Self::UnsupportedUnaryPlus, None, None, None)
             }
+            CommonSyntaxMistakeReason::MapEqualsSeparator => {
+                (Self::MapEqualsSeparator, None, None, None)
+            }
         }
     }
 
@@ -594,6 +598,7 @@ impl CommonSyntaxMistakeCode {
                 CommonSyntaxMistakeReason::InvalidUnaryNegationSpacing
             }
             Self::UnsupportedUnaryPlus => CommonSyntaxMistakeReason::UnsupportedUnaryPlus,
+            Self::MapEqualsSeparator => CommonSyntaxMistakeReason::MapEqualsSeparator,
         })
     }
 }
@@ -626,6 +631,7 @@ unit_code! {
         CompoundModulus = 24,
         CompoundExponent = 25,
         MutableDeclaration = 26,
+        MapArrow = 27,
     }
 }
 
@@ -706,6 +712,7 @@ impl SymbolicSpacingConstructCode {
                 operator: DiagnosticCompoundAssignmentOperator::Exponent,
             } => Self::CompoundExponent,
             SymbolicSpacingConstruct::MutableDeclaration => Self::MutableDeclaration,
+            SymbolicSpacingConstruct::MapArrow => Self::MapArrow,
         }
     }
 
@@ -785,6 +792,7 @@ impl SymbolicSpacingConstructCode {
                 operator: DiagnosticCompoundAssignmentOperator::Exponent,
             },
             Self::MutableDeclaration => SymbolicSpacingConstruct::MutableDeclaration,
+            Self::MapArrow => SymbolicSpacingConstruct::MapArrow,
         }
     }
 }

@@ -2,19 +2,19 @@
 -- behave as ordinary runtime maps once copied into mutable storage.
 @league scores, same_scores, bonuses, doubled
 
-empty_board #[String = I32] = [=]
+empty_board #[String -> I32] = [->]
 key_name #= "Huw"
-named #[String = I32] = [key_name = 4, "Emmy" = 9]
-tables #[[String = I32]] = [["a" = 1], ["b" = 2, "c" = 3]]
+named #[String -> I32] = [key_name -> 4, "Emmy" -> 9]
+tables #[[String -> I32]] = [["a" -> 1], ["b" -> 2, "c" -> 3]]
 
-Board = (totals [String = I32] = ["Priya" = 7, "Rob" = 1])
+Board = (totals [String -> I32] = ["Priya" -> 7, "Rob" -> 1])
 
-count_entries {table [String = I32] = ["Rob" = 1, "Emmy" = 2] -> I32:
+count_entries {table [String -> I32] = ["Rob" -> 1, "Emmy" -> 2] -> I32:
     return table.length
 }
 
 local_lookup {name String -> I32:
-    local #[String = I32] = ["Priya" = 40, "Huw" = 41]
+    local #[String -> I32] = ["Priya" -> 40, "Huw" -> 41]
     found = local.get(name) catch {
         then 0
     }
@@ -42,11 +42,11 @@ replay {-> String:
     return [:live=[live.length] rob=[rob] priya=[priya] removed=[removed] original=[original]]
 }
 
-pass #{value [String = I32] -> [String = I32]:
+pass #{value [String -> I32] -> [String -> I32]:
     return value
 }
 
-passed #[String = I32] = pass(named)
+passed #[String -> I32] = pass(named)
 
 rekey {-> String:
     key ~= "Rob"
@@ -72,7 +72,7 @@ edited ~= Board()
 }
 fresh = Board()
 second = doubled.get(1) catch {
-    then [=]
+    then [->]
 }
 $runtime
 [:folded empty=[empty_board.length] scores=[scores.length] same=[same_scores.length] bonus=[emmy_bonus.length()] named=[named.length] tables=[tables.length()] board=[board.totals.length]/[edited.totals.length]/[fresh.totals.length] doubled=[doubled.length()]/[second.length] default=[count_entries()] local=[local_lookup("Huw")]/[local_lookup("Rob")] [replay()] passed=[passed.length] rekey=[rekey()]]

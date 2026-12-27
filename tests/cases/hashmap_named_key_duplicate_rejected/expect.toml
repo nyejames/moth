@@ -11,7 +11,7 @@ occurrence = 1
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/local_keys/@mod.moth"
 line = 9
-column = 27
+column = 28
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -25,7 +25,7 @@ occurrence = 2
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/local_keys/@mod.moth"
 line = 14
-column = 45
+column = 46
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -39,7 +39,7 @@ occurrence = 3
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/local_keys/@mod.moth"
 line = 19
-column = 25
+column = 26
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -53,7 +53,7 @@ occurrence = 4
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/local_keys/@mod.moth"
 line = 24
-column = 27
+column = 28
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -67,7 +67,7 @@ occurrence = 5
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/routed/@mod.moth"
 line = 9
-column = 25
+column = 26
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -81,13 +81,13 @@ occurrence = 6
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/routed/@mod.moth"
 line = 14
-column = 48
+column = 50
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/routed/@mod.moth"
 line = 14
-column = 30
+column = 31
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-SYNTAX-0033"
@@ -95,10 +95,10 @@ occurrence = 7
 reason = "invalid_map_literal.duplicate_known_key"
 path = "input/routed/@mod.moth"
 line = 19
-column = 48
+column = 50
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
 path = "input/routed/@mod.moth"
 line = 19
-column = 30
+column = 31

@@ -1,6 +1,6 @@
-Bucket = (scores [String = [I32]])
+Bucket = (scores [String -> [I32]])
 
-bucket ~= Bucket(["k" = [1, 2]])
+bucket ~= Bucket(["k" -> [1, 2]])
 score ~= bucket.scores.get("k")!
 ~bucket.scores.clear()
 ~score = [0]

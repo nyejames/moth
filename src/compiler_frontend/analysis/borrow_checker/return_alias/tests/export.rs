@@ -1980,7 +1980,7 @@ fn clear_effect_admits_both_named_map_resets() {
 
     let candidate = admitted_replay(
         r#"
-Scores as [String = I32]
+Scores as [String -> I32]
 edit {scores ~Scores :
     ~scores.clear()
 }

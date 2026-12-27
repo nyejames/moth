@@ -155,7 +155,7 @@ fn canonical_argument_text(
             None => format!("[{}]", canonical_argument_text(element, budget, depth + 1)),
         },
         CanonicalTypeIdentity::OrderedMap { key, value } => format!(
-            "[{} = {}]",
+            "[{} -> {}]",
             canonical_argument_text(key, budget, depth + 1),
             canonical_argument_text(value, budget, depth + 1),
         ),

@@ -1555,7 +1555,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
 #[test]
 fn propagated_map_remove_consumes_own_typed_error_summary() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "remove_value {scores ~[String = String]  -> String, Error!:\n    return ~scores.remove(\"key\")!\n}\n",
+        "remove_value {scores ~[String -> String]  -> String, Error!:\n    return ~scores.remove(\"key\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "remove_value");
     let expression = returned_value(body, &ast.expressions);

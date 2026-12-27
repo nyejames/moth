@@ -25,6 +25,8 @@ pair_bound #[I32] = [:[from pair [2 I32]]]
 $export
 wide #[I64] = [:[from, I64]]
 $export
+maps #[[String -> I32]] = [:[from r [String -> I32]][from spare [String -> I32] = [->]]]
+$export
 s1 #= [in s:[5]]
 $export
 typed_text #String = [:<[from s I32]>]

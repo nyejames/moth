@@ -23,7 +23,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::names_de
     InvalidTypeAnnotationCode, InvalidTypeAnnotationView, UnknownTypeNameView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
-    ExpectedTokenView, UnexpectedTokenShape, UnexpectedTokenView,
+    CommonSyntaxMistakeCode, CommonSyntaxMistakeView, ExpectedTokenView, UnexpectedTokenShape,
+    UnexpectedTokenView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::FamilyView;
@@ -1765,7 +1766,7 @@ fn parses_simple_map_type() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -1797,7 +1798,7 @@ fn parses_map_type_with_collection_value() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -1833,10 +1834,10 @@ fn parses_map_type_with_nested_map_value() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -1869,7 +1870,7 @@ fn parses_map_type_in_parameter_context() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::DATATYPE_BOOL),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             symbol_token(string_table.intern("String")),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -1894,7 +1895,7 @@ fn rejects_map_type_with_empty_key() {
     let stream = stream_from_tokens(
         vec![
             token(TokenTag::TEMPLATE_HEAD),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -1926,7 +1927,7 @@ fn rejects_map_type_with_empty_value() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
         ],
@@ -1957,9 +1958,9 @@ fn rejects_map_type_with_multiple_separators() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_BOOL),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -1992,7 +1993,7 @@ fn rejects_fixed_capacity_map_syntax_on_key_side() {
             token(TokenTag::TEMPLATE_HEAD),
             numeric_token("4", &mut string_table),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -2024,7 +2025,7 @@ fn rejects_fixed_capacity_map_syntax_on_value_side() {
         vec![
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             numeric_token("4", &mut string_table),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
@@ -2059,7 +2060,7 @@ fn rejects_named_capacity_map_syntax() {
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(capacity_name),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),
@@ -2086,7 +2087,7 @@ fn rejects_named_capacity_map_syntax() {
 #[test]
 fn rejects_postfix_capacity_map_syntax_with_colon() {
     let error = parse_type_source_error(
-        "[String = I32:5]",
+        "[String -> I32:5]",
         TypeAnnotationContext::SignatureParameter,
     );
 
@@ -2099,7 +2100,7 @@ fn rejects_postfix_capacity_map_syntax_with_colon() {
 
 #[test]
 fn rejects_postfix_numeric_capacity_on_either_map_side() {
-    for source in ["[String = I32 5]", "[String 5 = I32]"] {
+    for source in ["[String -> I32 5]", "[String 5 -> I32]"] {
         let error = parse_type_source_error(source, TypeAnnotationContext::SignatureParameter);
         assert_diagnostic_family_view::<InvalidMapTypeView>(
             error,
@@ -2111,7 +2112,7 @@ fn rejects_postfix_numeric_capacity_on_either_map_side() {
 
 #[test]
 fn rejects_a_colon_before_the_map_separator_at_the_colon() {
-    let source = "[String:5 = I32]";
+    let source = "[String:5 -> I32]";
     let error = parse_type_source_error(source, TypeAnnotationContext::SignatureParameter);
     let mut spans = ExtendedSpanBuilder::new();
     let colon =
@@ -2134,6 +2135,38 @@ fn rejects_a_colon_before_the_map_separator_at_the_colon() {
 }
 
 #[test]
+fn rejects_retired_and_tight_map_separators_at_the_separator() {
+    for (source, separator, spacing) in [
+        ("[String = I32]", "=", false),
+        ("[= I32]", "=", false),
+        ("[=]", "=", false),
+        ("[String -> I32 = Bool]", "=", false),
+        ("[String->I32]", "->", true),
+        ("[String-> I32]", "->", true),
+        ("[String ->I32]", "->", true),
+    ] {
+        let error = parse_type_source_error(source, TypeAnnotationContext::SignatureParameter);
+        let mut spans = ExtendedSpanBuilder::new();
+        let start = source.rfind(separator).expect("authored separator") as u32;
+        let span = LocalSpan::exact(start, separator.len() as u32, &mut spans).expect("span fits");
+        assert_eq!(
+            error.primary_span(),
+            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, span)),
+            "{source}"
+        );
+        assert_diagnostic_family_view::<CommonSyntaxMistakeView>(
+            error,
+            |facts| match facts.reason {
+                CommonSyntaxMistakeCode::MapEqualsSeparator => !spacing,
+                CommonSyntaxMistakeCode::InvalidSymbolicSpacing => spacing,
+                _ => false,
+            },
+            source,
+        );
+    }
+}
+
+#[test]
 fn map_separator_inside_nested_brackets_is_ignored() {
     let mut string_table = StringTable::new();
     let _path_fork = PathInternerFork::empty();
@@ -2142,10 +2175,10 @@ fn map_separator_inside_nested_brackets_is_ignored() {
             token(TokenTag::TEMPLATE_HEAD),
             token(TokenTag::TEMPLATE_HEAD),
             symbol_token(string_table.intern("String")),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_I32),
             token(TokenTag::TEMPLATE_CLOSE),
-            token(TokenTag::ASSIGN),
+            token(TokenTag::ARROW),
             token(TokenTag::DATATYPE_BOOL),
             token(TokenTag::TEMPLATE_CLOSE),
             token(TokenTag::EOF),

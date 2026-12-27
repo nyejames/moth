@@ -485,7 +485,7 @@ fn positional_only_without_signature_rejects_named_arguments() {
 
 #[test]
 fn anonymous_const_record_arguments_reuse_expression_const_classification() {
-    for source in ["record(value = 1 + 2)", "record(value = [1 = 2])"] {
+    for source in ["record(value = 1 + 2)", "record(value = [1 -> 2])"] {
         let args = parse_args_with_syntax(source, super::CallArgumentSyntax::AnonymousConstRecord)
             .expect("constant arguments should parse");
 
@@ -741,7 +741,7 @@ fn flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans() {
         default_value: None,
     });
     let (arguments, builder, _, store) = parse_owned_args_with_syntax(
-        "take([true, false], [1 = true], [], [=])",
+        "take([true, false], [1 -> true], [], [->])",
         &mut types,
         Some(&expectations),
         super::CallArgumentSyntax::Supported { callee_name: None },
@@ -765,7 +765,7 @@ fn flat_bracket_arguments_do_not_allocate_template_nodes_or_slot_plans() {
 
 #[test]
 fn empty_argument_syntax_cannot_switch_container_kinds() {
-    for (receiver, argument) in [("[String = I32]", "[]"), ("[I32]", "[=]")] {
+    for (receiver, argument) in [("[String -> I32]", "[]"), ("[I32]", "[->]")] {
         let source = format!("take {{items {receiver}:}}\ntake({argument})\n");
         let failure = parse_single_file_ast_diagnostic(&source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);

@@ -63,7 +63,7 @@ use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use crate::compiler_frontend::syntax_errors::expression_position::check_expression_common_mistake;
+use crate::compiler_frontend::syntax_errors::expression_position::map_arrow_spacing_error;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::type_coercion::contextual::coerce_expression_to_explicit_type_boundary;
 use crate::compiler_frontend::type_coercion::parse_context::{
@@ -141,21 +141,21 @@ pub(crate) fn classify_value_bracket(
         )
         .into());
     }
-    if let (Some(_), Some(spread)) = (head.direct_assignment, head.ordinary_dots) {
+    if let (Some(_), Some(spread)) = (head.map_arrow, head.ordinary_dots) {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::SpreadNotAllowed,
             Some(spread),
         )
         .into());
     }
-    if let (Some(_), Some(colon)) = (head.direct_assignment, head.body_colon) {
+    if let (Some(_), Some(colon)) = (head.map_arrow, head.body_colon) {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::BodyNotAllowed,
             Some(colon),
         )
         .into());
     }
-    if let Some(span) = head.assignment_after_unkeyed {
+    if let Some(span) = head.arrow_after_unkeyed {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::MixedCollectionMapEntries,
             Some(span),
@@ -320,7 +320,7 @@ pub(crate) fn parse_bracket_literal(
     // A concrete opposite receiver rules out this spelling, not just its inferred type.
     if head.is_empty && ordered.is_none() {
         use types_borrows_targets::EmptyLiteralProblem;
-        let problem = match head.direct_assignment.is_some() {
+        let problem = match head.map_arrow.is_some() {
             false if map.is_some() => Some(EmptyLiteralProblem::ExpectedMap),
             true if collection
                 .as_ref()
@@ -339,7 +339,7 @@ pub(crate) fn parse_bracket_literal(
             .into());
         }
     }
-    let supplies_literal_shape = if head.direct_assignment.is_some() {
+    let supplies_literal_shape = if head.map_arrow.is_some() {
         map.is_some()
     } else {
         collection.is_some() || candidates.is_some()
@@ -366,7 +366,7 @@ pub(crate) fn parse_bracket_literal(
         .transpose()?;
     token_stream.advance();
     token_stream.skip_newlines();
-    let result = if head.direct_assignment.is_some() {
+    let result = if head.map_arrow.is_some() {
         let retain = match retain {
             NumericFragmentRetention::ConstantElement => NumericFragmentRetention::InferredConstant,
             other => other,
@@ -515,7 +515,7 @@ pub(crate) fn complete_deferred_collection<'env>(
 /// Finishes a retained map literal once its key and value types are known.
 ///
 /// WHAT: `destination` is the map type a consumer chose for this literal, when one was chosen. It may add
-///       optional wraps to the value at each raw nesting level (`[K = T?]`, `[K = [T?]]`), see `optional_map_sides`.
+///       optional wraps to the value at each raw nesting level (`[K -> T?]`, `[K -> [T?]]`), see `optional_map_sides`.
 /// WHY: the optional template slot is the only record of the value's `?`; the literal's own origin keeps the
 ///      raw numeric value, so without the destination the entry would fail the instantiated field.
 pub(crate) fn complete_deferred_map<'env>(
@@ -1128,7 +1128,7 @@ fn optional_entry_matches(
 /// Which expression boundary a literal entry stops at.
 #[derive(Clone, Copy)]
 enum EntryEnd {
-    /// A collection item or a map key: stops before `=`, `,`, or `]`.
+    /// A collection item or a map key: stops before `->`, `,` or `]`.
     ItemOrKey,
     /// A map value can own catch recovery.
     Value,
@@ -1307,7 +1307,7 @@ fn parse_literal_entry(
     let parsed = match end {
         EntryEnd::ItemOrKey => create_complete_expression_until(
             input,
-            &[TokenTag::ASSIGN, TokenTag::COMMA, TokenTag::TEMPLATE_CLOSE],
+            &[TokenTag::ARROW, TokenTag::COMMA, TokenTag::TEMPLATE_CLOSE],
         ),
         EntryEnd::Value => create_expression_with_trailing_newline_policy(input),
     };
@@ -2626,11 +2626,6 @@ fn parse_collection_entries(
                 let parsed_item =
                     parse_literal_entry(resources, &mut expectation, EntryEnd::ItemOrKey, retain)?;
 
-                // A trailing `=` means the literal is mixing collection and map syntax.
-                if let Some(error) = mixed_collection_entry_error(resources.token_stream) {
-                    return Err(error.into());
-                }
-
                 let settled =
                     settle_side_value(&mut build.element, parsed_item, candidates, resources)?;
                 build.has_whole_division |=
@@ -2806,32 +2801,18 @@ fn unexpected_statement_end(token_stream: &AstCursor) -> ExpressionParseError {
     .into()
 }
 
-fn mixed_collection_entry_error(token_stream: &AstCursor) -> Option<DiagnosticDraft> {
-    if token_stream.current_tag() != TokenTag::ASSIGN {
-        return None;
-    }
-
-    if token_stream.peek_next_tag() == Some(TokenTag::ASSIGN) {
-        return check_expression_common_mistake(token_stream, false);
-    }
-
-    Some(calls_data::invalid_map_literal(
-        InvalidMapLiteralReason::MixedCollectionMapEntries,
-        Some(token_stream.current_span()),
-    ))
-}
-
 fn consume_map_entry_separator(token_stream: &mut AstCursor) -> CollectionParseResult<()> {
-    if token_stream.current_tag() != TokenTag::ASSIGN {
+    let Some(arrow) = token_stream
+        .current()
+        .filter(|token| token.tag() == TokenTag::ARROW)
+    else {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::MixedCollectionMapEntries,
             Some(token_stream.current_span()),
         )
         .into());
-    }
-    if token_stream.peek_next_tag() == Some(TokenTag::ASSIGN)
-        && let Some(error) = check_expression_common_mistake(token_stream, false)
-    {
+    };
+    if let Some(error) = map_arrow_spacing_error(arrow) {
         return Err(error.into());
     }
 
@@ -2840,7 +2821,7 @@ fn consume_map_entry_separator(token_stream: &mut AstCursor) -> CollectionParseR
 }
 
 fn reject_missing_map_key_expression(token_stream: &AstCursor) -> CollectionParseResult<()> {
-    if token_stream.current_tag() == TokenTag::ASSIGN {
+    if token_stream.current_tag() == TokenTag::ARROW {
         return Err(calls_data::invalid_map_literal(
             InvalidMapLiteralReason::MissingKeyExpression,
             Some(token_stream.current_span()),
@@ -3046,6 +3027,14 @@ fn parse_map_entries(
                 }
                 awaiting_entry = true;
                 resources.token_stream.advance();
+            }
+
+            TokenTag::ARROW if !awaiting_entry => {
+                return Err(calls_data::invalid_map_literal(
+                    InvalidMapLiteralReason::ChainedArrow,
+                    Some(resources.token_stream.current_span()),
+                )
+                .into());
             }
 
             // A map value's expression stops at a scope closer, which never separates entries.

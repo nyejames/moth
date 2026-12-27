@@ -28,9 +28,9 @@ probe {  -> String, Error!:
     first = first_row.get(0)!
     second = second_row.get(0)!
     k ~= Holder(2, [1, 2])
-    keyed = [k.count is 2 = replace(~k)]
+    keyed = [k.count is 2 -> replace(~k)]
     v ~= Holder(2, [1, 2])
-    stored = [1 = v.count is 2, later_key(~v) = v.count is 2]
+    stored = [1 -> v.count is 2, later_key(~v) -> v.count is 2]
     old_value = stored.get(1)!
     new_value = stored.get(2)!
     source ~= Holder(2, [1, 2])

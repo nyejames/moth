@@ -242,7 +242,7 @@ relay {fail Bool  -> I32:
 fn reaching_writer_keeps_map_members_and_intrinsic_results_on_their_own_edges() {
     let fixture = ResultFixture::new(
         r#"
-relay {scores [String = I32]  -> I32:
+relay {scores [String -> I32]  -> I32:
     present = scores.contains("key")
     if present {
         return scores.get("key") catch then 0

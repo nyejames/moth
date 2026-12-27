@@ -20,7 +20,7 @@ occurrence = 2
 reason = "compile_time_evaluation_error.const_function_execution_unsupported"
 path = "input/empty/@mod.moth"
 line = 3
-column = 29
+column = 30
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0053"
@@ -28,7 +28,7 @@ occurrence = 3
 reason = "compile_time_evaluation_error.const_function_execution_unsupported"
 path = "input/filled/@mod.moth"
 line = 3
-column = 29
+column = 30
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0053"
@@ -52,4 +52,4 @@ occurrence = 6
 reason = "compile_time_evaluation_error.const_function_execution_unsupported"
 path = "input/nested/@mod.moth"
 line = 3
-column = 31
+column = 32

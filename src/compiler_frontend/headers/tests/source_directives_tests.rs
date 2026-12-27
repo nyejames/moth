@@ -330,7 +330,7 @@ fn config_modifier_inside_a_function_body_is_wrong_target() {
 
 #[test]
 fn config_modifier_inside_an_ordinary_map_value_is_wrong_target() {
-    let source = "f #= [\"key\" =\n    $config\n]\n";
+    let source = "f #= [\"key\" ->\n    $config\n]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,

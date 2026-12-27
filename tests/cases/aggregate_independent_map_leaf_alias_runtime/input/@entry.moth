@@ -1,7 +1,7 @@
 -- Raw U32 keys and U64 values keep separate map leaves while a mutable alias writes through.
--- The later exact [U32 = U64] receiver checks that the key and value widths stayed independent.
+-- The later exact [U32 -> U64] receiver checks that the key and value widths stayed independent.
 
-read_scores {scores [U32 = U64]  -> String:
+read_scores {scores [U32 -> U64]  -> String:
     top = scores.get(4_294_967_295) catch {
         then 0
     }
@@ -10,7 +10,7 @@ read_scores {scores [U32 = U64]  -> String:
 }
 
 render_independent_map_leaf_alias {  -> String:
-    scores ~= [4_294_967_295 = 18_446_744_073_709_551_615, 4_294_967_294 = 7]
+    scores ~= [4_294_967_295 -> 18_446_744_073_709_551_615, 4_294_967_294 -> 7]
     top_key U32 = 4_294_967_295
     lower_key U32 = 4_294_967_294
     replacement U64 = 18_446_744_073_709_551_613

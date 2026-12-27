@@ -15,7 +15,7 @@ probe {flag Bool  -> String:
 
 first = probe(true)
 second = probe(false)
-ledger = Ledger::Active(["a" = 7])
+ledger = Ledger::Active(["a" -> 7])
 detached ~= duplicate(ledger)
 observed_score = detached.scores.get("a") catch then 0
 before = copy observed_score

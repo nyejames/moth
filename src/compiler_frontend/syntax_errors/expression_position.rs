@@ -11,9 +11,11 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    CommonSyntaxMistakeReason, InvalidExpressionReason,
+    CommonSyntaxMistakeReason, InvalidExpressionReason, SymbolicSpacingConstruct,
+    SymbolicSpacingError,
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
+use crate::compiler_frontend::tokenizer::lexer::missing_whitespace_side;
 use crate::compiler_frontend::tokenizer::tokens::{TokenRef, TokenTag};
 
 /// Detect a C-family operator beginning at the parser-coordinate token `start`.
@@ -102,6 +104,22 @@ pub(crate) fn tokens_are_adjacent(left: TokenRef<'_>, right: TokenRef<'_>) -> bo
 /// The lexer retains `...` as two tokens; only adjacent dots form the typo.
 pub(crate) fn spread_typo_span(cursor: &AstCursor<'_>) -> Option<SourceSpan> {
     spread_typo_token_span(cursor.current()?, cursor.token_ref_at_offset(1)?)
+}
+
+/// Map types and entries require outer whitespace around an arrow that callables may write tight.
+pub(crate) fn map_arrow_spacing_error(arrow: TokenRef<'_>) -> Option<DiagnosticDraft> {
+    let shape = arrow.shape();
+    let missing =
+        missing_whitespace_side(shape.arrow_left_attached(), shape.arrow_right_attached())?;
+    Some(token_lexical::common_syntax_mistake(
+        CommonSyntaxMistakeReason::InvalidSymbolicSpacing {
+            error: SymbolicSpacingError {
+                construct: SymbolicSpacingConstruct::MapArrow,
+                missing,
+            },
+        },
+        Some(arrow.source_span()),
+    ))
 }
 
 pub(crate) fn spread_typo_token_span(

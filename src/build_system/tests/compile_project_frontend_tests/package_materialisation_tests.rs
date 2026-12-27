@@ -1692,7 +1692,7 @@ fn pruned_fallback_map_leaves_no_runtime_map_demand() {
     // publication. Its map literal and `.length` must leave no map demand in the link facts.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "value = 1 + 2 catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n$runtime\n[: value=[value]]\n",
+            "value = 1 + 2 catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length\n}\n$runtime\n[: value=[value]]\n",
         ),
     );
 
@@ -1720,7 +1720,7 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
             "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
-         value = risky(1) catch {\n    fallback_map = [1 = 2]\n    then fallback_map.length\n}\n\
+         value = risky(1) catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length\n}\n\
          $runtime\n[: value=[value]]\n",
         ),
     );

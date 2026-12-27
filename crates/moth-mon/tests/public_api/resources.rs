@@ -59,7 +59,7 @@ fn map_entry_nodes_are_charged_during_parsing() {
         .expect("map schema fits the node budget")
     };
 
-    let input = "(m = [true = false, false = true])";
+    let input = "(m = [true -> false, false -> true])";
     let tight = prepared(6);
     for document in [input.to_owned(), format!("{input} tail")] {
         let error = decode_document(&document, &tight).expect_err("second entry exceeds budget");
@@ -78,7 +78,7 @@ fn map_entry_nodes_are_charged_during_parsing() {
         );
     }
 
-    let first_entry = "(m = [[[true = false]]])";
+    let first_entry = "(m = [[[true -> false]]])";
     let error = decode_document(first_entry, &prepared(5))
         .expect_err("first entry is charged before its value");
     assert_eq!(error.code, MonErrorCode::NodeBudget);
@@ -102,13 +102,13 @@ fn map_entry_nodes_are_charged_during_parsing() {
 
     for (document, limit, indexes, detail) in [
         (
-            "(m = [[[true = ",
+            "(m = [[[true -> ",
             5,
             vec![0, 0, 0],
             "MON map entry is missing its value",
         ),
         (
-            "(m = [true = false, false = ",
+            "(m = [true -> false, false -> ",
             6,
             vec![1],
             "MON value is missing",
@@ -126,8 +126,8 @@ fn map_entry_nodes_are_charged_during_parsing() {
     }
 
     for (prefix, limit, indexes) in [
-        ("(m = [[[true = ", 6, vec![0, 0, 0]),
-        ("(m = [true = false, false = ", 7, vec![1]),
+        ("(m = [[[true -> ", 6, vec![0, 0, 0]),
+        ("(m = [true -> false, false -> ", 7, vec![1]),
     ] {
         let schema = prepared(limit);
         let mut path = vec![PathSegment::Field("m".into())];
@@ -148,13 +148,13 @@ fn map_entry_nodes_are_charged_during_parsing() {
         }
     }
 
-    for document in ["(m = [[[[=]]]])", "(m = [[[[]]]])"] {
+    for document in ["(m = [[[[->]]]])", "(m = [[[[]]]])"] {
         let error = decode_document(document, &prepared(5))
             .expect_err("nested empty containers reach schema validation at the exact limit");
         assert_eq!(error.code, MonErrorCode::MapKind);
     }
 
-    for document in ["(m = [=])", "(m = [true = false])"] {
+    for document in ["(m = [->])", "(m = [true -> false])"] {
         decode_document(document, &tight).expect("empty and one-entry maps fit");
     }
     let collection = decode_document("(m = [true, false])", &prepared(5))

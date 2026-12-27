@@ -1,7 +1,7 @@
-Graph = (text String, table [String = I32])
+Graph = (text String, table [String -> I32])
 run {seed String -> String:
     key = [..seed]
-    graph = Graph(key, [key = 1, "other" = 2])
+    graph = Graph(key, [key -> 1, "other" -> 2])
     owned ~= copy graph
     gone = ~owned.table.remove("other") catch {
         return "failed"

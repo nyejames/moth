@@ -1287,10 +1287,10 @@ fn module_constant_value_blocks_validate_inactive_arms() {
 fn module_constant_value_blocks_fold_selected_map_members() {
     let source = "key #String = \"visible\"\n\
         value #I32 = 42\n\
-        out #[String = I32] = if true {\n\
-            then [key = value]\n\
+        out #[String -> I32] = if true {\n\
+            then [key -> value]\n\
         else:\n\
-            then [=]\n\
+            then [->]\n\
         }\n\
         result = out\n";
     let (ast, _, strings) = parse_single_file_ast(source);
@@ -1306,9 +1306,31 @@ fn module_constant_value_blocks_fold_selected_map_members() {
 }
 
 #[test]
+fn map_slot_defaults_keep_their_outer_equals_and_inner_arrow() {
+    let (ast, _, _) = parse_single_file_ast(
+        "wrap #[[String -> I32]] = [:[from scores [String -> I32] = [\"Priya\" -> 10]]]\n\
+         out #[[String -> I32]] = [wrap:]\nresult = out\n",
+    );
+    let ConstValuePayload::Collection(items) = folded_result(&ast) else {
+        panic!("expected a folded collection");
+    };
+    let [map] = items.as_slice() else {
+        panic!("expected the slot default as one item");
+    };
+    let ConstValuePayload::Map(entries) = ast.const_values.payload(*map).expect("map payload")
+    else {
+        panic!("expected the slot default to be a map");
+    };
+    let [entry] = entries.as_slice() else {
+        panic!("expected one default entry");
+    };
+    assert_i32_items(&ast.const_values, &[entry.value], &[10]);
+}
+
+#[test]
 fn module_constant_value_blocks_reject_keys_that_collide_during_execution() {
     let source = "key #{-> I32: return 1}\n\
-        out #[I32 = I32] = if true then [key() = 10, 1 = 20] else [=]\n";
+        out #[I32 -> I32] = if true then [key() -> 10, 1 -> 20] else [->]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     assert_eq!(ast_error_count(&failure), 1);
     let diagnostic = assert_ast_diagnostic(
@@ -1316,7 +1338,7 @@ fn module_constant_value_blocks_reject_keys_that_collide_during_execution() {
         "MOTH-SYNTAX-0033",
         Some("invalid_map_literal.duplicate_known_key"),
     );
-    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "1 = 20", 1);
+    assert_inline_span_at_marker(ast_error_primary_span(diagnostic), source, "1 -> 20", 1);
 }
 
 #[test]
@@ -1604,7 +1626,7 @@ fn numeric_slot_wait_keeps_enclosing_constructors_and_return_channels() {
     // Unsupported expressions completed through the same wait must still reach the ordinary const
     // eligibility boundary.
     let unsupported = format!(
-        "render #{{ -> I32:\n    value ~= 1\n    entries [I32 = I32] = [1 = {length}]\n    return 9\n}}\nnumber #{{ -> I32: return 2}}\n"
+        "render #{{ -> I32:\n    value ~= 1\n    entries [I32 -> I32] = [1 -> {length}]\n    return 9\n}}\nnumber #{{ -> I32: return 2}}\n"
     );
     let failure = parse_single_file_ast_diagnostic(&unsupported);
     assert_ast_diagnostic(

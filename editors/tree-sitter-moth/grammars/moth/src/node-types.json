@@ -2284,7 +2284,7 @@
         "required": false,
         "types": [
           {
-            "type": "=",
+            "type": "->",
             "named": false
           },
           {

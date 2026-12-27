@@ -354,8 +354,8 @@ static bool finish_attached_prefix(TSLexer *lexer, int symbol) {
     lexer->mark_end(lexer);
     const int32_t next = lexer->lookahead;
     if (!next || is_whitespace(next) || next == '-' || next == '=') return false;
-    // Attached numerals belong to the grammar's existing signed tokens.
-    if (symbol == NEGATE && next >= '0' && next <= '9') return false;
+    // The grammar owns signed numerals and the lone arrow of an empty map.
+    if (symbol == NEGATE && (next == '>' || (next >= '0' && next <= '9'))) return false;
     lexer->advance(lexer, false);
     lexer->result_symbol = symbol;
     return true;
@@ -678,7 +678,7 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         return !is_line_ending(lexer->lookahead) && finish_spaced_operator(lexer, CONTINUED_SUM_OPERATOR);
     }
 #endif
-    if (ch == '-' && (valid[HEAD_END]
+    if (ch == '-' && (valid[HEAD_END] || (gap && valid[MAP_SEPARATOR])
 #ifdef SCAN_MOTH_BINDINGS
         || valid[DOC_COMMENT_OPEN] || line_start
 #endif
@@ -700,6 +700,10 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
             }
 #endif
             return false;
+        }
+        if (gap && valid[MAP_SEPARATOR] && lexer->lookahead == '>') {
+            lexer->advance(lexer, false);
+            return finish_spaced_operator(lexer, MAP_SEPARATOR);
         }
 #ifdef SCAN_MOTH_BINDINGS
         if (horizontal && lexer->lookahead == '>' && valid[RETURN_ARROW]) {
@@ -899,8 +903,8 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     }
 #endif
 
-    // Comments are ordinary extras. After a comment the scanner sees its line
-    // ending, which can start a map separator's gap but not a field's gap.
+    // A comment's line ending supplies whitespace before a map arrow.
+    // Before a field equals, only horizontal whitespace counts.
     bool horizontal = true;
     bool gap = false;
 #ifdef SCAN_MOTH_EXPRESSIONS
@@ -962,18 +966,23 @@ bool SCANNER(scan)(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     if (payload_open && horizontal && lexer->lookahead == '(') {
         return finish_token(lexer, PAYLOAD_OPEN);
     }
-    if (!gap || (!map && !(field && horizontal)) || lexer->lookahead != '=') {
+    if (gap && field && horizontal && lexer->lookahead == '=') {
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, FIELD_SEPARATOR);
+    }
 #ifdef SCAN_MOTH_EXPRESSIONS
-        if (!moth) return false;
+    if (moth) {
         // A break token ends at column zero, before this scan's whitespace.
         const bool line_start = lexer->lookahead == '-' &&
                                 (!horizontal || lexer->get_column(lexer) == indent);
         return scan_moth_expression(lexer, valid_symbols, horizontal, line_start, gap, selection_gap);
-#else
-        return false;
-#endif
     }
-
-    lexer->advance(lexer, false);
-    return finish_spaced_operator(lexer, field && horizontal ? FIELD_SEPARATOR : MAP_SEPARATOR);
+#endif
+    if (gap && map && lexer->lookahead == '-') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != '>') return false;
+        lexer->advance(lexer, false);
+        return finish_spaced_operator(lexer, MAP_SEPARATOR);
+    }
+    return false;
 }

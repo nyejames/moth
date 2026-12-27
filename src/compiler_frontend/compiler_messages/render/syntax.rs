@@ -378,6 +378,9 @@ pub(crate) fn common_syntax_mistake_message(
         CommonSyntaxMistakeReason::UnsupportedUnaryPlus => {
             "Unary plus is not supported in Moth.".to_string()
         }
+        CommonSyntaxMistakeReason::MapEqualsSeparator => {
+            "Maps separate each key and value with `->`, not `=`.".to_string()
+        }
     }
 }
 
@@ -388,6 +391,7 @@ fn symbolic_spacing_message(error: SymbolicSpacingError) -> String {
         SymbolicSpacingConstruct::Assignment => "Assignment",
         SymbolicSpacingConstruct::CompoundAssignment { .. } => "Compound assignment",
         SymbolicSpacingConstruct::MutableDeclaration => "Mutable declaration",
+        SymbolicSpacingConstruct::MapArrow => "Map arrow",
     };
     let spelling = error.construct.source_spelling();
     let side = match error.missing {
@@ -413,6 +417,9 @@ fn symbolic_spacing_suggestion(construct: SymbolicSpacingConstruct) -> String {
         }
         SymbolicSpacingConstruct::MutableDeclaration => {
             "Add spaces around `~=`, for example `name ~= value`".to_owned()
+        }
+        SymbolicSpacingConstruct::MapArrow => {
+            "Add spaces around `->`, for example `[key -> value]`".to_owned()
         }
     }
 }
@@ -464,6 +471,9 @@ pub(crate) fn common_syntax_mistake_suggestion(reason: &CommonSyntaxMistakeReaso
         }
         CommonSyntaxMistakeReason::UnsupportedUnaryPlus => {
             "Remove the leading `+`; use the value directly".to_owned()
+        }
+        CommonSyntaxMistakeReason::MapEqualsSeparator => {
+            "Write `[key -> value]` for entries, `[String -> I32]` for a type and `[->]` for an empty map".to_owned()
         }
         CommonSyntaxMistakeReason::InvalidChoiceVariantSpacing { .. } => {
             "Write qualified choices as `Choice::Variant`, with no whitespace, line break, or comment around `::`."
@@ -823,7 +833,7 @@ pub(crate) fn invalid_statement_position_message(reason: InvalidStatementPositio
             "Unexpected pipe token in function body. Pipes delimit pattern captures.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedArrow => {
-            "Unexpected '->' in function body. Arrow syntax is only valid in function signatures.".to_string()
+            "Unexpected '->' in function body. An arrow separates results in a signature, or a key and value inside `[...]`.".to_string()
         }
         InvalidStatementPositionReason::UnexpectedWildcard => {
             "Unexpected wildcard '_' in function body. Wildcards are not standalone statements.".to_string()

@@ -1099,7 +1099,7 @@ fn dispatch_non_group_expression_token(
             ) {
                 (Some(OrderedLiteralContext::Ready(receiver)), Some(close))
                     if head.is_empty
-                        && head.direct_assignment.is_none()
+                        && head.map_arrow.is_none()
                         && state
                             .stored_template_use
                             .at_operand_boundary(token_stream, close + 1)

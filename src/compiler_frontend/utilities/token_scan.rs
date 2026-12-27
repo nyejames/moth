@@ -911,13 +911,14 @@ impl TemplateBodyChildForm {
 pub(crate) struct BracketHead {
     pub(crate) body_colon: Option<SourceSpan>,
     pub(crate) body_start: Option<usize>,
-    pub(crate) direct_assignment: Option<SourceSpan>,
+    /// The first direct `->` in an ordinary item. It alone selects a map.
+    pub(crate) map_arrow: Option<SourceSpan>,
     pub(crate) head_spread: Option<SourceSpan>,
     pub(crate) ordinary_dots: Option<SourceSpan>,
     pub(crate) spread_typo: Option<SourceSpan>,
     pub(crate) body_child_violation: Option<BodyChildViolation>,
     pub(crate) operator_mistake: Option<(CommonSyntaxMistakeReason, SourceSpan)>,
-    pub(crate) assignment_after_unkeyed: Option<SourceSpan>,
+    pub(crate) arrow_after_unkeyed: Option<SourceSpan>,
     pub(crate) closing_position: Option<usize>,
     pub(crate) is_empty: bool,
     pub(crate) body_child_form: TemplateBodyChildForm,
@@ -963,7 +964,7 @@ fn scan_bracket_head<'a>(
     let mut depth = NestingDepth::default();
     let mut item_start = true;
     let mut ordinary_item = true;
-    let mut item_has_assignment = false;
+    let mut item_has_arrow = false;
     let mut seen_unkeyed_item = false;
     let mut seen_wrapper_candidate = false;
     let mut first_non_newline = None;
@@ -971,6 +972,8 @@ fn scan_bracket_head<'a>(
     let mut first_control = None;
     // Position of the `if` whose `from` still reads as a bare presence guard.
     let mut presence_guard = None;
+    // An arrow that leads its item, repeats in it or touches an operand.
+    let mut malformed_arrow = false;
     while let Some(token) = token_at(index) {
         let tag = token.tag();
         index += 1;
@@ -997,8 +1000,8 @@ fn scan_bracket_head<'a>(
                     head.body_child_violation.get_or_insert_with(|| {
                         BodyChildViolation::SeparatorOrSpread(token.source_span())
                     });
-                    seen_unkeyed_item |= !item_start && ordinary_item && !item_has_assignment;
-                    item_has_assignment = false;
+                    seen_unkeyed_item |= !item_start && ordinary_item && !item_has_arrow;
+                    item_has_arrow = false;
                     item_start = true;
                     presence_guard = None;
                     continue;
@@ -1028,6 +1031,7 @@ fn scan_bracket_head<'a>(
                 });
             }
             if item_start {
+                malformed_arrow |= tag == TokenTag::ARROW;
                 if seen_wrapper_candidate {
                     head.argument_start = Some(index - 1);
                 }
@@ -1069,14 +1073,27 @@ fn scan_bracket_head<'a>(
                     item_start = false;
                 }
             }
+            if ordinary_item && tag == TokenTag::ARROW {
+                if seen_unkeyed_item {
+                    head.arrow_after_unkeyed
+                        .get_or_insert_with(|| token.source_span());
+                }
+                let shape = token.shape();
+                malformed_arrow |=
+                    item_has_arrow || shape.arrow_left_attached() || shape.arrow_right_attached();
+                item_has_arrow = true;
+                head.map_arrow.get_or_insert_with(|| token.source_span());
+                head.body_child_violation
+                    .get_or_insert_with(|| BodyChildViolation::MapEntry(token.source_span()));
+            }
             if ordinary_item && tag == TokenTag::ASSIGN {
                 let assign = index - 1;
                 if let Some(prefix) = token_at(assign - 1) {
                     if matches!(prefix.tag(), TokenTag::HASH | TokenTag::MUTABLE)
                         && tokens_are_adjacent(prefix, token)
                     {
-                        // Declaration punctuation is not a map separator. Leave it for
-                        // the template head's expression parser to reject.
+                        // Leave declaration punctuation for the template head's
+                        // expression parser to reject.
                         continue;
                     }
                     if prefix.tag() == TokenTag::BANG
@@ -1086,19 +1103,16 @@ fn scan_bracket_head<'a>(
                         break;
                     }
                 }
-                if let Some(mistake) = c_family_operator((assign..).map_while(&token_at)) {
-                    head.operator_mistake = Some(mistake);
-                    break;
-                }
-                if seen_unkeyed_item {
-                    head.assignment_after_unkeyed
-                        .get_or_insert_with(|| token.source_span());
-                }
-                item_has_assignment = true;
-                head.direct_assignment
-                    .get_or_insert_with(|| token.source_span());
-                head.body_child_violation
-                    .get_or_insert_with(|| BodyChildViolation::MapEntry(token.source_span()));
+                // No ordinary bracket item takes a direct `=`.
+                head.operator_mistake = Some(
+                    c_family_operator((assign..).map_while(&token_at)).unwrap_or_else(|| {
+                        (
+                            CommonSyntaxMistakeReason::MapEqualsSeparator,
+                            token.source_span(),
+                        )
+                    }),
+                );
+                break;
             }
         }
         // The retained closer lets outer classifications skip child heads and bodies.
@@ -1115,15 +1129,19 @@ fn scan_bracket_head<'a>(
         }
         depth.step_tag(tag);
     }
+    // Entry parsing rejects a malformed arrow itself, before it reaches a later operator.
+    if malformed_arrow {
+        head.operator_mistake = None;
+    }
     if first_control.is_some() {
         head.body_child_form = TemplateBodyChildForm::Control;
     }
     // A map entry is never a wrapper argument.
-    if head.direct_assignment.is_some() {
+    if head.map_arrow.is_some() {
         head.argument_start = None;
     }
     head.is_empty =
-        !has_multiple_tokens && matches!(first_non_newline, None | Some(TokenTag::ASSIGN));
+        !has_multiple_tokens && matches!(first_non_newline, None | Some(TokenTag::ARROW));
     head
 }
 

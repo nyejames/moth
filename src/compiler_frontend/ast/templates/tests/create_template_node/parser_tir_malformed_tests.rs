@@ -788,17 +788,17 @@ fn presence_guard_is_rejected_in_a_directive_operand_expression() {
 fn ordinary_body_children_reject_top_level_separators_and_spread() {
     for (source, operator, start) in [
         ("[:[1, 2]]", ",", 4),
-        ("[:[\"a\" = 1]]", "=", 7),
+        ("[:[\"a\" -> 1]]", "->", 7),
         ("[:[..value]]", "..", 3),
-        ("[:[1, \"k\" = 2]]", ",", 4),
-        ("[:[..x, \"k\" = 2]]", "..", 3),
-        ("[:[1 ..xs, \"k\" = 2]]", "..", 5),
-        ("[:[1 ..xs = 2]]", "..", 5),
+        ("[:[1, \"k\" -> 2]]", ",", 4),
+        ("[:[..x, \"k\" -> 2]]", "..", 3),
+        ("[:[1 ..xs, \"k\" -> 2]]", "..", 5),
+        ("[:[1 ..xs -> 2]]", "..", 5),
     ] {
         let (diagnostic, spans) = parse_template_diagnostic(source);
         assert_invalid_template_structure(
             &diagnostic,
-            if operator == "=" {
+            if operator == "->" {
                 InvalidTemplateStructureReason::BodyChildMapMustBeOutsideText
             } else {
                 InvalidTemplateStructureReason::BodyChildMustBeExpression
@@ -845,7 +845,7 @@ fn body_children_keep_their_type_until_text_validation() {
         "MOTH-SYNTAX-0022",
         Some("invalid_template_structure.unsupported_type_in_template_head"),
     );
-    for source in ["text = [:[]]\n", "text = [:[=]]\n"] {
+    for source in ["text = [:[]]\n", "text = [:[->]]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
     }
@@ -1007,8 +1007,8 @@ fn structural_templates_cannot_escape_at_storage_positions() {
         ("wrong #[String] = [: [[card]]]", "card", false),
         ("wrong #[String] = [:[if false:[[card]]]]", "card", false),
         ("wrong #= [:[[card]]]", "card", false),
-        ("wrong = [card = 1]", "card", false),
-        ("wrong #= [1 = card]", "card", false),
+        ("wrong = [card -> 1]", "card", false),
+        ("wrong #= [1 -> card]", "card", false),
         ("wrong = card\nreturn [..wrong]", "card", false),
         ("wrong = copy card", "card", false),
         ("take(card)", "card", false),
@@ -1019,7 +1019,7 @@ fn structural_templates_cannot_escape_at_storage_positions() {
         ("wrong = card.length()", "card", false),
         ("wrong = holder.helper.length()", "helper", true),
         ("wrong #= [insert]", "insert", true),
-        ("wrong #= [1 = holder.helper]", "helper", true),
+        ("wrong #= [1 -> holder.helper]", "helper", true),
         ("queue ~[String] = []\n~queue.push(card)", "card", false),
     ] {
         let source = format!("{declarations}run {{ -> String:\n{body}\nreturn \"\"\n}}\n");
@@ -1345,14 +1345,14 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
         assert!(ast_first_error_rendered_message(&failure).contains("`[:[\"\"]]`"));
         parse_single_file_ast(&format!("{repaired}\n"));
     }
-    let failure = parse_single_file_ast_diagnostic("$runtime\n[:[\"a\" = 1]]\n");
+    let failure = parse_single_file_ast_diagnostic("$runtime\n[:[\"a\" -> 1]]\n");
     let message = ast_first_error_rendered_message(&failure);
     assert!(
         message.contains("Build the map outside the text body"),
         "{message}"
     );
     parse_single_file_ast(concat!(
-        "items = [\"a\" = 1]\n",
+        "items = [\"a\" -> 1]\n",
         "item = items.get(\"a\") catch {\nthen 0\n}\n",
         "$runtime\n[:[item]]\n",
     ));

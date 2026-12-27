@@ -40,6 +40,7 @@ unit_code! {
         MissingValueExpression = 4,
         BodyNotAllowed = 5,
         SpreadNotAllowed = 6,
+        ChainedArrow = 7,
     }
 }
 

@@ -61,7 +61,7 @@ fn string_fixtures() -> Vec<ParityFixture> {
         ])),
     ));
 
-    let text_literal = r#"text = "Hi", blank = "", letter = 'H', words = ["Hello", "World"], no_words = [], one_blank = [""], counts = ["Hi" = 2]"#;
+    let text_literal = r#"text = "Hi", blank = "", letter = 'H', words = ["Hello", "World"], no_words = [], one_blank = [""], counts = ["Hi" -> 2]"#;
     fixtures.push(
         fixture(
             "text_character_and_text_collection_boundaries",
@@ -106,7 +106,7 @@ fn string_fixtures() -> Vec<ParityFixture> {
             ])),
         )
         .with_source_override(format!(
-            "Texts = (text String, blank [Char], letter Char, words [String], no_words [String], one_blank [String], counts [String = I32])\ndata = Texts({text_literal})\n"
+            "Texts = (text String, blank [Char], letter Char, words [String], no_words [String], one_blank [String], counts [String -> I32])\ndata = Texts({text_literal})\n"
         ))
         .with_source_nominal_type("", "Texts"),
     );

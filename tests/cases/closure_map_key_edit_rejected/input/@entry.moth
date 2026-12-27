@@ -1,11 +1,11 @@
 Kid = (title String)
-Graph = (table [String = Kid], last Kid)
+Graph = (table [String -> Kid], last Kid)
 
 run {action {}:
     action()
 }
 
-graph ~= Graph([=], Kid("start"))
+graph ~= Graph([->], Kid("start"))
 
 -- A second invocation would change the key that the first one stored.
 run({:

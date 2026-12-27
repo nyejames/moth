@@ -5,7 +5,7 @@ run {action {}:
     action()
 }
 
-table ~[String = I32] = [=]
+table ~[String -> I32] = [->]
 word = [:w]
 model ~= Model(word, 0)
 ~table.set(word, 1) catch {}

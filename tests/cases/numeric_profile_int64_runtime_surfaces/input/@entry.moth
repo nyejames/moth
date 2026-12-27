@@ -111,9 +111,9 @@ fixed_length_checked = format_checked_offset(fixed_length) catch {
     then "overflow"
 }
 
-collision_map ~[I64 = String] = [
-    9007199254740992 = "a",
-    9007199254740993 = "b"
+collision_map ~[I64 -> String] = [
+    9007199254740992 -> "a",
+    9007199254740993 -> "b"
 ]
 collision_first = collision_map.get(9007199254740992) catch {
     then "missing"

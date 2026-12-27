@@ -20,7 +20,7 @@ read_packet_collection_u64 {value Packet of [U64]  -> String, Error!:
     element = value.value.get(0)!
     return cast element
 }
-read_packet_map_u64 {value Packet of [String = U64]  -> String, Error!:
+read_packet_map_u64 {value Packet of [String -> U64]  -> String, Error!:
     element = value.value.get("max")!
     return cast element
 }
@@ -47,7 +47,7 @@ outcome_text String = if origin {
 nested = Packet([4294967302, 2])
 nested_text = read_packet_collection_u64(nested) catch then "failed"
 
-mapped = Packet(["max" = 18_446_744_073_709_551_615])
+mapped = Packet(["max" -> 18_446_744_073_709_551_615])
 map_text = read_packet_map_u64(mapped) catch then "failed"
 
 nominal = Packet(Duo(4294967303, 9))

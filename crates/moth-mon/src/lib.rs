@@ -20,9 +20,9 @@
 //!   These Rust data-family names do not introduce source types or numeric constructors.
 //! - Integer schemas and `Byte` require whole-number spelling. Binary floats round to nearest with
 //!   ties to even at their own precision and reject non-finite results.
-//! - Map keys follow one declared schema type: `String`, `Bool`, `Char`, a fixed-width integer,
-//!   or `Byte`. Duplicate decoded keys and duplicate field or variant names fail rather than
-//!   keeping a first or last value.
+//! - Maps use `["Priya" -> 10]` for entries and `[->]` when empty. Keys follow one declared
+//!   schema type: `String`, `Bool`, `Char`, a fixed-width integer or `Byte`. Duplicate decoded
+//!   keys and duplicate field or variant names fail rather than keeping a first or last value.
 //!
 //! Encoding a [`Value::String`] always encodes string data. It never guesses that text resembles
 //! MON and should be inserted raw or decoded. Decoded values own their trees and outlive input text.

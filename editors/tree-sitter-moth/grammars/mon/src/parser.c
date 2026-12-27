@@ -44,7 +44,7 @@ enum ts_symbol_identifiers {
   aux_sym_choice_literal_token1 = 22,
   anon_sym_LBRACK = 23,
   anon_sym_RBRACK = 24,
-  anon_sym_EQ = 25,
+  anon_sym_DASH_GT = 25,
   sym_field_separator = 26,
   sym_map_separator = 27,
   sym__char_escape_quote = 28,
@@ -99,7 +99,7 @@ static const char * const ts_symbol_names[] = {
   [aux_sym_choice_literal_token1] = "identifier",
   [anon_sym_LBRACK] = "[",
   [anon_sym_RBRACK] = "]",
-  [anon_sym_EQ] = "=",
+  [anon_sym_DASH_GT] = "->",
   [sym_field_separator] = "field_separator",
   [sym_map_separator] = "map_separator",
   [sym__char_escape_quote] = "'",
@@ -154,7 +154,7 @@ static const TSSymbol ts_symbol_map[] = {
   [aux_sym_choice_literal_token1] = sym_identifier,
   [anon_sym_LBRACK] = anon_sym_LBRACK,
   [anon_sym_RBRACK] = anon_sym_RBRACK,
-  [anon_sym_EQ] = anon_sym_EQ,
+  [anon_sym_DASH_GT] = anon_sym_DASH_GT,
   [sym_field_separator] = sym_field_separator,
   [sym_map_separator] = sym_map_separator,
   [sym__char_escape_quote] = anon_sym_SQUOTE,
@@ -284,7 +284,7 @@ static const TSSymbolMetadata ts_symbol_metadata[] = {
     .visible = true,
     .named = false,
   },
-  [anon_sym_EQ] = {
+  [anon_sym_DASH_GT] = {
     .visible = true,
     .named = false,
   },
@@ -832,7 +832,6 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
         ',', 60,
         '-', 7,
         ':', 10,
-        '=', 77,
         '[', 75,
         '\\', 2,
         ']', 76,
@@ -868,7 +867,6 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
         ')', 59,
         '-', 7,
         ':', 11,
-        '=', 77,
         '[', 75,
         ']', 76,
         'f', 61,
@@ -893,6 +891,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       END_STATE();
     case 7:
       if (lookahead == '-') ADVANCE(57);
+      if (lookahead == '>') ADVANCE(77);
       if (('0' <= lookahead && lookahead <= '9')) ADVANCE(40);
       END_STATE();
     case 8:
@@ -995,7 +994,6 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
         ',', 60,
         '-', 7,
         ':', 11,
-        '=', 77,
         '[', 75,
         ']', 76,
         'f', 31,
@@ -1237,7 +1235,7 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       ACCEPT_TOKEN(anon_sym_RBRACK);
       END_STATE();
     case 77:
-      ACCEPT_TOKEN(anon_sym_EQ);
+      ACCEPT_TOKEN(anon_sym_DASH_GT);
       END_STATE();
     default:
       return false;
@@ -1429,7 +1427,7 @@ static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
     [aux_sym_choice_literal_token1] = ACTIONS(1),
     [anon_sym_LBRACK] = ACTIONS(1),
     [anon_sym_RBRACK] = ACTIONS(1),
-    [anon_sym_EQ] = ACTIONS(1),
+    [anon_sym_DASH_GT] = ACTIONS(1),
     [sym_field_separator] = ACTIONS(1),
     [sym_map_separator] = ACTIONS(1),
     [sym__char_escape_quote] = ACTIONS(1),
@@ -1471,7 +1469,7 @@ static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
     [anon_sym_COLON_COLON2] = ACTIONS(25),
     [anon_sym_LBRACK] = ACTIONS(27),
     [anon_sym_RBRACK] = ACTIONS(29),
-    [anon_sym_EQ] = ACTIONS(31),
+    [anon_sym_DASH_GT] = ACTIONS(31),
     [sym__char_escape_quote] = ACTIONS(33),
   },
   [STATE(3)] = {
@@ -1500,7 +1498,7 @@ static const uint16_t ts_parse_table[LARGE_STATE_COUNT][SYMBOL_COUNT] = {
     [anon_sym_COLON_COLON2] = ACTIONS(25),
     [anon_sym_LBRACK] = ACTIONS(27),
     [anon_sym_RBRACK] = ACTIONS(39),
-    [anon_sym_EQ] = ACTIONS(41),
+    [anon_sym_DASH_GT] = ACTIONS(41),
     [sym__char_escape_quote] = ACTIONS(33),
   },
 };

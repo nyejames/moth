@@ -7,7 +7,7 @@ $export
 @data scores as same_scores
 
 $export
-bonuses #[String = [I32]] = ["Priya" = [], "Emmy" = [2, 5]]
+bonuses #[String -> [I32]] = ["Priya" -> [], "Emmy" -> [2, 5]]
 
 $export
-doubled #[[String = I32]] = [scores, scores]
+doubled #[[String -> I32]] = [scores, scores]

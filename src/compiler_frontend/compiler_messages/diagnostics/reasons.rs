@@ -882,11 +882,11 @@ pub enum InvalidMapTypeReason {
     UnsupportedKeyType { key_type: TypeId },
     /// Map types are nested too deeply inline; use a type alias instead.
     ExcessiveInlineNesting { depth: usize },
-    /// Map type is missing the key type before the '=' separator.
+    /// Map type is missing the key type before the '->' separator.
     EmptyMapKeyType,
-    /// Map type is missing the value type after the '=' separator.
+    /// Map type is missing the value type after the '->' separator.
     EmptyMapValueType,
-    /// Map type contains more than one top-level '=' separator.
+    /// Map type contains more than one top-level '->' separator.
     MultipleMapSeparators,
     /// Fixed or capacity map syntax is outside the builtin hashmap design.
     FixedCapacityNotAllowed,
@@ -894,18 +894,20 @@ pub enum InvalidMapTypeReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidMapLiteralReason {
-    /// A literal was classified as a map but an entry lacks a top-level `=`.
+    /// A literal was classified as a map but an entry lacks a top-level `->`.
     MixedCollectionMapEntries,
     /// A foldable literal key appears more than once in the same map literal.
     DuplicateKnownKey,
-    /// A map entry has `=` before any key expression.
+    /// A map entry has `->` before any key expression.
     MissingKeyExpression,
-    /// A map entry ends before a value expression appears after `=`.
+    /// A map entry ends before a value expression appears after `->`.
     MissingValueExpression,
     /// A map's keyed entries cannot be followed by a template body.
     BodyNotAllowed,
     /// A bracket spread cannot be used as a map entry, key or value.
     SpreadNotAllowed,
+    /// One map entry has a second direct `->` after its value.
+    ChainedArrow,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2508,6 +2510,7 @@ pub enum SymbolicSpacingConstruct {
         operator: DiagnosticCompoundAssignmentOperator,
     },
     MutableDeclaration,
+    MapArrow,
 }
 
 impl SymbolicSpacingConstruct {
@@ -2518,6 +2521,7 @@ impl SymbolicSpacingConstruct {
             Self::Assignment => "=",
             Self::CompoundAssignment { operator } => operator.source_spelling(),
             Self::MutableDeclaration => "~=",
+            Self::MapArrow => "->",
         }
     }
 }
@@ -2568,6 +2572,7 @@ pub enum CommonSyntaxMistakeReason {
     InvalidChoiceVariantSpacing { gap: ChoiceVariantSeparatorGap },
     InvalidUnaryNegationSpacing,
     UnsupportedUnaryPlus,
+    MapEqualsSeparator,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

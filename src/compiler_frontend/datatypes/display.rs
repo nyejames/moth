@@ -373,7 +373,7 @@ pub(crate) fn display_view_type<View: TypeDisplayView>(
             [key, value] => {
                 let key_display = display_view_type(view, *key, table, path_table);
                 let value_display = display_view_type(view, *value, table, path_table);
-                format!("[{key_display} = {value_display}]")
+                format!("[{key_display} -> {value_display}]")
             }
             _ => "Map".to_owned(),
         },

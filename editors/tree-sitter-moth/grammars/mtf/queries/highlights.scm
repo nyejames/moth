@@ -13,7 +13,6 @@
 (map_separator) @operator
 ["(" ")" "[" "]"] @punctuation.bracket
 "," @punctuation.delimiter
-"=" @operator
 ; Match authored operand positions without guessing name resolution.
 [
   (binary_expression left: (identifier) @variable)
@@ -109,6 +108,8 @@
 (generic_type "of" @keyword.type)
 (optional_type operator: "?" @operator)
 (construction separator: ":" @punctuation.delimiter)
+(construction head: "->" @operator)
+"=" @operator
 (option_condition "is" @operator name: (identifier) @variable.parameter)
 (option_condition qualifier: "~" @operator)
 (choice_condition value: (identifier) @variable)

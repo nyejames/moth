@@ -1080,7 +1080,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
                 && (receiving_output.is_some_and(ConstructionOutput::is_text)
                     && !routed_fixed_text
                     && exact.is_none()
-                    || construction_context.output().is_none() && head.direct_assignment.is_some())
+                    || construction_context.output().is_none() && head.map_arrow.is_some())
             {
                 return Err(types_borrows_targets::empty_literal_error(
                     types_borrows_targets::EmptyLiteralProblem::MissingType,

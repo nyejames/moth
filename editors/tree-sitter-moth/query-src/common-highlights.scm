@@ -12,4 +12,3 @@
 (map_separator) @operator
 ["(" ")" "[" "]"] @punctuation.bracket
 "," @punctuation.delimiter
-"=" @operator

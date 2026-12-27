@@ -314,7 +314,7 @@ elements [Dec4] = [0.1 + 0.2]
 element_value Dec4 = elements.get(0) catch {
     then 0
 }
-keyed [String = Dec4] = [ "a" = 0.1 + 0.2 ]
+keyed [String -> Dec4] = [ "a" -> 0.1 + 0.2 ]
 keyed_value Dec4 = keyed.get("a") catch {
     then 0
 }

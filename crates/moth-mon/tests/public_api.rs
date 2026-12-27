@@ -265,17 +265,17 @@ fn consumer_save_round_trip_drops_source_and_converts_to_native() {
 fn prepared_schema_is_reusable_across_decodes() {
     let schema = save_schema();
     let first = decode_document(
-        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [=], theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [->], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("first decode succeeds");
     let second = decode_document(
-        r#"format_version = 2, title = "B", scores = ["K" = 3], theme = ::Custom(name = "X"), note = "hi", exact_total = 42"#,
+        r#"format_version = 2, title = "B", scores = ["K" -> 3], theme = ::Custom(name = "X"), note = "hi", exact_total = 42"#,
         &schema,
     )
     .expect("second decode reuses the prepared schema");
     let again = decode_document(
-        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [=], theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "A", window = (width = 10, height = 20), scores = [->], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("schema remains reusable after success");
@@ -783,7 +783,7 @@ fn duplicate_declarations_respect_the_node_budget_prefix() {
 #[test]
 fn first_error_is_deterministic() {
     let schema = save_schema();
-    let input = r#"format_version = 1 title = "x", scores = [=], theme = ::Light, note = none, exact_total = 1"#;
+    let input = r#"format_version = 1 title = "x", scores = [->], theme = ::Light, note = none, exact_total = 1"#;
     let first = decode_document(input, &schema).expect_err("missing comma fails");
     let second = decode_document(input, &schema).expect_err("same input fails identically");
     assert_eq!(first.code, MonErrorCode::MissingComma);
@@ -836,7 +836,7 @@ fn default_expansion_budget_is_distinct_from_syntax() {
 fn optional_and_default_rules_are_exact() {
     let schema = save_schema();
     let missing = decode_document(
-        r#"format_version = 1, title = "T", scores = [=], theme = ::Light, exact_total = 1"#,
+        r#"format_version = 1, title = "T", scores = [->], theme = ::Light, exact_total = 1"#,
         &schema,
     )
     .expect_err("omitted optional without a default fails");
@@ -844,7 +844,7 @@ fn optional_and_default_rules_are_exact() {
     assert_eq!(missing.path, vec![PathSegment::Field("note".into())]);
 
     let with_none = decode_document(
-        r#"format_version = 1, title = "T", scores = [=], theme = ::Light, note = none, exact_total = 1"#,
+        r#"format_version = 1, title = "T", scores = [->], theme = ::Light, note = none, exact_total = 1"#,
         &schema,
     )
     .expect("explicit none succeeds and window uses its default");
@@ -1035,8 +1035,8 @@ fn default_maps_use_the_same_node_cost_as_authored_maps() {
     }
 
     let omitted = "items = [(), (), (), ()]";
-    let explicit = "items = [(m = [1 = 2]), (m = [1 = 2]), \
-                    (m = [1 = 2]), (m = [1 = 2])]";
+    let explicit = "items = [(m = [1 -> 2]), (m = [1 -> 2]), \
+                    (m = [1 -> 2]), (m = [1 -> 2])]";
 
     let tight = prepared(18);
     for input in [omitted, explicit] {
@@ -1105,9 +1105,9 @@ fn default_maps_inside_choice_payload_share_the_same_node_cost() {
     }
 
     let omitted = "items = [::With(settings = ()), ::With(settings = ()), ::With(settings = ())]";
-    let explicit = "items = [::With(settings = (m = [1 = 2, 3 = 4])), \
-                    ::With(settings = (m = [1 = 2, 3 = 4])), \
-                    ::With(settings = (m = [1 = 2, 3 = 4]))]";
+    let explicit = "items = [::With(settings = (m = [1 -> 2, 3 -> 4])), \
+                    ::With(settings = (m = [1 -> 2, 3 -> 4])), \
+                    ::With(settings = (m = [1 -> 2, 3 -> 4]))]";
 
     let tight = prepared(26);
     for input in [omitted, explicit] {

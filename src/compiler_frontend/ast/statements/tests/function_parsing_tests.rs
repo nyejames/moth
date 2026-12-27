@@ -173,7 +173,7 @@ fn bare_never_is_rejected_in_collection_type_position() {
     );
 
     assert_function_diagnostic(
-        "f {  -> [String = !]:\n}\n",
+        "f {  -> [String -> !]:\n}\n",
         "MOTH-SYNTAX-0014",
         Some("invalid_type_annotation.expected_type_annotation"),
     );

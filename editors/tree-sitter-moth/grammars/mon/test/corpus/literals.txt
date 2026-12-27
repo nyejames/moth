@@ -52,10 +52,10 @@ Explicit root with Unicode names, nested data, and all argument-list shapes
 ==================
 (
   配置² = サイズ٣ (1280, height = 720, flags = (pinned = true),),
-  event = 選択::開² (["nested" = [(), []]], state = ::Ready(),),
+  event = 選択::開² (["nested" -> [(), []]], state = ::Ready(),),
   pending = ::Ready -- unit with trivia before the comma
   , spare = [::Ready ],
-  empty = [=],
+  empty = [->],
   call = build(),
   pair = Pair(trueName(), true, none,),
   options = ::Named(noneName = 1, y = 2,),
@@ -154,7 +154,7 @@ x = (1), good = 9
 ==================
 Collection items and map entries cannot mix in either order
 ==================
-x = ["a" = 1, 2], y = [2, "a" = 1], good = 9
+x = ["a" -> 1, 2], y = [2, "a" -> 1], good = 9
 ---
 
 (document
@@ -177,13 +177,13 @@ x = value, good = 9
 ==================
 Bare names are neither values nor map keys
 ==================
-x = [value], y = [value = 1], good = 9
+x = [value], y = [value -> 1], good = 9
 ---
 
 (document
   (record_fields
     (record_field (identifier) (field_separator) (sequence (ERROR (identifier))))
-    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (field_separator)) (number)))
+    (record_field (identifier) (field_separator) (sequence (ERROR (identifier) (map_separator)) (number)))
     (record_field (identifier) (field_separator) (number))))
 
 ==================

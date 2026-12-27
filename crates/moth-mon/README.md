@@ -14,13 +14,15 @@ The codec depends only on `moth-lexical` within the workspace. Use `moth_mon` fo
 
 Use `SchemaType::Custom` for a named or anonymous receiver. With no variants it accepts record data. Otherwise select a variant, supplying common fields first and then that variant's fields. For example, `event = ::Resized(800)` can supply a required width and inherit a height of 720. Use `name: None` for receivers that allow only contextual constructors. Defaults apply on omission, never over an explicit `none`.
 
-The current Alpha codec reads and writes `scores = ["Priya" = 10]` and
-`scores = [=]`. The accepted format changes these to `scores = ["Priya" -> 10]`
-and `scores = [->]`. Upgrade the reader, writer and stored data together
-when the migration lands. Change only map separators. Preserve quoted text,
-record fields, `[]` for an empty sequence and `""` for empty text. An
-application may own a `format_version` field. The codec accepts one grammar
-per revision and never guesses a version.
+Write maps as `scores = ["Priya" -> 10]` and empty maps as `scores = [->]`.
+Record fields still use `=`. An empty sequence is `[]` and empty text is `""`.
+
+**Breaking format change:** Before replacing the reader, decode stored data with
+its known schema and the old reader, then re-encode the values with the new
+writer. Alternatively, edit only the actual map separators in the stored data,
+changing `["Priya" = 10]` to `["Priya" -> 10]` and `[=]` to `[->]`. Leave
+quoted text, comments, record fields and application version fields unchanged.
+Recheck the migrated data with the new reader. It never retries the old grammar.
 
 The crate-level Rust documentation contains the complete, executable schema and round-trip example. Run it with `cargo test -p moth-mon --doc`.
 

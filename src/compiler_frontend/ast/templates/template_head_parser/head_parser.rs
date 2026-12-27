@@ -2024,7 +2024,7 @@ fn parse_head_items(
                         crate::compiler_frontend::utilities::token_scan::classify_ast_bracket(
                             token_stream,
                         );
-                    if child.is_empty && child.direct_assignment.is_none() {
+                    if child.is_empty && child.map_arrow.is_none() {
                         token_stream.advance();
                         token_stream.skip_newlines();
                         token_stream.advance();

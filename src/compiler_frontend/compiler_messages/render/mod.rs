@@ -313,13 +313,13 @@ pub(crate) fn invalid_map_type_message(
             )
         }
         InvalidMapTypeCode::EmptyMapKeyType => {
-            "Map type is missing the key type before the '=' separator.".to_owned()
+            "Map type is missing the key type before the '->' separator.".to_owned()
         }
         InvalidMapTypeCode::EmptyMapValueType => {
-            "Map type is missing the value type after the '=' separator.".to_owned()
+            "Map type is missing the value type after the '->' separator.".to_owned()
         }
         InvalidMapTypeCode::MultipleMapSeparators => {
-            "Map type can only contain one top-level '=' separator.".to_owned()
+            "Map type can only contain one top-level '->' separator.".to_owned()
         }
         InvalidMapTypeCode::FixedCapacityNotAllowed => {
             "Fixed or capacity map syntax is outside Moth's builtin hashmap design.".to_owned()
@@ -349,22 +349,25 @@ pub(crate) fn render_invalid_map_type(
 pub(crate) fn invalid_map_literal_message(reason: InvalidMapLiteralReason) -> String {
     match reason {
         InvalidMapLiteralReason::MixedCollectionMapEntries => {
-            "Map literal entries must all use `key = value` syntax. Mixed collection and map entries are not allowed.".to_owned()
+            "Map literal entries must all use `key -> value` syntax. Mixed collection and map entries are not allowed.".to_owned()
         }
         InvalidMapLiteralReason::DuplicateKnownKey => {
             "Duplicate key in map literal. A foldable key with the same value appears more than once.".to_owned()
         }
         InvalidMapLiteralReason::MissingKeyExpression => {
-            "Map literal entry is missing a key expression before '='.".to_owned()
+            "Map literal entry is missing a key expression before '->'.".to_owned()
         }
         InvalidMapLiteralReason::BodyNotAllowed => {
             "A map literal cannot have a template body.".to_owned()
         }
         InvalidMapLiteralReason::SpreadNotAllowed => {
-            "A map literal cannot spread entries, keys or values. Use `key = value` for each entry.".to_owned()
+            "A map literal cannot spread entries, keys or values. Use `key -> value` for each entry.".to_owned()
+        }
+        InvalidMapLiteralReason::ChainedArrow => {
+            "A map literal entry has one '->'. Separate entries with a comma, or nest a map with `key -> [inner_key -> value]`.".to_owned()
         }
         InvalidMapLiteralReason::MissingValueExpression => {
-            "Map literal entry is missing a value expression after '='.".to_owned()
+            "Map literal entry is missing a value expression after '->'.".to_owned()
         }
     }
 }

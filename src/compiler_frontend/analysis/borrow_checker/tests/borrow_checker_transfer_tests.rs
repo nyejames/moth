@@ -76,13 +76,13 @@ fn call_wide_lookup_conflicts_require_the_carried_receiver() {
 wrap {value I32  -> Wrap of I32:
     return Wrap(value)
 }
-peek {target ~[String = I32], boxed Wrap of I32  -> I32:
+peek {target ~[String -> I32], boxed Wrap of I32  -> I32:
     ~target.clear()
     return boxed.value
 }
 probe {  -> I32, Error!:
-    scores ~= ["k" = 1]
-    other = ["k" = 1]
+    scores ~= ["k" -> 1]
+    other = ["k" -> 1]
     return peek(~scores, wrap(scores.get("k")!))
 }
 "#,
@@ -90,14 +90,14 @@ probe {  -> I32, Error!:
             "peek(~scores",
         ),
         (
-            r#"Bucket = (scores [String = I32])
-change {scores ~[String = I32]  -> I32:
+            r#"Bucket = (scores [String -> I32])
+change {scores ~[String -> I32]  -> I32:
     ~scores.clear()
     return 0
 }
 probe {flag Bool  -> I32, Error!:
-    bucket ~= Bucket(["k" = 1])
-    other = ["k" = 1]
+    bucket ~= Bucket(["k" -> 1])
+    other = ["k" -> 1]
     score = bucket.scores.get("k")!
     first, second = if flag {
         then score, change(~bucket.scores)
@@ -152,7 +152,7 @@ probe {  -> I32:\n\
 #[test]
 fn scalar_map_lookup_stability_ends_at_last_use() {
     let lookup = "\
-scores ~[String = I32] = [\"Priya\" = 10]
+scores ~[String -> I32] = [\"Priya\" -> 10]
 score = scores.get(\"Priya\") catch {
     then 0
 }
@@ -175,7 +175,7 @@ fn scalar_map_lookup_stability_survives_a_call_write_through() {
 replace {slot ~I32 :
     ~slot = 9
 }
-scores ~[String = I32] = [\"k\" = 1]
+scores ~[String -> I32] = [\"k\" -> 1]
 score ~= scores.get(\"k\")!
 replace(~score)
 ~scores.clear()
@@ -195,7 +195,7 @@ Saved = (item I32)
 replace {saved ~Saved :
     ~saved.item = 0
 }
-scores ~[String = I32] = [\"k\" = 1]
+scores ~[String -> I32] = [\"k\" -> 1]
 value = scores.get(\"k\")!
 saved ~= Saved(value)
 replace(~saved)

@@ -347,7 +347,8 @@ macro_rules! token_schema {
 }
 
 const TOKEN_NUMERIC_FLAGS: u16 = 0b11;
-const TOKEN_DOUBLE_COLON_LEFT_ATTACHED: u16 = 1 << 0;
+/// Authored text touches the start of this token.
+const TOKEN_LEFT_ATTACHED: u16 = 1 << 0;
 /// The next authored token starts immediately after this token.
 const TOKEN_RIGHT_ATTACHED: u16 = 1 << 1;
 /// `(` immediately follows the preceding token with no whitespace between them.
@@ -366,8 +367,7 @@ const TOKEN_STYLE_DIRECTIVE_ATTACHED: u16 = 1 << 0;
 /// line. Comments produce no token, and a whitespace run is one NEWLINE token, so the run's
 /// authored shape is the only token-level blank-line fact.
 const TOKEN_NEWLINE_BLANK_LINE: u16 = 1 << 0;
-const TOKEN_DOUBLE_COLON_ADJACENCY_FLAGS: u16 =
-    TOKEN_DOUBLE_COLON_LEFT_ATTACHED | TOKEN_RIGHT_ATTACHED;
+const TOKEN_ADJACENCY_FLAGS: u16 = TOKEN_LEFT_ATTACHED | TOKEN_RIGHT_ATTACHED;
 
 token_schema! {
     (ModuleStart, MODULE_START, 1, "module start", Static, 0, 0, None),
@@ -375,7 +375,17 @@ token_schema! {
     // The `--` that opens a `--[...]` documentation comment. Its `[` is an ordinary template head.
     (DocComment, DOC_COMMENT, 3, "`--[`", Static, 0, 0, None),
     (Hash, HASH, 4, "`#`", Static, TOKEN_RIGHT_ATTACHED, 0, None),
-    (Arrow, ARROW, 6, "`->`", Static, 0, TOKEN_CLASS_CONTINUES_EXPRESSION, None),
+    // Map syntax checks the adjacency facts. Callable headers ignore them.
+    (
+        Arrow,
+        ARROW,
+        6,
+        "`->`",
+        Static,
+        TOKEN_ADJACENCY_FLAGS,
+        TOKEN_CLASS_CONTINUES_EXPRESSION,
+        None
+    ),
     (
         Symbol(_),
         SYMBOL,
@@ -534,7 +544,7 @@ token_schema! {
         24,
         "`::`",
         Static,
-        TOKEN_DOUBLE_COLON_ADJACENCY_FLAGS,
+        TOKEN_ADJACENCY_FLAGS,
         TOKEN_CLASS_DELIMITER,
         None
     ),
@@ -1210,24 +1220,31 @@ impl TokenShape {
         self.flags
     }
 
-    pub(crate) const fn double_colon_adjacency_flags(
-        qualifier_attached: bool,
-        variant_attached: bool,
-    ) -> u16 {
+    pub(crate) const fn adjacency_flags(left_attached: bool, right_attached: bool) -> u16 {
         let mut flags = 0;
-        if qualifier_attached {
-            flags |= TOKEN_DOUBLE_COLON_LEFT_ATTACHED;
+        if left_attached {
+            flags |= TOKEN_LEFT_ATTACHED;
         }
-        flags |= Self::right_attached_flags(variant_attached);
+        flags |= Self::right_attached_flags(right_attached);
         flags
     }
 
     pub(crate) fn double_colon_qualifier_attached(self) -> bool {
-        self.tag == TokenTag::DOUBLE_COLON && self.flags & TOKEN_DOUBLE_COLON_LEFT_ATTACHED != 0
+        self.tag == TokenTag::DOUBLE_COLON && self.flags & TOKEN_LEFT_ATTACHED != 0
     }
 
     pub(crate) fn double_colon_variant_attached(self) -> bool {
         self.tag == TokenTag::DOUBLE_COLON && self.flags & TOKEN_RIGHT_ATTACHED != 0
+    }
+
+    /// Whether an arrow touches the text before it.
+    pub(crate) fn arrow_left_attached(self) -> bool {
+        self.tag == TokenTag::ARROW && self.flags & TOKEN_LEFT_ATTACHED != 0
+    }
+
+    /// Whether an arrow touches the value after it. A missing value is not an attachment.
+    pub(crate) fn arrow_right_attached(self) -> bool {
+        self.tag == TokenTag::ARROW && self.flags & TOKEN_RIGHT_ATTACHED != 0
     }
 
     pub(crate) const fn right_attached_flags(attached: bool) -> u16 {

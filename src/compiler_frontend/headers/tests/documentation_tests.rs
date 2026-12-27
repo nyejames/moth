@@ -69,7 +69,7 @@ fn documentation_attaches_to_the_declaration_below_it() {
             "values",
         ),
         (
-            "run {:\n    --[:text]\n    values [String = I32] = [= ]\n}\n",
+            "run {:\n    --[:text]\n    values [String -> I32] = [-> ]\n}\n",
             "values",
         ),
         (

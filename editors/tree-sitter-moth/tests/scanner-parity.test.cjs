@@ -5,7 +5,7 @@ const test = require("node:test");
 const { parserFixture } = require("./tree-sitter.cjs");
 
 test("MON separators and character quotes agree across native and Wasm after edits", (t) => {
-    const original = Buffer.from(`λ²\u00a0= 1,\r\nwide =\u20001,\r\nletter = 'x',\r\nitems = ["🦋" --comment\r\n = 2],\r\nevent = Window::Resized\u00a0(1280)`);
+    const original = Buffer.from(`λ²\u00a0= 1,\r\nwide =\u20001,\r\nletter = 'x',\r\nitems = ["🦋" --comment\r\n -> 2],\r\nevent = Window::Resized\u00a0(1280)`);
     const horizontalGap = original.indexOf("\u00a0");
     const afterEquals = original.indexOf("= 1") + 1;
     const character = original.indexOf("'x'") + 1;
@@ -29,6 +29,32 @@ test("MON separators and character quotes agree across native and Wasm after edi
         [original.indexOf("\u2000") + 2, 1, "x", 1],
     ];
     assertReplay(parserFixture(t, "mon"), original, steps, /\(map_entry\b/);
+});
+
+test("map arrows relex whitespace, comments and punctuation across native and Wasm", (t) => {
+    for (const [language, prefix, suffix] of [
+        ["moth", "scores = ", "\nkeep = [->]"],
+        ["mtf", "", "\n[->]"],
+        ["mon", "scores = ", ",\nkeep = [->]"],
+    ]) {
+        const original = Buffer.from(`${prefix}[-1\n->\u2000-2]${suffix}`);
+        const arrow = original.indexOf("->");
+        const entry = /\(map_entry\b/;
+        assertReplay(parserFixture(t, language), original, [
+            [arrow, 0, " ", 0, entry],
+            [arrow - 1, 2, "", 1],
+            [arrow - 1, 0, "\n", 0, entry],
+            [arrow + 1, 0, " ", 1],
+            [arrow + 1, 1, "", 0, entry],
+            // The last byte of the following scalar is part of arrow lookahead.
+            [arrow + 4, 1, "x", 1],
+            [arrow + 2, 3, "\u2000", 0, entry],
+            [arrow + 2, 3, "-- note\n", 1],
+            [arrow + 2, 0, " ", 0, entry],
+            [arrow, 2, "=", 1],
+            [arrow, 1, "->", 0, entry],
+        ], language === "mon" ? /\(map\b/ : /\(construction\b/);
+    }
 });
 
 test("Moth code boundaries agree across native and Wasm after edits", (t) => {

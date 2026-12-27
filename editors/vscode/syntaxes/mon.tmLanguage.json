@@ -32,7 +32,7 @@
     },
     {
       "name": "keyword.operator.mon",
-      "match": "=|::"
+      "match": "->|=|::"
     },
     {
       "name": "punctuation.brackets.mon",

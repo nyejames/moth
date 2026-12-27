@@ -112,7 +112,7 @@ last = 4
 continued = x +
  y
 map_value = [x +
- y = z]
+ y -> z]
 ---
 
 (source_file

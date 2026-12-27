@@ -1,4 +1,4 @@
-bad2 [String = I32:5] = [=]
-bad [4 String = I32] = [=]
+bad2 [String -> I32:5] = [->]
+bad [4 String -> I32] = [->]
 $runtime
 [:test]

@@ -5,3 +5,4 @@
 (choice_literal variant: (identifier) @constructor arguments: (arguments))
 (choice_literal variant: (identifier) @constant.enum !arguments)
 "::" @punctuation.delimiter
+(map "->" @operator)

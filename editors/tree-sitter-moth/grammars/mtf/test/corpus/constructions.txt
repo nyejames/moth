@@ -142,7 +142,7 @@ Slot loops accept a preceding formatter and ordinary element types
 [loop from [I32?] |value|:[value]]
 [loop from [[capacity I32]] |row|:[row]]
 [loop from [Box of I32] |box|:[box]]
-[loop from [[String = I32]] |map|:[map]]
+[loop from [[String -> I32]] |map|:[map]]
 [loop from nodes [html.Node] |node|:[from]]
 ---
 
@@ -244,7 +244,7 @@ Slot loop source rejects a fixed-capacity collection type
 Slot loop source rejects a map type
 :error
 ==================
-[loop from [String = I32] |row|:[row]]
+[loop from [String -> I32] |row|:[row]]
 ---
 
 ==================
@@ -332,7 +332,7 @@ if from title:x][-- d
 loop from rows [String] |v|:x][$md -- e
 :x][$code "ts" -- f
 :x][-- g
-"k" = 1]
+"k" -> 1]
 ---
 
 (template_file
@@ -438,9 +438,23 @@ MTF rejects bare loop in template head
 ---
 
 ==================
+MTF no longer accepts equals as a map entry separator
+:error
+==================
+["Priya" = 10]
+---
+
+==================
+MTF no longer uses equals for an empty map
+:error
+==================
+[=]
+---
+
+==================
 MTF heads allow compound and map-key inferred choices
 ==================
-[::Ready = 1]
+[::Ready -> 1]
 [::Ready is ::Other]
 [::Ready.label]
 [::Ready?]

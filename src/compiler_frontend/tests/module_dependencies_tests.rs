@@ -315,16 +315,19 @@ const CONST_DEPENDENCY_CASES: &[ConstDependencyCase] = &[
         order: &[ExpectedOrder::Prerequisite("x", "holder")],
     },
     ConstDependencyCase {
-        what: "map entry spellings must not hide constant references",
+        what: "computed map keys must record constant references",
         source: concat!(
             "map_user #{  -> I32:\n",
-            "    mapping ~= [a = 1, b = 2]\n",
-            "    return a\n",
+            "    mapping ~= [a -> 1, b -> 2]\n",
+            "    return 0\n",
             "}\n",
             "a #I32 = 1\n",
             "b #I32 = 2\n",
         ),
-        order: &[ExpectedOrder::Prerequisite("a", "map_user")],
+        order: &[
+            ExpectedOrder::Prerequisite("a", "map_user"),
+            ExpectedOrder::Prerequisite("b", "map_user"),
+        ],
     },
     ConstDependencyCase {
         what: "a renamed payload field must not create a dependency edge",

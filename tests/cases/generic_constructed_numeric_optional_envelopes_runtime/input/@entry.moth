@@ -9,13 +9,13 @@ Branch type T = (:
 Packet type T = (value T)
 WidePacket as Packet of U64
 CollectionSlot type T = (values [T?])
-MapSlot type T = (values [String = T?])
+MapSlot type T = (values [String -> T?])
 ChoiceSlots type T = (:
     Some = (values [T?]),
     Empty,
 )
 NestedSlot type T = (values [[T?]])
-NestedMapSlot type T = (values [String = [T?]])
+NestedMapSlot type T = (values [String -> [T?]])
 Sibling type T = (value T?, marker U64)
 Tagged type T = (value T?, marker T)
 
@@ -49,7 +49,7 @@ read_collection_u64 {values [U64?]  -> String:
     }
     return read_optional_u64(element)
 }
-read_map_u64 {values [String = U64?]  -> String:
+read_map_u64 {values [String -> U64?]  -> String:
     element = values.get("value") catch {
         then none
     }
@@ -67,7 +67,7 @@ read_nested_u64 {values [[U64?]]  -> String:
     }
     return read_collection_u64(inner_values)
 }
-read_nested_map_u64 {values [String = [U64?]]  -> String:
+read_nested_map_u64 {values [String -> [U64?]]  -> String:
     inner_values [U64?] = values.get("values") catch {
         then []
     }
@@ -89,13 +89,13 @@ ready_slot = Slot(ready_value)
 ready_text String = if ready_slot.value is |payload| then read_i32(payload) else "none"
 collection_origin = CollectionSlot([4294967327])
 collection_text = read_collection_u64(collection_origin.values)
-map_origin = MapSlot(["value" = 4294967328])
+map_origin = MapSlot(["value" -> 4294967328])
 map_text = read_map_u64(map_origin.values)
 choice_origin = ChoiceSlots::Some([4294967329])
 choice_collection_text = read_choice_u64(choice_origin)
 nested_origin = NestedSlot([[4294967330]])
 nested_text = read_nested_u64(nested_origin.values)
-nested_map_origin = NestedMapSlot(["values" = [4294967331]])
+nested_map_origin = NestedMapSlot(["values" -> [4294967331]])
 nested_map_text = read_nested_map_u64(nested_map_origin.values)
 seeded_collection CollectionSlot of U64 = CollectionSlot([4294967338])
 seeded_collection_text = read_collection_u64(seeded_collection.values)

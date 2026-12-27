@@ -1065,7 +1065,7 @@ impl<'a> HirDisplayContext<'a> {
                         || "?".to_owned(),
                         |arg| self.render_type_with_environment(type_environment, *arg, depth + 1),
                     );
-                    format!("[{key} = {value}]")
+                    format!("[{key} -> {value}]")
                 }
                 TypeConstructor::Builtin(BuiltinTypeConstructor::Option) => {
                     let inner = arguments.first().map_or_else(

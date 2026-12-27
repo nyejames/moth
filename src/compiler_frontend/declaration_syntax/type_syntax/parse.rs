@@ -13,7 +13,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, GenericApplicationErrorReason, InvalidTypeAnnotationReason,
+    CommonSyntaxMistakeReason, DiagnosticToken, GenericApplicationErrorReason,
+    InvalidTypeAnnotationReason,
 };
 use crate::compiler_frontend::datatypes::parsed::ParsedCollectionCapacity;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -21,6 +22,7 @@ use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::numeric_text::parse::materialize_fixed_scalar;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::syntax_errors::expression_position::map_arrow_spacing_error;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenPayloadOrigin, TokenRange, TokenRangeError,
     TokenRef, TokenTag, TokenViewError,
@@ -451,7 +453,7 @@ fn parse_type_atom(
     }
 }
 
-/// The lexer shares bracket tokens between templates and types. Only an `=` at
+/// The lexer shares bracket tokens between templates and types. Only a `->` at
 /// this bracket level selects a map, so nested maps remain valid collection elements.
 fn parse_bracket_type(
     token_stream: &mut DeclarationCursor<'_>,
@@ -489,20 +491,29 @@ fn parse_bracket_type(
     }
     token_stream.advance();
 
-    match scan_top_level_assigns(inner) {
-        TopLevelAssignScan::None => {}
-        TopLevelAssignScan::One(assign_idx) => {
+    match scan_map_arrows(inner) {
+        MapArrowScan::None => {}
+        MapArrowScan::One { index, arrow } => {
             return parse_map_type_from_inner_window(
                 inner,
-                assign_idx,
+                index,
+                arrow,
                 context,
                 string_table,
                 span,
             );
         }
-        TopLevelAssignScan::Multiple => {
+        MapArrowScan::Multiple => {
             return Err(HeaderParseFailure::Diagnostic(
                 calls_data::invalid_map_type(InvalidMapTypeReason::MultipleMapSeparators, span),
+            ));
+        }
+        MapArrowScan::Equals(equals) => {
+            return Err(HeaderParseFailure::Diagnostic(
+                token_lexical::common_syntax_mistake(
+                    CommonSyntaxMistakeReason::MapEqualsSeparator,
+                    Some(equals),
+                ),
             ));
         }
     }
@@ -737,53 +748,63 @@ fn parsed_capacity(
 //  Map type parsing helpers
 // -------------------------
 
-enum TopLevelAssignScan {
+enum MapArrowScan<'a> {
     None,
-    One(usize),
+    One {
+        index: usize,
+        arrow: TokenRef<'a>,
+    },
     Multiple,
+    /// A direct `=` is never valid in a bracket type.
+    Equals(SourceSpan),
 }
 
 /// Ignore separators inside nested types and malformed parenthesised or braced fragments.
-fn scan_top_level_assigns(tokens: TypeTokenWindow<'_>) -> TopLevelAssignScan {
+fn scan_map_arrows(tokens: TypeTokenWindow<'_>) -> MapArrowScan<'_> {
     let mut depth = 0usize;
-    let mut first_assign = None;
-    for idx in 0..tokens.len() {
-        let Some(tag) = tokens.token_tag_at(idx) else {
+    let mut scan = MapArrowScan::None;
+    for index in 0..tokens.len() {
+        let Some(token) = tokens.get(index) else {
             continue;
         };
-        match tag {
+        match token.tag() {
             TokenTag::TEMPLATE_HEAD | TokenTag::OPEN_CURLY | TokenTag::OPEN_PARENTHESIS => {
                 depth += 1
             }
             TokenTag::TEMPLATE_CLOSE | TokenTag::CLOSE_CURLY | TokenTag::CLOSE_PARENTHESIS => {
                 depth = depth.saturating_sub(1);
             }
-            TokenTag::ASSIGN if depth == 0 => {
-                if first_assign.is_some() {
-                    return TopLevelAssignScan::Multiple;
-                }
-                first_assign = Some(idx);
+            TokenTag::ASSIGN if depth == 0 => return MapArrowScan::Equals(token.source_span()),
+            TokenTag::ARROW if depth == 0 => {
+                scan = match scan {
+                    MapArrowScan::None => MapArrowScan::One {
+                        index,
+                        arrow: token,
+                    },
+                    _ => MapArrowScan::Multiple,
+                };
             }
             _ => {}
         }
     }
 
-    first_assign.map_or(TopLevelAssignScan::None, TopLevelAssignScan::One)
+    scan
 }
 
 /// Parse a map type from the canonical range between `[` and `]`.
 fn parse_map_type_from_inner_window(
     inner: TypeTokenWindow<'_>,
-    assign_idx: usize,
+    arrow_index: usize,
+    arrow: TokenRef<'_>,
     context: TypeAnnotationContext,
     string_table: &mut StringTable,
     span: Option<SourceSpan>,
 ) -> TypeParseResult<ParsedTypeRef> {
     let key_tokens = inner
-        .subrange(0, assign_idx)
+        .subrange(0, arrow_index)
         .expect("map key range is bounded by its separator");
     let value_tokens = inner
-        .subrange(assign_idx + 1, inner.len())
+        .subrange(arrow_index + 1, inner.len())
         .expect("map value range is bounded by its separator");
 
     if key_tokens.is_empty() {
@@ -796,6 +817,10 @@ fn parse_map_type_from_inner_window(
         return Err(HeaderParseFailure::Diagnostic(
             calls_data::invalid_map_type(InvalidMapTypeReason::EmptyMapValueType, span),
         ));
+    }
+
+    if let Some(error) = map_arrow_spacing_error(arrow) {
+        return Err(HeaderParseFailure::Diagnostic(error));
     }
 
     let key = parse_map_side(key_tokens, context, string_table, span)?;

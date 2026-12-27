@@ -1,6 +1,6 @@
 Box = (text String)
 Pair = (left String, right String)
-Retained = (text String, list [String], map [I32 = String])
+Retained = (text String, list [String], map [I32 -> String])
 
 const_pair #{text String -> String:
     pair = Pair(text, text)
@@ -20,7 +20,7 @@ runtime_retained_values {text String -> String:
     list ~[String] = [text]
     ~list.push(text)
 
-    map ~[I32 = String] = [0 = text]
+    map ~[I32 -> String] = [0 -> text]
     ~map.set(1, text) catch {
     }
     graph = Retained(text, list, map)
@@ -97,7 +97,7 @@ letters [Char] = ['A', '🙂', 'e', '́']
 fixed [4 Char] = ['A', '🙂', 'e', '́']
 through_spread String = [..fixed]
 through_body String = [:[fixed]]
-keys ~[String = I32] = [letters = 1]
+keys ~[String -> I32] = [letters -> 1]
 lookup = keys.get(through_spread) catch then -1
 before = lookup + 0
 ~keys.set(through_body, 2) catch {
@@ -319,8 +319,8 @@ wrap_optional {text String -> String?:
 wrap_list {text String -> [String]:
     return [text]
 }
-wrap_map {text String -> [I32 = String]:
-    return [0 = text]
+wrap_map {text String -> [I32 -> String]:
+    return [0 -> text]
 }
 raise_box {text String -> String, Box!:
     return! Box(text)
@@ -419,10 +419,10 @@ const_error_write_through #{index I32 -> Bool:
     }
     return false
 }
-KeyGraph = (text String, table [String = I32])
+KeyGraph = (text String, table [String -> I32])
 last_map_use {seed String -> String:
     key = [..seed]
-    graph = KeyGraph(key, [key = 1])
+    graph = KeyGraph(key, [key -> 1])
     owned ~= copy graph
     found = owned.table.contains(seed)
     ~owned.text.push('!')
@@ -430,7 +430,7 @@ last_map_use {seed String -> String:
 }
 scalar_key_value {seed I32 -> Bool:
     key ~= seed + 0
-    table [I32 = I32] = [key = 1]
+    table [I32 -> I32] = [key -> 1]
     ~key = key + 1
     return table.contains(seed) and not table.contains(key)
 }
@@ -449,26 +449,26 @@ $runtime
 
 count_after_edit {seed String -> String:
     key = [..seed]
-    graph = KeyGraph(key, [key = 1])
+    graph = KeyGraph(key, [key -> 1])
     owned ~= copy graph
     ~owned.text.push('!')
     return [:[owned.table.length]/[owned.text]]
 }
 clear_after_edit {seed String -> String:
     key = [..seed]
-    graph = KeyGraph(key, [key = 1])
+    graph = KeyGraph(key, [key -> 1])
     owned ~= copy graph
     ~owned.text.push('!')
     ~owned.table.clear()
     return [:[owned.table.contains(seed)]/[owned.table.length]/[owned.text]]
 }
-CountedGraph = (text String, count I32, table [String = I32])
+CountedGraph = (text String, count I32, table [String -> I32])
 increment_count {graph ~CountedGraph:
     ~graph.count += 1
 }
 read_after_disjoint_call {seed String -> String:
     key = [..seed]
-    graph = CountedGraph(key, 2, [key = 1])
+    graph = CountedGraph(key, 2, [key -> 1])
     owned ~= copy graph
     increment_count(~owned)
     return [:[owned.table.contains(seed)]/[owned.count]/[owned.text]]
@@ -477,7 +477,7 @@ $runtime
 [:[count_after_edit("Hi")]|[clear_after_edit("Hi")]|[read_after_disjoint_call("Hi")]]
 
 inline_map_pair {text String -> String:
-    pair = ["entry" = Pair(text, text)].get("entry") catch then Pair("missing", "missing")
+    pair = ["entry" -> Pair(text, text)].get("entry") catch then Pair("missing", "missing")
     cloned ~= copy pair
     ~cloned.left.push('!')
     return [:[cloned.left]/[cloned.right]/[text]]

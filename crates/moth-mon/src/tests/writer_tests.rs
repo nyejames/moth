@@ -81,7 +81,7 @@ fn exact_numbers_unicode_signed_zero_and_empty_containers_round_trip() {
     assert!(encoded.contains("\\u{1}"));
     assert!(encoded.contains(r#"{1, 2} {\"key\" = 1}"#));
     assert!(encoded.contains("items = []"));
-    assert!(encoded.contains("map = [=]"));
+    assert!(encoded.contains("map = [->]"));
     let decoded = decode_document(&encoded, &schema).expect("encoded document decodes");
     assert_eq!(decoded, value);
     let Value::Record(decoded_fields) = &decoded else {
@@ -165,7 +165,89 @@ fn choices_maps_and_pretty_output_have_same_semantics() {
     );
     assert!(pretty.contains('\n'));
     assert!(compact.contains("::Custom(name = \"Gold\")"));
-    assert!(compact.contains("\"a\" = 1, \"b\" = 2"));
+    assert!(compact.contains("\"a\" -> 1, \"b\" -> 2"));
+}
+
+#[test]
+fn nested_map_output_spelling_and_byte_budget_match_for_document_and_value() {
+    let scores_type = SchemaType::Map {
+        key: Box::new(SchemaType::String),
+        value: Box::new(SchemaType::Map {
+            key: Box::new(SchemaType::Bool),
+            value: Box::new(SchemaType::I32),
+        }),
+    };
+    let scores = Value::Map(vec![
+        (
+            Value::String("Priya".into()),
+            Value::Map(vec![(Value::Bool(true), Value::I32(10))]),
+        ),
+        (Value::String("Rob".into()), Value::Map(vec![])),
+    ]);
+    let document_schema = Schema::record(vec![Field::with_default(
+        "scores",
+        scores_type.clone(),
+        scores.clone(),
+    )]);
+    let document = Value::Record(vec![]);
+
+    type Encode = fn(&Value, &PreparedSchema, WriteOptions) -> Result<String, MonError>;
+    let cases = [
+        (
+            document_schema,
+            &document,
+            encode_document_with_options as Encode,
+            r#"(scores = ["Priya" -> [true -> 10], "Rob" -> [->]])"#,
+            concat!(
+                "(\n",
+                "    scores = [\n",
+                "        \"Priya\" -> [\n",
+                "            true -> 10\n",
+                "        ],\n",
+                "        \"Rob\" -> [->]\n",
+                "    ]\n",
+                ")",
+            ),
+        ),
+        (
+            Schema::value(scores_type),
+            &scores,
+            encode_value_with_options as Encode,
+            r#"["Priya" -> [true -> 10], "Rob" -> [->]]"#,
+            concat!(
+                "[\n",
+                "    \"Priya\" -> [\n",
+                "        true -> 10\n",
+                "    ],\n",
+                "    \"Rob\" -> [->]\n",
+                "]",
+            ),
+        ),
+    ];
+    for (schema, value, encode, compact, pretty) in cases {
+        let bounded = |max_output_bytes| {
+            schema
+                .clone()
+                .with_limits(Limits {
+                    max_output_bytes,
+                    ..Limits::default()
+                })
+                .prepare()
+                .unwrap()
+        };
+        for (options, expected) in [
+            (WriteOptions::COMPACT, compact),
+            (WriteOptions::PRETTY, pretty),
+        ] {
+            assert_eq!(
+                encode(value, &bounded(expected.len()), options).unwrap(),
+                expected,
+            );
+            let error = encode(value, &bounded(expected.len() - 1), options)
+                .expect_err("exactly one byte less than the arrow spelling cannot fit");
+            assert_eq!(error.code, MonErrorCode::OutputBudget);
+        }
+    }
 }
 
 #[test]
@@ -748,7 +830,7 @@ fn fixed_width_and_byte_map_keys_emit_in_insertion_order() {
     )]);
     let encoded = encode_document(&value, &schema).expect("fixed-key map encodes");
     assert!(
-        encoded.contains("9 = 18446744073709551615, 1 = 0, 255 = 7"),
+        encoded.contains("9 -> 18446744073709551615, 1 -> 0, 255 -> 7"),
         "{encoded}"
     );
     assert_eq!(

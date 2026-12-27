@@ -1,7 +1,7 @@
 -- Late numeric origins cross generic signatures and stay unresolved until a
 -- concrete U64 receiver selects their exact type. The I32 control keeps the
 -- ordinary default for an unconstrained generic result.
--- Immediate I64, [I64] or [String = I64] results solve the generic, so raw leaves beside I32 `base` take I64.
+-- Immediate I64, [I64] or [String -> I64] results solve the generic, so raw leaves beside I32 `base` take I64.
 -- An immediate `Packet of [I64]` result reaches the same leaves directly and through `identity`.
 
 identity type T {value T  -> T:
@@ -10,7 +10,7 @@ identity type T {value T  -> T:
 pair type A, B {first A, second B  -> A, B:
     return first, second
 }
-identity_map type T {values [String = T]  -> [String = T]:
+identity_map type T {values [String -> T]  -> [String -> T]:
     return values
 }
 
@@ -85,12 +85,12 @@ read_decimal {value Dec2  -> String:
 read_i64 {value I64  -> String:
     return cast value
 }
-read_map_u64 {values [String = U64]  -> String, Error!:
+read_map_u64 {values [String -> U64]  -> String, Error!:
     value = values.get("max")!
     return cast value
 }
 
-read_map_i64 {values [String = I64]  -> String, Error!:
+read_map_i64 {values [String -> I64]  -> String, Error!:
     value = values.get("max")!
     return cast value
 }
@@ -157,8 +157,8 @@ immediate_collection_probe {base I32  -> [I64]:
     return result
 }
 
-immediate_map_probe {base I32  -> [String = I64]:
-    result [String = I64] = identity(["max" = base + 1])
+immediate_map_probe {base I32  -> [String -> I64]:
+    result [String -> I64] = identity(["max" -> base + 1])
     return result
 }
 
@@ -178,7 +178,7 @@ independent = read_independent_forward()
 control = identity(7)
 bound_small I8 = 1
 bound_result = bounded_identity(bound_small)
-raw_map_result = identity_map(["max" = 18_446_744_073_709_551_615])
+raw_map_result = identity_map(["max" -> 18_446_744_073_709_551_615])
 map_text = read_map_u64(raw_map_result) catch then "failed"
 optional_origin = wrap_optional(4294967301)
 optional_text = read_optional_u64(optional_origin)

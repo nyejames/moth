@@ -57,7 +57,7 @@ fn retired_brace_collection_and_map_literals_reject_at_the_opener() {
 
     for source in [
         "values [I32] = {1, 2}\n",
-        "scores [String = I32] = {\"a\" = 1}\n",
+        "scores [String -> I32] = {\"a\" = 1}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
@@ -73,7 +73,7 @@ fn retired_brace_collection_and_map_literals_reject_at_the_opener() {
         );
     }
 
-    parse_single_file_ast("values [I32] = [1, 2]\nscores [String = I32] = [\"a\" = 1]\n");
+    parse_single_file_ast("values [I32] = [1, 2]\nscores [String -> I32] = [\"a\" -> 1]\n");
 }
 
 #[test]
@@ -96,9 +96,9 @@ fn directive_in_a_map_value_reports_the_wrong_target() {
 
     // Unlike directives at a bracket's item boundary, these occupy map value positions.
     for source in [
-        "render { :\n    xs = [\"a\" = $config]\n}\n",
-        "render { :\n    xs = [\"a\" =\n        $config]\n}\n",
-        "render { :\n    xs = [\"a\" = $code]\n}\n",
+        "render { :\n    xs = [\"a\" -> $config]\n}\n",
+        "render { :\n    xs = [\"a\" ->\n        $config]\n}\n",
+        "render { :\n    xs = [\"a\" -> $code]\n}\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
@@ -139,11 +139,15 @@ fn rejects_non_single_collection_and_map_entries() {
             ValueReceiverContext::CollectionElement,
             0,
         ),
-        ("values = [pair() = 1]\n", ValueReceiverContext::MapKey, 2),
-        ("values = [empty() = 1]\n", ValueReceiverContext::MapKey, 0),
-        ("values = [1 = pair()]\n", ValueReceiverContext::MapValue, 2),
+        ("values = [pair() -> 1]\n", ValueReceiverContext::MapKey, 2),
+        ("values = [empty() -> 1]\n", ValueReceiverContext::MapKey, 0),
         (
-            "values = [1 = empty()]\n",
+            "values = [1 -> pair()]\n",
+            ValueReceiverContext::MapValue,
+            2,
+        ),
+        (
+            "values = [1 -> empty()]\n",
             ValueReceiverContext::MapValue,
             0,
         ),
@@ -261,7 +265,7 @@ fn parses_collection_literal_items() {
 #[test]
 fn ordinary_bracket_keeps_nested_assignments_at_their_own_depth() {
     let (ast, _, _) = parse_single_file_ast(
-        "Entry = (value I32)\nentries = [Entry(value = 8)]\nmaps = [[\"key\" = 8]]\n",
+        "Entry = (value I32)\nentries = [Entry(value = 8)]\nmaps = [[\"key\" -> 8]]\n",
     );
     for node in start_function_body(&ast) {
         let NodeKind::VariableDeclaration(declaration) = &node.kind else {
@@ -339,8 +343,8 @@ fn collection_siblings_type_empty_rows_in_either_order() {
 #[test]
 fn map_value_siblings_type_empty_collections_without_reordering_entries() {
     for (source, empty_index) in [
-        ("rows = [1 = [], 2 = [3]]\n", 0),
-        ("rows = [1 = [3], 2 = []]\n", 1),
+        ("rows = [1 -> [], 2 -> [3]]\n", 0),
+        ("rows = [1 -> [3], 2 -> []]\n", 1),
     ] {
         let (ast, _, _) = parse_single_file_ast(source);
         let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[0].kind else {
@@ -369,13 +373,13 @@ fn map_value_siblings_type_empty_collections_without_reordering_entries() {
 #[test]
 fn incomplete_nested_maps_take_value_types_from_siblings_either_way() {
     for (key_type, key, rows, empty_index) in [
-        ("String", "\"a\"", r#"[["a" = []], ready]"#, 0),
-        ("String", "\"a\"", r#"[ready, ["a" = []]]"#, 1),
-        ("I64", "1", "[[1 = []], ready]", 0),
-        ("I64", "1", "[ready, [1 = []]]", 1),
+        ("String", "\"a\"", r#"[["a" -> []], ready]"#, 0),
+        ("String", "\"a\"", r#"[ready, ["a" -> []]]"#, 1),
+        ("I64", "1", "[[1 -> []], ready]", 0),
+        ("I64", "1", "[ready, [1 -> []]]", 1),
     ] {
         let (ast, _, _) = parse_single_file_ast(&format!(
-            "ready [{key_type} = [I32]] = [{key} = [7]]\nrows = {rows}\n"
+            "ready [{key_type} -> [I32]] = [{key} -> [7]]\nrows = {rows}\n"
         ));
         let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
             panic!("expected rows binding");
@@ -391,15 +395,15 @@ fn incomplete_nested_maps_take_value_types_from_siblings_either_way() {
         };
         assert!(collection_items(&ast, *empty).is_empty());
     }
-    let failure = parse_single_file_ast_diagnostic("rows = [[\"a\" = []]]\n");
+    let failure = parse_single_file_ast_diagnostic("rows = [[\"a\" -> []]]\n");
     assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
 }
 
 #[test]
 fn incomplete_maps_keep_concrete_keys_when_a_numeric_sibling_types_the_value() {
     for (rows, empty_index) in [
-        ("[[key = []], [2 = [7]]]", 0),
-        ("[[2 = [7]], [key = []]]", 1),
+        ("[[key -> []], [2 -> [7]]]", 0),
+        ("[[2 -> [7]], [key -> []]]", 1),
     ] {
         let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
         let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
@@ -427,8 +431,8 @@ fn incomplete_maps_keep_concrete_keys_when_a_numeric_sibling_types_the_value() {
 #[test]
 fn nested_incomplete_maps_keep_concrete_keys_across_an_extra_collection_layer() {
     for (rows, empty_index) in [
-        ("[[[key = []]], [[2 = [7]]]]", 0),
-        ("[[[2 = [7]]], [[key = []]]]", 1),
+        ("[[[key -> []]], [[2 -> [7]]]]", 0),
+        ("[[[2 -> [7]]], [[key -> []]]]", 1),
     ] {
         let (ast, _, _) = parse_single_file_ast(&format!("key I64 = 1\nrows = {rows}\n"));
         let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
@@ -487,9 +491,9 @@ fn sibling_and_explicit_option_receivers_wrap_empty_collections() {
         ("rows = [[], maybe]\n", false, 0),
         ("rows = [maybe, []]\n", false, 1),
         ("rows [[I32]?] = [[], maybe]\n", false, 0),
-        ("rows = [1 = [], 2 = maybe]\n", true, 0),
-        ("rows [I32 = [I32]?] = [1 = [], 2 = maybe]\n", true, 0),
-        ("rows = [1 = maybe, 2 = []]\n", true, 1),
+        ("rows = [1 -> [], 2 -> maybe]\n", true, 0),
+        ("rows [I32 -> [I32]?] = [1 -> [], 2 -> maybe]\n", true, 0),
+        ("rows = [1 -> maybe, 2 -> []]\n", true, 1),
     ] {
         let (ast, _, _) = parse_single_file_ast(&format!("maybe [I32]? = [1]\n{source}"));
         let NodeKind::VariableDeclaration(rows) = &start_function_body(&ast)[1].kind else {
@@ -558,7 +562,7 @@ fn const_collection_siblings_complete_in_their_owner() {
 
 #[test]
 fn const_map_values_complete_in_their_owner() {
-    for (rows, empty_index) in [("[1 = [], 2 = [3]]", 0), ("[1 = [3], 2 = []]", 1)] {
+    for (rows, empty_index) in [("[1 -> [], 2 -> [3]]", 0), ("[1 -> [3], 2 -> []]", 1)] {
         let source = format!("rows #= {rows}\n");
         let (ast, _, _) = parse_single_file_ast(&source);
         let rows = ast
@@ -593,7 +597,7 @@ fn const_map_values_complete_in_their_owner() {
 fn structural_boundaries_are_not_reinterpreted_by_receivers() {
     for (source, code, reason) in [
         (
-            "items = [\"key\" = 8: text]\n",
+            "items = [\"key\" -> 8: text]\n",
             "MOTH-SYNTAX-0033",
             "invalid_map_literal.body_not_allowed",
         ),
@@ -620,7 +624,7 @@ fn structural_boundaries_are_not_reinterpreted_by_receivers() {
 
 #[test]
 fn empty_root_brackets_report_the_string_contract_and_repair() {
-    for source in ["[]\n", "[=]\n", "$runtime\n[]\n", "$runtime\n[=]\n"] {
+    for source in ["[]\n", "[->]\n", "$runtime\n[]\n", "$runtime\n[->]\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         assert_ast_diagnostic(
             &failure,
@@ -637,9 +641,9 @@ fn empty_root_brackets_report_the_string_contract_and_repair() {
 fn block_catch_braces_keep_the_following_map_entry() {
     let (ast, _, _) = parse_single_file_ast(concat!(
         "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
-        "items = [\"a\" = read() catch |err| {\n",
+        "items = [\"a\" -> read() catch |err| {\n",
         "    if true {\n        io.line([: [err.message]])\n    }\n",
-        "    fallback = 0\n    then fallback\n}, \"b\" = 2]\n",
+        "    fallback = 0\n    then fallback\n}, \"b\" -> 2]\n",
     ));
     let body = start_function_body(&ast);
     let NodeKind::VariableDeclaration(items) = &body[0].kind else {
@@ -654,7 +658,7 @@ fn block_catch_braces_keep_the_following_map_entry() {
 
     let failed = parse_single_file_ast_diagnostic(concat!(
         "read { -> I32, Error!:\n    return! Error(\"missing\")\n}\n",
-        "items = [\"a\" = read() catch {\n    then 0\n}\n: text]\n",
+        "items = [\"a\" -> read() catch {\n    then 0\n}\n: text]\n",
     ));
     assert_ast_diagnostic(
         &failed,
@@ -668,7 +672,7 @@ fn map_value_catch_requires_a_value_after_then() {
     for handler in ["catch then]", "catch {\n    then\n}]"] {
         let source = format!(
             "read {{ -> I32, Error!:\n    return! Error(\"missing\")\n}}\n\
-             items = [\"a\" = read() {handler}\n"
+             items = [\"a\" -> read() {handler}\n"
         );
         let failure = parse_single_file_ast_diagnostic(&source);
         assert_eq!(
@@ -716,11 +720,11 @@ fn runtime_bracket_owns_its_operand_delimiter_error() {
         ("$runtime\n[f(1]\n), extra = 2", 0, true),
         ("v = [([(1]]", 1, true),
         // Map values reach the call parser itself.
-        ("v = [1 = f(]", 0, true),
-        ("v = [1 = f(1, ]", 0, true),
-        ("v = [1 = f(1]", 0, true),
-        ("v = [1 = f(value = ]", 0, true),
-        ("v = [1 = f(~\n    ]", 0, true),
+        ("v = [1 -> f(]", 0, true),
+        ("v = [1 -> f(1, ]", 0, true),
+        ("v = [1 -> f(1]", 0, true),
+        ("v = [1 -> f(value = ]", 0, true),
+        ("v = [1 -> f(~\n    ]", 0, true),
         ("v = f(1])", 0, false),
         ("v = f(])", 0, false),
         ("v = f(1, ])", 0, false),
@@ -763,7 +767,7 @@ fn enclosing_boundaries_leave_delimiter_errors_to_the_child_bracket() {
         "items #= [[(1], [2]]\n",
         "build { -> [[I32]]:\n    return [[(1], [2]]\n}\n",
         "consume { items [[I32]]:\n}\nconsume([[(1], [2]])\n",
-        "items = [\"a\" = [[(1], [2]]]\n",
+        "items = [\"a\" -> [[(1], [2]]]\n",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = first_ast_error_view(&failure);
@@ -924,9 +928,12 @@ fn spread_is_rejected_at_the_operator_outside_an_ordinary_head() {
 #[test]
 fn map_spread_precedes_mixed_entry_diagnostics_but_nested_values_are_legal() {
     for (source, repair) in [
-        ("bad = [..\"k\" = 1]\n", "bad = [\"k\" = 1]\n"),
-        ("bad = [\"k\" = ..1]\n", "bad = [\"k\" = 1]\n"),
-        ("bad = [0, ..\"k\" = 1]\n", "bad = [\"j\" = 0, \"k\" = 1]\n"),
+        ("bad = [..\"k\" -> 1]\n", "bad = [\"k\" -> 1]\n"),
+        ("bad = [\"k\" -> ..1]\n", "bad = [\"k\" -> 1]\n"),
+        (
+            "bad = [0, ..\"k\" -> 1]\n",
+            "bad = [\"j\" -> 0, \"k\" -> 1]\n",
+        ),
     ] {
         assert_spread_operator_diagnostic(
             source,
@@ -937,12 +944,12 @@ fn map_spread_precedes_mixed_entry_diagnostics_but_nested_values_are_legal() {
         parse_single_file_ast(repair);
     }
     assert_spread_operator_diagnostic(
-        "bad = [\"k\" = ...items]\n",
+        "bad = [\"k\" -> ...items]\n",
         "...",
         "MOTH-SYNTAX-0023",
         "invalid_expression.spread_typo",
     );
-    parse_single_file_ast("xs [I32] = [1, 2]\nmap = [\"k\" = [..xs]]\n");
+    parse_single_file_ast("xs [I32] = [1, 2]\nmap = [\"k\" -> [..xs]]\n");
 }
 
 fn assert_spread_operator_diagnostic(source: &str, operator: &str, code: &str, reason: &str) {
@@ -1141,9 +1148,9 @@ fn constant_collection_division_uses_a_typed_peer_in_either_order() {
         ("seed #[Dec2] = [0.50]", "[[1 / 3], seed]", "[[Dec2]]"),
         ("seed #[Dec2] = [0.50]", "[seed, [1 / 3]]", "[[Dec2]]"),
         (
-            "seed #[String = Dec2] = [\"a\" = 0.50]",
-            "[seed, [\"b\" = 1 / 3]]",
-            "[[String = Dec2]]",
+            "seed #[String -> Dec2] = [\"a\" -> 0.50]",
+            "[seed, [\"b\" -> 1 / 3]]",
+            "[[String -> Dec2]]",
         ),
     ] {
         let source = format!("{binding}\nvalues #= {items}\nresult = values\n");
@@ -1232,8 +1239,8 @@ fn rejects_empty_collection_even_when_later_push_would_reveal_type() {
 #[test]
 fn empty_literals_suggest_the_spelling_required_by_the_receiver() {
     for (receiver, literal, correction) in [
-        ("[String = I32]", "[]", "Use `[=]`"),
-        ("[I32]", "[=]", "Use `[]`"),
+        ("[String -> I32]", "[]", "Use `[->]`"),
+        ("[I32]", "[->]", "Use `[]`"),
     ] {
         let source = format!("take {{values {receiver}:}}\nf {{: take({literal}) }}\n");
         let failure = parse_single_file_ast_diagnostic(&source);
@@ -1245,9 +1252,9 @@ fn empty_literals_suggest_the_spelling_required_by_the_receiver() {
         assert!(ast_first_error_rendered_message(&failure).contains(correction));
     }
     for source in [
-        "items [4 I32] = [=]",
-        "items ~[4 I32] = [=]",
-        "Row = (items [4 I32] = [=])",
+        "items [4 I32] = [->]",
+        "items ~[4 I32] = [->]",
+        "Row = (items [4 I32] = [->])",
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0002", None);
@@ -1273,7 +1280,7 @@ fn rejects_missing_collection_item_after_comma() {
 
 #[test]
 fn closing_brace_in_place_of_map_value_reports_missing_value() {
-    let source = "x = [\"key\" = } ]\n";
+    let source = "x = [\"key\" -> } ]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -1297,7 +1304,7 @@ fn rejects_statement_terminator_in_bracket_entries() {
         "values ~= [; 2]\n",
         "values ~= [1, 2; 3]\n",
         "values [I32] = [1; 2]\n",
-        "scores [String = I32] = [\"a\" = 1; \"b\" = 2]\n",
+        "scores [String -> I32] = [\"a\" -> 1; \"b\" -> 2]\n",
     ] {
         let diagnostic = parse_single_file_ast_diagnostic(source);
 
@@ -1595,7 +1602,7 @@ fn rejects_explicit_receiver_tilde_for_collection_get_and_length() {
 
 #[test]
 fn parses_multiline_zero_argument_collection_and_map_builtins() {
-    let source = "values = [1, 2]\ncount = values.length(\n)\nscores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear(\n)\n";
+    let source = "values = [1, 2]\ncount = values.length(\n)\nscores ~[String -> I32] = [\"Ada\" -> 10]\n~scores.clear(\n)\n";
 
     parse_single_file_ast(source);
 }
@@ -1804,7 +1811,7 @@ fn fixed_collection_literal_within_capacity_is_accepted() {
 #[test]
 fn parses_inferred_map_literal() {
     let (ast, _, string_table) =
-        parse_single_file_ast("scores ~= [\"Ada\" = 10, \"Grace\" = 12]\n");
+        parse_single_file_ast("scores ~= [\"Ada\" -> 10, \"Grace\" -> 12]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1831,13 +1838,13 @@ fn parses_inferred_map_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "[String = I32]"
+        "[String -> I32]"
     );
 }
 
 #[test]
 fn parses_explicit_empty_map_literal() {
-    let (ast, _, string_table) = parse_single_file_ast("scores [String = I32] = [=]\n");
+    let (ast, _, string_table) = parse_single_file_ast("scores [String -> I32] = [->]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1860,14 +1867,14 @@ fn parses_explicit_empty_map_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "[String = I32]"
+        "[String -> I32]"
     );
 }
 
 #[test]
 fn parses_map_literal_with_runtime_key_expression() {
     let (ast, _, _) = parse_single_file_ast(
-        "get_key {  -> String:\n    return \"Ada\"\n}\n\nscores ~= [get_key() = 10]\n",
+        "get_key {  -> String:\n    return \"Ada\"\n}\n\nscores ~= [get_key() -> 10]\n",
     );
     let body = start_function_body(&ast);
 
@@ -1895,7 +1902,7 @@ fn parses_map_literal_with_runtime_key_expression() {
 
 #[test]
 fn parses_map_literal_with_bare_identifier_key_as_variable() {
-    let (ast, _, _) = parse_single_file_ast("key = \"Ada\"\nscores ~= [key = 10]\n");
+    let (ast, _, _) = parse_single_file_ast("key = \"Ada\"\nscores ~= [key -> 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[1].kind else {
@@ -1923,7 +1930,7 @@ fn parses_map_literal_with_bare_identifier_key_as_variable() {
 #[test]
 fn parses_map_literal_with_contextual_none_value() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~[String = I32?] = [\"Ada\" = none, \"Grace\" = 12]\n");
+        parse_single_file_ast("scores ~[String -> I32?] = [\"Ada\" -> none, \"Grace\" -> 12]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1950,7 +1957,7 @@ fn parses_map_literal_with_contextual_none_value() {
 
 #[test]
 fn parses_map_literal_with_string_key_coercion() {
-    let (ast, _, _) = parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\n");
+    let (ast, _, _) = parse_single_file_ast("scores ~[String -> I32] = [\"Ada\" -> 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -1977,8 +1984,9 @@ fn parses_map_literal_with_string_key_coercion() {
 
 #[test]
 fn parses_nested_map_literal_value() {
-    let (ast, _, _) =
-        parse_single_file_ast("scores ~[String = [String = I32]] = [\"group\" = [\"Ada\" = 10]]\n");
+    let (ast, _, _) = parse_single_file_ast(
+        "scores ~[String -> [String -> I32]] = [\"group\" -> [\"Ada\" -> 10]]\n",
+    );
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -2006,7 +2014,7 @@ fn parses_nested_map_literal_value() {
 #[test]
 fn parses_map_type_alias_literal() {
     let (ast, _, string_table) =
-        parse_single_file_ast("Scores as [String = I32]\nscores Scores = [\"Ada\" = 10]\n");
+        parse_single_file_ast("Scores as [String -> I32]\nscores Scores = [\"Ada\" -> 10]\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(scores_decl) = &body[0].kind else {
@@ -2029,13 +2037,13 @@ fn parses_map_type_alias_literal() {
             &string_table,
             &PathInternerBuilder::new().freeze(),
         ),
-        "[String = I32]"
+        "[String -> I32]"
     );
 }
 
 #[test]
 fn rejects_collection_first_mixed_collection_map_entries() {
-    let source = "scores ~= [1, \"key\" = 2]\n";
+    let source = "scores ~= [1, \"key\" -> 2]\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -2046,14 +2054,204 @@ fn rejects_collection_first_mixed_collection_map_entries() {
         panic!("expected the conflicting assignment's source span");
     };
     let range = span.local().inline_range().expect("map separator range");
-    let separator = source.rfind('=').expect("map entry has a separator");
+    let separator = source.rfind("->").expect("map entry has a separator");
     assert_eq!(range.start() as usize, separator);
-    assert_eq!(range.end() as usize, separator + 1);
+    assert_eq!(range.end() as usize, separator + "->".len());
+}
+
+#[test]
+fn map_type_arrows_bind_inside_their_own_brackets() {
+    for (authored, initializer, displayed) in [
+        ("[String -> I32?]", "[->]", "[String -> I32?]"),
+        ("[String -> I32]?", "none", "[String -> I32]?"),
+        ("[[String -> I32]]", "[]", "[[String -> I32]]"),
+        ("[4 [String -> I32]]", "[]", "[4 [String -> I32]]"),
+        ("[capacity [String -> I32]]", "[]", "[4 [String -> I32]]"),
+        ("[[Char] -> I32]", "[->]", "[String -> I32]"),
+        (
+            "[String -> [U64 -> I32]]",
+            "[->]",
+            "[String -> [U64 -> I32]]",
+        ),
+        ("[String -> I32]", "make()", "[String -> I32]"),
+    ] {
+        let source = format!(
+            "capacity #I32 = 4\nmake {{-> [String -> I32]: return [\"Priya\" -> 1]}}\nvalue ~{authored} = {initializer}\n"
+        );
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(value) = &start_function_body(&ast)[0].kind else {
+            panic!("expected the typed binding for {authored}");
+        };
+        assert_eq!(
+            display_type_with_resolver(
+                value.type_id,
+                &ast.type_environment,
+                &strings,
+                &PathInternerBuilder::new().freeze(),
+            ),
+            displayed,
+            "{authored}"
+        );
+    }
+}
+
+#[test]
+fn nested_equals_and_literal_arrows_do_not_select_a_map() {
+    for (binding, displayed) in [
+        ("value = [f(x = 1)]", "[I32]"),
+        ("value = [:a -> b]", "String"),
+        ("value = [[\"Priya\" -> f(x = 1)]]", "[[String -> I32]]"),
+    ] {
+        let source = format!("f {{x I32 -> I32: return x}}\n{binding}\n");
+        let (ast, _, strings) = parse_single_file_ast(&source);
+        let NodeKind::VariableDeclaration(value) = &start_function_body(&ast)[0].kind else {
+            panic!("expected the binding for {binding}");
+        };
+        assert_eq!(
+            display_type_with_resolver(
+                value.type_id,
+                &ast.type_environment,
+                &strings,
+                &PathInternerBuilder::new().freeze(),
+            ),
+            displayed,
+            "{binding}"
+        );
+    }
+
+    // Alpha has no element receiver for an anonymous literal. Its field `=` must not add a map error.
+    let failure = parse_single_file_ast_diagnostic("Row = (x I32)\nvalue [Row] = [(x = 1)]\n");
+    assert_ast_diagnostic(&failure, "MOTH-TYPE-0006", None);
+}
+
+#[test]
+fn malformed_map_separators_report_their_own_cause() {
+    let equals = "common_syntax_mistake.map_equals_separator";
+    let spacing = "common_syntax_mistake.invalid_symbolic_spacing";
+    let mixed = "invalid_map_literal.mixed_collection_map_entries";
+    for (literal, code, reason, site, nth) in [
+        (
+            "[a -> b -> c]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.chained_arrow",
+            "->",
+            1,
+        ),
+        (
+            "[-> 1]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.missing_key_expression",
+            "->",
+            0,
+        ),
+        (
+            "[1 ->]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.missing_value_expression",
+            "]",
+            0,
+        ),
+        ("[1->]", "MOTH-SYNTAX-0031", spacing, "->", 0),
+        (
+            "[->,]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.missing_key_expression",
+            "->",
+            0,
+        ),
+        ("[a-> b]", "MOTH-SYNTAX-0031", spacing, "->", 0),
+        ("[a ->b]", "MOTH-SYNTAX-0031", spacing, "->", 0),
+        ("[a->b]", "MOTH-SYNTAX-0031", spacing, "->", 0),
+        ("[a -> b, 2]", "MOTH-SYNTAX-0033", mixed, "]", 0),
+        ("[2, a -> b]", "MOTH-SYNTAX-0033", mixed, "->", 0),
+        ("[a -> b, c = d]", "MOTH-SYNTAX-0031", equals, "=", 0),
+        ("[a = b]", "MOTH-SYNTAX-0031", equals, "=", 0),
+        ("[2, a = b]", "MOTH-SYNTAX-0031", equals, "=", 0),
+        ("[=]", "MOTH-SYNTAX-0031", equals, "=", 0),
+        (
+            "[a -> b, c == d]",
+            "MOTH-SYNTAX-0031",
+            "common_syntax_mistake.equality_operator",
+            "==",
+            0,
+        ),
+        ("[a->b, c == d]", "MOTH-SYNTAX-0031", spacing, "->", 0),
+        (
+            "[-> 1, 2 == 3]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.missing_key_expression",
+            "->",
+            0,
+        ),
+        (
+            "[a -> b->c, c == d]",
+            "MOTH-SYNTAX-0033",
+            "invalid_map_literal.chained_arrow",
+            "->",
+            1,
+        ),
+        ("[2, a->b, c = d]", "MOTH-SYNTAX-0033", mixed, "->", 0),
+    ] {
+        let source = format!("f {{a I32, b I32, c I32, d I32: value ~= {literal}}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, code, Some(reason));
+        let start = source.find(literal).expect("literal")
+            + literal.match_indices(site).nth(nth).expect("site").0;
+        let SiteRef::Local(span) = diagnostic.primary_site() else {
+            panic!("expected a source site for {literal}");
+        };
+        let range = span.local().inline_range().expect("inline separator span");
+        assert_eq!(
+            (range.start() as usize, range.end() as usize),
+            (start, start + site.len()),
+            "{literal}"
+        );
+    }
+    for (literal, code, site) in [
+        ("[a - > b]", "MOTH-SYNTAX-0024", "-"),
+        ("[(a -> b)]", "MOTH-SYNTAX-0012", "->"),
+    ] {
+        let source = format!("f {{a I32, b I32: value ~= {literal}}}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, code, None);
+        let range = ast_error_primary_span(diagnostic)
+            .and_then(|span| span.local().inline_range())
+            .expect("inline token span");
+        assert_eq!(
+            &source[range.start() as usize..range.end() as usize],
+            site,
+            "{literal}"
+        );
+    }
+}
+
+#[test]
+fn segmented_default_keeps_map_arrow_adjacency_and_span() {
+    // The line break after `+` splits this callable default into two token runs.
+    let source = "f {n I32 = 2 +\n    [\"é\" -- key\r\n ->1].length: }\n";
+    let failure = parse_single_file_ast_diagnostic(source);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-SYNTAX-0031",
+        Some("common_syntax_mistake.invalid_symbolic_spacing"),
+    );
+    let range = ast_error_primary_span(diagnostic)
+        .and_then(|span| span.local().inline_range())
+        .expect("inline arrow span");
+    let start = source.find("->").expect("authored arrow");
+    assert_eq!(
+        (range.start() as usize, range.end() as usize),
+        (start, start + 2)
+    );
+    assert_eq!(
+        ast_first_error_rendered_message(&failure),
+        "Map arrow '->' requires whitespace after it."
+    );
 }
 
 #[test]
 fn map_literal_does_not_match_an_explicit_collection_type() {
-    let diagnostic = parse_single_file_ast_diagnostic("values [String] = [\"a\" = 1]\n");
+    let diagnostic = parse_single_file_ast_diagnostic("values [String] = [\"a\" -> 1]\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-TYPE-0001", None);
 }
@@ -2082,7 +2280,7 @@ fn rejects_c_family_comparisons_in_bracket_heads() {
 fn separated_propagation_and_assignment_select_the_map_lane() {
     let (ast, paths, strings) = parse_single_file_ast(concat!(
         "read { -> I32, Error!:\n    return 4\n}\n",
-        "make { -> [I32 = I32], Error!:\n    items = [read()! = 1]\n    return items\n}\n",
+        "make { -> [I32 -> I32], Error!:\n    items = [read()! -> 1]\n    return items\n}\n",
     ));
     let body = function_body_by_name(&ast, &paths, &strings, "make");
     let NodeKind::VariableDeclaration(items) = &body[0].kind else {
@@ -2098,7 +2296,7 @@ fn separated_propagation_and_assignment_select_the_map_lane() {
 #[test]
 fn rejects_unknown_bare_identifier_key() {
     let diagnostic =
-        parse_single_file_ast_diagnostic("scores ~[String = I32] = [unknown_key = 10]\n");
+        parse_single_file_ast_diagnostic("scores ~[String -> I32] = [unknown_key -> 10]\n");
 
     assert_ast_diagnostic(&diagnostic, "MOTH-RULE-0034", None);
 }
@@ -2126,7 +2324,7 @@ fn handled_map_builtin_op(ast: &Ast, expression: ExprId) -> MapBuiltinOp {
 #[test]
 fn parses_map_get_with_catch_handler() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.get(\"Ada\") catch {\n    then 0\n}\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nvalue = scores.get(\"Ada\") catch {\n    then 0\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -2146,7 +2344,7 @@ fn parses_map_get_with_catch_handler() {
 #[test]
 fn parses_map_get_with_propagation() {
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
+        "get_value {scores [String -> I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 
@@ -2160,7 +2358,7 @@ fn parses_map_get_with_propagation() {
 #[test]
 fn parses_map_contains() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nfound = scores.contains(\"Ada\")\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nfound = scores.contains(\"Ada\")\n",
     );
     let body = start_function_body(&ast);
 
@@ -2180,7 +2378,7 @@ fn parses_map_contains() {
 #[test]
 fn parses_map_set_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7) catch {\n}\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\n~scores.set(\"Linus\", 7) catch {\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -2194,7 +2392,7 @@ fn parses_map_set_with_mutable_receiver() {
 #[test]
 fn parses_map_remove_with_mutable_receiver() {
     let (ast, _, _) = parse_single_file_ast(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nremoved = ~scores.remove(\"Ada\") catch {\n    then 0\n}\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nremoved = ~scores.remove(\"Ada\") catch {\n    then 0\n}\n",
     );
     let body = start_function_body(&ast);
 
@@ -2217,7 +2415,7 @@ fn parses_map_remove_with_mutable_receiver() {
 #[test]
 fn parses_map_clear_with_mutable_receiver() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear()\n");
+        parse_single_file_ast("scores ~[String -> I32] = [\"Ada\" -> 10]\n~scores.clear()\n");
     let body = start_function_body(&ast);
 
     let NodeKind::ExpressionStatement(expr) = &body[1].kind else {
@@ -2230,7 +2428,7 @@ fn parses_map_clear_with_mutable_receiver() {
 #[test]
 fn parses_map_length_as_property() {
     let (ast, _, _) =
-        parse_single_file_ast("scores ~[String = I32] = [\"Ada\" = 10]\ncount = scores.length\n");
+        parse_single_file_ast("scores ~[String -> I32] = [\"Ada\" -> 10]\ncount = scores.length\n");
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(count_decl) = &body[1].kind else {
@@ -2249,7 +2447,7 @@ fn parses_map_length_as_property() {
 #[test]
 fn rejects_map_get_index_assignment() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nscores.get(\"Ada\") = 5\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nscores.get(\"Ada\") = 5\n",
     );
 
     assert_ast_diagnostic(
@@ -2262,7 +2460,7 @@ fn rejects_map_get_index_assignment() {
 #[test]
 fn rejects_map_mutation_on_immutable_binding() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores [String = I32] = [\"Ada\" = 10]\n~scores.set(\"Linus\", 7)!\n",
+        "scores [String -> I32] = [\"Ada\" -> 10]\n~scores.set(\"Linus\", 7)!\n",
     );
 
     assert_ast_diagnostic(
@@ -2275,7 +2473,7 @@ fn rejects_map_mutation_on_immutable_binding() {
 #[test]
 fn rejects_map_contains_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = scores.contains(\"Ada\")!\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nvalue = scores.contains(\"Ada\")!\n",
     );
 
     assert_ast_diagnostic(
@@ -2288,7 +2486,7 @@ fn rejects_map_contains_with_fallible_suffix() {
 #[test]
 fn rejects_map_clear_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String = I32] = [\"Ada\" = 10]\n~scores.clear()!\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\n~scores.clear()!\n",
     );
 
     assert_ast_diagnostic(
@@ -2301,7 +2499,7 @@ fn rejects_map_clear_with_fallible_suffix() {
 #[test]
 fn rejects_map_length_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String = I32] = [\"Ada\" = 10]\ncount = scores.length!\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\ncount = scores.length!\n",
     );
 
     assert_ast_diagnostic(
@@ -2314,7 +2512,7 @@ fn rejects_map_length_with_fallible_suffix() {
 #[test]
 fn rejects_map_builtin_as_free_function() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String = I32] = [\"Ada\" = 10]\nvalue = get(scores, \"Ada\")!\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\nvalue = get(scores, \"Ada\")!\n",
     );
 
     assert_ast_diagnostic(&diagnostic, "MOTH-RULE-0034", None);
@@ -2325,7 +2523,7 @@ fn map_builtin_wins_before_visible_value_name() {
     // A visible free function named `get` must not capture `scores.get(...)`.
     // Map member syntax is compiler-owned once the receiver has a map type.
     let (ast, path_fork, string_table) = parse_single_file_ast(
-        "get {key String  -> I32:\n    return 0\n}\n\nget_value {scores [String = I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
+        "get {key String  -> I32:\n    return 0\n}\n\nget_value {scores [String -> I32]  -> I32, Error!:\n    return scores.get(\"Ada\")!\n}\n",
     );
     let body = function_body_by_name(&ast, &path_fork, &string_table, "get_value");
 
@@ -2338,7 +2536,7 @@ fn map_builtin_wins_before_visible_value_name() {
 
 #[test]
 fn rejects_map_value_that_does_not_match_explicit_map_type() {
-    let failure = parse_single_file_ast_diagnostic("values [String = I32] = [\"a\" = \"no\"]\n");
+    let failure = parse_single_file_ast_diagnostic("values [String -> I32] = [\"a\" -> \"no\"]\n");
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let facts = diagnostic
         .family_view::<TypeMismatchView>()
@@ -2357,9 +2555,9 @@ fn bracket_head_rejects_leading_delimiters_with_unexpected_token() {
     for (source, token_text, expected_tag) in [
         ("x = [else]\n", "else", TokenTag::ELSE),
         ("x = [1, else]\n", "else", TokenTag::ELSE),
-        ("x = [else = 1]\n", "else", TokenTag::ELSE),
-        ("x = [\"a\" = else]\n", "else", TokenTag::ELSE),
-        ("x = [\"a\" = ;]\n", ";", TokenTag::END),
+        ("x = [else -> 1]\n", "else", TokenTag::ELSE),
+        ("x = [\"a\" -> else]\n", "else", TokenTag::ELSE),
+        ("x = [\"a\" -> ;]\n", ";", TokenTag::END),
         ("x = [case]\n", "case", TokenTag::CASE),
         ("x = [when]\n", "when", TokenTag::WHEN),
     ] {

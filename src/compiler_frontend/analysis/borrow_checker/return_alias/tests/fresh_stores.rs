@@ -1180,19 +1180,19 @@ stop {  -> !:
     loop true {
     }
 }
-failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> I32, Error!:
+failed {pair ~Pair, saved ~Saved, incoming [I32], map ~[String -> I32]  -> I32, Error!:
     replace(~pair)
     ~saved.items = incoming
     return ~map.remove("missing")!
 }
-bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String = I32]  -> !:
+bottom {pair ~Pair, saved ~Saved, incoming [I32], map ~[String -> I32]  -> !:
     unused = failed(~pair, ~saved, incoming, ~map) catch then 0
     stop()
 }
 probe {  -> I32:
     pair ~= Pair(Holder(Box(1)), Holder(Box(2)))
     saved ~= Saved([1])
-    map ~= ["present" = 9]
+    map ~= ["present" -> 9]
     result = failed(~pair, ~saved, [2], ~map) catch then 0
     return result + pair.left.f.tag + map.length
 }

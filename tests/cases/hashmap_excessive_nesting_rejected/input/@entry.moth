@@ -1,3 +1,3 @@
-bad [String = [I32 = [Bool = [Char = String]]]] = [=]
+bad [String -> [I32 -> [Bool -> [Char -> String]]]] = [->]
 $runtime
 [:test]

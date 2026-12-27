@@ -16,7 +16,7 @@ order {stock ~Stock, name String, lines [Line]:
     show(stock)
 }
 
-stock ~= Stock(["bolt" = 10, "nut" = 4, "gear" = 1])
+stock ~= Stock(["bolt" -> 10, "nut" -> 4, "gear" -> 1])
 show(stock)
 order(~stock, "Priya", [Line("bolt", 3), Line("nut", 4)])
 order(~stock, "Rob", [Line("bolt", 5), Line("gear", 2)])

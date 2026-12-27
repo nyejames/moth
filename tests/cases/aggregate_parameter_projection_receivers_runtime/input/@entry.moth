@@ -5,7 +5,7 @@
 -- A known I64 parameter also types the raw leaf of a named operand argument as a plain call,
 -- including through one optional collection or map layer.
 
-Board = (scores [String = I32], rows [String = [I32]])
+Board = (scores [String -> I32], rows [String -> [I32]])
 
 empty_count #{
     items [I32] -> I32
@@ -25,17 +25,17 @@ project_row {-> [I32], Error!:
 }
 
 initial_scores {
-    n I32 -> [String = I32]
+    n I32 -> [String -> I32]
 :
     if n {
-        case 0: return [=]
-        case < 10: return ["first" = n]
-        else: return ["last" = n]
+        case 0: return [->]
+        case < 10: return ["first" -> n]
+        else: return ["last" -> n]
     }
 }
 
 read_board {
-    scores [String = I32], bytes [2 Byte] -> String, Error!
+    scores [String -> I32], bytes [2 Byte] -> String, Error!
 :
     size = scores.length + bytes.length()
     first = bytes.get(0)!
@@ -60,7 +60,7 @@ read_optional {values [U64]?  -> I32:
     }
 }
 
-read_optional_map {values [U64 = U64]?  -> I32:
+read_optional_map {values [U64 -> U64]?  -> I32:
     return if values {
         case |present|: then present.length
         case none: then -1
@@ -74,7 +74,7 @@ read_optional_i64s {values [I64]?  -> String, Error!:
     }
 }
 
-read_optional_i64_map {values [String = I64]?  -> String, Error!:
+read_optional_i64_map {values [String -> I64]?  -> String, Error!:
     return if values {
         case |present|: then cast present.get("a")!
         case none: then "missing"
@@ -95,18 +95,18 @@ render_receivers {  -> String, Error!:
     absent = read_u64s(absent_grid.get(9)) catch then "missing"
 
     optional_array = read_optional([18_446_744_073_709_551_615])
-    optional_map = read_optional_map([18_446_744_073_709_551_615 = 18_446_744_073_709_551_614])
+    optional_map = read_optional_map([18_446_744_073_709_551_615 -> 18_446_744_073_709_551_614])
 
-    board = Board([=], rows = ["first" = []])
+    board = Board([->], rows = ["first" -> []])
     row = board.rows.get("first")!
-    direct = read_board([=], [255])!
-    named_board = read_board(bytes = [1, 2], scores = (([=])))!
-    scores [String = I32] = [=]
+    direct = read_board([->], [255])!
+    named_board = read_board(bytes = [1, 2], scores = (([->])))!
+    scores [String -> I32] = [->]
     bound = read_board(scores, [0])!
     returned = read_board(initial_scores(0), [0])!
     populated = read_board(initial_scores(1), [0])!
     empty_array = read_optional([])
-    empty_map = read_optional_map([=])
+    empty_map = read_optional_map([->])
     absent_array = read_optional(none)
     absent_map = read_optional_map(none)
     projected_row = read_u64s(([[4_294_967_300]]).get(0)!)!
@@ -116,7 +116,7 @@ render_receivers {  -> String, Error!:
     base I32 = 10
     named = read_i64s([base + 1])!
     optional_named = read_optional_i64s([base + 1])!
-    optional_named_map = read_optional_i64_map(["a" = base + 2])!
+    optional_named_map = read_optional_i64_map(["a" -> base + 2])!
 
     return [:aggregate_parameter_projection_receivers inline=[inline] projected=[projected] recovered=[recovered] absent=[absent] optional_array=[optional_array] optional_map=[optional_map] named=[named] optional_named=[optional_named] optional_named_map=[optional_named_map] sizes=[empty_size]/[board.scores.length]/[row.length()]/[direct]/[named_board]/[bound]/[returned]/[populated] present=[empty_array]/[empty_map] missing=[absent_array]/[absent_map] row=[projected_row]/[cell]]
 }

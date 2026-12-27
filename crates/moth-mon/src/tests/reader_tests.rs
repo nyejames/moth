@@ -133,14 +133,14 @@ fn preserves_parser_paths_and_charges_exact_numbers_before_copying() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let map_error = decode_document(r#"scores = ["x" ="#, &map_schema)
+    let map_error = decode_document(r#"scores = ["x" ->"#, &map_schema)
         .expect_err("truncated map value must fail");
     assert_eq!(map_error.code, MonErrorCode::UnexpectedEnd);
     assert_eq!(
         map_error.path,
         vec![PathSegment::Field("scores".into()), PathSegment::Index(0)]
     );
-    let map_tail_error = decode_document(r#"scores = ["x" = 1, "y""#, &map_schema)
+    let map_tail_error = decode_document(r#"scores = ["x" -> 1, "y""#, &map_schema)
         .expect_err("truncated map entry must fail");
     assert_eq!(map_tail_error.code, MonErrorCode::UnexpectedEnd);
     assert_eq!(
@@ -329,7 +329,7 @@ fn decodes_defaults_containers_choices_and_comments() {
         Field::required("note", SchemaType::Optional(Box::new(SchemaType::String))),
     ]);
     let value = decode_document(
-        "-- save data\nitems = [1, 2,], scores = [\"Priya\" = 10, \"Rob\" = 12],\n\
+        "-- save data\nitems = [1, 2,], scores = [\"Priya\" -> 10, \"Rob\" -> 12],\n\
              theme = ::Custom(name = \"Gold\"), note = none,",
         &data_schema,
     )
@@ -443,14 +443,14 @@ fn rejects_numeric_categories_and_container_kind_changes() {
         },
     )]);
     assert_eq!(
-        decode_document("value = [=]", &collection_schema)
+        decode_document("value = [->]", &collection_schema)
             .unwrap_err()
             .code,
         MonErrorCode::MapKind
     );
     for (source, schema) in [
         ("value = {1}", &collection_schema),
-        (r#"value = {"key" = 1}"#, &map_schema),
+        (r#"value = {"key" -> 1}"#, &map_schema),
     ] {
         let error = decode_document(source, schema).unwrap_err();
         assert_eq!(error.code, MonErrorCode::UnexpectedToken);
@@ -563,7 +563,7 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
         },
     )]);
     assert_eq!(
-        decode_document("counts = [1 = 10, 2 = 20]", &int_key_schema),
+        decode_document("counts = [1 -> 10, 2 -> 20]", &int_key_schema),
         Ok(Value::Record(vec![(
             "counts".into(),
             Value::Map(vec![
@@ -572,10 +572,10 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
             ]),
         )]))
     );
-    let duplicate = decode_document("counts = [1 = 10, 1 = 20]", &int_key_schema)
+    let duplicate = decode_document("counts = [1 -> 10, 1 -> 20]", &int_key_schema)
         .expect_err("duplicate int keys must fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
-    assert_eq!(duplicate.span, Some(Span::new(18, 19)));
+    assert_eq!(duplicate.span, Some(Span::new(19, 20)));
     assert_eq!(
         duplicate.path,
         vec![
@@ -584,7 +584,7 @@ fn typed_map_keys_keep_distinctions_and_first_duplicate_wins() {
         ]
     );
 
-    let repeated = decode_document("counts = [1 = 10, 2 = 20, 1 = 30]", &int_key_schema)
+    let repeated = decode_document("counts = [1 -> 10, 2 -> 20, 1 -> 30]", &int_key_schema)
         .expect_err("the first repeated key must fail even after distinct keys");
     assert_eq!(repeated.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(repeated.path.last(), Some(&PathSegment::MapKey("1".into())));
@@ -632,7 +632,7 @@ fn routes_qualified_struct_arguments_and_preserves_nested_map_paths() {
             )],
         },
     )]);
-    let error = decode_document(r#"outer = (scores = ["x" = 1, "x" = 2])"#, &nested_schema)
+    let error = decode_document(r#"outer = (scores = ["x" -> 1, "x" -> 2])"#, &nested_schema)
         .expect_err("duplicate nested map key must fail");
     assert_eq!(error.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(
@@ -644,7 +644,7 @@ fn routes_qualified_struct_arguments_and_preserves_nested_map_paths() {
         ]
     );
 
-    let value_error = decode_document(r#"outer = (scores = ["x" = "bad"])"#, &nested_schema)
+    let value_error = decode_document(r#"outer = (scores = ["x" -> "bad"])"#, &nested_schema)
         .expect_err("map value type mismatch must fail");
     assert_eq!(value_error.code, MonErrorCode::TypeMismatch);
     assert_eq!(
@@ -666,10 +666,10 @@ fn rejects_duplicate_keys_and_invalid_unicode_at_their_spans() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let duplicate = decode_document(r#"scores = ["x" = 1, "x" = 2]"#, &map_schema)
+    let duplicate = decode_document(r#"scores = ["x" -> 1, "x" -> 2]"#, &map_schema)
         .expect_err("duplicate map keys must fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
-    assert_eq!(duplicate.span, Some(Span::new(19, 22)));
+    assert_eq!(duplicate.span, Some(Span::new(20, 23)));
 
     let text_schema = schema(vec![
         Field::required("text", SchemaType::String),
@@ -962,7 +962,7 @@ fn rejects_expressions_in_nested_literal_contexts() {
                 &collection_schema,
                 format!("items = [0, {expression}]"),
             ),
-            ("map", &map_schema, format!("lookup = [0 = {expression}]")),
+            ("map", &map_schema, format!("lookup = [0 -> {expression}]")),
             (
                 "choice payload",
                 &choice_schema,
@@ -987,8 +987,9 @@ fn duplicate_map_keys_compare_decoded_string_and_integer_values() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let escaped_duplicate = decode_document(r#"values = ["x" = 1, "\u{78}" = 2]"#, &string_schema)
-        .expect_err("different escapes decode to the same string key");
+    let escaped_duplicate =
+        decode_document(r#"values = ["x" -> 1, "\u{78}" -> 2]"#, &string_schema)
+            .expect_err("different escapes decode to the same string key");
     assert_eq!(escaped_duplicate.code, MonErrorCode::DuplicateMapKey);
 
     let integer_schema = schema(vec![Field::required(
@@ -998,7 +999,7 @@ fn duplicate_map_keys_compare_decoded_string_and_integer_values() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let separated_duplicate = decode_document("values = [1000 = 1, 1_000 = 2]", &integer_schema)
+    let separated_duplicate = decode_document("values = [1000 -> 1, 1_000 -> 2]", &integer_schema)
         .expect_err("numeric separators do not change the decoded integer key");
     assert_eq!(separated_duplicate.code, MonErrorCode::DuplicateMapKey);
 }
@@ -1088,7 +1089,7 @@ fn custom_variants_complete_common_and_active_payload_fields() {
             MonErrorCode::DuplicateArgument,
         ),
         ("event = ::Data(id = 4, [])", MonErrorCode::ArgumentOrder),
-        ("event = ::Data(4, items = [=])", MonErrorCode::MapKind),
+        ("event = ::Data(4, items = [->])", MonErrorCode::MapKind),
         ("event = ::Data(4)", MonErrorCode::Arity),
     ] {
         let error = decode_document(source, &custom).expect_err("invalid constructor");
@@ -1155,7 +1156,7 @@ fn wide_unique_map_decodes_in_insertion_order() {
         },
     )]);
     let entries = (0..ENTRY_COUNT)
-        .map(|value| format!("{value} = {value}"))
+        .map(|value| format!("{value} -> {value}"))
         .collect::<Vec<_>>()
         .join(", ");
     let source = format!("values = [{entries}]");
@@ -1206,7 +1207,7 @@ fn rejects_bare_names_as_map_keys() {
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let error = decode_document("scores = [player = 10]", &schema)
+    let error = decode_document("scores = [player -> 10]", &schema)
         .expect_err("bare names cannot become implicit map-key strings");
     assert_eq!(error.code, MonErrorCode::InvalidMapKey);
     assert_eq!(error.span, Some(Span::new(10, 16)));
@@ -1420,7 +1421,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         },
     )]);
     assert_eq!(
-        decode_document("values = [0 = 1, 255 = 2]", &byte_key_schema),
+        decode_document("values = [0 -> 1, 255 -> 2]", &byte_key_schema),
         Ok(Value::Record(vec![(
             "values".into(),
             Value::Map(vec![
@@ -1429,7 +1430,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
             ]),
         )]))
     );
-    let duplicate = decode_document("values = [7 = 1, 7 = 2]", &byte_key_schema)
+    let duplicate = decode_document("values = [7 -> 1, 7 -> 2]", &byte_key_schema)
         .expect_err("duplicate Byte keys fail");
     assert_eq!(duplicate.code, MonErrorCode::DuplicateMapKey);
     assert_eq!(
@@ -1440,7 +1441,7 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         ]
     );
     assert_eq!(
-        decode_document("values = [256 = 1]", &byte_key_schema)
+        decode_document("values = [256 -> 1]", &byte_key_schema)
             .unwrap_err()
             .code,
         MonErrorCode::NumericRange
@@ -1454,14 +1455,14 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
         },
     )]);
     assert_eq!(
-        decode_document("values = [18446744073709551615 = 255]", &u64_key_schema),
+        decode_document("values = [18446744073709551615 -> 255]", &u64_key_schema),
         Ok(Value::Record(vec![(
             "values".into(),
             Value::Map(vec![(Value::U64(u64::MAX), Value::Byte(255))]),
         )]))
     );
     let repeated = decode_document(
-        "values = [18446744073709551615 = 1, 18446744073709551615 = 2]",
+        "values = [18446744073709551615 -> 1, 18446744073709551615 -> 2]",
         &u64_key_schema,
     )
     .expect_err("the same U64 key is a duplicate");
@@ -1475,10 +1476,10 @@ fn fixed_width_and_byte_map_keys_keep_distinct_families() {
 #[test]
 fn homogeneous_map_keys_reject_mismatched_decoded_literals() {
     for (key_type, source) in [
-        (SchemaType::String, "values = [1 = 10]"),
-        (SchemaType::Bool, "values = [1 = 10]"),
-        (SchemaType::Char, r#"values = ["a" = 10]"#),
-        (SchemaType::I32, "values = [true = 10]"),
+        (SchemaType::String, "values = [1 -> 10]"),
+        (SchemaType::Bool, "values = [1 -> 10]"),
+        (SchemaType::Char, r#"values = ["a" -> 10]"#),
+        (SchemaType::I32, "values = [true -> 10]"),
     ] {
         let schema = schema(vec![Field::required(
             "values",
@@ -1588,7 +1589,7 @@ fn explicit_width_numerics_keep_the_existing_budgets() {
     .prepare()
     .expect("key budget schema prepares");
     assert_eq!(
-        decode_document("v = [18446744073709551615 = 1]", &key_limited)
+        decode_document("v = [18446744073709551615 -> 1]", &key_limited)
             .unwrap_err()
             .code,
         MonErrorCode::DecodedBudget
@@ -1703,7 +1704,7 @@ fn rejects_reserved_labels_qualifiers_and_variants_but_keeps_literal_data() {
     ]);
     assert_eq!(
         decode_document(
-            r#"text = "case when through into", lookup = ["when" = 1, "true" = 2]"#,
+            r#"text = "case when through into", lookup = ["when" -> 1, "true" -> 2]"#,
             &data_schema
         ),
         Ok(Value::Record(vec![
@@ -1867,7 +1868,7 @@ fn equals_spacing_errors_report_missing_sides_at_equals() {
         assert_eq!(
             error.detail,
             format!(
-                "MON named entry '=' requires whitespace on both sides; missing whitespace {missing_sides} '='"
+                "MON named entry '=' requires whitespace on both sides. Missing whitespace {missing_sides} '='"
             ),
             "{source:?}"
         );
@@ -1877,57 +1878,160 @@ fn equals_spacing_errors_report_missing_sides_at_equals() {
             "{source:?}"
         );
     }
+}
 
+#[test]
+fn map_spacing_errors_cover_the_entire_arrow_in_bytes() {
     let map_schema = schema(vec![Field::required(
         "items",
         SchemaType::Map {
-            key: Box::new(SchemaType::String),
+            key: Box::new(SchemaType::I32),
             value: Box::new(SchemaType::I32),
         },
     )]);
-    let map_cases = [
-        (
-            "items = [\"a\"= 1]",
-            1,
-            "before",
-            vec![PathSegment::Field("items".into())],
-        ),
-        (
-            "items = [\"a\" =1]",
-            1,
-            "after",
-            vec![PathSegment::Field("items".into())],
-        ),
-        (
-            "items = [\"a\" = 1, \"b\"=2]",
-            2,
-            "before and after",
-            vec![PathSegment::Field("items".into()), PathSegment::Index(1)],
-        ),
-    ];
-    for (source, equals_occurrence, missing_sides, expected_path) in map_cases {
+    for (source, start, missing_sides, index) in [
+        ("items = [1->2]", 10, "before and after", None),
+        ("items = [\"é\"-> 1]", 13, "before", None),
+        ("items = [1 ->2]", 11, "after", None),
+        ("items = [1 ->-- note\n2]", 11, "after", None),
+        ("items = [1 -> 2, 3->4]", 18, "before and after", Some(1)),
+        ("items = [1->]", 10, "before", None),
+    ] {
         let error = decode_document(source, &map_schema)
             .expect_err("map entry spacing must match the shared syntax rule");
-        let equals = source
-            .match_indices('=')
-            .nth(equals_occurrence)
-            .map(|(start, _)| start)
-            .expect("the expected map entry equals sign exists");
         assert_eq!(error.code, MonErrorCode::UnexpectedToken, "{source:?}");
-        assert_eq!(
-            error.span,
-            Some(Span::new(equals, equals + 1)),
-            "{source:?}"
-        );
+        assert_eq!(error.span, Some(Span::new(start, start + 2)), "{source:?}");
         assert_eq!(
             error.detail,
             format!(
-                "MON map entry '=' requires whitespace on both sides; missing whitespace {missing_sides} '='"
+                "MON map entry '->' requires whitespace on both sides. Missing whitespace {missing_sides} '->'"
             ),
             "{source:?}"
         );
+        let mut expected_path = vec![PathSegment::Field("items".into())];
+        if let Some(index) = index {
+            expected_path.push(PathSegment::Index(index));
+        }
         assert_eq!(error.path, expected_path, "{source:?}");
     }
+}
+
+#[test]
+fn retired_map_separators_report_map_kind_at_the_equals_sign() {
+    let map_schema = schema(vec![Field::required(
+        "items",
+        SchemaType::Map {
+            key: Box::new(SchemaType::I32),
+            value: Box::new(SchemaType::I32),
+        },
+    )]);
+    for (source, index) in [
+        ("items = [1=2]", None),
+        ("items = [1 -> 2, 3 = 4]", Some(1)),
+        ("items = [=]", None),
+    ] {
+        let error = decode_document(source, &map_schema).expect_err("map '=' is retired");
+        let start = source.rfind('=').expect("retired separator exists");
+        assert_eq!(error.code, MonErrorCode::MapKind, "{source}");
+        assert_eq!(error.span, Some(Span::new(start, start + 1)), "{source}");
+        assert!(error.detail.contains("'->'"), "{error}");
+        let mut expected_path = vec![PathSegment::Field("items".into())];
+        if let Some(index) = index {
+            expected_path.push(PathSegment::Index(index));
+        }
+        assert_eq!(error.path, expected_path, "{source}");
+    }
+}
+
+#[test]
+fn map_arrows_preserve_literal_and_container_error_boundaries() {
+    let map_schema = schema(vec![Field::required(
+        "items",
+        SchemaType::Map {
+            key: Box::new(SchemaType::I32),
+            value: Box::new(SchemaType::I32),
+        },
+    )]);
+    for (literal, code, start, end) in [
+        ("[1e->2]", MonErrorCode::NumericSyntax, 1, 3),
+        ("[1 - > 2]", MonErrorCode::MissingComma, 3, 4),
+        ("[1 -> 2 -> 3]", MonErrorCode::MissingComma, 8, 10),
+        ("[-> 1]", MonErrorCode::UnexpectedToken, 4, 5),
+        ("[1 ->]", MonErrorCode::UnexpectedToken, 5, 6),
+        ("[1 ->", MonErrorCode::UnexpectedEnd, 5, 5),
+        ("[->,]", MonErrorCode::UnexpectedToken, 3, 4),
+        ("[1 -> 2, 3]", MonErrorCode::MapKind, 10, 11),
+        ("[1, 2 -> 3]", MonErrorCode::MissingComma, 6, 8),
+    ] {
+        let prefix = "items = ";
+        let error = decode_document(&format!("{prefix}{literal}"), &map_schema)
+            .expect_err("malformed map literals cannot decode");
+        assert_eq!(error.code, code, "{literal}");
+        assert_eq!(
+            error.span,
+            Some(Span::new(prefix.len() + start, prefix.len() + end)),
+            "{literal}"
+        );
+    }
+
+    let error = decode_document("[1 -> 2]", &map_schema).expect_err("a map is not a root record");
+    assert_eq!(error.code, MonErrorCode::RootNotRecord);
+    assert_eq!(error.span, Some(Span::new(0, 8)));
+}
+
+#[test]
+fn map_arrows_keep_comment_and_numeric_literal_boundaries() {
+    let map_schema = schema(vec![Field::required(
+        "items",
+        SchemaType::Map {
+            key: Box::new(SchemaType::I32),
+            value: Box::new(SchemaType::F64),
+        },
+    )]);
+    assert_eq!(
+        decode_document(
+            "items = [-1-- after the key\n-> -- before the value\n-2, 3\n->\n1e-3-- after the value\n]",
+            &map_schema,
+        ),
+        Ok(Value::Record(vec![(
+            "items".into(),
+            Value::Map(vec![
+                (Value::I32(-1), Value::F64(-2.0)),
+                (Value::I32(3), Value::F64(0.001)),
+            ]),
+        )]))
+    );
+}
+
+#[test]
+fn nested_maps_keep_their_arrows_and_record_equals_at_their_own_depth() {
+    let schema = schema(vec![Field::required(
+        "rounds",
+        SchemaType::Collection {
+            element: Box::new(SchemaType::Map {
+                key: Box::new(SchemaType::String),
+                value: Box::new(SchemaType::Record {
+                    fields: vec![Field::required("score", SchemaType::I32)],
+                }),
+            }),
+        },
+    )]);
+    assert_eq!(
+        decode_document(
+            "rounds = [[\"->\" -> (score = 10)], [-- before the arrow\n->-- after the arrow\n]]",
+            &schema,
+        ),
+        Ok(Value::Record(vec![(
+            "rounds".into(),
+            Value::Collection(vec![
+                Value::Map(vec![(
+                    Value::String("->".into()),
+                    Value::Record(vec![("score".into(), Value::I32(10))]),
+                )]),
+                Value::Map(vec![]),
+            ]),
+        )]))
+    );
 }
 
 #[test]

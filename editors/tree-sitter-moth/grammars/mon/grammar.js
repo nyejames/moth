@@ -33,6 +33,6 @@ module.exports = grammar({
         ),
         argument_field: $ => namedEntry($, valueIdentifier($)),
         sequence: $ => seq("[", optional(commaList($._value)), "]"),
-        map: $ => seq("[", choice("=", $.map_entries), "]"),
+        map: $ => seq("[", choice("->", $.map_entries), "]"),
     },
 });

@@ -16,7 +16,7 @@ settings = (enabled = true, count = 12),
 ==================
 Explicit record and distinct containers
 ==================
-(names = ["Priya", "Rob"], scores = ["Priya" = 10], empty = [=], rows = [[1], []])
+(names = ["Priya", "Rob"], scores = ["Priya" -> 10], empty = [->], rows = [[1], []])
 ---
 
 (document

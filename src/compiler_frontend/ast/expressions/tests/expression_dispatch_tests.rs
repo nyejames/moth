@@ -772,7 +772,7 @@ fn leading_catch_in_binding_reports_unexpected_token() {
 
 #[test]
 fn leading_catch_in_map_value_reports_unexpected_token() {
-    let failure = parse_single_file_ast_diagnostic("x = [\"a\" = catch { then 1 }]");
+    let failure = parse_single_file_ast_diagnostic("x = [\"a\" -> catch { then 1 }]");
     assert_ast_diagnostic(&failure, "MOTH-SYNTAX-0002", None);
 }
 
@@ -803,12 +803,12 @@ a = load() catch then 0
 b = load() catch |err| {
     then 0
 }
-m1 = ["a" = load() catch then 0]
+m1 = ["a" -> load() catch then 0]
 m2 = [
-    "a" = load() catch {
+    "a" -> load() catch {
         then 0
     },
-    "b" = load() catch |err| {
+    "b" -> load() catch |err| {
         then 0
     },
 ]

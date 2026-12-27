@@ -2,7 +2,7 @@ $export
 Line = (sku String, quantity I32)
 
 $export
-Stock = (levels [String = I32], moves I32 = 0)
+Stock = (levels [String -> I32], moves I32 = 0)
 
 level_of {this Stock, sku String -> I32:
     return this.levels.get(sku) catch then -1

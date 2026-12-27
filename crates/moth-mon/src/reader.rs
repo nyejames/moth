@@ -142,6 +142,8 @@ fn charge_default(
         .map_err(|error| with_path(error, path))
 }
 
+const MAP_SEPARATOR: &str = "->";
+
 #[derive(Debug)]
 struct Parser<'a> {
     input: &'a str,
@@ -211,22 +213,23 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Applies the source outer-spacing rule to an entry `=`: the left side always needs
-    /// whitespace, while a missing value after `=` (end of input or closing punctuation) keeps
-    /// its own diagnostic instead of a right-side spacing error.
-    fn require_equals_spacing(
+    /// Always checks left spacing. End of input or closing punctuation after the separator
+    /// keeps its missing-value diagnostic instead of producing a right-side spacing error.
+    fn require_separator_spacing(
         &self,
-        equals_start: usize,
+        start: usize,
+        separator: &str,
         entry_kind: &str,
     ) -> Result<(), MonError> {
+        let end = start + separator.len();
         let missing_before = !self
             .input
-            .get(..equals_start)
+            .get(..start)
             .and_then(|text| text.chars().next_back())
             .is_some_and(char::is_whitespace);
         let missing_after = self
             .input
-            .get(equals_start + 1..)
+            .get(end..)
             .and_then(|text| text.chars().next())
             .is_some_and(|character| {
                 !character.is_whitespace() && !matches!(character, ',' | ')' | ']' | '}')
@@ -237,12 +240,11 @@ impl<'a> Parser<'a> {
             (true, false) => "before",
             (false, true) => "after",
         };
-        Err(MonError::new(
+        Err(MonError::at(
             MonErrorCode::UnexpectedToken,
-            Some(Span::new(equals_start, equals_start + 1)),
-            &self.path,
+            Span::new(start, end),
             format!(
-                "MON {entry_kind} '=' requires whitespace on both sides; missing whitespace {missing_sides} '='"
+                "MON {entry_kind} '{separator}' requires whitespace on both sides. Missing whitespace {missing_sides} '{separator}'"
             ),
         ))
     }
@@ -389,7 +391,7 @@ impl<'a> Parser<'a> {
                 .charge_decoded_bytes(name.len(), Some(name_span))?;
             let base_len = self.path.len();
             self.path.push(PathSegment::Field(name.to_owned()));
-            self.require_equals_spacing(equals_start, "named entry")?;
+            self.require_separator_spacing(equals_start, "=", "named entry")?;
             self.skip_space_and_comments();
             if self.at_end() {
                 return Err(MonError::new(
@@ -717,7 +719,11 @@ impl<'a> Parser<'a> {
                 kind: RawKind::Collection(Vec::new()),
             });
         }
-        if self.consume('=') {
+        if self.peek() == Some('=') {
+            return Err(self.map_separator_error());
+        }
+        if self.starts_with(MAP_SEPARATOR) {
+            self.pos += MAP_SEPARATOR.len();
             self.skip_space_and_comments();
             if !self.consume(']') {
                 return Err(if self.at_end() {
@@ -731,7 +737,7 @@ impl<'a> Parser<'a> {
                     MonError::at(
                         MonErrorCode::UnexpectedToken,
                         self.current_token_span(),
-                        "MON empty map must be written as [=]",
+                        "MON empty map must be written as [->]",
                     )
                 });
             }
@@ -749,9 +755,13 @@ impl<'a> Parser<'a> {
             first
         };
         self.skip_space_and_comments();
-        let equals_start = self.pos;
-        if self.consume('=') {
-            self.require_equals_spacing(equals_start, "map entry")?;
+        if self.peek() == Some('=') {
+            return Err(self.map_separator_error());
+        }
+        let arrow_start = self.pos;
+        if self.starts_with(MAP_SEPARATOR) {
+            self.pos += MAP_SEPARATOR.len();
+            self.require_separator_spacing(arrow_start, MAP_SEPARATOR, "map entry")?;
             let mut entries = Vec::new();
             self.path.push(PathSegment::Index(0));
             self.skip_space_and_comments();
@@ -877,25 +887,22 @@ impl<'a> Parser<'a> {
             self.path.push(PathSegment::Index(index));
             let key = self.parse_map_key(depth + 1)?;
             self.skip_space_and_comments();
-            let equals_start = self.pos;
-            if !self.consume('=') {
+            let arrow_start = self.pos;
+            if !self.starts_with(MAP_SEPARATOR) {
                 let error = if self.at_end() {
                     MonError::new(
                         MonErrorCode::UnexpectedEnd,
                         Some(Span::new(self.pos, self.pos)),
                         &[],
-                        "MON map entry is missing '='",
+                        "MON map entry is missing '->'",
                     )
                 } else {
-                    MonError::at(
-                        MonErrorCode::MapKind,
-                        self.current_token_span(),
-                        "MON map entry requires '=' between key and value",
-                    )
+                    self.map_separator_error()
                 };
                 return Err(error);
             }
-            self.require_equals_spacing(equals_start, "map entry")?;
+            self.pos += MAP_SEPARATOR.len();
+            self.require_separator_spacing(arrow_start, MAP_SEPARATOR, "map entry")?;
             let value = {
                 let value = self.parse_value(depth + 1, Some(key.span))?;
                 self.path.truncate(base_len);
@@ -903,6 +910,14 @@ impl<'a> Parser<'a> {
             };
             entries.push((key, value));
         }
+    }
+
+    fn map_separator_error(&self) -> MonError {
+        MonError::at(
+            MonErrorCode::MapKind,
+            self.current_token_span(),
+            "MON map entries require '->' between the key and value. Write [->] for an empty map",
+        )
     }
 
     fn parse_string_value(&mut self, start: usize) -> Result<RawValue<'a>, MonError> {
@@ -1079,7 +1094,7 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         while let Some(character) = self.peek() {
-            if character == '-' && self.starts_with("--") {
+            if character == '-' && (self.starts_with("--") || self.starts_with(MAP_SEPARATOR)) {
                 break;
             }
             if is_number_delimiter(character) {
@@ -1179,6 +1194,9 @@ impl<'a> Parser<'a> {
     }
 
     fn current_token_span(&self) -> Span {
+        if self.starts_with(MAP_SEPARATOR) {
+            return Span::new(self.pos, self.pos + MAP_SEPARATOR.len());
+        }
         let end = self
             .peek()
             .map_or(self.pos, |character| self.pos + character.len_utf8());
@@ -1250,6 +1268,7 @@ enum RawValueStart {
 }
 
 fn is_number_delimiter(character: char) -> bool {
+    // Keep `=` visible so map parsing can diagnose the retired separator after a numeric key.
     character.is_whitespace() || matches!(character, ',' | ')' | ']' | '[' | '=' | '(')
 }
 

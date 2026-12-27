@@ -1307,7 +1307,7 @@ fn catch_recovery_collection_element_mismatch_keeps_recovery_context() {
 #[test]
 fn catch_recovery_map_value_mismatch_names_the_map_slot() {
     let failure = parse_single_file_ast_diagnostic(
-        "f {  -> [String = I32], Error!:\n    return [\"a\" = 1]\n}\n\nvalues [String = I32] = f() catch { then [\"a\" = \"no\"] }\n",
+        "f {  -> [String -> I32], Error!:\n    return [\"a\" -> 1]\n}\n\nvalues [String -> I32] = f() catch { then [\"a\" -> \"no\"] }\n",
     );
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-TYPE-0001", None);
     let mismatch = diagnostic

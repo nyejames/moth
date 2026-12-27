@@ -143,7 +143,7 @@ fn archived_source(width: usize, is_map: bool) -> String {
         source.push_str("Box = (tag I32)\nHolder = (items [I32], n I32, f Box)\n");
     }
     source.push_str("relay {a Tag, b Tag");
-    let formal = if is_map { "[String = I32]" } else { "Holder" };
+    let formal = if is_map { "[String -> I32]" } else { "Holder" };
     for i in 0..width {
         write!(source, ", h{i} ~{formal}").unwrap();
     }
@@ -166,7 +166,7 @@ fn archived_source(width: usize, is_map: bool) -> String {
         "    return h0.n + h0.f.tag\n}\n"
     });
     let value = if is_map {
-        "[\"seed\" = 0]"
+        "[\"seed\" -> 0]"
     } else {
         "Holder([1], 0, Box(0))"
     };

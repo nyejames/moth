@@ -2028,7 +2028,7 @@ fn display_renders_map_type() {
 
     assert_eq!(
         display_type(map_type, &env, &table, &empty_path_table()),
-        "[String = I32]"
+        "[String -> I32]"
     );
 }
 
@@ -2044,7 +2044,7 @@ fn display_renders_nested_map_type() {
 
     assert_eq!(
         display_type(outer_map, &env, &table, &empty_path_table()),
-        "[String = [String = I32]]"
+        "[String -> [String -> I32]]"
     );
 }
 

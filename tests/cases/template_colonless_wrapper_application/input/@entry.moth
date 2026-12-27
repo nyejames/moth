@@ -16,7 +16,7 @@ show #{ values [I32] -> String :
 rows #{ values [[I32]] -> String :
     return [loop values |row|:{[show(row)]}]
 }
-entry { values [String = [I32]] -> String :
+entry { values [String -> [I32]] -> String :
     found = values.get("key") catch then []
     return consume(found)
 }
@@ -31,8 +31,8 @@ prefixed #[I32] = [..[9], local, 4]
 prefixed_colon #[I32] = [..[9], local, 4:]
 collection_entry #[[I32]] = [[local, 4], [local, 5]]
 collection_entry_colon #[[I32]] = [[local, 4:], [local, 5:]]
-map_value #[String = [I32]] = ["key" = [local, 4]]
-map_value_colon #[String = [I32]] = ["key" = [local, 4:]]
+map_value #[String -> [I32]] = ["key" -> [local, 4]]
+map_value_colon #[String -> [I32]] = ["key" -> [local, 4:]]
 Box = (values [I32])
 field #= Box([local, 4])
 field_colon #= Box([local, 4:])

@@ -19,7 +19,7 @@ words #[String -- the [element] type] = [ -- first [word]
     "b" -- last]
 total #= [:[join(words)]]
 scores #= ["x" -- key
-    = 1, -- only entry
+    -> 1, -- only entry
 ]
 
 $runtime

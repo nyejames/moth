@@ -171,14 +171,15 @@ fn emit_static(stream: &mut TokenStream<'_>, tag: TokenTag) -> TokenizeResult<To
         .map_err(|error| map_token_emit_error(error, source))
 }
 
-fn emit_double_colon(
+fn emit_separator(
     stream: &mut TokenStream<'_>,
-    qualifier_attached: bool,
-    variant_attached: bool,
+    tag: TokenTag,
+    left_attached: bool,
+    right_attached: bool,
 ) -> TokenizeResult<TokenTag> {
     let source = stream.file_id;
     stream
-        .emit_double_colon(qualifier_attached, variant_attached)
+        .emit_separator(tag, left_attached, right_attached)
         .map_err(|error| map_token_emit_error(error, source))
 }
 
@@ -328,7 +329,10 @@ fn symbolic_spacing_error(
 }
 
 /// Compute the missing whitespace side from independent leading and trailing checks.
-fn missing_whitespace_side(missing_left: bool, missing_right: bool) -> Option<MissingWhitespace> {
+pub(crate) fn missing_whitespace_side(
+    missing_left: bool,
+    missing_right: bool,
+) -> Option<MissingWhitespace> {
     match (missing_left, missing_right) {
         (true, true) => Some(MissingWhitespace::Both),
         (true, false) => Some(MissingWhitespace::Before),
@@ -758,7 +762,12 @@ fn get_token_tag(
                 let qualifier_attached = !context.has_leading_whitespace(whitespace_before_current);
                 stream.next();
                 let variant_attached = !next_character_starts_comment_or_whitespace(stream);
-                return emit_double_colon(stream, qualifier_attached, variant_attached);
+                return emit_separator(
+                    stream,
+                    TokenTag::DOUBLE_COLON,
+                    qualifier_attached,
+                    variant_attached,
+                );
             }
 
             if stream.try_start_template_body() {
@@ -828,7 +837,7 @@ fn get_token_tag(
                 let previous_is_mutable_marker =
                     context.previous_token_tag == Some(TokenTag::MUTABLE);
                 // A line break before `=` is leading whitespace, so the entry still needs its
-                // right-hand spacing (for example a map key whose `=` starts the next line).
+                // right-hand spacing (for example a named argument whose `=` starts the next line).
                 let previous_can_start_assignment = context
                     .previous_token_tag
                     .is_some_and(|tag| tag.can_end_expression() || tag == TokenTag::NEWLINE);
@@ -928,7 +937,12 @@ fn get_token_tag(
 
             if next_char == '>' {
                 stream.next();
-                return emit_static(stream, TokenTag::ARROW);
+                // Callable headers accept a tight arrow. Map syntax reads these facts to require
+                // outer whitespace, and a missing value keeps its own diagnostic there.
+                let left_attached = !context.has_leading_whitespace(whitespace_before_current);
+                let right_attached = !next_char_is_missing_rhs_boundary(stream)
+                    && !next_char_is_whitespace_or_end(stream);
+                return emit_separator(stream, TokenTag::ARROW, left_attached, right_attached);
             }
 
             if next_char.is_ascii_digit() {

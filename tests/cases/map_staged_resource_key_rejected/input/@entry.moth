@@ -4,6 +4,6 @@ identity #{value String -> String:
     return value
 }
 
-staged #[String = I32] = [identity(@/) = 1]
+staged #[String -> I32] = [identity(@/) -> 1]
 $runtime
 [: staged map path key]

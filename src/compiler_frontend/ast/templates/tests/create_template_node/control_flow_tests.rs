@@ -336,9 +336,9 @@ fn control_flow_suffix_slot_loop_diagnostics_have_expected_reasons_and_spans() {
             "[]",
         ),
         (
-            "[loop from rows [String = I32] |row|:[row]]",
+            "[loop from rows [String -> I32] |row|:[row]]",
             InvalidTemplateStructureReason::SlotLoopMapSource,
-            "[String = I32]",
+            "[String -> I32]",
         ),
         (
             "[loop from rows [4 String] |row|:[row]]",

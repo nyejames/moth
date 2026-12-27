@@ -107,7 +107,7 @@ fn public_writer_values_decode_and_compile_in_compatible_source_receivers() {
             SourceExpectation::AcceptObserved(map_value),
             MonExpectation::Accept(expected_document),
         )
-        .with_source_override("data = [\"first\" = 3, \"second\" = 8]\n"),
+        .with_source_override("data = [\"first\" -> 3, \"second\" -> 8]\n"),
     );
 }
 

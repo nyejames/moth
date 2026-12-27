@@ -117,7 +117,7 @@ fn start_function_retains_segmented_source_runs_in_order_with_eof() {
                        ]\n\
                        answer #= 2\n\
                        after = [\n\
-                           \"ready\" = Status::Ready(\n\
+                           \"ready\" -> Status::Ready(\n\
                                3\n\
                            ),\n\
                        ]\n\

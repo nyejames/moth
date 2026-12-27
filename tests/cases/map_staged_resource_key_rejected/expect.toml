@@ -11,5 +11,5 @@ code = "MOTH-RULE-0053"
 reason = "compile_time_evaluation_error.structural_string_requires_final_text"
 path = "input/@entry.moth"
 line = 7
-column = 27
+column = 28
 count = 1

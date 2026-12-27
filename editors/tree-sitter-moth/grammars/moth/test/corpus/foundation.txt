@@ -30,7 +30,7 @@ message = [: -- body [name]]
 ==================
 Head-only nested and empty map constructions
 ==================
-rows = [[1, 2], [=]]
+rows = [[1, 2], [->]]
 ---
 
 (source_file
@@ -43,7 +43,7 @@ rows = [[1, 2], [=]]
 ==================
 Map entries
 ==================
-scores = ["Priya" = 10]
+scores = ["Priya" -> 10]
 ---
 
 (source_file

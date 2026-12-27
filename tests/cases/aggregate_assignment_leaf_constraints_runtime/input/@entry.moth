@@ -25,13 +25,13 @@ render_assignment_leaf_constraints {  -> String:
     second_text String = cast second
     len = items.length()
 
-    scores ~= [1 = 4_294_967_296]
+    scores ~= [1 -> 4_294_967_296]
     old = scores.get(1) catch {
         then 0
     }
     old_text String = cast old
 
-    map_replacement [U32 = U64] = [4_294_967_295 = 18_446_744_073_709_551_615]
+    map_replacement [U32 -> U64] = [4_294_967_295 -> 18_446_744_073_709_551_615]
     ~scores = copy map_replacement
 
     top = scores.get(4_294_967_295) catch {

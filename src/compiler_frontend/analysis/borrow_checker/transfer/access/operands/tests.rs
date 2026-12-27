@@ -318,12 +318,12 @@ stop(~slot, replace(~other))
 fn whole_activation_checks_anonymous_lookup_values_for_calls_and_invokes() {
     let source = |fallible, propagate, argument| {
         format!(
-            r#"receive {{target ~[String = I32], observed I32  -> I32{fallible}:
+            r#"receive {{target ~[String -> I32], observed I32  -> I32{fallible}:
     ~target.clear()
     return observed
 }}
 probe {{  -> I32, Error!:
-    scores ~[String = I32] = ["k" = 7]
+    scores ~[String -> I32] = ["k" -> 7]
     return receive(~scores, {argument}){propagate}
 }}
 $runtime
@@ -346,7 +346,7 @@ $runtime
 fn a_whole_map_set_reserves_before_lookup_and_activates_after_arithmetic() {
     let source = r#"
 probe {  -> I32, Error!:
-    scores ~[String = I32] = ["k" = 7]
+    scores ~[String -> I32] = ["k" -> 7]
     ~scores.set("k", scores.get("k")! + 1)!
     return scores.get("k")!
 }

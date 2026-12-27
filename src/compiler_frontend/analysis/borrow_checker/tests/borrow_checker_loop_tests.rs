@@ -442,8 +442,8 @@ fn loop_body_rebinding_its_alias_allows_source_mutation() {
     // mutation is dead on every path, including the one that arrives over the back-edge.
     borrow_check_source(
         r#"
-accumulate {keys [String]  -> [String = I32], Error!:
-totals ~[String = I32] = [=]
+accumulate {keys [String]  -> [String -> I32], Error!:
+totals ~[String -> I32] = [->]
 loop keys |key| {
     current = totals.get(key) catch then 0
     next = current + 1

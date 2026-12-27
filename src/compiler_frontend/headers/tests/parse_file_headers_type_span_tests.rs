@@ -16,8 +16,8 @@ AppliedAlias as {long_generic} of Child, String\n\
 CollectionAlias as [Child]\n\
 FixedLiteralAlias as [7 Child]\n\
 FixedNameAlias as [{long_capacity} Child]\n\
-MapAlias as [Key = Value]\n\
-NestedAlias as [Key = [Child]]\n\
+MapAlias as [Key -> Value]\n\
+NestedAlias as [Key -> [Child]]\n\
 OptionalAlias as Child?\n\
 BoolAlias as Bool\n\
 IntAlias as I32\n\

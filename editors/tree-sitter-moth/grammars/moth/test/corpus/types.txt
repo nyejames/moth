@@ -2,7 +2,7 @@
 A comment in a bracketed type leaves its closer
 ==================
 listed #[I32 -- [c]] = [1]
-mapped #[String = I32 -- c] = ["a" = 1]
+mapped #[String -> I32 -- c] = ["a" -> 1]
 fixed #[2 I32 -- c] = [1, 2]
 optional {items [I32 -- c]? -> I32:
     return 1
@@ -40,7 +40,7 @@ Annotations do not turn bracket values into types
 ==================
 text String = [42]
 codes [Byte] = [42]
-scores [String = I32] = ["Priya" = 10]
+scores [String -> I32] = ["Priya" -> 10]
 ---
 
 (source_file
@@ -55,6 +55,13 @@ scores [String = I32] = ["Priya" = 10]
       (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
     value: (construction
       head: (map_entries (map_entry key: (string) operator: (map_separator) value: (number))))))
+
+==================
+Map types no longer use equals between key and value types
+:error
+==================
+scores [String = I32] = [->]
+---
 
 ==================
 Fixed capacity tokens do not resolve constants or check widths
@@ -84,7 +91,7 @@ sample = [8]
 Options and applications have distinct type nodes
 ==================
 entry Pair of String, I32 = (name = "count", value = 3)
-boxes [String = [Box of I32]] = [=]
+boxes [String -> [Box of I32]] = [->]
 maybe Box of I32? = none
 ---
 

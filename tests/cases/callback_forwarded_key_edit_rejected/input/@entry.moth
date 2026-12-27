@@ -1,7 +1,7 @@
 edit {change {text ~String}, text ~String:
     change(~text)
 }
-table ~[String = I32] = [=]
+table ~[String -> I32] = [->]
 word ~= [:w]
 ~table.set(word, 1) catch {}
 edit({text: ~text.push('!')}, ~word)

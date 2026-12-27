@@ -429,6 +429,7 @@ define_stable_reason_keys! {
     &InvalidMapLiteralReason::MissingValueExpression => "invalid_map_literal.missing_value_expression",
     &InvalidMapLiteralReason::BodyNotAllowed => "invalid_map_literal.body_not_allowed",
     &InvalidMapLiteralReason::SpreadNotAllowed => "invalid_map_literal.spread_not_allowed",
+    &InvalidMapLiteralReason::ChainedArrow => "invalid_map_literal.chained_arrow",
     },
 
     InvalidGenericParameterReason => {
@@ -1233,6 +1234,7 @@ define_stable_reason_keys! {
     &CommonSyntaxMistakeCode::InvalidChoiceVariantSpacing => "common_syntax_mistake.invalid_choice_variant_spacing",
     &CommonSyntaxMistakeCode::InvalidUnaryNegationSpacing => "common_syntax_mistake.invalid_unary_negation_spacing",
     &CommonSyntaxMistakeCode::UnsupportedUnaryPlus => "common_syntax_mistake.unsupported_unary_plus",
+    &CommonSyntaxMistakeCode::MapEqualsSeparator => "common_syntax_mistake.map_equals_separator",
     },
 
     InvalidGenericInstantiationReason => {

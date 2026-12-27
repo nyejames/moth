@@ -1,5 +1,5 @@
 $export
-filled #{-> [String = I32]:
-    table #[String = I32] = ["Emmy" = 2]
+filled #{-> [String -> I32]:
+    table #[String -> I32] = ["Emmy" -> 2]
     return table
 }

@@ -41,7 +41,7 @@ box Box of U32 = Box(70000)
 boxed_value = box.value
 
 map_balance I64 = 9007199254740993
-balances [String = I64] = ["retirement" = map_balance]
+balances [String -> I64] = ["retirement" -> map_balance]
 
 raw_byte Byte = 255
 other_byte Byte = 128

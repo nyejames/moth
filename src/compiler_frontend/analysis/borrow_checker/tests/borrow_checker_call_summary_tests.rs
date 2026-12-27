@@ -1355,7 +1355,7 @@ wrapper {value ~Pair :
 
 #[test]
 fn public_call_summary_map_set_only_writes_receiver_parameter() {
-    let source = r#"mutate {scores ~[String = String], key String, value String :
+    let source = r#"mutate {scores ~[String -> String], key String, value String :
 ~scores.set(key, value) catch {
 }
 }"#;
@@ -2374,7 +2374,7 @@ return input + 1
 #[test]
 fn map_remove_return_local_retains_fresh_alias_summary() {
     let source = r#"
-remove_value {scores ~[String = String]  -> String, Error!:
+remove_value {scores ~[String -> String]  -> String, Error!:
 return ~scores.remove("key")!
 }
 "#;
@@ -2431,19 +2431,19 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
     for (name, setup, remove, can_succeed) in [
         (
             "empty map",
-            "boxes ~[String = Pair] = [=]",
+            "boxes ~[String -> Pair] = [->]",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "cleared map",
-            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\n~boxes.clear()",
+            "boxes ~[String -> Pair] = [\"k\" -> Pair([false])]\n~boxes.clear()",
             r#"~boxes.remove("k")!"#,
             false,
         ),
         (
             "map after sole removal",
-            "boxes ~[String = Pair] = [\"k\" = Pair([false])]\nfirst = ~boxes.remove(\"k\")!",
+            "boxes ~[String -> Pair] = [\"k\" -> Pair([false])]\nfirst = ~boxes.remove(\"k\")!",
             r#"~boxes.remove("k")!"#,
             false,
         ),
@@ -2479,7 +2479,7 @@ fn removal_from_proven_empty_families_keeps_only_the_error_lane() {
         ),
         (
             "possibly populated map",
-            r#"boxes ~[String = Pair] = [=]
+            r#"boxes ~[String -> Pair] = [->]
 if populate {
     ~boxes.set("k", Pair([false]))!
 }"#,
@@ -4879,13 +4879,13 @@ retained_reference {value ~String, fallback String, trigger I32  -> String:
 #[test]
 fn call_clear_effect_live() {
     let source = r#"
-Scores as [String = I32]
+Scores as [String -> I32]
 
 edit {scores ~Scores :
     ~scores.clear()
 }
 
-scores ~Scores = ["k" = 7]
+scores ~Scores = ["k" -> 7]
 score = scores.get("k")!
 edit(~scores)
 $runtime
@@ -4901,7 +4901,7 @@ show {value ~I32 :
     io.line([:[value]])
 }
 
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score ~= scores.get("k")!
 ~scores.clear()
 show(~score)
@@ -4961,7 +4961,7 @@ fn identity_call_transports_both_scalar_and_heap_lookup_values() {
 identity {{value {ty}  -> {ty}:
     return value
 }}
-scores ~[String = {ty}] = ["k" = {payload}]
+scores ~[String -> {ty}] = ["k" -> {payload}]
 score = scores.get("k")!
 forwarded = identity(score)
 {before}
@@ -5013,7 +5013,7 @@ fn summary_scalar_descriptors_limit_dependencies_to_selected_source() {
             r#"fresh {value I32  -> I32:
     return 3
 }
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score = scores.get("k") catch then 0
 forwarded = fresh(score)
 ~scores.clear()
@@ -5029,7 +5029,7 @@ $runtime
             r#"count_of {value I32  -> I32:
     return 0
 }
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score = scores.get("k") catch then 0
 n = count_of(score)
 ~scores.clear()
@@ -5046,7 +5046,7 @@ $runtime
 pack {item I32  -> Saved:
     return Saved(item, 3)
 }
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score = scores.get("k")!
 saved = pack(score)
 ~scores.clear()
@@ -5063,7 +5063,7 @@ $runtime
 pack {item I32, count I32  -> Saved:
     return Saved(item, count)
 }
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score = scores.get("k") catch then 0
 saved = pack(score, 3)
 ~scores.clear()
@@ -5204,7 +5204,7 @@ store {{dst ~Saved, item I32 :
     ~dst.item = item
 }}
 probe {{replace Bool  -> I32:
-    scores ~[String = I32] = ["k" = 7]
+    scores ~[String -> I32] = ["k" -> 7]
     score = scores.get("k") catch then 0
     saved ~= Saved(3)
     store(~saved, score)
@@ -5345,13 +5345,13 @@ fn summary_lookup_dependencies_survive_scalar_forwarding_and_catch() {
     let fixture = |success_before, success_after| {
         format!(
             r#"
-lookup {{scores [String = I32]  -> I32, Error!:
+lookup {{scores [String -> I32]  -> I32, Error!:
     return scores.get("k")!
 }}
-forward {{scores [String = I32]  -> I32, Error!:
+forward {{scores [String -> I32]  -> I32, Error!:
     return lookup(scores)!
 }}
-probe {{scores ~[String = I32]  -> I32:
+probe {{scores ~[String -> I32]  -> I32:
     value = forward(scores) catch {{
         ~scores.clear()
         return 0
@@ -5374,11 +5374,11 @@ probe {{scores ~[String = I32]  -> I32:
 fn summary_import_only_scalar_lookup_activates_observation() {
     use super::borrow_checker_fact_tests::{assert_lookup_conflict, check_place_access_source};
     let source = r#"
-Scores as [String = I32]
+Scores as [String -> I32]
 lookup {scores Scores  -> I32:
     return scores.get("k") catch then 0
 }
-scores ~Scores = ["k" = 7]
+scores ~Scores = ["k" -> 7]
 score = lookup(scores)
 ~scores.clear()
 $runtime
@@ -5401,7 +5401,7 @@ Wrapped = (plain Saved, dependent I32)
 pack {{plain Saved, value I32  -> Wrapped:
     return Wrapped(plain, value)
 }}
-scores ~[String = I32] = ["k" = 7]
+scores ~[String -> I32] = ["k" -> 7]
 score = scores.get("k")!
 plain = Saved(3)
 wrapped = pack(plain, score)
@@ -5456,14 +5456,14 @@ fn summary_clear_refill_transports_new_members_and_kills_old_members() {
             };
             let source = format!(
                 r#"
-Scores as [String = I32]
+Scores as [String -> I32]
 refill {{dst ~Scores, value I32  -> Error!:
     ~dst.clear()
     ~dst.set("k", value)!
 }}
-src ~Scores = ["k" = 7]
+src ~Scores = ["k" -> 7]
 score = src.get("k")!
-dst ~Scores = ["old" = {initial}]
+dst ~Scores = ["old" -> {initial}]
 {operation}
 ~src.clear()
 removed = ~dst.remove("k")!
@@ -5497,14 +5497,14 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
         };
         let source = format!(
             r#"
-refill {{dst ~[String = [I32]]  -> Error!:
+refill {{dst ~[String -> [I32]]  -> Error!:
     ~dst.clear()
     child ~= [1]
     ~dst.set("first", child)!
     {second}
 }}
 probe {{  -> I32, Error!:
-    entries ~[String = [I32]] = ["old" = [0]]
+    entries ~[String -> [I32]] = ["old" -> [0]]
     refill(~entries)!
     detached ~= ~entries.remove("first") catch then [0]
     ~detached.push(2)
@@ -5528,15 +5528,15 @@ fn a_refill_failure_erases_old_members_without_importing_success_members() {
     let fixture = |body, success_clear| {
         format!(
             r#"
-Scores as [String = I32]
+Scores as [String -> I32]
 refill {{dst ~Scores, item I32, ready Bool  -> I32, Error!:
     ~dst.clear()
     {body}
 }}
 probe {{ready Bool  -> I32:
-    src ~Scores = ["k" = 7]
+    src ~Scores = ["k" -> 7]
     score = src.get("k") catch then 0
-    dst ~Scores = ["old" = score]
+    dst ~Scores = ["old" -> score]
     status = refill(~dst, score, ready) catch {{
         ~src.clear()
         return dst.get("old") catch then 0

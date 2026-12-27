@@ -1,4 +1,4 @@
 $export
-direct #{-> [String = I32]:
-    return ["Rob" = 1]
+direct #{-> [String -> I32]:
+    return ["Rob" -> 1]
 }

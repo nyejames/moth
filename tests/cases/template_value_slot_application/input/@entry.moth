@@ -1,4 +1,4 @@
-@lib single, counted, positions, reversed, named, optional, text, titled, items, grid, flat, pair_bound, wide, s1, typed_text, untyped_text, guarded_text, noted, notes, bounded, guard_only, forwarded, maybe_pair, maybe_code, tested, defaulted
+@lib single, counted, positions, reversed, named, optional, text, titled, items, grid, flat, pair_bound, wide, s1, typed_text, untyped_text, guarded_text, noted, notes, bounded, guard_only, forwarded, maps, maybe_pair, maybe_code, tested, defaulted
 
 -- Each line renders the imported wrapper, then the same source applied to a local twin.
 single_local #[I32] = [:[from number I32]]
@@ -180,10 +180,12 @@ gb type T { v T -> [T] :
     return [wr:[in r:[v]]]
 }
 mapped {n I32 -> String:
-    mw #[[String = I32]] = [:[from r [String = I32]]]
-    table [String = I32] = ["a" = n]
-    maps = [mw, [in r, table]]
-    return [:[loop maps |m|:<[m.length]>]]
+    mw #[[String -> I32]] = [:[from r [String -> I32]][from spare [String -> I32] = [->]]]
+    table [String -> I32] = ["a" -> n]
+    bound = [mw, [in r, table]]
+    inline = [mw, [in r, ["Priya" -> n, "Rob" -> 2]]]
+    imported = [maps, [in r, ["Priya" -> n, "Rob" -> 2]]]
+    return [:[loop bound |m|:<[m.length]>][loop inline |m|:<[m.length]>][loop imported |m|:<[m.length]>]]
 }
 generic {-> String:
     ones = ga(3)

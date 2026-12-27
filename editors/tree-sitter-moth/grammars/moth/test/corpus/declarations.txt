@@ -3,7 +3,7 @@ Unified bracket annotations do not classify value constructions
 ==================
 text String = [42]
 codes [Byte] = [42]
-scores [String = I32] = ["Priya" = 10]
+scores [String -> I32] = ["Priya" -> 10]
 N #I32 = 4
 rows ~[N [Type?]] = []
 sample [3 Byte] = [42]
@@ -759,7 +759,7 @@ A generic argument starts after a complete of keyword
 x Box office = 1
 adjacent Box of[I32] = []
 fixed Box of[3 I32] = []
-mapped Box of[String = I32] = []
+mapped Box of[String -> I32] = []
 healthy = true
 ---
 
@@ -844,8 +844,8 @@ rows [I32
 A comment ends a nested binding map value before an optional marker
 :error
 ==================
-rows [String = [I32 -- comment
-?]] = [=]
+rows [String -> [I32 -- comment
+?]] = [->]
 ---
 
 

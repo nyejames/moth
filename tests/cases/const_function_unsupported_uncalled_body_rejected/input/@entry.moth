@@ -1,5 +1,5 @@
 unsupported #{values [I32]  -> I32:
-    entries [String = I32] = [=]
+    entries [String -> I32] = [->]
     return 0
 }
 

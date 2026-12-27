@@ -1119,13 +1119,13 @@ pub(crate) fn render_empty_collection_type_ambiguity(
     _context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
     let message = match view.problem {
-        EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[=]` for an empty map.",
-        EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[=]`. Use `[]` for an empty sequence.",
-        EmptyLiteralProblem::ExpectedFixedSequence => "Expected a fixed sequence, found an empty map `[=]`. Immutable fixed bindings need a nonempty initializer. Use `[]` for an empty mutable binding or field default.",
+        EmptyLiteralProblem::ExpectedMap => "Expected a map, found an empty sequence `[]`. Use `[->]` for an empty map.",
+        EmptyLiteralProblem::ExpectedSequence => "Expected a sequence, found an empty map `[->]`. Use `[]` for an empty sequence.",
+        EmptyLiteralProblem::ExpectedFixedSequence => "Expected a fixed sequence, found an empty map `[->]`. Immutable fixed bindings need a nonempty initializer. Use `[]` for an empty mutable binding or field default.",
         EmptyLiteralProblem::MissingType => return RenderedPayload {
-            message: "Cannot infer the type of an empty collection `[]` or map `[=]`. Add an explicit type annotation.".to_owned(),
+            message: "Cannot infer the type of an empty collection `[]` or map `[->]`. Add an explicit type annotation.".to_owned(),
         guidance: vec![
-            "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[=]` (for example `scores [String = I32] = [=]`).".to_owned(),
+            "Supply an element type for `[]` (for example `items [I32] = []`) or both key and value types for `[->]` (for example `scores [String -> I32] = [->]`).".to_owned(),
         ],
     },
     };
