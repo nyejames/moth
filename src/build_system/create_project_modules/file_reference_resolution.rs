@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::module_identity::ModuleId;
-use super::resource_inputs::{ResourceInputRegistry, ScopedResourceGrant};
+use super::resource_inputs::{FileLookup, ResourceInputRegistry, ScopedResourceGrant};
 use super::source_loading::SelectedSourceTextMap;
 use super::source_tree_index::{
     LinkedSourceTargets, SourceClassification, SourceOwnership, SourceRecordIndex, SourceTreeIndex,
@@ -328,6 +328,12 @@ fn select_files<Scope: FileScope>(
         ..authored
     };
     let directory = join_components(scope.root_directory(), parents);
+    scope
+        .resource_inputs()
+        .record_lookup(|| FileLookup::Matches {
+            directory: directory.clone(),
+            extension: extension.to_owned(),
+        });
     let canonical_directory = scope.locate(
         &parent,
         &directory,
@@ -379,6 +385,9 @@ fn select_file<Scope: FileScope>(
     spelled: &[String],
     string_table: &mut StringTable,
 ) -> Result<Scope::Member, SelectionError> {
+    scope
+        .resource_inputs()
+        .record_lookup(|| FileLookup::File(candidate.to_path_buf()));
     let canonical = scope.locate(authored, candidate, spelled, PathTarget::File, string_table)?;
     let canonical_kind = scope.canonical_kind(&canonical);
     scope.access().check_source_kind(authored, canonical_kind)?;

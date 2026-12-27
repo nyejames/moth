@@ -390,3 +390,8 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Confirmed on `64fbe4577` with `moth check --terse`. In `first {ready Bool -> I32: ...}`, bind `items = if ready then [0] else [1]` and `return items.get(0) catch then -1`. The compiler reports `MOTH-RULE-0048` at `get`: "Property or method 'get' not found for '[I32]'." No template is involved.
 - Both `items [I32] = if ready then [0] else [1]` and `items = [0]` pass with the same return.
 - Investigate whether the inferred binding retains the collection shape of its deferred branches. `retained_known_shape` in `src/compiler_frontend/ast/numeric_construction.rs` returns no shape for a deferred value block.
+
+### The watch backends disagree about files below an editor-suffixed directory
+
+- Found while fixing the dev server watches, by source trace. A change to `scratch.tmp/note.txt` rebuilds under notify, because `WatchScope::path_interest` in `src/projects/dev_server/watch.rs` checks only the final name. Polling stays quiet, because its scan passes the directory's suffix down. Both behaved this way before.
+- Neither side is clearly right. A source module below such a directory needs a rebuild, and polling misses it unless a file path selects it. Decide whether an editor suffix on a directory should count at all, then share one rule and extend `unselected_editor_directory_does_not_disturb_polling` to notify.

@@ -28,7 +28,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Preflight receipt for a complete compiler-produced origin/source association batch.
 ///
@@ -68,6 +68,45 @@ impl ResourceWatchInterest {
 
     pub(crate) fn canonical_path(&self) -> &Path {
         &self.canonical_path
+    }
+}
+
+/// One lookup of an authored file path, recorded before any physical check can reject it.
+#[derive(Clone, Debug)]
+pub(crate) enum FileLookup {
+    /// An exact path, or one member that a pattern matched.
+    File(PathBuf),
+    /// Every direct child of one directory with one extension.
+    Matches {
+        directory: PathBuf,
+        extension: String,
+    },
+}
+
+/// File lookups collected for a host that watches the project.
+///
+/// The host shares the list because a diagnosed build drops its resource registry. Other commands
+/// install none and record nothing. Two recorders are equal when they share one list.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FileLookupRecorder(Arc<Mutex<Vec<FileLookup>>>);
+
+impl PartialEq for FileLookupRecorder {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FileLookupRecorder {}
+
+impl FileLookupRecorder {
+    pub(crate) fn take(&self) -> Vec<FileLookup> {
+        std::mem::take(&mut *self.lock())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<FileLookup>> {
+        self.0
+            .lock()
+            .expect("no fallible code runs under the lookup lock")
     }
 }
 
@@ -372,11 +411,25 @@ pub(crate) struct ResourceInputRegistry {
     directory_files: FxHashMap<PathBuf, Arc<[OsString]>>,
     /// This registry enters one publication batch. Only fresh live reads check marker content.
     checked_publication_markers: FxHashSet<PathBuf>,
+    lookups: Option<FileLookupRecorder>,
 }
 
 impl ResourceInputRegistry {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn recording(lookups: Option<FileLookupRecorder>) -> Self {
+        Self {
+            lookups,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn record_lookup(&self, lookup: impl FnOnce() -> FileLookup) {
+        if let Some(lookups) = &self.lookups {
+            lookups.lock().push(lookup());
+        }
     }
 
     /// Register one canonical project resource.

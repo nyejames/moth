@@ -5,6 +5,7 @@
 
 use crate::build_system::BuildProfile;
 use crate::build_system::build::{self, BuildResult, BuilderSelection, FileKind};
+use crate::build_system::create_project_modules::resource_inputs::FileLookupRecorder;
 use crate::build_system::output::{
     OutputPlan, OutputWriteSummary, SingleFileOutputPlan, WriteMode, WriteOptions,
     write_project_outputs,
@@ -177,7 +178,7 @@ impl DevBuildWorker for ProjectBuildWorker {
                     }),
                 )
             });
-        let bootstrap = match bootstrap {
+        let mut bootstrap = match bootstrap {
             Ok(bootstrap) => bootstrap,
             Err(failure) => {
                 return DevBuildCompilation {
@@ -190,6 +191,8 @@ impl DevBuildWorker for ProjectBuildWorker {
             }
         };
 
+        let lookups = FileLookupRecorder::default();
+        bootstrap.config.file_lookups = Some(lookups.clone());
         let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
         let compiled = build::compile_bootstrapped_project(
             backend,
@@ -199,6 +202,9 @@ impl DevBuildWorker for ProjectBuildWorker {
             &mut discovery_stops,
         )
         .unwrap_or_else(|never| match never {});
+        if let Some(scope) = &mut watch_scope {
+            scope.lookups = watch::WatchedLookups::resolve(lookups.take());
+        }
         DevBuildCompilation {
             compiled,
             discovery_stops,
@@ -673,7 +679,7 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
 ) -> u64 {
     let mut build_count = 0usize;
     loop {
-        let build_start_revision = watch_session.current_revision();
+        let build_start_revision = watch_session.begin_build();
 
         let report = run_single_build_cycle(state, executor, entry_file, flags);
 
@@ -717,12 +723,10 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
         }
 
         let changed_during_build = watch_session.current_revision() != build_start_revision;
-        let scope_changed = report
-            .watch_scope
-            .is_some_and(|scope| watch_session.adopt_scope(scope));
-        // A newly visible tree might have changed before the new watcher was installed.
-        // Reconcile under that watcher without waiting for another filesystem event.
-        if !scope_changed && !changed_during_build {
+        // A newly visible tree or a newly selected file might have changed before this scope applied.
+        // Reconcile under the new scope without waiting for another filesystem event.
+        let needs_reconciliation = watch_session.finish_build(report.watch_scope);
+        if !needs_reconciliation && !changed_during_build {
             return build_start_revision;
         }
 
@@ -734,7 +738,7 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
                 Yellow "This usually means the build is modifying watched source files."
             );
             let consumed = watch_session.current_revision();
-            if scope_changed {
+            if needs_reconciliation {
                 watch_session.queue_reconciliation();
             }
             return consumed;
@@ -742,15 +746,32 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
     }
 }
 
+/// Run the first build under a watcher that was registered before the build read anything.
+///
+/// A change since registration leaves an unseen revision, so [`run_watch_build_loop`] rebuilds
+/// at once instead of serving the stale result until the next edit.
+pub(crate) fn run_initial_build<E: DevBuildExecutor>(
+    state: &Arc<DevServerState>,
+    executor: &E,
+    entry_file: &Path,
+    flags: &[Flag],
+    watch_session: &mut watch::WatchSession,
+) -> BuildCycleReport {
+    watch_session.begin_build();
+    let mut report = run_single_build_cycle(state, executor, entry_file, flags);
+    if watch_session.finish_build(report.watch_scope.take()) {
+        watch_session.queue_reconciliation();
+    }
+    report
+}
+
 pub fn run_watch_build_loop<E: DevBuildExecutor>(
     state: Arc<DevServerState>,
     executor: E,
     entry_file: PathBuf,
     flags: Vec<Flag>,
-    initial_watch_scope: watch::WatchScope,
-    poll_interval: Duration,
+    mut watch_session: watch::WatchSession,
 ) {
-    let mut watch_session = watch::WatchSession::start(initial_watch_scope, poll_interval);
     let mut last_seen_revision = 0;
 
     loop {
@@ -957,3 +978,7 @@ pub fn dev_server_error(path: &Path, msg: impl Into<String>) -> InfrastructureFa
 #[cfg(test)]
 #[path = "tests/build_loop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/watch_rebuild_tests.rs"]
+mod watch_rebuild_tests;

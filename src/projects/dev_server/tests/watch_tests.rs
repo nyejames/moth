@@ -1,15 +1,32 @@
 //! Tests for dev-server watch scope derivation and change detection helpers.
 
 use super::{
-    FileFingerprint, WatchScope, WatchSession, WatchSnapshot, WatchTarget, collect_fingerprints,
-    detect_changes, fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
+    ConfigFingerprint, EntryState, FileFingerprint, PathInterest, WatchScope, WatchSession,
+    WatchSnapshot, WatchTarget, WatchedEntry, WatchedLookups, collect_fingerprints, detect_changes,
+    fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
 };
+use crate::build_system::create_project_modules::resource_inputs::FileLookup;
+use crate::build_system::package_libraries::validate_package_libraries;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant, SystemTime};
+
+impl WatchScope {
+    /// Judge one event the way a running session does.
+    pub(in crate::projects::dev_server) fn watches_event(
+        &self,
+        event: &notify::Event,
+        config: &mut Option<ConfigFingerprint>,
+    ) -> bool {
+        let (session, trigger) = WatchSession::manual(self.clone());
+        trigger.dispatch_event(event, config);
+        session.current_revision() > 0
+    }
+}
 
 impl WatchSession {
     /// Make the test edit only once the production wait observes an idle revision.
@@ -18,16 +35,39 @@ impl WatchSession {
         last_seen_revision: u64,
         edit: impl FnOnce(),
     ) -> io::Result<u64> {
+        let mut edit = Some(edit);
+        let revision = self.wait_with_deadline(last_seen_revision, || {
+            if let Some(edit) = edit.take() {
+                edit();
+            }
+        })?;
+        if edit.is_some() {
+            return Err(io::Error::other(
+                "watch revision advanced before the idle edit",
+            ));
+        }
+        Ok(revision)
+    }
+
+    pub(in crate::projects::dev_server) fn wait_for_stable_change_within_deadline(
+        &self,
+        last_seen_revision: u64,
+    ) -> io::Result<u64> {
+        self.wait_with_deadline(last_seen_revision, || {})
+    }
+
+    fn wait_with_deadline(
+        &self,
+        last_seen_revision: u64,
+        mut on_idle: impl FnMut(),
+    ) -> io::Result<u64> {
         let deadline =
             Instant::now() + crate::compiler_tests::test_support::WORKER_COMPLETION_DEADLINE;
         let remaining = || deadline.saturating_duration_since(Instant::now());
-        let mut edit = Some(edit);
-        let revision = self.wait_for_stable_change_with(
+        self.wait_for_stable_change_with(
             last_seen_revision,
             || {
-                if let Some(edit) = edit.take() {
-                    edit();
-                }
+                on_idle();
                 self.receiver.recv_timeout(remaining()).map_err(|error| {
                     let kind = match error {
                         RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
@@ -37,13 +77,21 @@ impl WatchSession {
                 })
             },
             Some(&remaining),
-        )?;
-        if edit.is_some() {
-            return Err(io::Error::other(
-                "watch revision advanced before the idle edit",
-            ));
-        }
-        Ok(revision)
+        )
+    }
+}
+
+fn file_entry(modified: SystemTime, len: u64) -> WatchedEntry {
+    WatchedEntry {
+        state: EntryState::File(FileFingerprint { modified, len }),
+        interest: PathInterest::Always,
+    }
+}
+
+fn file_fingerprint(snapshot: &WatchSnapshot, path: &Path) -> FileFingerprint {
+    match snapshot.entries.get(path).map(|entry| &entry.state) {
+        Some(EntryState::File(fingerprint)) => *fingerprint,
+        _ => panic!("{} should be fingerprinted as a file", path.display()),
     }
 }
 
@@ -54,27 +102,15 @@ fn detects_added_and_removed_files() {
     let path_a = PathBuf::from("a.moth");
     let path_b = PathBuf::from("b.moth");
 
-    previous.files.insert(
-        path_a.clone(),
-        FileFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 10,
-        },
-    );
-    current.files.insert(
-        path_a,
-        FileFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 10,
-        },
-    );
-    current.files.insert(
-        path_b,
-        FileFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 1,
-        },
-    );
+    previous
+        .entries
+        .insert(path_a.clone(), file_entry(SystemTime::UNIX_EPOCH, 10));
+    current
+        .entries
+        .insert(path_a, file_entry(SystemTime::UNIX_EPOCH, 10));
+    current
+        .entries
+        .insert(path_b, file_entry(SystemTime::UNIX_EPOCH, 1));
 
     assert!(detect_changes(&previous, &current));
 }
@@ -85,19 +121,12 @@ fn detects_modified_file_fingerprints() {
     let mut previous = WatchSnapshot::default();
     let mut current = WatchSnapshot::default();
 
-    previous.files.insert(
-        path.clone(),
-        FileFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 5,
-        },
-    );
-    current.files.insert(
+    previous
+        .entries
+        .insert(path.clone(), file_entry(SystemTime::UNIX_EPOCH, 5));
+    current.entries.insert(
         path,
-        FileFingerprint {
-            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
-            len: 5,
-        },
+        file_entry(SystemTime::UNIX_EPOCH + Duration::from_secs(1), 5),
     );
 
     assert!(detect_changes(&previous, &current));
@@ -126,7 +155,7 @@ fn hidden_directories_are_unwatched_but_underscore_files_stay_watched() {
 
     let fingerprints = collect_fingerprints(&scope)
         .expect("scanner should complete")
-        .files;
+        .entries;
     assert!(
         fingerprints.contains_key(&root.join("_helper.moth")),
         "polling must fingerprint underscore-prefixed files"
@@ -163,9 +192,9 @@ fn resource_root_rename_and_output_dispatch_in_notify_and_polling() {
     fs::write(root.join("examples/@resources.moth"), "").expect("mark shared root");
     fs::write(root.join("examples/posts/a.mtf"), "").expect("write original match");
     let (session, trigger) = WatchSession::manual(WatchScope::derive(&root, None, &output));
-    let scope = session.scope();
+    let mut scope = session.scope();
     let mut config = scope.config_fingerprint().expect("notify baseline");
-    let mut before = collect_fingerprints(scope).expect("polling baseline");
+    let mut before = collect_fingerprints(&scope).expect("polling baseline");
     let expect_wake = |observed, context: &str| {
         let expected = if observed {
             Ok(())
@@ -207,14 +236,171 @@ fn resource_root_rename_and_output_dispatch_in_notify_and_polling() {
         let path = root.join(relative);
         let observed = !path.starts_with(&output);
         change(&path);
-        let after = collect_fingerprints(scope).expect("poll after change");
-        trigger.dispatch_poll(&mut before, after);
+        let after = collect_fingerprints(&scope).expect("poll after change");
+        trigger.dispatch_poll(&mut scope, &mut before, after);
         expect_wake(observed, relative);
-        trigger.dispatch_poll(&mut before, collect_fingerprints(scope).unwrap());
+        let unchanged = collect_fingerprints(&scope).unwrap();
+        trigger.dispatch_poll(&mut scope, &mut before, unchanged);
         expect_wake(false, "unchanged follow-up poll");
-        trigger.dispatch_event(scope, &Event::new(kind).add_path(path), &mut config);
+        trigger.dispatch_event(&Event::new(kind).add_path(path), &mut config);
         expect_wake(observed, relative);
     }
+}
+
+/// The scope a build reports once its config admits the default package library.
+fn scope_after_build(root: &Path, lookups: Vec<FileLookup>) -> WatchScope {
+    let mut config = Config::new(root.to_path_buf());
+    config.validated_package_libraries =
+        validate_package_libraries(root, None, None, None, &mut StringTable::new())
+            .expect("default library validates");
+    let mut scope = WatchScope::derive(root, Some(&config), &root.join("_dev"));
+    scope.lookups = WatchedLookups::resolve(lookups);
+    scope
+}
+
+/// Both dispatchers leave editor files alone until a build looks one up, and a build that does so
+/// reconsiders exactly the changes made while it ran.
+#[test]
+fn editor_files_dispatch_only_once_a_build_looks_them_up() {
+    use notify::event::{CreateKind, ModifyKind};
+    use notify::{Event, EventKind};
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    fs::create_dir_all(root.join("packages/kit")).expect("create the default library");
+    fs::write(root.join("packages/kit/@package.moth"), "").expect("install a package");
+    fs::create_dir(root.join("data")).expect("create data");
+    let selected = root.join("data/a.tmp");
+    let noise = [root.join("a.tmp"), root.join("data/a.swp")];
+    let validated_scope = |lookups| scope_after_build(&root, lookups);
+    let lookup = || {
+        vec![FileLookup::Matches {
+            directory: root.join("data"),
+            extension: "tmp".to_owned(),
+        }]
+    };
+    const CREATE: EventKind = EventKind::Create(CreateKind::File);
+    const MODIFY: EventKind = EventKind::Modify(ModifyKind::Any);
+
+    for polling in [false, true] {
+        let provisional = WatchScope::derive(&root, None, &root.join("_dev"));
+        let (mut session, trigger) = WatchSession::manual(provisional);
+        let mut config = None;
+        let mut scope = session.scope();
+        let mut known = collect_fingerprints(&scope).expect("polling baseline");
+        let mut change = |kind, path: &Path, text: &str| {
+            fs::write(path, text).expect("change an input");
+            if polling {
+                let current = collect_fingerprints(&scope).expect("poll after change");
+                trigger.dispatch_poll(&mut scope, &mut known, current);
+            } else {
+                trigger.dispatch_event(&Event::new(kind).add_path(path.to_path_buf()), &mut config);
+            }
+        };
+
+        // The first validated scope only narrows a provisional one, so it needs no rebuild.
+        assert_eq!(session.begin_build(), 0);
+        change(CREATE, &noise[0], "noise");
+        change(
+            MODIFY,
+            &root.join("packages/kit/@package.moth"),
+            "-- edited\n",
+        );
+        assert_eq!(session.current_revision(), 0, "polling={polling}");
+        assert!(!session.finish_build(Some(validated_scope(Vec::new()))));
+        change(MODIFY, &noise[0], "more noise");
+        assert_eq!(session.current_revision(), 0, "polling={polling}");
+
+        // Only the running build can say whether a change made meanwhile was selected.
+        session.begin_build();
+        change(CREATE, &selected, "early");
+        assert_eq!(session.current_revision(), 0, "polling={polling}");
+        assert!(session.finish_build(Some(validated_scope(lookup()))));
+
+        session.begin_build();
+        assert!(!session.finish_build(Some(validated_scope(lookup()))));
+        change(CREATE, &noise[1], "noise");
+        assert_eq!(session.current_revision(), 0, "polling={polling}");
+        change(MODIFY, &selected, "selected");
+        assert_eq!(session.current_revision(), 1, "polling={polling}");
+
+        for path in noise.iter().chain([&selected]) {
+            fs::remove_file(path).expect("reset the project");
+        }
+    }
+}
+
+/// A scan can finish while the build that decides its fate does. Its changes must survive, and an
+/// alias whose exclusion only the validated config reveals must not look like a new entry.
+#[cfg(unix)]
+#[test]
+fn polling_scan_survives_a_scope_swap() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    fs::create_dir_all(root.join("packages/kit")).expect("create the default library");
+    fs::write(root.join("packages/kit/a.txt"), "A").expect("write a library file");
+    fs::create_dir(root.join("data")).expect("create data");
+    symlink("../packages/kit/a.txt", root.join("data/alias.txt")).expect("link into the library");
+    symlink("../packages/kit", root.join("data/kit.txt")).expect("link to a library directory");
+    let validated_scope = || {
+        let selection = FileLookup::Matches {
+            directory: root.join("data"),
+            extension: "txt".to_owned(),
+        };
+        scope_after_build(&root, vec![selection])
+    };
+
+    let (mut session, trigger) =
+        WatchSession::manual(WatchScope::derive(&root, None, &root.join("_dev")));
+    let mut scope = session.scope();
+    let mut known = collect_fingerprints(&scope).expect("polling baseline");
+
+    // No edit happened, so narrowing the provisional scan wakes nothing.
+    session.begin_build();
+    let raced = collect_fingerprints(&scope).expect("scan during the first build");
+    assert!(!session.finish_build(Some(validated_scope())));
+    trigger.dispatch_poll(&mut scope, &mut known, raced);
+    let settled = collect_fingerprints(&scope).expect("scan after the first build");
+    trigger.dispatch_poll(&mut scope, &mut known, settled);
+    assert_eq!(session.current_revision(), 0);
+
+    // The build read this member, which is gone again before the next scan.
+    let member = root.join("data/member.txt");
+    session.begin_build();
+    fs::write(&member, "read by the build").expect("add a member");
+    let raced = collect_fingerprints(&scope).expect("scan the member");
+    fs::remove_file(&member).expect("remove the member");
+    session.finish_build(Some(validated_scope()));
+    trigger.dispatch_poll(&mut scope, &mut known, raced);
+    assert_eq!(session.current_revision(), 1);
+}
+
+/// Editor directories stay quiet and cannot break polling for the inputs around them.
+#[cfg(unix)]
+#[test]
+fn unselected_editor_directory_does_not_disturb_polling() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().expect("should create temp dir");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let scratch = root.join("scratch.tmp");
+    fs::create_dir(&scratch).expect("create an editor directory");
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+
+    let empty = collect_fingerprints(&scope).expect("scan the empty directory");
+    fs::write(scratch.join("note.txt"), "noise").expect("write unselected noise");
+    let filled = collect_fingerprints(&scope).expect("scan the filled directory");
+    assert!(!detect_changes(&empty, &filled));
+
+    let source = root.join("@entry.moth");
+    fs::write(&source, "").expect("write a source");
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o000)).expect("lock the directory");
+    let locked = collect_fingerprints(&scope);
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).expect("unlock it");
+    let locked = locked.expect("an unreadable editor directory does not stop the scan");
+    assert!(detect_changes(&filled, &locked));
 }
 
 /// A pattern can name a directory through a link, so the link's target is part of the input.
@@ -248,6 +434,11 @@ fn directory_link_changes_are_observed() {
     assert_observed("directory link names another directory");
     symlink("../first/a.txt", root.join("second/b.txt")).expect("should link file");
     assert_observed("file link appears");
+    let dangling = root.join("second/c.txt");
+    symlink("absent", &dangling).expect("should link to nothing");
+    assert_observed("dangling link appears");
+    fs::remove_file(&dangling).expect("should remove dangling link");
+    assert_observed("dangling link disappears");
 
     // Notify ignores these links, so polling must too.
     fs::create_dir(root.join("_drafts")).expect("should create hidden directory");
@@ -295,9 +486,6 @@ fn directory_scope_watches_selected_root_except_outputs() {
 
 #[test]
 fn package_library_changes_do_not_dispatch_in_notify_or_polling() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
-
     let temp = tempfile::tempdir().expect("should create a project directory");
     let root = temp
         .path()
@@ -341,15 +529,15 @@ fn package_library_changes_do_not_dispatch_in_notify_or_polling() {
         });
         let aliased_fingerprints = collect_fingerprints(&aliased_scope)
             .expect("exact target scan should complete")
-            .files;
+            .entries;
         assert!(!aliased_fingerprints.contains_key(&aliased_source));
     }
 
     assert!(!scope.watches_path(&package_source));
     assert!(scope.watches_path(&visible_source));
     let before = collect_fingerprints(&scope).expect("initial scan should complete");
-    assert!(before.files.contains_key(&visible_source));
-    assert!(!before.files.contains_key(&package_source));
+    assert!(before.entries.contains_key(&visible_source));
+    assert!(!before.entries.contains_key(&package_source));
     fs::remove_dir_all(&library).expect("should remove package installation");
     let after = collect_fingerprints(&scope).expect("post-removal scan should complete");
     assert!(!scope.watches_path(&library));
@@ -369,8 +557,6 @@ fn package_library_changes_do_not_dispatch_in_notify_or_polling() {
 #[cfg(unix)]
 #[test]
 fn late_library_symlink_does_not_exclude_its_new_target() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
     use std::os::unix::fs::symlink;
 
     let temp = tempfile::tempdir().expect("project root");
@@ -411,9 +597,6 @@ fn late_library_symlink_does_not_exclude_its_new_target() {
 
 #[test]
 fn spelling_present_at_registration_is_excluded_after_removal() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
-
     let temp = tempfile::tempdir().expect("project root");
     let root = temp.path().canonicalize().expect("canonical project root");
     let mut config = Config::new(root.clone());
@@ -437,8 +620,6 @@ fn spelling_present_at_registration_is_excluded_after_removal() {
 #[cfg(unix)]
 #[test]
 fn config_alias_to_library_directory_does_not_watch_its_installations() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
     use std::os::unix::fs::symlink;
 
     let temp = tempfile::tempdir().expect("project root");
@@ -500,8 +681,6 @@ fn escaped_config_alias_watches_only_the_authored_entry() {
 #[cfg(unix)]
 #[test]
 fn config_retarget_through_excluded_library_changes_both_watch_backends() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
     use notify::event::{ModifyKind, RenameMode};
     use std::os::unix::fs::symlink;
 
@@ -545,8 +724,6 @@ fn config_retarget_through_excluded_library_changes_both_watch_backends() {
 #[cfg(unix)]
 #[test]
 fn differently_cased_config_alias_does_not_watch_a_library_file() {
-    use crate::build_system::package_libraries::validate_package_libraries;
-    use crate::compiler_frontend::symbols::string_interning::StringTable;
     use std::os::unix::fs::symlink;
 
     let temp = tempfile::tempdir().expect("project root");
@@ -600,19 +777,17 @@ fn scanner_only_scans_declared_watch_targets() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: src_dir.clone(),
             interest_path: None,
             recursive: true,
         }],
+        ..WatchScope::default()
     };
 
     let fingerprints = collect_fingerprints(&scope)
         .expect("scanner should complete")
-        .files;
+        .entries;
     assert!(fingerprints.keys().all(|path| path.starts_with(&src_dir)));
     assert!(fingerprints.keys().any(|path| path.ends_with("main.moth")));
     assert!(
@@ -627,14 +802,12 @@ fn scanner_only_scans_declared_watch_targets() {
 fn manual_watch_session_coalesces_bursty_changes() {
     let scope = WatchScope {
         output_dir: PathBuf::from("dev"),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: PathBuf::from("src"),
             interest_path: None,
             recursive: true,
         }],
+        ..WatchScope::default()
     };
     let (session, trigger) = WatchSession::manual(scope);
 
@@ -679,28 +852,21 @@ fn exact_file_target_collects_single_fingerprint() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: source_file.clone(),
             interest_path: Some(source_file.clone()),
             recursive: false,
         }],
+        ..WatchScope::default()
     };
 
-    let fingerprints = collect_fingerprints(&scope)
-        .expect("exact-file scan should complete")
-        .files;
+    let snapshot = collect_fingerprints(&scope).expect("exact-file scan should complete");
     assert_eq!(
-        fingerprints.len(),
+        snapshot.entries.len(),
         1,
         "exact-file target should collect one file"
     );
-    let fingerprint = fingerprints
-        .get(&source_file)
-        .expect("source file should be fingerprinted");
-    assert_eq!(fingerprint.len, 5);
+    assert_eq!(file_fingerprint(&snapshot, &source_file).len, 5);
 }
 
 #[test]
@@ -716,26 +882,27 @@ fn recursive_directory_target_collects_nested_files() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: src_dir.clone(),
             interest_path: None,
             recursive: true,
         }],
+        ..WatchScope::default()
     };
 
-    let fingerprints = collect_fingerprints(&scope)
-        .expect("recursive scan should complete")
-        .files;
+    let snapshot = collect_fingerprints(&scope).expect("recursive scan should complete");
+    let mut paths: Vec<_> = snapshot.entries.keys().collect();
+    paths.sort();
     assert_eq!(
-        fingerprints.len(),
-        2,
-        "recursive target should collect nested files"
+        paths,
+        [
+            &src_dir,
+            &src_dir.join("main.moth"),
+            &nested_dir,
+            &nested_dir.join("about.moth"),
+        ],
+        "recursive target should collect nested files and their directories"
     );
-    assert!(fingerprints.keys().any(|path| path.ends_with("main.moth")));
-    assert!(fingerprints.keys().any(|path| path.ends_with("about.moth")));
 }
 
 #[test]
@@ -779,21 +946,16 @@ fn same_length_edit_detected_via_timestamp_change() {
 
     let scope = WatchScope {
         output_dir: output_dir.clone(),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![WatchTarget {
             watch_path: source_file.clone(),
             interest_path: Some(source_file.clone()),
             recursive: false,
         }],
+        ..WatchScope::default()
     };
 
     let before = collect_fingerprints(&scope).expect("initial scan should complete");
-    let before_fingerprint = before
-        .files
-        .get(&source_file)
-        .expect("source file should be fingerprinted before edit");
+    let before_fingerprint = file_fingerprint(&before, &source_file);
 
     fs::write(&source_file, "second word").expect("should rewrite same-length content");
     let advanced_modified = before_fingerprint
@@ -814,10 +976,7 @@ fn same_length_edit_detected_via_timestamp_change() {
     }
 
     let after = collect_fingerprints(&scope).expect("post-edit scan should complete");
-    let after_fingerprint = after
-        .files
-        .get(&source_file)
-        .expect("source file should be fingerprinted after edit");
+    let after_fingerprint = file_fingerprint(&after, &source_file);
     assert_eq!(after_fingerprint.len, before_fingerprint.len);
     assert_ne!(after_fingerprint.modified, before_fingerprint.modified);
     assert!(

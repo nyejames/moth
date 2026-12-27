@@ -4,6 +4,7 @@
 //!       configuration structures shared across the compiler and build system.
 //! WHY: keeping these values in one module prevents magic literals from spreading through the
 //!      codebase and makes capacity tuning explicit.
+use crate::build_system::create_project_modules::resource_inputs::FileLookupRecorder;
 use crate::build_system::output::OutputRootSettings;
 use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::compiler_frontend::build_config::{
@@ -192,6 +193,8 @@ pub struct Config {
     /// Declaration-owned input-resolution records retained until build-boundary
     /// provider projection.
     pub(crate) config_resolution_records: Vec<ConfigResolutionRecord>,
+    /// Installed by a watching host to learn which files the build looked up.
+    pub(crate) file_lookups: Option<FileLookupRecorder>,
 }
 
 impl Config {
@@ -212,6 +215,7 @@ impl Config {
             builder_settings: BuilderSettings::default(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),
+            file_lookups: None,
         }
     }
 
@@ -338,6 +342,7 @@ impl Default for Config {
             builder_settings: BuilderSettings::default(),
             project_field_config_dependencies: Vec::new(),
             config_resolution_records: Vec::new(),
+            file_lookups: None,
         }
     }
 }

@@ -4,7 +4,12 @@
 //! fallback, and exposes a revision-based wait API to the build loop.
 //! WHY: rebuild coordination should react to concrete source changes without re-scanning broad
 //! unrelated trees on every loop iteration.
+//!
+//! Both backends leave out editor files and links into excluded trees unless the last build looked
+//! them up. A session starts before the initial build and learns the coverage and lookups of each
+//! build when it finishes, then judges the changes it deferred meanwhile.
 
+use crate::build_system::create_project_modules::resource_inputs::FileLookup;
 use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::build_system::path_validation::exact_entry_exists;
 use crate::compiler_frontend::paths::path_normalization::directory_name_is_hidden;
@@ -12,38 +17,30 @@ use crate::compiler_frontend::utilities::portable_path_display::portable_path_te
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use saying::say;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 const WATCH_DEBOUNCE_WINDOW: Duration = Duration::from_millis(50);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct WatchScope {
     pub output_dir: PathBuf,
     pub targets: Vec<WatchTarget>,
     pub(super) config_entry: Option<PathBuf>,
     pub(super) package_libraries: Vec<ValidatedPackageLibrary>,
     pub(super) observed_library_spellings: Arc<Mutex<Vec<PathBuf>>>,
+    /// Derived without a validated config, so it excludes no package library.
+    pub(super) provisional: bool,
+    pub(super) lookups: WatchedLookups,
 }
-
-impl PartialEq for WatchScope {
-    fn eq(&self, other: &Self) -> bool {
-        self.output_dir == other.output_dir
-            && self.targets == other.targets
-            && self.config_entry == other.config_entry
-            && self.package_libraries == other.package_libraries
-    }
-}
-
-impl Eq for WatchScope {}
 
 impl WatchScope {
     pub fn derive(entry_target: &Path, config: Option<&Config>, output_dir: &Path) -> Self {
@@ -51,8 +48,8 @@ impl WatchScope {
             output_dir: canonical_if_exists(output_dir),
             targets: Vec::new(),
             config_entry: None,
-            package_libraries: Vec::new(),
-            observed_library_spellings: Default::default(),
+            provisional: config.is_none(),
+            ..Self::default()
         };
 
         if entry_target.is_dir() {
@@ -82,36 +79,53 @@ impl WatchScope {
     }
 
     #[cfg(test)]
-    pub fn watches_path(&self, path: &Path) -> bool {
-        let config = self.config_fingerprint().ok().flatten();
-        self.watches_event_path(path, config.as_ref())
+    pub(super) fn watches_path(&self, path: &Path) -> bool {
+        self.observes(path, self.config_fingerprint().ok().flatten().as_ref())
     }
 
-    pub(super) fn watches_event(
-        &self,
-        event: &Event,
-        previous_config: &mut Option<ConfigFingerprint>,
-    ) -> bool {
-        if !is_actionable_event(event) {
-            return false;
+    fn observes(&self, path: &Path, config: Option<&ConfigFingerprint>) -> bool {
+        match self.path_interest(path, config) {
+            PathInterest::Always => true,
+            PathInterest::IfLookedUp => self.lookups.reach(path),
+            PathInterest::Never => false,
         }
-        if let Ok(config) = self.config_fingerprint()
-            && config != *previous_config
-        {
-            *previous_config = config;
-            return true;
-        }
-        event
-            .paths
-            .iter()
-            .any(|path| self.watches_event_path(path, previous_config.as_ref()))
     }
 
-    fn watches_event_path(&self, path: &Path, config: Option<&ConfigFingerprint>) -> bool {
-        if self.config_entry.as_deref() == Some(path) {
-            return true;
+    fn path_interest(&self, path: &Path, config: Option<&ConfigFingerprint>) -> PathInterest {
+        let is_config_target = config
+            .and_then(|config| config.target.as_ref())
+            .is_some_and(|(target, _)| path == target);
+        if is_config_target || self.config_entry.as_deref() == Some(path) {
+            return PathInterest::Always;
         }
-        let canonical = match path.canonicalize() {
+        if is_excluded_location(path, &self.output_dir) || self.excludes_package_path(path, true) {
+            return PathInterest::Never;
+        }
+
+        let canonical = self.resolve_watch_path(path);
+        let is_directory = path.is_dir();
+        let mut interest = PathInterest::Never;
+        for target in &self.targets {
+            if !target.contains(path, is_directory) {
+                continue;
+            }
+            if !is_editor_temporary(path)
+                && canonical.as_deref().is_none_or(|canonical| {
+                    canonical == path
+                        || (!self.excludes_package_path(canonical, true)
+                            && !target.hides(canonical, is_directory))
+                })
+            {
+                return PathInterest::Always;
+            }
+            interest = PathInterest::IfLookedUp;
+        }
+        interest
+    }
+
+    /// The physical path behind an entry. A missing target only matters to a library exclusion.
+    fn resolve_watch_path(&self, path: &Path) -> Option<PathBuf> {
+        match path.canonicalize() {
             Ok(canonical) => Some(canonical),
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
@@ -120,23 +134,28 @@ impl WatchScope {
                 canonicalize_missing_watch_path(path)
             }
             Err(_) => None,
-        };
-        let ignored = should_ignore_path(path, &self.output_dir)
-            || self.excludes_package_path(path, true)
-            || canonical.as_deref().is_some_and(|canonical| {
-                canonical != path && self.excludes_package_path(canonical, true)
-            });
-        if !ignored
-            && self
-                .targets
-                .iter()
-                .any(|target| target.matches(path, canonical.as_deref()))
-        {
+        }
+    }
+
+    fn excludes_same_trees(&self, other: &Self) -> bool {
+        self.output_dir == other.output_dir && self.package_libraries == other.package_libraries
+    }
+
+    /// Whether a running session can switch to `next` without missing earlier changes.
+    fn already_covers(&self, next: &Self) -> bool {
+        if self.targets != next.targets || self.config_entry != next.config_entry {
+            return false;
+        }
+        if self.excludes_same_trees(next) {
             return true;
         }
-        config
-            .and_then(|config| config.target.as_ref())
-            .is_some_and(|(target, _)| path == target)
+        // A provisional scope excluded only its assumed output, which hidden directories cover.
+        self.provisional
+            && (self.output_dir == next.output_dir
+                || self
+                    .targets
+                    .iter()
+                    .all(|target| target.hides(&self.output_dir, true)))
     }
 
     /// Observe the config independently of the ordinary tree. Directory moves and intermediate
@@ -376,54 +395,132 @@ pub struct WatchTarget {
 }
 
 impl WatchTarget {
-    fn matches(&self, path: &Path, canonical: Option<&Path>) -> bool {
+    fn contains(&self, path: &Path, is_directory: bool) -> bool {
         if let Some(interest_path) = &self.interest_path {
             return path == interest_path;
         }
 
         if self.recursive {
-            return path.starts_with(&self.watch_path)
-                && !path_enters_hidden_directory(path, canonical, &self.watch_path, path.is_dir());
+            return path.starts_with(&self.watch_path) && !self.hides(path, is_directory);
         }
 
         path == self.watch_path || path.parent() == Some(self.watch_path.as_path())
     }
+
+    /// Whether a recursive target leaves `path` out as part of a hidden directory.
+    fn hides(&self, path: &Path, is_directory: bool) -> bool {
+        self.recursive && path_enters_hidden_directory(path, &self.watch_path, is_directory)
+    }
 }
 
-/// Check hidden directories below the watch root on both the lexical and canonical paths.
+/// How much a change to one path can matter to the next build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PathInterest {
+    Always,
+    /// An editor file or a link into an excluded tree. It matters only to a build that looks it up.
+    IfLookedUp,
+    Never,
+}
+
+/// The file names one build looked up, under each spelling a filesystem event can report.
+#[derive(Debug, Clone, Default)]
+pub(super) struct WatchedLookups {
+    /// Every looked-up name with the directories that lead to it.
+    names: HashSet<PathBuf>,
+    /// The extensions selected directly inside each directory.
+    matches: HashMap<PathBuf, Vec<String>>,
+}
+
+impl WatchedLookups {
+    pub(super) fn resolve(lookups: Vec<FileLookup>) -> Self {
+        let mut resolved = Self::default();
+        for lookup in lookups {
+            let (path, extension) = match lookup {
+                FileLookup::File(path) => (path, None),
+                FileLookup::Matches {
+                    directory,
+                    extension,
+                } => (directory, Some(extension)),
+            };
+            for spelling in lookup_spellings(path) {
+                for name in spelling.ancestors() {
+                    if !resolved.names.insert(name.to_path_buf()) {
+                        break;
+                    }
+                }
+                if let Some(extension) = &extension {
+                    let extensions = resolved.matches.entry(spelling).or_default();
+                    if !extensions.contains(extension) {
+                        extensions.push(extension.clone());
+                    }
+                }
+            }
+        }
+        resolved
+    }
+
+    fn reach(&self, path: &Path) -> bool {
+        self.names.contains(path)
+            || path
+                .parent()
+                .and_then(|directory| self.matches.get(directory))
+                .zip(path.extension())
+                .is_some_and(|(extensions, extension)| {
+                    extensions
+                        .iter()
+                        .any(|selected| extension == selected.as_str())
+                })
+    }
+}
+
+/// The authored path, then each link it passes through and the entry it finally names.
+///
+/// An event reports the physical entry, and replacing any link on the way changes the selection.
+fn lookup_spellings(path: PathBuf) -> Vec<PathBuf> {
+    let mut next = path.clone();
+    let mut spellings = vec![path];
+    for _ in 0..=MAX_SYMLINK_FOLLOWS {
+        let directory = next.parent().and_then(canonicalize_missing_watch_path);
+        let (Some(directory), Some(name)) = (directory, next.file_name()) else {
+            spellings.extend(canonicalize_missing_watch_path(&next));
+            break;
+        };
+        let entry = directory.join(name);
+        let target = fs::read_link(&entry);
+        spellings.push(entry);
+        let Ok(target) = target else {
+            break;
+        };
+        next = directory.join(target);
+    }
+    spellings
+}
+
+/// Check hidden directories below the watch root.
 ///
 /// Only a known directory contributes its final component. Files and removed paths still check
 /// their ancestry, so an underscore-prefixed file in a visible directory stays watchable.
-fn path_enters_hidden_directory(
-    path: &Path,
-    canonical: Option<&Path>,
-    watch_root: &Path,
-    is_directory: bool,
-) -> bool {
-    let has_hidden_directory = |candidate: &Path| {
-        let Ok(relative) = candidate.strip_prefix(watch_root) else {
-            return false;
-        };
-        let mut components = relative.components();
-        if !is_directory {
-            let _ = components.next_back();
-        }
-        components.any(|component| {
-            component
-                .as_os_str()
-                .to_str()
-                .is_some_and(directory_name_is_hidden)
-        })
+fn path_enters_hidden_directory(path: &Path, watch_root: &Path, is_directory: bool) -> bool {
+    let Ok(relative) = path.strip_prefix(watch_root) else {
+        return false;
     };
-
-    has_hidden_directory(path) || canonical.is_some_and(has_hidden_directory)
+    let mut components = relative.components();
+    if !is_directory {
+        let _ = components.next_back();
+    }
+    components.any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(directory_name_is_hidden)
+    })
 }
+
+const MAX_SYMLINK_FOLLOWS: usize = 40;
 
 /// A removal can leave a dangling alias as the deepest existing ancestor. Retain the alias
 /// target and the missing suffix so notify filtering still sees the library boundary.
 fn canonicalize_missing_watch_path(path: &Path) -> Option<PathBuf> {
-    const MAX_SYMLINK_FOLLOWS: usize = 40;
-
     let mut resolved_alias = None;
     'resolve: for _ in 0..=MAX_SYMLINK_FOLLOWS {
         let path = resolved_alias.as_deref().unwrap_or(path);
@@ -472,17 +569,107 @@ pub(super) struct ConfigFingerprint {
     target: Option<(PathBuf, FileFingerprint)>,
 }
 
+/// Every entry one scan saw, by its own name.
+///
+/// Directories count because a pattern can depend on one that holds no files. Links count even
+/// when they lead nowhere, because a pattern reports them.
 #[derive(Default)]
 pub struct WatchSnapshot {
     config: Option<ConfigFingerprint>,
-    files: HashMap<PathBuf, FileFingerprint>,
-    /// Every visible directory, with the target of one reached through a link. A pattern can
-    /// depend on a directory that holds no files, or on which directory a link names.
-    directories: HashMap<PathBuf, Option<PathBuf>>,
+    entries: HashMap<PathBuf, WatchedEntry>,
+}
+
+struct WatchedEntry {
+    state: EntryState,
+    interest: PathInterest,
+}
+
+#[derive(PartialEq, Eq)]
+enum EntryState {
+    Directory,
+    File(FileFingerprint),
+    Link {
+        fingerprint: FileFingerprint,
+        target: Option<PathBuf>,
+    },
+}
+
+impl WatchSnapshot {
+    /// Apply the exclusions of a scope that replaced the scanned one, as a new scan would.
+    fn narrow_to(&mut self, scope: &WatchScope) {
+        self.entries.retain(|path, entry| {
+            if is_excluded_location(path, &scope.output_dir)
+                || scope.excludes_package_path(path, true)
+            {
+                return false;
+            }
+            if matches!(entry.state, EntryState::Link { .. })
+                && scope
+                    .resolve_watch_path(path)
+                    .is_some_and(|target| scope.excludes_package_path(&target, true))
+            {
+                entry.interest = PathInterest::IfLookedUp;
+            }
+            true
+        });
+    }
+}
+
+/// Every path that was added, removed or changed between two scans.
+///
+/// An entry that ordinary watching covered in either scan keeps that interest.
+fn changed_entries<'a>(
+    previous: &'a WatchSnapshot,
+    current: &'a WatchSnapshot,
+) -> impl Iterator<Item = (&'a Path, PathInterest)> {
+    let added_or_changed = current.entries.iter().filter_map(|(path, entry)| {
+        let interest = match previous.entries.get(path) {
+            Some(known) if known.state == entry.state => return None,
+            Some(known) if known.interest == PathInterest::Always => PathInterest::Always,
+            _ => entry.interest,
+        };
+        Some((path.as_path(), interest))
+    });
+    let removed = previous
+        .entries
+        .iter()
+        .filter(|(path, _)| !current.entries.contains_key(*path))
+        .map(|(path, entry)| (path.as_path(), entry.interest));
+    added_or_changed.chain(removed)
+}
+
+#[cfg(test)]
+pub(super) fn detect_changes(previous: &WatchSnapshot, current: &WatchSnapshot) -> bool {
+    previous.config != current.config
+        || changed_entries(previous, current).any(|(_, interest)| interest == PathInterest::Always)
+}
+
+/// The current filter of a session, shared with its backend.
+struct WatchState {
+    scope: Arc<WatchScope>,
+    /// Changes that only the finished build can judge. `None` while no build runs.
+    deferred: Option<HashSet<(PathBuf, PathInterest)>>,
+}
+
+impl WatchState {
+    /// Whether a change wakes the session now.
+    ///
+    /// A running build can still look up an entry that ordinary watching leaves out. The first
+    /// one can also learn that a path belongs to a package library.
+    fn admits(&mut self, path: &Path, interest: PathInterest) -> bool {
+        let must_wait = match interest {
+            PathInterest::Never => return false,
+            PathInterest::IfLookedUp => !self.scope.lookups.reach(path),
+            PathInterest::Always => self.scope.provisional && self.deferred.is_some(),
+        };
+        if must_wait && let Some(deferred) = &mut self.deferred {
+            deferred.insert((path.to_path_buf(), interest));
+        }
+        !must_wait
+    }
 }
 
 pub struct WatchSession {
-    scope: WatchScope,
     trigger: WatchTrigger,
     receiver: Receiver<()>,
     stop_signal: Arc<AtomicBool>,
@@ -528,18 +715,14 @@ impl WatchSession {
             Arc<AtomicBool>,
         ) -> Option<RecommendedWatcher>,
     ) -> Self {
-        let (trigger, receiver) = WatchTrigger::channel();
+        let (trigger, receiver) = WatchTrigger::channel(scope.clone());
         let stop_signal = Arc::new(AtomicBool::new(false));
 
         let backend = match start_notify(&scope, trigger.clone(), Arc::clone(&stop_signal)) {
             Some(watcher) => WatchBackend::Notify { _watcher: watcher },
             None => {
-                let join_handle = start_polling_backend(
-                    scope.clone(),
-                    trigger.clone(),
-                    Arc::clone(&stop_signal),
-                    poll_interval,
-                );
+                let join_handle =
+                    start_polling_backend(trigger.clone(), Arc::clone(&stop_signal), poll_interval);
                 WatchBackend::Polling {
                     join_handle: Some(join_handle),
                 }
@@ -547,7 +730,6 @@ impl WatchSession {
         };
 
         Self {
-            scope,
             trigger,
             receiver,
             stop_signal,
@@ -567,26 +749,63 @@ impl WatchSession {
     }
 
     #[cfg(test)]
-    pub fn scope(&self) -> &WatchScope {
-        &self.scope
+    pub fn scope(&self) -> Arc<WatchScope> {
+        self.trigger.scope()
     }
 
-    /// Install new coverage before reconciling files that could have changed during the build.
-    pub(super) fn adopt_scope(&mut self, scope: WatchScope) -> bool {
-        if scope == self.scope {
-            return false;
-        }
-        #[cfg(test)]
-        if matches!(self.backend, WatchBackend::Manual) {
-            self.scope = scope;
-            return true;
-        }
+    /// Start deferring changes that this build will judge. Returns the revision it includes.
+    pub(super) fn begin_build(&self) -> u64 {
+        self.trigger.state().deferred = Some(HashSet::new());
+        self.current_revision()
+    }
+
+    /// Apply the coverage and lookups of a finished build.
+    ///
+    /// Returns whether a change could have passed unnoticed while it ran. A build without a scope
+    /// failed before discovery or hit a compiler bug, so the session keeps its previous scope.
+    pub(super) fn finish_build(&mut self, scope: Option<WatchScope>) -> bool {
+        let mut state = self.trigger.state();
+        let deferred = state.deferred.take().unwrap_or_default();
+        let is_covered = scope
+            .as_ref()
+            .is_none_or(|scope| state.scope.already_covers(scope));
+        let restart_scope = match scope {
+            Some(mut scope) if is_covered || self.is_manual() => {
+                // Names seen under the old scope still explain removals reported later.
+                scope.observed_library_spellings =
+                    Arc::clone(&state.scope.observed_library_spellings);
+                scope.remember_present_library_spellings();
+                state.scope = Arc::new(scope);
+                None
+            }
+            other => other,
+        };
+        let Some(scope) = restart_scope else {
+            let config = state.scope.config_fingerprint().ok().flatten();
+            return !is_covered
+                || deferred.iter().any(|(path, interest)| match interest {
+                    PathInterest::IfLookedUp => state.scope.lookups.reach(path),
+                    PathInterest::Always => state.scope.observes(path, config.as_ref()),
+                    PathInterest::Never => false,
+                });
+        };
+        drop(state);
         #[cfg(test)]
         let start = self.start_for_adoption;
         #[cfg(not(test))]
         let start = Self::start;
         *self = start(scope, self.poll_interval);
         true
+    }
+
+    #[cfg(test)]
+    fn is_manual(&self) -> bool {
+        matches!(self.backend, WatchBackend::Manual)
+    }
+
+    #[cfg(not(test))]
+    fn is_manual(&self) -> bool {
+        false
     }
 
     pub fn wait_for_stable_change(&self, last_seen_revision: u64) -> io::Result<u64> {
@@ -649,10 +868,9 @@ impl WatchSession {
 
     #[cfg(test)]
     pub(super) fn manual(scope: WatchScope) -> (Self, WatchTrigger) {
-        let (trigger, receiver) = WatchTrigger::channel();
+        let (trigger, receiver) = WatchTrigger::channel(scope);
         let stop_signal = Arc::new(AtomicBool::new(false));
         let session = Self {
-            scope,
             trigger: trigger.clone(),
             receiver,
             stop_signal,
@@ -679,22 +897,38 @@ impl Drop for WatchSession {
 }
 
 /// The revision and its coalescing wakeup always travel together.
+///
+/// The filter is shared too, so an event is either judged by the new scope or deferred to it,
+/// never lost between the two.
 #[derive(Clone)]
 pub(super) struct WatchTrigger {
     revision: Arc<AtomicU64>,
     sender: SyncSender<()>,
+    state: Arc<Mutex<WatchState>>,
 }
 
 impl WatchTrigger {
-    fn channel() -> (Self, Receiver<()>) {
+    fn channel(scope: WatchScope) -> (Self, Receiver<()>) {
         let (sender, receiver) = mpsc::sync_channel(1);
         (
             Self {
                 revision: Arc::new(AtomicU64::new(0)),
                 sender,
+                state: Arc::new(Mutex::new(WatchState {
+                    scope: Arc::new(scope),
+                    deferred: None,
+                })),
             },
             receiver,
         )
+    }
+
+    fn state(&self) -> MutexGuard<'_, WatchState> {
+        self.state.lock().expect("watch filter lock")
+    }
+
+    fn scope(&self) -> Arc<WatchScope> {
+        Arc::clone(&self.state().scope)
     }
 
     pub(super) fn notify_change(&self) {
@@ -702,20 +936,49 @@ impl WatchTrigger {
         let _ = self.sender.try_send(());
     }
 
-    pub(super) fn dispatch_event(
-        &self,
-        scope: &WatchScope,
-        event: &Event,
-        config: &mut Option<ConfigFingerprint>,
-    ) {
-        if scope.watches_event(event, config) {
+    pub(super) fn dispatch_event(&self, event: &Event, config: &mut Option<ConfigFingerprint>) {
+        if !is_actionable_event(event) {
+            return;
+        }
+        let mut state = self.state();
+        let scope = Arc::clone(&state.scope);
+        let mut changed = false;
+        if let Ok(current) = scope.config_fingerprint()
+            && current != *config
+        {
+            *config = current;
+            changed = true;
+        }
+        for path in &event.paths {
+            let interest = scope.path_interest(path, config.as_ref());
+            changed |= state.admits(path, interest);
+        }
+        drop(state);
+        if changed {
             self.notify_change();
         }
     }
 
-    pub(super) fn dispatch_poll(&self, previous: &mut WatchSnapshot, current: WatchSnapshot) {
-        if detect_changes(previous, &current) {
-            *previous = current;
+    /// Compare a scan of `scope` with the previous one, then move both on to the current scope.
+    pub(super) fn dispatch_poll(
+        &self,
+        scope: &mut Arc<WatchScope>,
+        previous: &mut WatchSnapshot,
+        mut current: WatchSnapshot,
+    ) {
+        let mut state = self.state();
+        if !scope.excludes_same_trees(&state.scope) {
+            previous.narrow_to(&state.scope);
+            current.narrow_to(&state.scope);
+        }
+        *scope = Arc::clone(&state.scope);
+        let mut changed = previous.config != current.config;
+        for (path, interest) in changed_entries(previous, &current) {
+            changed |= state.admits(path, interest);
+        }
+        drop(state);
+        *previous = current;
+        if changed {
             self.notify_change();
         }
     }
@@ -727,7 +990,6 @@ fn start_notify_backend(
     stop_signal: Arc<AtomicBool>,
 ) -> notify::Result<RecommendedWatcher> {
     scope.remember_present_library_spellings();
-    let callback_scope = scope.clone();
     let callback_stop_signal = stop_signal;
     let mut config = scope.config_fingerprint().ok().flatten();
 
@@ -739,7 +1001,7 @@ fn start_notify_backend(
         let Ok(event) = event_result else {
             return;
         };
-        trigger.dispatch_event(&callback_scope, &event, &mut config);
+        trigger.dispatch_event(&event, &mut config);
     })?;
 
     for target in &scope.targets {
@@ -756,11 +1018,11 @@ fn start_notify_backend(
 }
 
 fn start_polling_backend(
-    scope: WatchScope,
     trigger: WatchTrigger,
     stop_signal: Arc<AtomicBool>,
     poll_interval: Duration,
 ) -> JoinHandle<()> {
+    let mut scope = trigger.scope();
     let mut known_fingerprints = match collect_fingerprints(&scope) {
         Ok(fingerprints) => fingerprints,
         Err(error) => {
@@ -786,7 +1048,7 @@ fn start_polling_backend(
                 }
             };
 
-            trigger.dispatch_poll(&mut known_fingerprints, current_fingerprints);
+            trigger.dispatch_poll(&mut scope, &mut known_fingerprints, current_fingerprints);
         }
     })
 }
@@ -830,36 +1092,27 @@ fn fingerprint_timestamp_error(path: &Path, error: io::Error) -> io::Error {
 }
 
 pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
-    let config = scope.config_fingerprint()?;
-    let mut fingerprints = HashMap::new();
-    let mut directories = HashMap::new();
+    let mut snapshot = WatchSnapshot {
+        config: scope.config_fingerprint()?,
+        ..WatchSnapshot::default()
+    };
 
     for target in &scope.targets {
         if let Some(interest_path) = &target.interest_path {
-            collect_exact_path_fingerprint(interest_path, scope, &mut fingerprints)?;
+            collect_exact_path_fingerprint(interest_path, scope, &mut snapshot.entries)?;
             continue;
         }
 
-        collect_directory_fingerprints(
-            &target.watch_path,
-            target.recursive,
-            scope,
-            &mut fingerprints,
-            &mut directories,
-        )?;
+        collect_directory_fingerprints(target, scope, &mut snapshot)?;
     }
 
-    Ok(WatchSnapshot {
-        config,
-        files: fingerprints,
-        directories,
-    })
+    Ok(snapshot)
 }
 
 fn collect_exact_path_fingerprint(
     target_path: &Path,
     scope: &WatchScope,
-    fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
+    entries: &mut HashMap<PathBuf, WatchedEntry>,
 ) -> io::Result<()> {
     if should_ignore_path(target_path, &scope.output_dir)
         || scope.excludes_package_path(target_path, false)
@@ -871,13 +1124,13 @@ fn collect_exact_path_fingerprint(
         return Ok(());
     }
 
-    record_file_fingerprint(target_path, fs::metadata(target_path), fingerprints)
+    record_file_fingerprint(target_path, fs::metadata(target_path), entries)
 }
 
 fn record_file_fingerprint(
     target_path: &Path,
     metadata: io::Result<fs::Metadata>,
-    fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
+    entries: &mut HashMap<PathBuf, WatchedEntry>,
 ) -> io::Result<()> {
     let metadata = match metadata {
         Ok(metadata) => metadata,
@@ -886,110 +1139,137 @@ fn record_file_fingerprint(
     };
 
     let fingerprint = fingerprint_from_modified(metadata.modified(), metadata.len(), target_path)?;
-    fingerprints.insert(target_path.to_path_buf(), fingerprint);
+    entries.insert(
+        target_path.to_path_buf(),
+        WatchedEntry {
+            state: EntryState::File(fingerprint),
+            interest: PathInterest::Always,
+        },
+    );
 
     Ok(())
 }
 
 fn collect_directory_fingerprints(
-    root: &Path,
-    recursive: bool,
+    target: &WatchTarget,
     scope: &WatchScope,
-    fingerprints: &mut HashMap<PathBuf, FileFingerprint>,
-    directories: &mut HashMap<PathBuf, Option<PathBuf>>,
+    snapshot: &mut WatchSnapshot,
 ) -> io::Result<()> {
-    if !root.exists() {
+    if !target.watch_path.exists() {
         return Ok(());
     }
 
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir_path) = stack.pop() {
-        if should_ignore_path(&dir_path, &scope.output_dir)
+    let mut stack = vec![(target.watch_path.clone(), PathInterest::Always)];
+    while let Some((dir_path, interest)) = stack.pop() {
+        if is_excluded_location(&dir_path, &scope.output_dir)
             || scope.excludes_package_path(&dir_path, true)
         {
             continue;
         }
-        directories.insert(dir_path.clone(), None);
+        let Some(entries) = scanned(fs::read_dir(&dir_path), interest)? else {
+            continue;
+        };
+        snapshot.entries.insert(
+            dir_path,
+            WatchedEntry {
+                state: EntryState::Directory,
+                interest,
+            },
+        );
 
-        let entries = fs::read_dir(&dir_path)?;
         for entry_result in entries {
-            let entry = entry_result?;
+            let Some(entry) = scanned(entry_result, interest)? else {
+                continue;
+            };
             let path = entry.path();
-            if should_ignore_path(&path, &scope.output_dir)
+            if is_excluded_location(&path, &scope.output_dir)
                 || scope.excludes_package_path(&path, false)
             {
                 continue;
             }
-            let metadata = entry.metadata()?;
-            if scope.config_entry.as_deref() == Some(path.as_path()) && !metadata.is_dir() {
+            let Some(metadata) = scanned(entry.metadata(), interest)? else {
                 continue;
-            }
-
-            let canonical = if metadata.is_symlink() {
-                path.canonicalize().ok()
-            } else {
-                None
             };
-            let is_directory =
-                metadata.is_dir() || canonical.as_deref().is_some_and(|target| target.is_dir());
-            if canonical
-                .as_deref()
-                .is_some_and(|path| scope.excludes_package_path(path, false))
-                || path_enters_hidden_directory(&path, canonical.as_deref(), root, is_directory)
-            {
-                continue;
-            }
-
+            let interest = if is_editor_temporary(&path) {
+                PathInterest::IfLookedUp
+            } else {
+                interest
+            };
             if metadata.is_dir() {
-                if recursive {
-                    stack.push(path);
+                if target.recursive && !target.hides(&path, true) {
+                    stack.push((path, interest));
                 }
                 continue;
             }
+            if scope.config_entry.as_deref() == Some(path.as_path()) {
+                continue;
+            }
 
-            if let Some(target) = canonical.filter(|_| is_directory) {
+            let fingerprint =
+                fingerprint_from_modified(metadata.modified(), metadata.len(), &path)?;
+            let entry = if metadata.is_symlink() {
+                let is_directory = path.is_dir();
                 // The library check above trusts the listed spelling. A link can hide behind a
                 // different case.
-                if !scope.excludes_package_path(&path, true) {
-                    directories.insert(path, Some(target));
+                if scope.excludes_package_path(&path, true) || target.hides(&path, is_directory) {
+                    continue;
                 }
-                continue;
-            }
-
-            // A link to a file counts under its own name, because that name can be selected.
-            if !metadata.is_symlink() || path.is_file() {
-                let fingerprint =
-                    fingerprint_from_modified(metadata.modified(), metadata.len(), &path)?;
-                fingerprints.insert(path, fingerprint);
-            }
-        }
-
-        if !recursive {
-            break;
+                let leads_to_excluded_tree =
+                    scope.resolve_watch_path(&path).is_some_and(|canonical| {
+                        scope.excludes_package_path(&canonical, false)
+                            || target.hides(&canonical, is_directory)
+                    });
+                WatchedEntry {
+                    state: EntryState::Link {
+                        fingerprint,
+                        target: path.canonicalize().ok(),
+                    },
+                    interest: if leads_to_excluded_tree {
+                        PathInterest::IfLookedUp
+                    } else {
+                        interest
+                    },
+                }
+            } else {
+                WatchedEntry {
+                    state: EntryState::File(fingerprint),
+                    interest,
+                }
+            };
+            snapshot.entries.insert(path, entry);
         }
     }
 
     Ok(())
 }
 
-pub fn detect_changes(previous: &WatchSnapshot, current: &WatchSnapshot) -> bool {
-    previous.config != current.config
-        || previous.files != current.files
-        || previous.directories != current.directories
+/// The value a scan read, or `None` for an entry it can leave out.
+///
+/// Files can vanish mid-scan. An unreadable editor directory must not stop ordinary watching.
+fn scanned<T>(result: io::Result<T>, interest: PathInterest) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound || interest == PathInterest::IfLookedUp =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
-pub fn should_ignore_path(path: &Path, output_dir: &Path) -> bool {
-    if path.starts_with(output_dir) {
-        return true;
-    }
+fn should_ignore_path(path: &Path, output_dir: &Path) -> bool {
+    is_excluded_location(path, output_dir) || is_editor_temporary(path)
+}
 
-    if path
-        .components()
-        .any(|component| component.as_os_str() == OsStr::new(".git"))
-    {
-        return true;
-    }
+fn is_excluded_location(path: &Path, output_dir: &Path) -> bool {
+    path.starts_with(output_dir)
+        || path
+            .components()
+            .any(|component| component.as_os_str() == OsStr::new(".git"))
+}
 
+fn is_editor_temporary(path: &Path) -> bool {
     path.file_name()
         .and_then(OsStr::to_str)
         .is_some_and(is_editor_temporary_name)

@@ -231,7 +231,7 @@ fn compile_single_file_frontend_with_target(
     mut warning_sink: Option<&mut SuccessfulWarningSink<'_>>,
     target: SingleFileFrontendTarget,
 ) -> Result<SingleFileFrontendResult, BoundaryPremergeFailure> {
-    let mut resource_inputs = ResourceInputRegistry::new();
+    let mut resource_inputs = ResourceInputRegistry::recording(config.file_lookups.clone());
     let mut discovery_path_fork = PathInternerFork::empty();
     // 1. Verify standard Moth file extension.
     //

@@ -1,6 +1,6 @@
 //! Dev server runtime implementation.
 //!
-//! WHAT: validates CLI input, runs the initial dev build, starts the watcher/build loop,
+//! WHAT: validates CLI input, starts the watcher, runs the initial dev build and rebuild loop,
 //! and serves HTTP/SSE traffic for hot reload.
 
 use crate::build_system::build::BuilderSelection;
@@ -55,20 +55,19 @@ fn run_dev_server_with_messages(
 ) -> Result<(), crate::build_system::build::BootstrapFailure> {
     let entry_target = validate_dev_entry_path(entry_path)?;
     let resolved_paths = resolve_dev_runtime_paths(&entry_target);
-    let mut watch_scope = resolved_paths.watch_scope;
 
     let state = Arc::new(DevServerState::new(resolved_paths.output_dir.clone()));
     let executor = ProjectBuildExecutor::new(builder_factory, options.inputs);
 
-    let mut initial_build_report = crate::projects::dev_server::build_loop::run_single_build_cycle(
+    let poll_interval = Duration::from_millis(options.poll_interval_ms);
+    let mut watch_session = watch::WatchSession::start(resolved_paths.watch_scope, poll_interval);
+    let initial_build_report = crate::projects::dev_server::build_loop::run_initial_build(
         &state,
         &executor,
         &entry_target,
         flags,
+        &mut watch_session,
     );
-    if let Some(updated_watch_scope) = initial_build_report.watch_scope.take() {
-        watch_scope = updated_watch_scope;
-    }
     if initial_build_report.build_ok {
         say!(
             Green "Initial dev build succeeded. Reload broadcast to ",
@@ -138,7 +137,6 @@ fn run_dev_server_with_messages(
     let watch_state = Arc::clone(&state);
     let watch_entry_file = entry_target.clone();
     let watch_flags = flags.to_vec();
-    let poll_interval = Duration::from_millis(options.poll_interval_ms);
 
     // Watch/rebuild runs independently from request handling so SSE clients do not block rebuilds.
     thread::spawn(move || {
@@ -147,8 +145,7 @@ fn run_dev_server_with_messages(
             executor,
             watch_entry_file,
             watch_flags,
-            watch_scope,
-            poll_interval,
+            watch_session,
         );
     });
 

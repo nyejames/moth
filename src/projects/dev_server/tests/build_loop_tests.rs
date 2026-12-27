@@ -96,14 +96,12 @@ fn html_build_result() -> BuildResult {
 fn watch_scope(root: &Path, output_dir: &Path) -> watch::WatchScope {
     watch::WatchScope {
         output_dir: output_dir.to_path_buf(),
-        package_libraries: Vec::new(),
-        config_entry: None,
-        observed_library_spellings: Default::default(),
         targets: vec![watch::WatchTarget {
             watch_path: root.to_path_buf(),
             interest_path: None,
             recursive: true,
         }],
+        ..watch::WatchScope::default()
     }
 }
 
@@ -759,13 +757,13 @@ fn diagnosed_config_change_exposes_source_only_repair_to_dev_watchers() {
     assert_eq!(scope.output_dir, root.join("_next"));
     assert!(!scope.watches_path(&root.join("_next/index.html")));
 
-    let before = watch::collect_fingerprints(scope).expect("polling baseline");
+    let before = watch::collect_fingerprints(&scope).expect("polling baseline");
     fs::write(&source, "[: Repaired package directory page]\n").expect("repair source only");
     assert!(
         scope.watches_path(&source),
         "notify must dispatch the repair"
     );
-    let after = watch::collect_fingerprints(scope).expect("polling after repair");
+    let after = watch::collect_fingerprints(&scope).expect("polling after repair");
     assert!(
         watch::detect_changes(&before, &after),
         "polling must dispatch the repair"
@@ -2679,20 +2677,20 @@ fn assert_resource_root_rebuild(
                          kind,
                          path: &Path,
                          edit: &dyn Fn()| {
-        let scope = session.scope();
+        let mut scope = session.scope();
         let mut config = scope.config_fingerprint().expect("notify baseline");
-        let mut before = watch::collect_fingerprints(scope).expect("polling baseline");
+        let mut before = watch::collect_fingerprints(&scope).expect("polling baseline");
         let revision = session.current_revision();
         edit();
         let event = Event::new(kind).add_path(path.to_path_buf());
-        trigger.dispatch_event(scope, &event, &mut config);
+        trigger.dispatch_event(&event, &mut config);
         assert_eq!(
             session.current_revision(),
             revision + 1,
             "notify: {event:?}"
         );
-        let after = watch::collect_fingerprints(scope).expect("poll after edit");
-        trigger.dispatch_poll(&mut before, after);
+        let after = watch::collect_fingerprints(&scope).expect("poll after edit");
+        trigger.dispatch_poll(&mut scope, &mut before, after);
         assert_eq!(
             session.current_revision(),
             revision + 2,
@@ -2799,7 +2797,7 @@ fn assert_resource_root_rebuild(
                 "{backend}: restoring {path:?} must advance the revision"
             );
             rebuild(&mut watcher);
-            watch::WatchSession::manual(watcher.scope().clone())
+            watch::WatchSession::manual((*watcher.scope()).clone())
         };
 
     const CREATE_FILE: EventKind = EventKind::Create(CreateKind::File);

@@ -3253,7 +3253,7 @@ pub(super) fn compile_directory_frontend_in_premerge_lane(
             cache: &mut builder_surface.external_import_cache,
             resolution_table: &mut builder_surface.external_dependency_resolution_table,
         };
-        let mut resource_inputs = ResourceInputRegistry::new();
+        let mut resource_inputs = ResourceInputRegistry::recording(config.file_lookups.clone());
 
         let mut source_package_inventories = discover_source_package_inventories(
             config,
