@@ -1967,13 +1967,15 @@ fn case_only_directory_rename_preserves_unmanaged_files_and_skips_unchanged() {
     };
     let root_entries = child_names(&output_root);
     assert!(root_entries.iter().any(|name| name == "Blog"));
-    assert!(!root_entries.iter().any(|name| name == "blog"));
     let blog_entries = child_names(&output_root.join("Blog"));
     assert!(blog_entries.iter().any(|name| name == "Fourth"));
     assert!(!blog_entries.iter().any(|name| name == "fourth"));
     let kept_path = if case_insensitive {
+        assert!(!root_entries.iter().any(|name| name == "blog"));
         output_root.join("Blog/Fourth/keep.txt")
     } else {
+        // The two directories are distinct. Cleanup owns only the old managed page.
+        assert_path_missing(&output_root.join("blog/fourth/index.html"));
         unmanaged_path
     };
     assert_eq!(

@@ -1,8 +1,10 @@
 //! Tests for dev-server watch scope derivation and change detection helpers.
 
+#[cfg(unix)]
+use super::ConfigFingerprint;
 use super::{
-    ConfigFingerprint, EntryState, FileFingerprint, PathInterest, WatchScope, WatchSession,
-    WatchSnapshot, WatchTarget, WatchedEntry, WatchedLookups, collect_fingerprints, detect_changes,
+    EntryState, FileFingerprint, PathInterest, WatchScope, WatchSession, WatchSnapshot,
+    WatchTarget, WatchedEntry, WatchedLookups, collect_fingerprints, detect_changes,
     fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
 };
 use crate::build_system::create_project_modules::resource_inputs::FileLookup;
@@ -15,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg(unix)]
 impl WatchScope {
     /// Judge one event the way a running session does.
     pub(in crate::projects::dev_server) fn watches_event(
