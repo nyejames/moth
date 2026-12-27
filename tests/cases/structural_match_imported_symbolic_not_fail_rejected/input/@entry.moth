@@ -1,0 +1,8 @@
+@provider READER, read_second
+
+probe type T is READER {
+    must NOT_FAIL,
+    item T -> I32
+:
+    return read_second(true, item)
+}

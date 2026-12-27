@@ -4,22 +4,31 @@
 //! WHY: typed facts retain message inputs while stable reason identity follows their reason codes.
 
 use super::super::schema::DiagnosticCategory;
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
+use crate::compiler_frontend::builtins::casts::traits::{
+    BUILTIN_CAST_TRAIT_ROWS, CoreCastTrait, core_cast_trait_for_target_and_fallibility,
+};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    CountFact, CountPair, OptCountFact, OptStringFact, OptTypeFact, OptUnitFact, TypeFact,
-    UnitFact, unit_code,
+    CountFact, CountPair, FactCapacityError, FactCodec, IdRemap, OptCountFact, OptStringFact,
+    OptTypeFact, OptUnitFact, TypeFact, UnitCode, UnitFact, unit_code,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelMessageCode;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    LabelDraftMessage, LabelMessageCode,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
     FamilyRow, diagnostic_family,
 };
 use crate::compiler_frontend::compiler_messages::render::{
-    render_invalid_builtin_call, render_invalid_call_shape, render_invalid_cast,
-    render_invalid_collection_type, render_invalid_copy_target, render_invalid_field_access,
-    render_invalid_loop_operand, render_invalid_map_literal, render_invalid_map_type,
-    render_invalid_multi_bind, render_invalid_receiver_call, render_invalid_return_shape,
-    render_invalid_value_receiver,
+    render_conversion_conflict, render_invalid_builtin_call, render_invalid_call_shape,
+    render_invalid_cast, render_invalid_collection_type, render_invalid_copy_target,
+    render_invalid_field_access, render_invalid_loop_operand, render_invalid_map_literal,
+    render_invalid_map_type, render_invalid_multi_bind, render_invalid_receiver_call,
+    render_invalid_return_shape, render_invalid_value_receiver, render_unavailable_conversion,
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, InvalidBuiltinCallReason, InvalidCallShapeReason, InvalidCastReason,
@@ -28,6 +37,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidMultiBindReason, InvalidReceiverCallReason, InvalidReturnShapeReason, LoopOperandKind,
     ReceiverCallKind, ValueReceiverContext,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -58,7 +68,7 @@ unit_code! {
         MissingArgument = 10,
         TooManyArguments = 11,
         ExpressionPositionNotAllowed = 12,
-        MapLengthIsProperty = 13,
+
         ScalarTypeCalledAsFunction = 15,
     }
 }
@@ -106,6 +116,7 @@ unit_code! {
         UserDefinedEvidenceNotConstFoldable = 12,
         GenericBoundEvidenceNotConstFoldable = 13,
         BuiltinCastFailedInConst = 14,
+        BuiltinOnlyTarget = 15,
     }
 }
 
@@ -121,6 +132,7 @@ unit_code! {
         UnneededMutableAccessMarker = 9,
         MutableMarkerOnNonReceiverCall = 10,
         AmbiguousGenericBoundMethod = 11,
+        CoreCastBoundIsNotCallable = 12,
     }
 }
 
@@ -140,6 +152,7 @@ unit_code! {
         ChoicePayloadProjection = 4,
         UnknownExternalMember = 5,
         UnknownMember = 6,
+        AmbiguousGenericBoundField = 7,
     }
 }
 
@@ -756,6 +769,232 @@ pub(crate) fn invalid_cast(
     })
 }
 
+unit_code! {
+    pub(crate) enum ConversionConflictCode {
+        Declaration = 1,
+        Application = 2,
+    }
+}
+
+unit_code! {
+    pub(crate) enum UnavailableConversionCode {
+        Missing = 1,
+        Access = 2,
+        Constant = 3,
+        Parameters = 4,
+        Returns = 5,
+        ErrorType = 6,
+        Opposite = 7,
+    }
+}
+
+unit_code! {
+    impl BuiltinCastFallibility {
+        Infallible = 1,
+        Fallible = 2,
+    }
+}
+
+/// The first exact requirement the candidate method does not meet.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ConversionMismatch {
+    Access,
+    Constant,
+    Parameters,
+    Returns(Option<TypeId>),
+    ErrorType(Option<TypeId>),
+    Opposite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConversionAttempt {
+    pub(crate) reason: UnavailableConversionCode,
+    pub(crate) requested: Option<BuiltinCastFallibility>,
+    pub(crate) candidate: Option<BuiltinCastFallibility>,
+}
+
+/// Catalogue order is local to the diagnostic store, not a source or interface identity.
+pub(in crate::compiler_frontend::compiler_messages::diagnostics) fn cast_method_word(
+    method: CoreCastTrait,
+) -> u32 {
+    BUILTIN_CAST_TRAIT_ROWS
+        .iter()
+        .position(|row| row.kind == method)
+        .expect("every core cast method has a catalogue row") as u32
+}
+
+pub(in crate::compiler_frontend::compiler_messages::diagnostics) fn cast_method_from_word(
+    word: u32,
+) -> Option<CoreCastTrait> {
+    BUILTIN_CAST_TRAIT_ROWS
+        .get(word as usize)
+        .map(|row| row.kind)
+}
+
+pub(crate) fn cast_conversion_method(
+    target: BuiltinCastTarget,
+    fallibility: BuiltinCastFallibility,
+) -> CoreCastTrait {
+    core_cast_trait_for_target_and_fallibility(target, fallibility).unwrap_or_else(|| {
+        crate::compiler_bug!(
+            CompilerStage::DiagnosticReporting,
+            "source conversion diagnostics require a core cast target, found {target:?}"
+        )
+    })
+}
+
+/// A source conversion target, keyed by its infallible catalogue row.
+pub(crate) struct CastConversionTargetFact;
+
+impl FactCodec for CastConversionTargetFact {
+    type Draft = BuiltinCastTarget;
+    type Durable = BuiltinCastTarget;
+    const WORDS: usize = 1;
+
+    fn encode(target: &BuiltinCastTarget, words: &mut [u32]) -> Result<(), FactCapacityError> {
+        let index = BUILTIN_CAST_TRAIT_ROWS
+            .iter()
+            .position(|row| {
+                row.target == *target && row.fallibility == BuiltinCastFallibility::Infallible
+            })
+            .ok_or(FactCapacityError)?;
+        words[0] = u32::try_from(index).map_err(|_| FactCapacityError)?;
+        Ok(())
+    }
+
+    fn decode(words: &[u32]) -> Option<BuiltinCastTarget> {
+        let row = BUILTIN_CAST_TRAIT_ROWS.get(words[0] as usize)?;
+        (row.fallibility == BuiltinCastFallibility::Infallible).then_some(row.target)
+    }
+
+    fn remap_ids(_words: &mut [u32], _remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
+        Ok(())
+    }
+}
+
+/// Combine request and candidate fallibility with the reason, leaving separate type words for
+/// the concrete receiver and the result or error type that did not match.
+pub(crate) struct ConversionAttemptFact;
+
+impl FactCodec for ConversionAttemptFact {
+    type Draft = ConversionAttempt;
+    type Durable = ConversionAttempt;
+    const WORDS: usize = 1;
+
+    fn encode(attempt: &ConversionAttempt, words: &mut [u32]) -> Result<(), FactCapacityError> {
+        let requested = attempt.requested.map_or(0, UnitCode::code);
+        let candidate = attempt.candidate.map_or(0, UnitCode::code);
+        words[0] = (attempt.reason.code() << 4) | (candidate << 2) | requested;
+        Ok(())
+    }
+
+    fn decode(words: &[u32]) -> Option<ConversionAttempt> {
+        fn fallibility(word: u32) -> Option<Option<BuiltinCastFallibility>> {
+            match word {
+                0 => Some(None),
+                word => BuiltinCastFallibility::from_code(word).map(Some),
+            }
+        }
+
+        let word = words[0];
+        let reason = UnavailableConversionCode::from_code(word >> 4)?;
+        let requested = fallibility(word & 0b11)?;
+        let candidate = fallibility((word >> 2) & 0b11)?;
+        if (reason == UnavailableConversionCode::Missing) != candidate.is_none()
+            || (reason == UnavailableConversionCode::Opposite
+                && (requested.is_none() || requested == candidate))
+        {
+            return None;
+        }
+
+        Some(ConversionAttempt {
+            reason,
+            requested,
+            candidate,
+        })
+    }
+
+    fn remap_ids(_words: &mut [u32], _remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
+        Ok(())
+    }
+}
+
+pub(crate) fn conversion_conflict(
+    source: TypeId,
+    target: BuiltinCastTarget,
+    applied: bool,
+    site: Option<SourceSpan>,
+    infallible: Option<SourceSpan>,
+    fallible: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let reason = if applied {
+        ConversionConflictCode::Application
+    } else {
+        ConversionConflictCode::Declaration
+    };
+    // Preserve both slots in fallibility order so the caller can attach an imported site's owner.
+    conversion_conflict_draft(reason, source, target, site)
+        .with_label(
+            infallible,
+            Some(LabelDraftMessage::ConversionMethod {
+                method: cast_conversion_method(target, BuiltinCastFallibility::Infallible),
+                receiver_type: Some(source),
+            }),
+        )
+        .with_label(
+            fallible,
+            Some(LabelDraftMessage::ConversionMethod {
+                method: cast_conversion_method(target, BuiltinCastFallibility::Fallible),
+                receiver_type: Some(source),
+            }),
+        )
+}
+
+pub(crate) struct NearConversion<'a> {
+    pub(crate) fallibility: BuiltinCastFallibility,
+    pub(crate) mismatch: ConversionMismatch,
+    pub(crate) signature: &'a FunctionSignature,
+    pub(crate) evaluation: CallableEvaluation,
+    pub(crate) site: Option<SourceSpan>,
+}
+
+pub(crate) fn unavailable_conversion(
+    source: TypeId,
+    target: BuiltinCastTarget,
+    requested: Option<BuiltinCastFallibility>,
+    near: Option<NearConversion<'_>>,
+    site: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let (reason, found_type) = match near.as_ref().map(|candidate| candidate.mismatch) {
+        None => (UnavailableConversionCode::Missing, None),
+        Some(ConversionMismatch::Access) => (UnavailableConversionCode::Access, None),
+        Some(ConversionMismatch::Constant) => (UnavailableConversionCode::Constant, None),
+        Some(ConversionMismatch::Parameters) => (UnavailableConversionCode::Parameters, None),
+        Some(ConversionMismatch::Returns(found)) => (UnavailableConversionCode::Returns, found),
+        Some(ConversionMismatch::ErrorType(found)) => (UnavailableConversionCode::ErrorType, found),
+        Some(ConversionMismatch::Opposite) => (UnavailableConversionCode::Opposite, None),
+    };
+    let attempt = ConversionAttempt {
+        reason,
+        requested,
+        candidate: near.as_ref().map(|candidate| candidate.fallibility),
+    };
+    let draft = unavailable_conversion_draft(attempt, source, target, found_type, site);
+
+    let Some(candidate) = near else {
+        return draft;
+    };
+    draft.with_label(
+        candidate.site,
+        Some(LabelDraftMessage::ConversionCandidate {
+            method: cast_conversion_method(target, candidate.fallibility),
+            receiver_type: source,
+            evaluation: candidate.evaluation,
+            signature: candidate.signature,
+        }),
+    )
+}
+
 pub(crate) fn invalid_value_receiver(
     receiver: ValueReceiverContext,
     target_count: usize,
@@ -1119,6 +1358,49 @@ diagnostic_family! {
     }
 }
 
+diagnostic_family! {
+    CONVERSION_CONFLICT {
+        internal: 3097,
+        stable: "MOTH-RULE-0097",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Conversion conflict",
+        facts: [
+            reason: UnitFact<ConversionConflictCode>,
+            source: TypeFact,
+            target: CastConversionTargetFact,
+        ],
+        labels: [LabelMessageCode::CONVERSION_METHOD],
+        extra: None,
+        ctor: generated conversion_conflict_draft,
+        reason_key: reason,
+        view: ConversionConflictView,
+        render: render_conversion_conflict,
+    }
+}
+
+diagnostic_family! {
+    UNAVAILABLE_CONVERSION {
+        internal: 3098,
+        stable: "MOTH-RULE-0098",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Unavailable conversion",
+        facts: [
+            attempt: ConversionAttemptFact,
+            source: TypeFact,
+            target: CastConversionTargetFact,
+            found_type: OptTypeFact,
+        ],
+        labels: [LabelMessageCode::CONVERSION_CANDIDATE],
+        extra: None,
+        ctor: generated unavailable_conversion_draft,
+        reason_key: attempt,
+        view: UnavailableConversionView,
+        render: render_unavailable_conversion,
+    }
+}
+
 pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
     INVALID_MULTI_BIND,
     INVALID_COLLECTION_TYPE,
@@ -1133,4 +1415,6 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     INVALID_LOOP_OPERAND,
     INVALID_CAST,
     INVALID_VALUE_RECEIVER,
+    CONVERSION_CONFLICT,
+    UNAVAILABLE_CONVERSION,
 ];

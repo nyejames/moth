@@ -389,6 +389,7 @@ fn no_dispatch_requires_abandonment_and_mixed_exits_keep_outer_scope() {
     fixture.exits(recover, CallOperandSuccessor::Terminal, &[outer]);
     fixture.module.catch_handlers.push(CatchHandlerRecord {
         owner: fixture.owner,
+        scope: None,
         handler: CatchHandlerTarget {
             block: recover,
             error_local: fixture.slot,

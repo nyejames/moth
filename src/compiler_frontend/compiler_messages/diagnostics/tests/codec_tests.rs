@@ -7,6 +7,10 @@
 
 use super::exact_span;
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
+use crate::compiler_frontend::builtins::casts::traits::BUILTIN_CAST_TRAIT_ROWS;
 use crate::compiler_frontend::compiler_messages::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -17,6 +21,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
     PathFact, PlaceFact, StoredPlace, StringFact, TokenFact, TypeFact, UnitCode, UnitFact,
     type_display_from_word, type_display_word,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
+    CastConversionTargetFact, ConversionAttempt, ConversionAttemptFact, UnavailableConversionCode,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     GenericInstantiationFact, GenericInstantiationShape, INVALID_GENERIC_INSTANTIATION,
     INVALID_TRAIT_CONFORMANCE, InvalidTraitConformanceFact, InvalidTraitConformanceNames,
@@ -26,8 +33,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::generics
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::CapacityResourceFact;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::TYPE_MISMATCH;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
-    DraftLabel, DraftSubstitution, DraftType, GenericSubstitutionDiagnostic, LabelDraftMessage,
-    LabelMessageCode, SecondaryDiagnosticLabel, encode_label,
+    DraftLabel, DraftLabelType, DraftType, GenericSubstitutionDiagnostic, LabelDraftMessage,
+    LabelMessageCode, LabelTypeDetail, SecondaryDiagnosticLabel, encode_label,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::record::DiagnosticCode;
 use crate::compiler_frontend::compiler_messages::diagnostics::schema::{FactDescriptor, FamilyRow};
@@ -43,6 +50,22 @@ use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
+fn reason_codecs_reject_retired_trait_relationship_words() {
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::InvalidDeclarationCode;
+    use crate::compiler_frontend::compiler_messages::diagnostics::families::project_config::InvalidConfigCode;
+
+    for word in 2..=9 {
+        assert!(InvalidTraitConformanceFact::decode(&[word, 0, 0, 0]).is_none());
+    }
+    for word in 16..=19 {
+        assert_eq!(UnitFact::<InvalidDeclarationCode>::decode(&[word]), None);
+    }
+    for word in [8, 9] {
+        assert_eq!(UnitFact::<InvalidConfigCode>::decode(&[word]), None);
+    }
+}
+
+#[test]
 fn assignment_reason_codec_rejects_retired_and_unknown_words() {
     use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::AssignmentTargetReasonFact;
 
@@ -50,6 +73,66 @@ fn assignment_reason_codec_rejects_retired_and_unknown_words() {
         assert_eq!(AssignmentTargetReasonFact::decode(&[word]), None);
     }
 }
+#[test]
+fn conversion_target_words_only_name_core_target_rows() {
+    let mut words = [0];
+    for row in BUILTIN_CAST_TRAIT_ROWS {
+        CastConversionTargetFact::encode(&row.target, &mut words).expect("core target encodes");
+        assert_eq!(CastConversionTargetFact::decode(&words), Some(row.target));
+    }
+
+    let fallible_row = BUILTIN_CAST_TRAIT_ROWS
+        .iter()
+        .position(|row| row.fallibility == BuiltinCastFallibility::Fallible)
+        .expect("the catalogue has a fallible conversion");
+    assert_eq!(
+        CastConversionTargetFact::decode(&[fallible_row as u32]),
+        None
+    );
+    assert_eq!(CastConversionTargetFact::decode(&[u32::MAX]), None);
+    assert_eq!(
+        CastConversionTargetFact::encode(&BuiltinCastTarget::Fixed(FixedScalar::Byte), &mut words),
+        Err(FactCapacityError),
+    );
+}
+
+#[test]
+fn conversion_request_words_preserve_distinct_request_and_candidate_contracts() {
+    use BuiltinCastFallibility::{Fallible, Infallible};
+    use UnavailableConversionCode::{ErrorType, Missing, Opposite};
+
+    let missing = ConversionAttempt {
+        reason: Missing,
+        requested: Some(Fallible),
+        candidate: None,
+    };
+    let near = ConversionAttempt {
+        reason: ErrorType,
+        requested: None,
+        candidate: Some(Fallible),
+    };
+    let opposite = ConversionAttempt {
+        reason: Opposite,
+        requested: Some(Infallible),
+        candidate: Some(Fallible),
+    };
+    let mut words = [0];
+    for attempt in [missing, near, opposite] {
+        ConversionAttemptFact::encode(&attempt, &mut words).expect("request encodes");
+        assert_eq!(ConversionAttemptFact::decode(&words), Some(attempt));
+    }
+
+    let opposite_word = words[0];
+    for invalid in [
+        opposite_word & !0b11, // An opposite contract requires a specific request.
+        (opposite_word & !0b11) | Fallible.code(), // The contracts cannot be the same.
+        opposite_word | 0b11,  // Reserved requested fallibility.
+        opposite_word | (1 << 31), // Reserved reason bits.
+    ] {
+        assert_eq!(ConversionAttemptFact::decode(&[invalid]), None);
+    }
+}
+
 #[test]
 fn token_fact_round_trips_static_and_string_tokens() {
     let mut words = [0u32; 2];
@@ -285,7 +368,7 @@ fn secondary_label_rejects_a_data_index_beyond_24_bits() {
         SecondaryDiagnosticLabel::pack(None, LabelMessageCode::CONFIG_INPUT_ORIGIN, 1 << 24);
 }
 
-fn encode(message: LabelDraftMessage) -> (DraftLabel, Vec<DraftSubstitution>) {
+fn encode(message: LabelDraftMessage<'_>) -> (DraftLabel, Vec<DraftLabelType>) {
     let mut substitutions = Vec::new();
     let label = encode_label(Some(exact_span(1, 2)), Some(message), &mut substitutions)
         .expect("a small label always encodes");
@@ -464,6 +547,17 @@ fn every_label_message_maps_to_its_code() {
             LabelMessageCode::RECEIVER_METHOD_SITE,
         ),
         (
+            LabelDraftMessage::CommonFieldSite,
+            LabelMessageCode::COMMON_FIELD_SITE,
+        ),
+        (
+            LabelDraftMessage::ReceiverLimitRequirement {
+                trait_name: name,
+                requirement_name: StringId::from_index(2),
+            },
+            LabelMessageCode::RECEIVER_LIMIT_REQUIREMENT,
+        ),
+        (
             LabelDraftMessage::EarlierSlotValue,
             LabelMessageCode::EARLIER_SLOT_VALUE,
         ),
@@ -583,9 +677,9 @@ fn config_origin_label_stores_its_string_index() {
 
 #[test]
 fn generic_substitution_labels_append_pending_entries() {
-    let mut substitutions = vec![DraftSubstitution {
-        parameter: 0,
-        concrete: DraftType::Captured(1),
+    let mut substitutions = vec![DraftLabelType {
+        detail: LabelTypeDetail::GenericParameter(0),
+        type_word: DraftType::Captured(1),
     }];
     let message = LabelDraftMessage::GenericInstantiationSubstitutions {
         substitutions: vec![
@@ -604,9 +698,12 @@ fn generic_substitution_labels_append_pending_entries() {
     assert_eq!(label.data, [1, 2]);
     assert_eq!(label.pending_types, 0);
     assert_eq!(substitutions.len(), 3);
-    assert_eq!(substitutions[1].parameter, 5);
-    assert_eq!(substitutions[1].concrete, DraftType::Pending(7));
-    assert_eq!(substitutions[2].concrete, DraftType::Pending(8));
+    assert_eq!(
+        substitutions[1].detail,
+        LabelTypeDetail::GenericParameter(5)
+    );
+    assert_eq!(substitutions[1].type_word, DraftType::Pending(7));
+    assert_eq!(substitutions[2].type_word, DraftType::Pending(8));
 }
 
 #[test]
@@ -897,7 +994,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
     let target_name = StringId::from_index(20);
     let trait_name = StringId::from_index(21);
     let requirement_name = StringId::from_index(22);
-    let incompatible_trait_name = StringId::from_index(23);
+
     type Case = (
         Shape<TypeId>,
         Shape<TypeDisplayId>,
@@ -907,103 +1004,45 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
     );
     let cases: Vec<Case> = vec![
         (
-            Shape::AliasTarget,
-            Shape::AliasTarget,
-            vec![target_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
-            Shape::NonCanonicalTarget,
-            Shape::NonCanonicalTarget,
-            vec![target_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::NonlocalSourceTarget,
-            Shape::NonlocalSourceTarget,
-            vec![target_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
-            Shape::BuiltinTarget,
-            Shape::BuiltinTarget,
-            vec![target_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
-            Shape::ExternalOpaqueTarget,
-            Shape::ExternalOpaqueTarget,
-            vec![target_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::DuplicateCanonicalEvidence,
-            Shape::DuplicateCanonicalEvidence,
-            vec![target_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
-            Shape::BuiltinEvidenceOverride,
-            Shape::BuiltinEvidenceOverride,
-            vec![target_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: None,
-                trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::IncompatibleTraitEvidence,
-            Shape::IncompatibleTraitEvidence,
-            vec![target_name, incompatible_trait_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: Some(incompatible_trait_name),
-                trait_name: Some(trait_name),
-            },
-            0,
-        ),
-        (
             Shape::MissingMethod,
             Shape::MissingMethod,
             vec![target_name, requirement_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: None,
             },
             0,
+        ),
+        (
+            Shape::MethodInsteadOfField {
+                receiver_type: TypeId(39),
+            },
+            Shape::MethodInsteadOfField {
+                receiver_type: TypeDisplayId::from_index(39).expect("display id fits"),
+            },
+            vec![target_name, requirement_name, trait_name],
+            InvalidTraitConformanceNames {
+                target_name,
+                requirement_name,
+                trait_name: Some(trait_name),
+            },
+            0b0010,
+        ),
+        (
+            Shape::FieldInsteadOfMethod {
+                receiver_type: TypeId(40),
+            },
+            Shape::FieldInsteadOfMethod {
+                receiver_type: TypeDisplayId::from_index(40).expect("display id fits"),
+            },
+            vec![target_name, requirement_name, trait_name],
+            InvalidTraitConformanceNames {
+                target_name,
+                requirement_name,
+                trait_name: Some(trait_name),
+            },
+            0b0010,
         ),
         (
             Shape::ReceiverMutabilityMismatch,
@@ -1011,7 +1050,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name, trait_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: Some(trait_name),
             },
             0,
@@ -1028,7 +1067,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name, trait_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: Some(trait_name),
             },
             0,
@@ -1039,7 +1078,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: None,
             },
             0,
@@ -1058,10 +1097,29 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name, trait_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: Some(trait_name),
             },
             0b1100,
+        ),
+        (
+            Shape::FieldTypeMismatch {
+                receiver_type: TypeId(39),
+                expected_type: TypeId(40),
+                found_type: TypeId(41),
+            },
+            Shape::FieldTypeMismatch {
+                receiver_type: TypeDisplayId::from_index(39).expect("display id fits"),
+                expected_type: TypeDisplayId::from_index(40).expect("display id fits"),
+                found_type: TypeDisplayId::from_index(41).expect("display id fits"),
+            },
+            vec![target_name, requirement_name, trait_name],
+            InvalidTraitConformanceNames {
+                target_name,
+                requirement_name,
+                trait_name: Some(trait_name),
+            },
+            0b1110,
         ),
         (
             Shape::ReturnCountMismatch {
@@ -1075,7 +1133,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: None,
             },
             0,
@@ -1094,7 +1152,7 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name, trait_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: Some(trait_name),
             },
             0b1100,
@@ -1105,28 +1163,16 @@ fn invalid_trait_conformance_shapes_capture_only_their_type_words() {
             vec![target_name, requirement_name],
             InvalidTraitConformanceNames {
                 target_name,
-                reason_name: Some(requirement_name),
+                requirement_name,
                 trait_name: None,
-            },
-            0,
-        ),
-        (
-            Shape::InferredFailureInInfallibleCast,
-            Shape::InferredFailureInInfallibleCast,
-            vec![target_name, requirement_name, trait_name],
-            InvalidTraitConformanceNames {
-                target_name,
-                reason_name: Some(requirement_name),
-                trait_name: Some(trait_name),
             },
             0,
         ),
     ];
 
     for (shape, durable_shape, extra, expected_names, pending_mask) in cases {
-        let code = shape.code();
         assert_eq!(
-            decode_invalid_trait_conformance_names(code, &extra),
+            decode_invalid_trait_conformance_names(&extra),
             Some(expected_names)
         );
         assert_eq!(

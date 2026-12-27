@@ -185,7 +185,10 @@ impl FreezeRemap {
             ExpressionOp::Constant(_)
             | ExpressionOp::Reference(_)
             | ExpressionOp::Closure(_)
-            | ExpressionOp::FieldAccess { .. }
+            | ExpressionOp::FieldAccess {
+                common_index: Some(_),
+                ..
+            }
             | ExpressionOp::LogicalNot { .. }
             | ExpressionOp::LogicalBinary { .. }
             | ExpressionOp::PropagateOption { .. }
@@ -193,6 +196,13 @@ impl FreezeRemap {
             ExpressionOp::PendingDefault(_) => {
                 return Err(invariant(
                     "pending field default reached completed AST freeze",
+                ));
+            }
+            ExpressionOp::FieldAccess {
+                common_index: None, ..
+            } => {
+                return Err(invariant(
+                    "symbolic field read reached completed AST freeze",
                 ));
             }
             ExpressionOp::Copy(id) => self.select_place(storage, id)?,
@@ -368,8 +378,19 @@ impl FreezeRemap {
             value.value = self.expression(value.value)?;
         });
         selected!(projections, value, {
-            if let PlaceProjection::Index { index, .. } = value {
-                *index = self.expression(*index)?;
+            match value {
+                PlaceProjection::Index { index, .. } => *index = self.expression(*index)?,
+                PlaceProjection::Field {
+                    common_index: Some(_),
+                    ..
+                } => {}
+                PlaceProjection::Field {
+                    common_index: None, ..
+                } => {
+                    return Err(invariant(
+                        "symbolic field place reached completed AST freeze",
+                    ));
+                }
             }
         });
         selected!(value_blocks, value, {

@@ -1,0 +1,7 @@
+$export
+ITEM_ARRAY = {
+    items {This -> [2 I32]},
+}
+
+$export
+Box type Item is ITEM_ARRAY = (item Item)

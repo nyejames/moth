@@ -1,0 +1,11 @@
+Count type T = (value U8, tag T)
+
+to_u8 type T {
+    this Count of T -> U8
+:
+    return this.value + this.value
+}
+
+count Count of Bool = Count(200, true)
+$runtime
+[:uncast count [count.value], tagged [count.tag]]

@@ -162,7 +162,7 @@ Separate four consumer lanes:
 | `PublicSemanticInterface` | Complete canonical facts visible to semantic consumers, defined under `Public semantic interfaces`. |
 | `ModuleExecutable` | Module-local `TypeEnvironment`, validated HIR, borrow facts and local lifetime/escape facts, plus optional canonical integer proofs paired with the executable. |
 | `ModuleLinkFacts` | Backend-neutral per-function facts and generated materialisation requests, defined under `Per-function link facts`. |
-| `ModuleCompilerMetadata` | Dormant entry-root activity, folded fragments with body or builder-slot destinations and runtime insertion indexes, documentation/API-index data, semantic resource origins and non-executable uses, site-root use. |
+| `ModuleCompilerMetadata` | Dormant entry-root activity, folded fragments with body or builder-slot destinations and runtime insertion indexes, documentation/API-index data, semantic resource origins and non-executable uses, site-root use and compiler-owned generic materialisation context. |
 
 The local lanes share a publication lifetime. Other modules consume the public interface rather than donor-local semantic state. Linkers and lowerers may consume the validated executable and link lanes through explicit handoffs. Retained compact identities remain paired with their lookup context.
 
@@ -364,9 +364,8 @@ A public interface contains the complete semantic facts observable by consumers:
 - for open wrappers, the stable output type, one receiving mode and canonical type per slot key, completed defaults, slot predicates and portable composition data
 - for stored inserts, whether the operand is a colon body or one whole value, with the whole value's type
 - ordered common fields, variants and payload fields with completed typed defaults and the transitive reachable hidden-type closure
-- generic templates, bounds and required evidence
-- exported trait requirements, public member surfaces and stable selections for generated calls
-- receiver surfaces and visible methods
+- generic parameter slots and their resolved limits, including the required trait surfaces even when the importer does not bind the trait name
+- exported trait requirements and value-carried receiver surfaces with stable callable origins
 - parameter access modes and callback contracts, including nested receiving signatures, invocation names and completed defaults, canonical input and return contracts and declared retention destinations
 - whole callable return contracts, including Never, distinct from ordinary success and error slots
 - mutation, optional-transfer eligibility and effects
@@ -396,7 +395,7 @@ Public closure and interface fingerprints include a wrapper's output and slot ty
 
 A named Custom Type may expose its declaration-owned anonymous descendants transitively. An exported anonymous constant may expose its literal-owned hidden closure. Interfaces publish the reachable definitions, callback signatures and completed defaults once under their original canonical origins. Importers intern that closure into consumer-local handles without re-inferring shapes or creating another identity for a re-export.
 
-These permissions do not expose an unrelated private named type, private trait/evidence identity, private receiver surface or project-context fact prohibited by package policy. A hidden child can be projected locally after its named owner crosses an ordinary call or module boundary. It gains no standalone authored signature, alias, conformance or arbitrary generic-argument spelling.
+These permissions do not expose an unrelated private named type, a private receiver surface or a project-context fact prohibited by package policy. An exported signature cannot expose a private trait. Private declarations needed to instantiate a generic body belong to compiler-owned materialisation context, not the public interface. A hidden child can be projected locally after its named owner crosses an ordinary call or module boundary. It gains no standalone authored signature, alias, conformance or arbitrary generic-argument spelling.
 
 The compiler records project provenance through folded values, compile-time-derived implementation facts and source/generated call edges. The build system owns external-package eligibility, including rejection when an exported function reaches a private project-dependent helper. Implementation-only dependence is not an escape from that policy.
 
@@ -438,13 +437,13 @@ Resource bytes and rendered URLs are not semantic-origin identity. `docs/build-s
 
 Concrete generic functions live in generated sidecars owned by the consuming project or package boundary. Base module artefacts remain immutable.
 
-A request key contains the stable generic declaration, canonical concrete type identities and required evidence identities. The declaring module validates and publishes its immutable generic template and retained materialisation context. A consumer emits durable requests only from its active specialised AST.
+A request key contains the stable generic declaration, ordered canonical concrete types and required evidence identities. Each evidence identity pairs the full applied type with the canonical trait identity. The key identifies the demand, not the selected members. The requester retains those selections in its materialisation preparation. The declaring module publishes its validated generic template and the context needed to instantiate it. A consumer emits durable requests only from its active specialised AST.
 
 The compiler canonicalises and deduplicates requests against an immutable view of published instances and work completed within its transaction. It owns materialisation, HIR validation, borrow analysis, lifetime/escape analysis, call-summary installation and semantic convergence. The build system owns the published set, sidecar storage, placement, reuse and atomic publication with the requesting module.
 
 Each sidecar owns its concrete HIR, generated-local type environment or immutable canonical-to-local delta, borrow/lifetime facts, complete effect summaries, link facts, fingerprints and its own canonical numeric proof table computed from that executable's validated HIR before publication. It neither borrows the requester's mutable type environment nor extends the declaring dependency artefact. Its generated key and compatibility use concrete canonical types, evidence and the applicable ABI/language version, never a pending numeric recipe or semantic profile.
 
-Nested requests, including cross-module and cross-package requests, converge inside the requesting compiler transaction using the declaring artefact's retained context. They never create another source-module job or alter provider-wave ordering. Build code does not filter requests later or rerun analyses to complete them.
+Nested requests, including cross-module and cross-package requests, converge inside the requesting compiler transaction using the requesting selections and the original declaring context. They never create another source-module job or alter provider-wave ordering. The compiler can materialise a selected generic method solely to verify an active guarantee. That body and any work needed only for its proof stay in the checking transaction. They do not become link dependencies or published sidecars. Build code does not filter requests later or rerun analyses to complete them.
 
 The module outcome contract governs generated failures. A diagnosis discards the transaction's unpublished module/generated result. Operational failures and compiler bugs follow their distinct lanes. Already published independent artefacts remain immutable.
 
@@ -830,7 +829,7 @@ Canonical numeric references own the full operator matrix. Each operation checks
 
 `$fast_math` selects the semantic arithmetic mode for resolved fixed-integer and binary-float operations. Resolution records `Ordinary` or `Fast` on the completed operation for its lexical scope. A resolved Dec domain always uses `Ordinary`. Mode selection changes neither operand typing nor operator eligibility, and it stays separate from failure delivery and optional proofs. See the [constraints reference](docs/directives/constraints.mtf) for source placement and guarantees and the [numeric backend contract](developer-docs/numeric-backend-contract/numeric-backend-contract.mtf) for operator and backend rules.
 
-A `must` constraint never selects a mode. The callable head or statement that requires it retains one authored span per constraint. Nested scopes inherit the fast mode but not the constraint, because verification checks each guarantee over the whole reach of the boundary that wrote it. A demanded trait requirement adds its guarantees to the selected method's own record, so the same boundary check proves them for every concrete instance. Public functions, methods and trait requirements publish their required guarantees without spans, as part of ordinary interface equality.
+A `must` constraint never selects a mode. The callable head or statement that requires it retains one authored span per constraint. Nested scopes inherit the fast mode but not the constraint, because verification checks each guarantee over the whole reach of the boundary that wrote it. A trait demand records separate obligations for its selected methods. It does not change the methods' declared contracts. The same verifier checks both sets against settled call summaries. Public functions, methods and trait requirements include their declared guarantees in ordinary interface equality, not their spans.
 
 Result-type resolution retains each completed operator's canonical result, source operand domains,
 conversion boundaries and failure decision. Folding and HIR consume those facts rather than
@@ -979,9 +978,13 @@ The declaring module proves a generic `-> !` body on its specialised template, w
 
 #### Traits, conformances and casts
 
-Headers retain ordered requirements. AST checks only demanded pairs of fully applied canonical types and resolved trait identities. Check eligibility before the limit. An empty limit requires no evidence. Numeric families use closed membership. For an ordinary trait, match common fields and accessible runtime methods or public builtin operations. Substitute direct `This` and compare exact types, access and whole returns including Never. Resolve named arguments against the requirement before routing by slot. Symbolic forwarding proves implication from declared members and guarantees using the same self type. Discharge executable obligations against settled summaries before publishing success. User traits may overlap freely.
+Headers retain ordered requirements. AST checks only demanded pairs of fully applied types and resolved traits. Check eligibility before the limit. An empty limit requires no evidence. Numeric families use closed membership. An ordinary trait matches common fields, runtime methods on the value-carried surface or public builtin operations. Substitute direct `This` and compare exact canonical types, access, ordered results and the final error channel. Never matches only Never. Preserve nested callback compatibility. Resolve named arguments against the requirement before routing by slot. Report a mismatch at the demand. User traits may overlap freely.
 
-The requester retains the stable mapping from each requirement to a canonical field, callable origin with receiver arguments or public builtin operation. Preserve nested forwarding and private definition context without exporting private names. Rebase selections with generated requests before releasing their source context. The builder and generated module never redo lookup. Lower only concrete projections, operations and calls, retaining their ordinary failure, provenance and access facts. No runtime trait evidence enters HIR.
+Validate each generic body against its declared limits, even if unused. Symbolic forwarding uses one declared limit that implies the full demand, comparing members and guarantees with the same self type. During materialisation, project the corresponding subset of the supplied selection. A stronger concrete implementation cannot justify a weaker declaration that fails to imply the demand.
+
+The requester captures each selection in its materialisation preparation before releasing the AST. A selected field uses its canonical owner and member identity. A method uses its callable origin and receiver arguments. A builtin uses the public operation and concrete receiver. The generated domain rebases these selections rather than searching its imports for substitutes. A missing member at the source demand is a source diagnostic. Loss of an already validated selection during rebasing is an internal failure.
+
+Use the original declaring context for private requirements and captured methods. Installing a private method by origin does not add it to the value-carried surface or make it eligible for an unrelated demand. The verifier checks required execution guarantees against settled summaries before publication. Lower concrete projections, operations and calls with ordinary access, failure and provenance. HIR carries no trait evidence and build code has no matcher.
 
 Cast evidence proves that an explicit source/target conversion is permitted. The sole source spelling is plain `cast expression`. Its target comes from an already concrete type at the immediate eligible typed receiver and never constrains the operand. The source resolves from its independent body-local constraints, including later eligible uses, or its default before AST classifies the exact source/target pair. The cast boundary blocks outer arithmetic receiving context, and a later use cannot invent a missing immediate target.
 

@@ -614,36 +614,32 @@ fn choice_variant_unknown_variant_no_suggestion_for_unrelated_name() {
 }
 
 #[test]
-fn unknown_type_name_non_annotation_sites_do_not_compare_builtins() {
+fn unknown_namespace_member_types_do_not_compare_builtins() {
     let mut string_table = StringTable::new();
     let misspelled = string_table.intern("Strng");
-    for site in [
-        UnknownTypeNameSite::NamespaceMember,
-        UnknownTypeNameSite::ConformanceTarget,
-    ] {
-        let compact = compact_bag_for_test(
-            DiagnosticBag::from(names_declarations::unknown_type_name(
-                misspelled,
-                site,
-                Vec::new(),
-                None,
-            )),
+    let site = UnknownTypeNameSite::NamespaceMember;
+    let compact = compact_bag_for_test(
+        DiagnosticBag::from(names_declarations::unknown_type_name(
+            misspelled,
+            site,
+            Vec::new(),
             None,
-        );
-        let view = compact.first().expect("unknown type diagnostic compacts");
-        assert!(view.family_view::<UnknownTypeNameView>().is_some());
-        let guidance =
-            terminal::format_guidance_view(view, DiagnosticRenderContext::new(&string_table));
-        let message = guidance
-            .iter()
-            .find(|line| line.contains("Unknown type name"))
-            .expect("unknown-type message");
-        assert_eq!(
-            message, "Unknown type name 'Strng'.",
-            "{site:?} must not compare builtin spellings"
-        );
-        assert!(!message.contains("Did you mean"));
-    }
+        )),
+        None,
+    );
+    let view = compact.first().expect("unknown type diagnostic compacts");
+    assert!(view.family_view::<UnknownTypeNameView>().is_some());
+    let guidance =
+        terminal::format_guidance_view(view, DiagnosticRenderContext::new(&string_table));
+    let message = guidance
+        .iter()
+        .find(|line| line.contains("Unknown type name"))
+        .expect("unknown-type message");
+    assert_eq!(
+        message, "Unknown type name 'Strng'.",
+        "{site:?} must not compare builtin spellings"
+    );
+    assert!(!message.contains("Did you mean"));
 }
 
 #[test]
@@ -1118,7 +1114,7 @@ fn syntax_renderers_keep_typed_prose_without_error_conversion() {
                 InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax,
                 None,
             ),
-            "Keyword 'must' cannot be used here.",
+            "Keyword 'must' cannot be used here. Use it to introduce an execution constraint on a function or statement.",
             "MustOutsideTraitSyntax",
         ),
         (

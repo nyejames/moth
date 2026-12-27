@@ -1,5 +1,19 @@
-@provider Label, outer
+@provider outer as render
 
-result = outer(Label("consumer"))
+Badge = (title String)
+
+display {
+    this Badge, left String, right String -> String
+:
+    return [:[left]forwarded [this.title][right]]
+}
+
+label {
+    this Badge -> String
+:
+    return [:public badge [this.title]]
+}
+
+result = render(Badge("consumer"))
 $runtime
 [:[result]]

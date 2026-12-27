@@ -4,10 +4,7 @@ entry = "."
 mode = "success"
 warnings = "forbid"
 
-[[backends.html.artifact_assertions]]
-path = "index.html"
-kind = "html"
-must_contain = ["trait_relation_facade_private_private_success result=ok"]
+rendered_output_exact = "trait_relation_facade_private_private_success result=ok"
 
 [backends.html_wasm]
 mode = "failure"

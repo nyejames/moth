@@ -3,17 +3,21 @@
 //! WHAT: a draft label carries its span, a message code and two data words. Type words among those data words
 //! stay pending until `DiagnosticDraft::capture_types` rewrites them to display IDs. Compaction packs each label
 //! into one word, with an optional row in `label_data` for the codes that carry data.
-//! WHY: `LabelDraftMessage` carries label inputs, with substitution entries stored in the draft's
+//! WHY: `LabelDraftMessage` carries label inputs, with variable type lists stored in the draft's
 //! extra part until compaction moves them into the store.
 
 use super::facts::{
     FactCapacityError, IdRemap, pending_type_word, string_word, type_display_from_word,
 };
+use super::families::calls_data::{cast_method_from_word, cast_method_word};
 use super::foreign::SiteRef;
 use super::store::DiagnosticStore;
+use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
+use crate::compiler_frontend::builtins::casts::traits::{BUILTIN_CAST_TRAIT_ROWS, CoreCastTrait};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId;
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
@@ -28,8 +32,8 @@ pub(crate) struct GenericSubstitutionDiagnostic {
 /// A secondary label message supplied to a compact diagnostic draft.
 ///
 /// A primary label reuses these messages; its span is the record's primary span.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LabelDraftMessage {
+#[derive(Clone, Debug)]
+pub(crate) enum LabelDraftMessage<'a> {
     PreviousDeclaration,
     ExpectedTypeOrigin,
     FoundTypeOrigin,
@@ -50,6 +54,21 @@ pub(crate) enum LabelDraftMessage {
     },
     TraitRequirementSite,
     ReceiverMethodSite,
+    CommonFieldSite,
+    ReceiverLimitRequirement {
+        trait_name: StringId,
+        requirement_name: StringId,
+    },
+    ConversionMethod {
+        method: CoreCastTrait,
+        receiver_type: Option<TypeId>,
+    },
+    ConversionCandidate {
+        method: CoreCastTrait,
+        receiver_type: TypeId,
+        evaluation: CallableEvaluation,
+        signature: &'a FunctionSignature,
+    },
     EarlierDirective,
     EarlierSectionMarker,
     ConstCallSite,
@@ -92,6 +111,7 @@ pub(crate) enum LabelDraftMessage {
     ConformanceConstraint,
     /// The trait's own `must` for the guarantee a conformance requires.
     TraitConstraint,
+    ConstraintDemand,
     /// A closure that fails a guarantee it owes.
     ClosureConstraint,
     /// The callback parameter's own `must` for a guarantee a callback owes.
@@ -122,6 +142,11 @@ impl LabelMessageCode {
     pub(super) const CALLBACK_CONSTRAINT: Self = Self(59);
     pub(super) const CAPTURED_VALUE_DECLARED: Self = Self(60);
     pub(super) const UNNAMED_CALLBACK_INPUT: Self = Self(61);
+    pub(super) const CONVERSION_METHOD: Self = Self(62);
+    pub(super) const CONVERSION_CANDIDATE: Self = Self(63);
+    pub(super) const CONSTRAINT_DEMAND: Self = Self(64);
+    pub(super) const COMMON_FIELD_SITE: Self = Self(65);
+    pub(super) const RECEIVER_LIMIT_REQUIREMENT: Self = Self(66);
     pub(super) const CONFLICTING_ACCESS: Self = Self(2);
     #[cfg(test)]
     pub(super) const VALUE_MOVED_HERE: Self = Self(3);
@@ -166,14 +191,30 @@ impl LabelMessageCode {
     pub(super) const EXPECTED_TYPE_ORIGIN: Self = Self(50);
     pub(super) const FOUND_TYPE_ORIGIN: Self = Self(51);
 
-    /// Whether the label keeps a row in `label_data`. Config origin, substitutions, typed failure producers
-    /// and write-back origins carry data; the rest never read the row.
+    /// Whether the label keeps a row in `label_data`.
     pub(super) const fn carries_data(self) -> bool {
-        matches!(self.0, 4 | 8 | 11 | 15)
+        matches!(
+            self,
+            Self::CONFIG_INPUT_ORIGIN
+                | Self::RECEIVER_LIMIT_REQUIREMENT
+                | Self::GENERIC_INSTANTIATION_SUBSTITUTIONS
+                | Self::TYPED_FAILURE_PRODUCER
+                | Self::BUILTIN_WRITE_BACK_ORIGIN
+                | Self::CONVERSION_METHOD
+                | Self::CONVERSION_CANDIDATE
+        )
     }
 
-    /// Whether every family accepts the label, whatever its row declares. The generic instantiation labels are
-    /// appended to any diagnostic, and a message-less label carries no role of its own.
+    /// Whether the data row names a range into the shared label type arena.
+    pub(super) fn carries_type_list(self) -> bool {
+        matches!(
+            self,
+            Self::GENERIC_INSTANTIATION_SUBSTITUTIONS | Self::CONVERSION_CANDIDATE
+        )
+    }
+
+    /// Generic instantiation and receiver-limit context can accompany any nested diagnostic.
+    /// A message-less label carries no role of its own.
     pub(super) fn is_universal(self) -> bool {
         matches!(
             self,
@@ -182,6 +223,8 @@ impl LabelMessageCode {
                 | Self::GENERIC_INSTANTIATION_DECLARATION_SITE
                 | Self::GENERIC_INSTANTIATION_SUBSTITUTIONS
                 | Self::CONST_CALL_SITE
+                | Self::RECEIVER_METHOD_SITE
+                | Self::RECEIVER_LIMIT_REQUIREMENT
         )
     }
 
@@ -216,6 +259,10 @@ impl LabelMessageCode {
             Self::BUILTIN_FAILURE_ORIGIN => "BUILTIN_FAILURE_ORIGIN",
             Self::BUILTIN_WRITE_BACK_ORIGIN => "BUILTIN_WRITE_BACK_ORIGIN",
             Self::RECEIVER_METHOD_SITE => "RECEIVER_METHOD_SITE",
+            Self::COMMON_FIELD_SITE => "COMMON_FIELD_SITE",
+            Self::RECEIVER_LIMIT_REQUIREMENT => "RECEIVER_LIMIT_REQUIREMENT",
+            Self::CONVERSION_METHOD => "CONVERSION_METHOD",
+            Self::CONVERSION_CANDIDATE => "CONVERSION_CANDIDATE",
             Self::EARLIER_TEMPLATE_HEAD_ITEM => "EARLIER_TEMPLATE_HEAD_ITEM",
             Self::TEMPLATE_STARTS_HERE => "TEMPLATE_STARTS_HERE",
             Self::SLOT_LOOP_STARTS_HERE => "SLOT_LOOP_STARTS_HERE",
@@ -230,6 +277,7 @@ impl LabelMessageCode {
             Self::REQUIRED_CONSTRAINT => "REQUIRED_CONSTRAINT",
             Self::CONFORMANCE_CONSTRAINT => "CONFORMANCE_CONSTRAINT",
             Self::TRAIT_CONSTRAINT => "TRAIT_CONSTRAINT",
+            Self::CONSTRAINT_DEMAND => "CONSTRAINT_DEMAND",
             Self::CLOSURE_CONSTRAINT => "CLOSURE_CONSTRAINT",
             Self::CALLBACK_CONSTRAINT => "CALLBACK_CONSTRAINT",
             Self::UNNAMED_CALLBACK_INPUT => "UNNAMED_CALLBACK_INPUT",
@@ -266,11 +314,27 @@ pub(super) struct DraftLabel {
     pub(super) data: [u32; 2],
 }
 
-/// One entry of a generic substitution list. Entries live in the draft's extra part until compaction.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DraftSubstitution {
-    pub(super) parameter: u32,
-    pub(super) concrete: DraftType,
+/// One type in a variable label list. Only a substitution parameter names a string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DraftLabelType {
+    pub(super) detail: LabelTypeDetail,
+    pub(super) type_word: DraftType,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LabelTypeDetail {
+    GenericParameter(u32),
+    ConversionReceiver {
+        method: CoreCastTrait,
+        evaluation: CallableEvaluation,
+        mutable: bool,
+        never_returns: bool,
+    },
+    ConversionParameter {
+        mutable: bool,
+    },
+    ConversionSuccess,
+    ConversionError,
 }
 
 /// A type word inside a draft: a raw `TypeId` still to be captured, or a display word already captured.
@@ -280,26 +344,44 @@ pub(super) enum DraftType {
     Captured(u32),
 }
 
-/// A generic substitution as the store keeps it. `type_word` is a type display word.
+/// A compact label type. The enclosing label code determines how to interpret `detail`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct GenericSubstitutionRecord {
-    pub(super) parameter: u32,
-    pub(super) type_word: u32,
+pub(super) struct LabelTypeRecord {
+    detail: u32,
+    type_word: u32,
 }
 
 const _: () = assert!(
-    size_of::<GenericSubstitutionRecord>() == 8,
-    "generic substitutions are locked at 8 bytes"
+    size_of::<LabelTypeRecord>() == 8,
+    "label type entries are locked at 8 bytes"
 );
 
+// The receiver row combines a core cast catalogue index with three independent display flags.
+const RECEIVER_MUTABLE: u32 = 1;
+const RECEIVER_CONST: u32 = 2;
+const RECEIVER_NEVER: u32 = 4;
+const RECEIVER_FLAG_BITS: u32 = 3;
+const _: () = assert!(BUILTIN_CAST_TRAIT_ROWS.len() <= 1 << (u32::BITS - RECEIVER_FLAG_BITS));
+
+const SHARED_PARAMETER: u32 = 0;
+const MUTABLE_PARAMETER: u32 = 1;
+const SUCCESS_SLOT: u32 = 2;
+const ERROR_SLOT: u32 = 3;
+
+impl LabelTypeRecord {
+    fn type_id(self) -> TypeDisplayId {
+        type_display_from_word(self.type_word).expect("captured list types are display ids")
+    }
+}
+
 /// Encodes one compact-owned label message. A label without a message encodes as `NONE` and keeps its span.
-/// Substitution entries are appended to `substitutions`, the draft's arena.
+/// Variable type lists are appended to `label_types`, the draft's arena.
 ///
 /// The match is exhaustive on purpose: a new `LabelDraftMessage` variant must choose its code here.
 pub(super) fn encode_label(
     span: Option<SourceSpan>,
-    message: Option<LabelDraftMessage>,
-    substitutions: &mut Vec<DraftSubstitution>,
+    message: Option<LabelDraftMessage<'_>>,
+    label_types: &mut Vec<DraftLabelType>,
 ) -> Result<DraftLabel, FactCapacityError> {
     let plain = |code: LabelMessageCode| DraftLabel {
         span,
@@ -340,6 +422,47 @@ pub(super) fn encode_label(
         },
         LabelDraftMessage::TraitRequirementSite => plain(LabelMessageCode::TRAIT_REQUIREMENT_SITE),
         LabelDraftMessage::ReceiverMethodSite => plain(LabelMessageCode::RECEIVER_METHOD_SITE),
+        LabelDraftMessage::CommonFieldSite => plain(LabelMessageCode::COMMON_FIELD_SITE),
+        LabelDraftMessage::ReceiverLimitRequirement {
+            trait_name,
+            requirement_name,
+        } => DraftLabel {
+            data: [string_word(trait_name)?, string_word(requirement_name)?],
+            ..plain(LabelMessageCode::RECEIVER_LIMIT_REQUIREMENT)
+        },
+        LabelDraftMessage::ConversionMethod {
+            method,
+            receiver_type,
+        } => {
+            let type_mask = if receiver_type.is_some() { 0b10 } else { 0 };
+            DraftLabel {
+                data: [
+                    cast_method_word(method),
+                    receiver_type
+                        .map(pending_type_word)
+                        .transpose()?
+                        .unwrap_or(0),
+                ],
+                type_words: type_mask,
+                pending_types: type_mask,
+                ..plain(LabelMessageCode::CONVERSION_METHOD)
+            }
+        }
+        LabelDraftMessage::ConversionCandidate {
+            method,
+            receiver_type,
+            evaluation,
+            signature,
+        } => DraftLabel {
+            data: encode_conversion_candidate(
+                label_types,
+                method,
+                receiver_type,
+                evaluation,
+                signature,
+            )?,
+            ..plain(LabelMessageCode::CONVERSION_CANDIDATE)
+        },
         LabelDraftMessage::EarlierDirective => plain(LabelMessageCode::EARLIER_DIRECTIVE),
         LabelDraftMessage::EarlierSectionMarker => plain(LabelMessageCode::EARLIER_SECTION_MARKER),
         LabelDraftMessage::DependencyCycleParticipant => {
@@ -386,13 +509,13 @@ pub(super) fn encode_label(
         LabelDraftMessage::GenericInstantiationSubstitutions {
             substitutions: entries,
         } => {
-            let start = word_index(substitutions.len())?;
+            let start = word_index(label_types.len())?;
             let len = word_index(entries.len())?;
             for entry in entries {
-                substitutions.push(DraftSubstitution {
-                    parameter: string_word(entry.parameter_name)?,
-                    concrete: DraftType::Pending(pending_type_word(entry.concrete_type_id)?),
-                });
+                label_types.push(DraftLabelType::pending(
+                    LabelTypeDetail::GenericParameter(string_word(entry.parameter_name)?),
+                    entry.concrete_type_id,
+                )?);
             }
             DraftLabel {
                 data: [start, len],
@@ -425,6 +548,7 @@ pub(super) fn encode_label(
         LabelDraftMessage::RequiredConstraint => plain(LabelMessageCode::REQUIRED_CONSTRAINT),
         LabelDraftMessage::ConformanceConstraint => plain(LabelMessageCode::CONFORMANCE_CONSTRAINT),
         LabelDraftMessage::TraitConstraint => plain(LabelMessageCode::TRAIT_CONSTRAINT),
+        LabelDraftMessage::ConstraintDemand => plain(LabelMessageCode::CONSTRAINT_DEMAND),
         LabelDraftMessage::ClosureConstraint => plain(LabelMessageCode::CLOSURE_CONSTRAINT),
         LabelDraftMessage::CallbackConstraint => plain(LabelMessageCode::CALLBACK_CONSTRAINT),
         LabelDraftMessage::UnnamedCallbackInput => plain(LabelMessageCode::UNNAMED_CALLBACK_INPUT),
@@ -454,6 +578,55 @@ fn origin_from_code(word: u32) -> Option<BuildConfigValueOrigin> {
         4 => Some(BuildConfigValueOrigin::DeclarationDefault),
         _ => None,
     }
+}
+
+fn encode_conversion_candidate(
+    label_types: &mut Vec<DraftLabelType>,
+    method: CoreCastTrait,
+    receiver_type: TypeId,
+    evaluation: CallableEvaluation,
+    signature: &FunctionSignature,
+) -> Result<[u32; 2], FactCapacityError> {
+    let Some((receiver, parameters)) = signature.parameters.split_first() else {
+        crate::compiler_bug!(
+            CompilerStage::DiagnosticReporting,
+            "a conversion candidate must have a receiver"
+        );
+    };
+    let returns = signature.return_contract.ordinary();
+    let start = label_types.len();
+    label_types.push(DraftLabelType::pending(
+        LabelTypeDetail::ConversionReceiver {
+            method,
+            evaluation,
+            mutable: receiver.value_mode.is_mutable(),
+            never_returns: returns.is_none(),
+        },
+        receiver_type,
+    )?);
+    for parameter in parameters {
+        label_types.push(DraftLabelType::pending(
+            LabelTypeDetail::ConversionParameter {
+                mutable: parameter.value_mode.is_mutable(),
+            },
+            parameter.type_id,
+        )?);
+    }
+    if let Some(returns) = returns {
+        for &type_id in returns.success() {
+            label_types.push(DraftLabelType::pending(
+                LabelTypeDetail::ConversionSuccess,
+                type_id,
+            )?);
+        }
+        if let Some(error) = returns.error() {
+            label_types.push(DraftLabelType::pending(
+                LabelTypeDetail::ConversionError,
+                error,
+            )?);
+        }
+    }
+    Ok([word_index(start)?, word_index(label_types.len() - start)?])
 }
 
 /// A draft-local index or count as a word. Counts beyond `u32::MAX` cannot be stored.
@@ -513,6 +686,11 @@ impl LabelWord {
         let type_word = |word: u32| {
             type_display_from_word(word).expect("captured label type words are display ids")
         };
+        let type_list = || {
+            let [start, len] = row();
+            let start = start as usize;
+            &store.substitutions[start..start + len as usize]
+        };
 
         match self.message_code() {
             LabelMessageCode::NONE => DurableLabelMessage::None,
@@ -550,10 +728,8 @@ impl LabelWord {
                 DurableLabelMessage::GenericInstantiationDeclarationSite
             }
             LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS => {
-                let [start, len] = row();
-                let start = start as usize;
                 DurableLabelMessage::GenericInstantiationSubstitutions(GenericSubstitutions {
-                    records: &store.substitutions[start..start + len as usize],
+                    records: type_list(),
                 })
             }
             LabelMessageCode::GENERIC_INFERENCE_PREVIOUS_EVIDENCE => {
@@ -580,6 +756,25 @@ impl LabelWord {
                 }
             }
             LabelMessageCode::RECEIVER_METHOD_SITE => DurableLabelMessage::ReceiverMethodSite,
+            LabelMessageCode::COMMON_FIELD_SITE => DurableLabelMessage::CommonFieldSite,
+            LabelMessageCode::RECEIVER_LIMIT_REQUIREMENT => {
+                let [trait_name, requirement_name] = row();
+                DurableLabelMessage::ReceiverLimitRequirement {
+                    trait_name: StringId::from_index(trait_name),
+                    requirement_name: StringId::from_index(requirement_name),
+                }
+            }
+            LabelMessageCode::CONVERSION_METHOD => {
+                let [method, receiver_type] = row();
+                DurableLabelMessage::ConversionMethod {
+                    method: cast_method_from_word(method)
+                        .expect("conversion labels name a core cast catalogue row"),
+                    receiver_type: (receiver_type != 0).then(|| type_word(receiver_type)),
+                }
+            }
+            LabelMessageCode::CONVERSION_CANDIDATE => DurableLabelMessage::ConversionCandidate(
+                ConversionCandidateSignature::decode(type_list()),
+            ),
             LabelMessageCode::EARLIER_DIRECTIVE => DurableLabelMessage::EarlierDirective,
             LabelMessageCode::EARLIER_SECTION_MARKER => DurableLabelMessage::EarlierSectionMarker,
             LabelMessageCode::CONST_CALL_SITE => DurableLabelMessage::ConstCallSite,
@@ -613,6 +808,7 @@ impl LabelWord {
             LabelMessageCode::REQUIRED_CONSTRAINT => DurableLabelMessage::RequiredConstraint,
             LabelMessageCode::CONFORMANCE_CONSTRAINT => DurableLabelMessage::ConformanceConstraint,
             LabelMessageCode::TRAIT_CONSTRAINT => DurableLabelMessage::TraitConstraint,
+            LabelMessageCode::CONSTRAINT_DEMAND => DurableLabelMessage::ConstraintDemand,
             LabelMessageCode::CLOSURE_CONSTRAINT => DurableLabelMessage::ClosureConstraint,
             LabelMessageCode::CALLBACK_CONSTRAINT => DurableLabelMessage::CallbackConstraint,
             LabelMessageCode::UNNAMED_CALLBACK_INPUT => DurableLabelMessage::UnnamedCallbackInput,
@@ -691,6 +887,16 @@ pub(crate) enum DurableLabelMessage<'a> {
     },
     TraitRequirementSite,
     ReceiverMethodSite,
+    CommonFieldSite,
+    ReceiverLimitRequirement {
+        trait_name: StringId,
+        requirement_name: StringId,
+    },
+    ConversionMethod {
+        method: CoreCastTrait,
+        receiver_type: Option<TypeDisplayId>,
+    },
+    ConversionCandidate(ConversionCandidateSignature<'a>),
     EarlierDirective,
     EarlierSectionMarker,
     ConstCallSite,
@@ -729,6 +935,7 @@ pub(crate) enum DurableLabelMessage<'a> {
     RequiredConstraint,
     ConformanceConstraint,
     TraitConstraint,
+    ConstraintDemand,
     ClosureConstraint,
     CallbackConstraint,
     UnnamedCallbackInput,
@@ -738,19 +945,77 @@ pub(crate) enum DurableLabelMessage<'a> {
     ConstraintCallHop,
 }
 
+/// The actual conversion signature at its related site, with every type captured in the report.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConversionCandidateSignature<'a> {
+    pub(crate) method: CoreCastTrait,
+    pub(crate) receiver_type: TypeDisplayId,
+    pub(crate) receiver_mutable: bool,
+    pub(crate) evaluation: CallableEvaluation,
+    pub(crate) never_returns: bool,
+    slots: &'a [LabelTypeRecord],
+}
+
+pub(crate) enum ConversionSignatureSlot {
+    Parameter {
+        type_id: TypeDisplayId,
+        mutable: bool,
+    },
+    Success(TypeDisplayId),
+    Error(TypeDisplayId),
+}
+
+impl<'a> ConversionCandidateSignature<'a> {
+    fn decode(records: &'a [LabelTypeRecord]) -> Self {
+        let (receiver, slots) = records
+            .split_first()
+            .expect("candidate signatures start with a receiver");
+        Self {
+            method: cast_method_from_word(receiver.detail >> RECEIVER_FLAG_BITS)
+                .expect("conversion labels name a core cast catalogue row"),
+            receiver_type: receiver.type_id(),
+            receiver_mutable: receiver.detail & RECEIVER_MUTABLE != 0,
+            evaluation: if receiver.detail & RECEIVER_CONST != 0 {
+                CallableEvaluation::Const
+            } else {
+                CallableEvaluation::Runtime
+            },
+            never_returns: receiver.detail & RECEIVER_NEVER != 0,
+            slots,
+        }
+    }
+
+    pub(crate) fn slots(self) -> impl Iterator<Item = ConversionSignatureSlot> + 'a {
+        self.slots.iter().map(|slot| {
+            let type_id = slot.type_id();
+            match slot.detail {
+                SHARED_PARAMETER | MUTABLE_PARAMETER => ConversionSignatureSlot::Parameter {
+                    type_id,
+                    mutable: slot.detail == MUTABLE_PARAMETER,
+                },
+                SUCCESS_SLOT => ConversionSignatureSlot::Success(type_id),
+                ERROR_SLOT => ConversionSignatureSlot::Error(type_id),
+                _ => crate::compiler_bug!(
+                    CompilerStage::DiagnosticReporting,
+                    "candidate signature lists contain only parameters and returns after the receiver"
+                ),
+            }
+        })
+    }
+}
+
 /// The generic substitutions of one label, borrowed from the store's substitution arena.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GenericSubstitutions<'a> {
-    records: &'a [GenericSubstitutionRecord],
+    records: &'a [LabelTypeRecord],
 }
 
 impl<'a> GenericSubstitutions<'a> {
     /// The substitutions in the order the label names them, with each concrete type decoded.
     pub(crate) fn iter(self) -> impl Iterator<Item = GenericSubstitution> + 'a {
         self.records.iter().map(|record| GenericSubstitution {
-            parameter: StringId::from_index(record.parameter),
-            concrete: type_display_from_word(record.type_word)
-                .expect("captured substitution type words are display ids"),
+            parameter: StringId::from_index(record.detail),
+            concrete: record.type_id(),
         })
     }
 }
@@ -773,19 +1038,68 @@ pub(crate) struct DurableLabel<'a> {
 }
 
 impl DraftLabel {
-    /// Rewrites the string word in `data[0]` of a config-origin label.
-    /// Type words stay pending, and substitution indices are not IDs.
+    /// Remaps names stored inline. Type words stay pending, and substitution indices are not IDs.
     pub(super) fn remap_ids(&mut self, remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
-        if self.message == LabelMessageCode::CONFIG_INPUT_ORIGIN {
-            remap.rewrite_string(&mut self.data[0])?;
+        match self.message {
+            LabelMessageCode::CONFIG_INPUT_ORIGIN => remap.rewrite_string(&mut self.data[0])?,
+            LabelMessageCode::RECEIVER_LIMIT_REQUIREMENT => {
+                remap.rewrite_string(&mut self.data[0])?;
+                remap.rewrite_string(&mut self.data[1])?;
+            }
+            _ => {}
         }
         Ok(())
     }
 }
 
-impl DraftSubstitution {
-    /// Rewrites the parameter name. The concrete type is a type word and is left as it is.
+impl DraftLabelType {
+    fn pending(detail: LabelTypeDetail, type_id: TypeId) -> Result<Self, FactCapacityError> {
+        Ok(Self {
+            detail,
+            type_word: DraftType::Pending(pending_type_word(type_id)?),
+        })
+    }
+
+    /// Only a generic substitution's parameter name is an identity word.
     pub(super) fn remap_ids(&mut self, remap: IdRemap<'_>) -> Result<(), FactCapacityError> {
-        remap.rewrite_string(&mut self.parameter)
+        if let LabelTypeDetail::GenericParameter(parameter) = &mut self.detail {
+            remap.rewrite_string(parameter)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn compact(self) -> LabelTypeRecord {
+        let DraftType::Captured(type_word) = self.type_word else {
+            crate::compiler_bug!(
+                CompilerStage::DiagnosticReporting,
+                "`assert_captured` runs before the write phase"
+            )
+        };
+        let detail = match self.detail {
+            LabelTypeDetail::GenericParameter(name) => name,
+            LabelTypeDetail::ConversionReceiver {
+                method,
+                evaluation,
+                mutable,
+                never_returns,
+            } => {
+                let mut detail = cast_method_word(method) << RECEIVER_FLAG_BITS;
+                if mutable {
+                    detail |= RECEIVER_MUTABLE;
+                }
+                if evaluation == CallableEvaluation::Const {
+                    detail |= RECEIVER_CONST;
+                }
+                if never_returns {
+                    detail |= RECEIVER_NEVER;
+                }
+                detail
+            }
+            LabelTypeDetail::ConversionParameter { mutable: false } => SHARED_PARAMETER,
+            LabelTypeDetail::ConversionParameter { mutable: true } => MUTABLE_PARAMETER,
+            LabelTypeDetail::ConversionSuccess => SUCCESS_SLOT,
+            LabelTypeDetail::ConversionError => ERROR_SLOT,
+        };
+        LabelTypeRecord { detail, type_word }
     }
 }

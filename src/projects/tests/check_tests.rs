@@ -2936,7 +2936,7 @@ fn eager_check_only_preparation_stops_at_stage0_before_the_project_cutoff() {
     .expect("should write two-limit config");
     fs::write(
         source_root.join("orphan_a.moth"),
-        "Error as I32\nCASTABLE_TO_I8 = {}\n",
+        "Error as I32\nCASTABLE_TO_I8 = { to_i8 {This -> I8} }\n",
     )
     .expect("should write first orphan source");
     fs::write(source_root.join("orphan_b.moth"), "Error as I32\n")

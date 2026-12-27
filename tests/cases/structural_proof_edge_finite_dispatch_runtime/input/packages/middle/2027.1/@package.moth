@@ -1,0 +1,8 @@
+@flow relay, Wrap
+@finish Done
+
+$export
+Middle type Value = (value Value)
+step type Value {this Middle of Value -> I32:
+    return relay(Done(Wrap(this.value)))
+}

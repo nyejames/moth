@@ -29,6 +29,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources,
 };
 use crate::compiler_frontend::ast::field_access::{RetainedTerminalCall, retained_terminal_call};
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::module_ast::scope_context::ScopeDeclarationRef;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -60,7 +61,7 @@ use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidAssignmentTargetReason,
     InvalidControlFlowStatementReason, InvalidMultiBindReason, TypeMismatchContext,
 };
-use crate::compiler_frontend::datatypes::CallableEvaluation;
+
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
@@ -946,30 +947,31 @@ fn retained_catch_slots(payload: &DeferredCatchHandler) -> MultiBindResult<Vec<M
 }
 
 /// Mirror the completed RHS check while parameter-dependent numeric arguments are still pending.
-/// Required source methods deliver their slots through the same owner as free const functions.
+/// A source method and a free function both publish ordered success slots.
 fn retained_bare_call_slots(
     terminal: RetainedTerminalCall<'_>,
     path_fork: &PathInternerFork,
 ) -> MultiBindResult<Vec<MultiBindSlot>> {
-    let method = match terminal {
+    match terminal {
         RetainedTerminalCall::Call(call) => {
             if let Some(diagnostic) = call.never_value_diagnostic(path_fork) {
                 return Err(diagnostic.into());
             }
-            match call {
-                DeferredCall::Receiver(method) => Some(method.as_ref()),
-                DeferredCall::Custom(_) | DeferredCall::GenericNominal(_) => {
-                    return Err(unsupported_multi_bind_rhs(call.call_span()));
-                }
-                _ => None,
+            if matches!(
+                call,
+                DeferredCall::Custom(_) | DeferredCall::GenericNominal(_)
+            ) {
+                return Err(unsupported_multi_bind_rhs(call.call_span()));
             }
         }
-        RetainedTerminalCall::Method(method) => Some(method),
-    };
-    if let Some(method) = method
-        && method.evaluation != CallableEvaluation::Const
-    {
-        return Err(unsupported_multi_bind_rhs(method.call_span));
+        RetainedTerminalCall::Method(method) if terminal.is_never() => {
+            return Err(super::never_call::NeverCall::used_as_value_diagnostic_for(
+                method.method_name,
+                method.call_span,
+            )
+            .into());
+        }
+        RetainedTerminalCall::Method(_) => {}
     }
     retained_call_slots(terminal)
 }
@@ -1006,7 +1008,7 @@ fn resolve_known_slot_types(
     type_interner: &mut AstTypeInterner<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
-    _path_fork: &PathInternerFork,
+    path_fork: &PathInternerFork,
 ) -> MultiBindResult<Vec<Option<TypeId>>> {
     let mut known = Vec::with_capacity(parsed_targets.len());
 
@@ -1017,6 +1019,7 @@ fn resolve_known_slot_types(
             type_interner,
             const_values,
             string_table,
+            path_fork,
         )?;
         if let Some(type_id) = explicit_type {
             known.push(Some(type_id));
@@ -1129,8 +1132,7 @@ fn resolve_generic_slot_type(
 /// Verify that the RHS expression belongs to a whitelisted multi-value-producing surface.
 fn classify_multi_bind_rhs(expression: ExpressionView<'_>) -> MultiBindResult<()> {
     match expression.operation() {
-        ExpressionOperationView::Call(_) => Ok(()),
-        operation if operation.source_const_call().is_some() => Ok(()),
+        ExpressionOperationView::Call(_) | ExpressionOperationView::MethodCall { .. } => Ok(()),
 
         ExpressionOperationView::ValueBlock(_) if expression.success_types().len() >= 2 => Ok(()),
         ExpressionOperationView::ValueBlock(_) => Err(calls_data::invalid_multi_bind(
@@ -1187,6 +1189,7 @@ fn resolve_multi_bind_targets(
             type_interner,
             const_values,
             string_table,
+            path_fork,
         )?);
     }
     register_generic_slot_receivers(
@@ -1628,6 +1631,7 @@ fn resolve_target_explicit_type(
     type_interner: &mut AstTypeInterner<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
 ) -> MultiBindResult<Option<TypeId>> {
     if target_syntax.type_annotation.eq(&ParsedTypeRef::Inferred) {
         return Ok(None);
@@ -1659,7 +1663,7 @@ fn resolve_target_explicit_type(
                     .as_ref()
                     .map(|fv| &fv.visible_namespace_records),
                 trait_environment: Some(context.trait_environment()),
-                trait_evidence_environment: Some(context.trait_evidence_environment()),
+                trait_evidence_environment: Some(BoundLookup::in_scope(context, path_fork)),
                 visible_trait_names: context
                     .file_visibility
                     .as_ref()

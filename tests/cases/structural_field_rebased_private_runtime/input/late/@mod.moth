@@ -1,0 +1,2 @@
+$export
+Post = (body String, title String)

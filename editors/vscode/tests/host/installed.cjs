@@ -52,21 +52,27 @@ function rangePair(range) {
 }
 
 async function testStructure(open) {
-    const source = await open("structure.moth", ["DISPLAY_TEXT = {", "    display {This -> String}", "}",
-        "run {:", "    $region region", "    {", "        message = [:-- {brace};", "            [name]", "        ]", "    }", "}", ""].join("\n"));
+    const source = await open("structure.moth", [
+        "DISPLAY_TEXT = {", "    must NOT_FAIL,", "    caption String,", "    display {This -> String},", "}",
+        "run {:", "    $region region", "    {", "        message = [:-- {brace};", "            [name]", "        ]", "    }", "}",
+        "scores [String -> I32] = [->]", "count = scores.length()", "",
+    ].join("\n"));
     const mtf = await open("structure.mtf", "😀 [$md:\r\n  [from item] [name]\r\n]\r\n");
     const objects = await open("structure.mon", "first = (\n  x = 1,\n), second = (\n  y = 2,\n)\n");
     const broken = await open("broken.mon", "bad = (\n    item = [\n        1,\n    ],\n");
     const fold = async document => (await commands.executeCommand("vscode.executeFoldingRangeProvider", document.uri))
         .map(({ start, end }) => [start, end]);
-    assert.deepEqual(await fold(source), [[0, 1], [3, 9], [5, 8], [6, 7]]);
+    assert.deepEqual(await fold(source), [[0, 3], [5, 11], [7, 10], [8, 9]]);
     assert.deepEqual(await fold(mtf), [[0, 1]]);
     assert.deepEqual(await fold(objects), [[0, 1], [2, 3]]);
     assert.deepEqual(await fold(broken), [[1, 2]]);
     const symbols = async document => commands.executeCommand("vscode.executeDocumentSymbolProvider", document.uri);
     const summarize = values => values.map(({ name, children }) => [name, summarize(children)]);
-    assert.deepEqual(summarize(await symbols(source)), [["DISPLAY_TEXT", [["display", []]]],
-        ["run", [["message", []]]]]);
+    const sourceSymbols = await symbols(source);
+    assert.deepEqual(summarize(sourceSymbols), [["DISPLAY_TEXT", [["caption", []], ["display", []]]],
+        ["run", [["message", []]]], ["scores", []], ["count", []]]);
+    assert.deepEqual(sourceSymbols[0].children.map(({ kind }) => kind), [vscode.SymbolKind.Field, vscode.SymbolKind.Method]);
+    expectToken(source, await semantic(source), "length", "method", "scores.");
     assert.deepEqual(summarize(await symbols(objects)), [["first", [["x", []]]], ["second", [["y", []]]]]);
     const [template] = await symbols(mtf);
     assert.equal(template.name, "$md");

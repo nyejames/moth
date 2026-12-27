@@ -1,0 +1,20 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0091"]
+message_contains = ["read"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+reason = "invalid_source_constraint.unavailable_callee_trap_evidence"
+count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/provider/@mod.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/provider/@mod.moth"
+line = 7

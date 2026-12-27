@@ -1,0 +1,7 @@
+@flow inspect, Box, relay
+@start Seed
+
+answer = inspect(Box(Seed("start")))
+relayed = relay(Seed(true))
+$runtime
+[:inspection=[answer]|[relayed]]

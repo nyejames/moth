@@ -10,6 +10,6 @@ word = [:w]
 run({: ~names.push("b")}) catch {}
 
 io.line([: keys
-    length=[table.length]
+    length=[table.length()]
     names=[names.length()]
 ])

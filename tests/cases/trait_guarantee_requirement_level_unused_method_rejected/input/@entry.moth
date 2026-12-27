@@ -21,6 +21,8 @@ halve {this Pair -> I32:
     return this.left // this.right
 }
 
-Pair must RATIO
+Holder type Item is RATIO = (value Item)
+
+use_ratio {value Holder of Pair -> I32: return value.value.left}
 
 io.line("unused")

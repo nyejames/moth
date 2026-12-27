@@ -1,0 +1,3 @@
+@model/multi Parcel
+
+CaptionParcel as Parcel of String, Bool

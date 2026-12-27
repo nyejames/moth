@@ -10,8 +10,12 @@
 //! The destination is seeded with unrelated names and paths before the source is merged in, so a skipped rewrite keeps a
 //! source ID that names something else and the comparison fails.
 
-use super::{TEST_LABEL_FAMILY, exact_span, identity};
+use super::{TEST_LABEL_FAMILY, exact_span, frozen_identity_context, identity, identity_for};
+use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::build_config::BuildConfigValueOrigin;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot::TypeDisplaySnapshot;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::type_display_snapshot_builder::TypeDisplaySnapshotBuilder;
@@ -22,7 +26,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::extras::{
     ExtraDataDraft, ExtraDataKind,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
-    self, InvalidCallShapeView, InvalidReceiverCallView,
+    self, ConversionMismatch, InvalidCallShapeView, InvalidReceiverCallView, NearConversion,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     self, CompileTimeEvaluationErrorView, non_exhaustive_match,
@@ -78,11 +82,13 @@ use crate::compiler_frontend::datatypes::display::TypeDisplayShape;
 use crate::compiler_frontend::datatypes::display::TypeDisplayView;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, builtin_type_ids};
+use crate::compiler_frontend::datatypes::{CallableEvaluation, FunctionReturnContract};
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, FrozenIdentityContext, SourceId};
 use crate::compiler_frontend::symbols::path_interner::{
     PathId, PathIdRemap, PathInternerBuilder, PathInternerFork, PathTable,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
+use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use std::sync::Arc;
 
@@ -222,21 +228,7 @@ fn assert_same_draft(remapped: &DiagnosticDraft, direct: &DiagnosticDraft) {
                     "the label data words match the destination build"
                 );
             }
-            assert_eq!(
-                left.substitutions.len(),
-                right.substitutions.len(),
-                "the substitution count matches"
-            );
-            for (left_sub, right_sub) in left.substitutions.iter().zip(&right.substitutions) {
-                assert_eq!(
-                    left_sub.parameter, right_sub.parameter,
-                    "the substitution parameter matches"
-                );
-                assert_eq!(
-                    left_sub.concrete, right_sub.concrete,
-                    "the substitution type matches"
-                );
-            }
+            assert_eq!(left.substitutions, right.substitutions);
             assert_eq!(
                 left.foreign_sites.len(),
                 right.foreign_sites.len(),
@@ -489,18 +481,22 @@ fn extra_string_ids_remap_to_destination_ids() {
     assert_eq!(extra_string_ids(&remapped), [dest_alpha, dest_beta]);
     assert_renders_like_direct(remapped, direct, &type_environment, context);
 
-    // Trait-conformance names are extra string IDs too. The reason's name is stored only when the reason has one.
+    // The target, requirement and trait names all share the diagnostic string domain.
     let mut remapped = invalid_trait_conformance(
         widget,
         Some(printable),
-        InvalidTraitConformanceReason::AliasTarget,
+        InvalidTraitConformanceReason::MissingMethod {
+            requirement_name: alpha,
+        },
         Some(exact_span(7, 3)),
     );
     remapped.remap_string_ids(&domain.string_remap);
     let direct = invalid_trait_conformance(
         dest_widget,
         Some(dest_printable),
-        InvalidTraitConformanceReason::AliasTarget,
+        InvalidTraitConformanceReason::MissingMethod {
+            requirement_name: dest_alpha,
+        },
         Some(exact_span(7, 3)),
     );
     assert_renders_like_direct(remapped, direct, &type_environment, context);
@@ -936,7 +932,9 @@ fn prepared_rebase_updates_payloads_labels_and_tokens() {
     let conformance = generics_traits_api::invalid_trait_conformance(
         alias,
         None,
-        InvalidTraitConformanceReason::AliasTarget,
+        InvalidTraitConformanceReason::MissingMethod {
+            requirement_name: name,
+        },
         Some(primary_span),
     )
     .with_label(
@@ -1008,7 +1006,7 @@ fn prepared_rebase_updates_payloads_labels_and_tokens() {
         .expect("trait-conformance family");
     assert!(matches!(
         conformance.shape,
-        InvalidTraitConformanceShape::AliasTarget
+        InvalidTraitConformanceShape::MissingMethod
     ));
     let target_name = conformance_view
         .string_ids()
@@ -1239,6 +1237,222 @@ fn prepared_rebase_updates_invalid_receiver_call_binding_name() {
 }
 
 #[test]
+fn prepared_conversion_diagnostics_rebase_types_but_keep_imported_method_owners() {
+    let mut local_table = StringTable::new();
+    let mut environment = TypeEnvironment::new();
+    let receiver = environment.register_synthetic_generic_parameter(local_table.intern("Label"));
+    let this_type = environment.register_synthetic_generic_parameter(local_table.intern("This"));
+    let item_name = local_table.intern("Item");
+    let item = environment.register_synthetic_generic_parameter(item_name);
+    let open_receiver = environment.intern_collection(item, None);
+    let fixed_parameter = environment.intern_collection(item, Some(3));
+    let parameter = environment.register_synthetic_generic_parameter(local_table.intern("Cause"));
+    let parse_error =
+        environment.register_synthetic_generic_parameter(local_table.intern("ParseError"));
+
+    // Source span words can collide in three domains; the related sites still own distinct contexts.
+    let span = exact_span(10, 5);
+    let infallible_context = frozen_identity_context();
+    let fallible_context = frozen_identity_context();
+    let fallible_owner = identity_for(&fallible_context);
+    let conflict = calls_data::conversion_conflict(
+        receiver,
+        BuiltinCastTarget::String,
+        true,
+        Some(span),
+        Some(span),
+        Some(span),
+    )
+    .with_label_frozen_identity_handle(0, identity_for(&infallible_context))
+    .with_label_frozen_identity_handle(1, fallible_owner.clone())
+    .with_primary_label(LabelDraftMessage::GenericInstantiationSubstitutions {
+        substitutions: vec![GenericSubstitutionDiagnostic {
+            parameter_name: item_name,
+            concrete_type_id: receiver,
+        }],
+    });
+
+    let input = |type_id, value_mode| FunctionParameter {
+        id: PathId::ROOT,
+        type_id,
+        value_mode,
+        default: None,
+        binding_span: None,
+        callback: None,
+    };
+    let shared = || input(open_receiver, ValueMode::ImmutableReference);
+    let signature = FunctionSignature {
+        parameters: vec![shared()],
+        return_contract: FunctionReturnContract::from_slots(
+            [builtin_type_ids::STRING],
+            Some(parameter),
+        ),
+    };
+    let const_signature = FunctionSignature {
+        parameters: vec![
+            shared(),
+            input(fixed_parameter, ValueMode::MutableReference),
+        ],
+        return_contract: FunctionReturnContract::from_slots([item, builtin_type_ids::STRING], None),
+    };
+    let never_signature = FunctionSignature {
+        parameters: vec![input(open_receiver, ValueMode::MutableReference)],
+        return_contract: FunctionReturnContract::Never,
+    };
+    let related = exact_span(18, 6);
+    let near = |fallibility, mismatch, evaluation, signature, method_site| {
+        calls_data::unavailable_conversion(
+            this_type,
+            BuiltinCastTarget::String,
+            Some(fallibility),
+            Some(NearConversion {
+                fallibility,
+                mismatch,
+                evaluation,
+                signature,
+                site: Some(method_site),
+            }),
+            Some(span),
+        )
+        // The caller's open receiver must keep [Item] even when the method's Item maps to [Item].
+        .with_display_substitutions(
+            [
+                (this_type, open_receiver),
+                (item, open_receiver),
+                (parameter, parse_error),
+            ]
+            .into_iter(),
+        )
+    };
+    let unavailable = near(
+        BuiltinCastFallibility::Fallible,
+        ConversionMismatch::ErrorType(Some(parameter)),
+        CallableEvaluation::Runtime,
+        &signature,
+        span,
+    )
+    .with_label_frozen_identity_handle(0, fallible_owner);
+    let const_candidate = near(
+        BuiltinCastFallibility::Infallible,
+        ConversionMismatch::Constant,
+        CallableEvaluation::Const,
+        &const_signature,
+        related,
+    );
+    let never = near(
+        BuiltinCastFallibility::Infallible,
+        ConversionMismatch::Access,
+        CallableEvaluation::Runtime,
+        &never_signature,
+        related,
+    );
+
+    let mut merged_table = StringTable::new();
+    merged_table.intern("unrelated name at the receiver's original string id");
+    let prepared = capture_rebased_batch(
+        vec![conflict, unavailable, const_candidate, never],
+        local_table,
+        &mut merged_table,
+        Some(&environment),
+        None,
+    );
+    drop(environment);
+    let failure = finish_prepared_batch(prepared, merged_table);
+    let mut diagnostics = diagnosed_reports(&failure).iter();
+
+    let (report, conflict) = diagnostics.next().expect("the applied conflict freezes");
+    let render_context = DiagnosticRenderContext::for_report(report);
+    assert_eq!(
+        conflict.reason_key(),
+        Some("conversion_conflict.application")
+    );
+    let mut labels = conflict.durable_labels();
+    for (owner, signature) in [
+        (&infallible_context, "`to_string {this Label -> String}`"),
+        (
+            &fallible_context,
+            "`try_to_string {this Label -> String, Error!}`",
+        ),
+    ] {
+        let label = labels.next().expect("both conflicting method sites freeze");
+        assert!(matches!(
+            label.site,
+            SiteRef::Foreign { span: related, context: Some(context), .. }
+                if related == span && std::ptr::eq(context, owner.as_ref())
+        ));
+        assert_eq!(
+            compact_label_message_text(label.message, conflict.types(), render_context).as_deref(),
+            Some(signature),
+        );
+    }
+
+    let (report, unavailable) = diagnostics.next().expect("the near match freezes");
+    assert_eq!(
+        unavailable.reason_key(),
+        Some("unavailable_conversion.error_type")
+    );
+    let render = unavailable
+        .family()
+        .render
+        .expect("conversion family renderer");
+    let payload = render(&unavailable, DiagnosticRenderContext::for_report(report));
+    assert_eq!(
+        payload.message,
+        "`[Item].try_to_string` returns `ParseError!`, but conversion to `String` requires `Error!`.",
+    );
+    assert!(payload.guidance[0].contains("`try_to_string {this [Item] -> String, Error!}`"));
+    let candidate = unavailable
+        .durable_labels()
+        .next()
+        .expect("the candidate site freezes");
+    assert!(matches!(
+        candidate.site,
+        SiteRef::Foreign { span: related, context: Some(context), .. }
+            if related == span && std::ptr::eq(context, fallible_context.as_ref())
+    ));
+    assert_eq!(
+        compact_label_message_text(
+            candidate.message,
+            unavailable.types(),
+            DiagnosticRenderContext::for_report(report),
+        )
+        .as_deref(),
+        Some("`try_to_string {this [Item] -> String, ParseError!}`"),
+    );
+
+    for (reason, actual) in [
+        (
+            "unavailable_conversion.constant",
+            "`to_string #{this [Item], ~[3 [Item]] -> [Item], String}`",
+        ),
+        (
+            "unavailable_conversion.access",
+            "`to_string {this ~[Item] -> !}`",
+        ),
+    ] {
+        let (report, unavailable) = diagnostics.next().expect("the local near match freezes");
+        assert_eq!(unavailable.reason_key(), Some(reason));
+        let render_context = DiagnosticRenderContext::for_report(report);
+        let render = unavailable
+            .family()
+            .render
+            .expect("conversion family renderer");
+        let payload = render(&unavailable, render_context);
+        assert!(payload.guidance[0].contains("`to_string {this [Item] -> String}`"));
+        let candidate = unavailable
+            .durable_labels()
+            .next()
+            .expect("the local candidate site freezes");
+        assert!(matches!(candidate.site, SiteRef::Local(span) if span == related));
+        assert_eq!(
+            compact_label_message_text(candidate.message, unavailable.types(), render_context)
+                .as_deref(),
+            Some(actual),
+        );
+    }
+}
+
+#[test]
 fn prepared_rebase_preserves_source_spans_and_strings() {
     let mut local_table = StringTable::new();
     let name = local_table.intern("Button");
@@ -1250,7 +1464,9 @@ fn prepared_rebase_preserves_source_spans_and_strings() {
     let draft = generics_traits_api::invalid_trait_conformance(
         name,
         None,
-        InvalidTraitConformanceReason::AliasTarget,
+        InvalidTraitConformanceReason::MissingMethod {
+            requirement_name: name,
+        },
         Some(primary),
     )
     .with_label(Some(related), Some(LabelDraftMessage::TraitRequirementSite));
@@ -1267,7 +1483,7 @@ fn prepared_rebase_preserves_source_spans_and_strings() {
         .expect("trait-conformance facts");
     assert!(matches!(
         conformance.shape,
-        InvalidTraitConformanceShape::AliasTarget
+        InvalidTraitConformanceShape::MissingMethod
     ));
     let target_name = view.string_ids().first().expect("trait target name");
     assert_eq!(report.context().strings().resolve(*target_name), "Button");

@@ -7,8 +7,7 @@
 use super::MemberStepContext;
 use super::ParsedBuiltinMemberCall;
 use super::builtin_call_args::{
-    BuiltinCallSite, builtin_argument_expectations, builtin_argument_shapes,
-    builtin_argument_slots, builtin_result_type_ids, intern_concrete_shape,
+    BuiltinCallSite, builtin_argument_expectations, builtin_result_type_ids, intern_concrete_shape,
     resolve_builtin_member_arguments,
 };
 use super::parse_chain::expression_from_postfix_node;
@@ -22,7 +21,7 @@ use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
+    ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -31,6 +30,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeI
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::CollectionBuiltinOp;
 use crate::compiler_frontend::builtins::error_type::resolve_builtin_error_type_typed;
+use crate::compiler_frontend::builtins::member_rules::BuiltinArgumentSlots;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{
@@ -43,55 +43,24 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable}
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
-// --------------------------
-//  Constants
-// --------------------------
-
-const COLLECTION_GET_NAME: &str = "get";
-const COLLECTION_SET_NAME: &str = "set";
-const COLLECTION_PUSH_NAME: &str = "push";
-const COLLECTION_REMOVE_NAME: &str = "remove";
-const COLLECTION_LENGTH_NAME: &str = "length";
-
-// --------------------------
-//  Helpers
-// --------------------------
-
-fn resolve_collection_builtin_op(
-    member_name: StringId,
-    string_table: &StringTable,
-    fixed_capacity: Option<usize>,
-) -> Option<CollectionBuiltinOp> {
-    match string_table.resolve(member_name) {
-        COLLECTION_GET_NAME => Some(CollectionBuiltinOp::Get),
-        COLLECTION_SET_NAME => Some(CollectionBuiltinOp::Set),
-        // One source spelling `push`: the canonical receiver shape picks the identity.
-        COLLECTION_PUSH_NAME if fixed_capacity.is_some() => Some(CollectionBuiltinOp::PushFixed),
-        COLLECTION_PUSH_NAME => Some(CollectionBuiltinOp::PushGrowable),
-        COLLECTION_REMOVE_NAME => Some(CollectionBuiltinOp::Remove),
-        COLLECTION_LENGTH_NAME => Some(CollectionBuiltinOp::Length),
-        _ => None,
-    }
-}
-
 /// The canonical source name of one resolved collection operation.
 ///
-/// WHAT: the same constant `resolve_collection_builtin_op` matched, so the name owner stays one.
+/// WHAT: the spelling of the operation selected by the builtin owner.
 /// WHY: the builtin-member diagnostic surface takes a `&str`; the resolved operation already fixes
 ///      the recognized spelling (source `push` picks one identity), so neither the authored-name
 ///      resolution nor an allocation is needed.
 pub(super) fn collection_builtin_op_source_name(op: CollectionBuiltinOp) -> &'static str {
     match op {
-        CollectionBuiltinOp::Get => COLLECTION_GET_NAME,
-        CollectionBuiltinOp::Set => COLLECTION_SET_NAME,
-        CollectionBuiltinOp::PushGrowable | CollectionBuiltinOp::PushFixed => COLLECTION_PUSH_NAME,
+        CollectionBuiltinOp::Get => "get",
+        CollectionBuiltinOp::Set => "set",
+        CollectionBuiltinOp::PushGrowable | CollectionBuiltinOp::PushFixed => "push",
         // Only the compiler's construction lowerer can produce this operation.
         CollectionBuiltinOp::AppendProven => crate::compiler_bug!(
             CompilerStage::AstConstruction,
             "construction append has no source member"
         ),
-        CollectionBuiltinOp::Remove => COLLECTION_REMOVE_NAME,
-        CollectionBuiltinOp::Length => COLLECTION_LENGTH_NAME,
+        CollectionBuiltinOp::Remove => "remove",
+        CollectionBuiltinOp::Length => "length",
     }
 }
 
@@ -104,7 +73,7 @@ pub(super) fn collection_builtin_op_source_name(op: CollectionBuiltinOp) -> &'st
 ///      member through this one rule.
 pub(super) struct CollectionBuiltinMemberRule {
     /// The authored argument slots in order.
-    pub(super) expected_argument_shapes: Vec<KnownShapeId>,
+    pub(super) expected_argument_shapes: BuiltinArgumentSlots<KnownShapeId>,
     /// The separate success slot an authored `!` propagates. `None` when the operation
     /// produces no value.
     pub(super) success_shape: Option<KnownShapeId>,
@@ -171,7 +140,9 @@ pub(super) fn resolve_collection_builtin_member(
         | KnownShape::DeclaredSubstitution { .. } => return Ok(None),
     };
 
-    let Some(op) = resolve_collection_builtin_op(member_name, string_table, fixed_capacity) else {
+    let Some(op) =
+        CollectionBuiltinOp::from_source_name(string_table.resolve(member_name), fixed_capacity)
+    else {
         return Ok(None);
     };
 
@@ -187,7 +158,7 @@ pub(super) fn resolve_collection_builtin_member(
         None
     };
     let rule = CollectionBuiltinMemberRule {
-        expected_argument_shapes: builtin_argument_shapes(semantic_rule.arguments),
+        expected_argument_shapes: semantic_rule.arguments,
         success_shape: semantic_rule.success,
         error_return_type_id,
     };
@@ -262,10 +233,14 @@ pub(super) fn parse_collection_builtin_member_typed(
 
     token_stream.advance();
 
-    let expectations = builtin_argument_expectations(builtin_argument_slots(
+    let (mut expectations, argument_syntax) = builtin_argument_expectations(
         scope_context,
-        &member.rule.expected_argument_shapes,
-    ));
+        type_interner.environment(),
+        path_fork,
+        member_name,
+        member_span,
+        member.rule.expected_argument_shapes,
+    )?;
     let parsed_arguments = parse_call_arguments_typed_with_numeric_retention(
         token_stream,
         scope_context,
@@ -274,10 +249,7 @@ pub(super) fn parse_collection_builtin_member_typed(
         const_values,
         string_table,
         &expectations,
-        CallArgumentSyntax::UnsupportedBuiltinMember {
-            member_name: Some(member_name),
-            takes_no_arguments: member.rule.expected_argument_shapes.is_empty(),
-        },
+        argument_syntax,
         path_fork,
     )?;
 
@@ -293,7 +265,7 @@ pub(super) fn parse_collection_builtin_member_typed(
                     member_span,
                 },
                 arguments,
-                &expectations,
+                &mut expectations,
                 scope_context,
                 type_interner,
                 expression_builder,
@@ -331,7 +303,7 @@ pub(super) fn parse_collection_builtin_member_typed(
                         member_name,
                         member_span,
                         arguments: ParsedCallArguments::Retained(arguments),
-                        expected_argument_shapes: member.rule.expected_argument_shapes,
+                        argument_expectations: expectations,
                         success_shape: member.rule.success_shape,
                         error_return_type_id: member.rule.error_return_type_id,
                         authored_handling: DeferredCallHandling::Unhandled,

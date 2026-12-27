@@ -14,8 +14,6 @@ helper_for {this Maker  -> Helper:
     return Helper(text = this.label)
 }
 
-Maker must HELPER_SOURCE
-
 make_maker {  -> Maker:
     return Maker(label = "maker")
 }

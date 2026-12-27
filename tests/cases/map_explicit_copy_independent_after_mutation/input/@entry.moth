@@ -9,13 +9,13 @@ score = scores.get("Priya") catch {
     then ""
 }
 snapshot = copy score
-length_before = scores.length
+length_before = scores.length()
 -- The original alias reaches final use inside the call, which returns a fresh owned String.
 part_before = observe(score, length_before)
 -- Mutation succeeds because the shared alias is no longer live.
 ~scores.set("Linus", "seven") catch {
 }
-length_after = scores.length
+length_after = scores.length()
 updated = scores.get("Linus") catch {
     then ""
 }

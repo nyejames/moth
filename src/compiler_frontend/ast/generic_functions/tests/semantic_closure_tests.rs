@@ -84,7 +84,6 @@ fn prepared_module(source: &str, package: &str) -> PreparedModule {
             export_diagnostic_provenance: Vec::new(),
             binding_exports: Vec::new(),
             declarations: Vec::new(),
-            reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
             ordered_call_descriptors: Vec::new(),
         },
@@ -112,7 +111,6 @@ fn unprojectable_retained_alias_target_fails_at_the_alias_declaration() {
         .detach(
             &control.const_values,
             &control.public_interface.declarations,
-            &control.public_interface.reusable_evidence,
             &ModuleResourceTable::new(),
             &control.path_fork,
         )
@@ -147,7 +145,6 @@ fn unprojectable_retained_alias_target_fails_at_the_alias_declaration() {
     let detach_result = prepared.preparation.detach(
         &prepared.const_values,
         &prepared.public_interface.declarations,
-        &prepared.public_interface.reusable_evidence,
         &ModuleResourceTable::new(),
         &prepared.path_fork,
     );

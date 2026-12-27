@@ -5,18 +5,18 @@
 
 render {  -> String:
     scores ~[U64 -> String] = [1 -> "one", 7 -> "seven"]
-    len_after_literal = scores.length
+    len_after_literal = scores.length()
 
     has_one_before = scores.contains(1)
     has_nine_before = scores.contains(9)
 
     ~scores.set(9, "nine") catch {
     }
-    len_after_insert = scores.length
+    len_after_insert = scores.length()
 
     ~scores.set(1, "uno") catch {
     }
-    len_after_replace = scores.length
+    len_after_replace = scores.length()
 
     one_value = scores.get(1) catch {
         then "missing"
@@ -32,14 +32,14 @@ render {  -> String:
         then "missing"
     }
     removed_seen String = copy removed
-    len_after_remove = removed_map.length
+    len_after_remove = removed_map.length()
     has_seven_after = removed_map.contains(7)
 
     above U64 = 9223372036854775808
     huge U64 = 18446744073709551615
     narrow U64 = 4294967295
     wide ~[U64 -> I64] = [above -> 100, huge -> 200]
-    wide_len = wide.length
+    wide_len = wide.length()
     narrow_seen = wide.get(narrow) catch {
         then -1
     }

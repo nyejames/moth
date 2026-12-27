@@ -12,6 +12,6 @@ pub struct TraitId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TraitRequirementId(pub(crate) u32);
 
-/// Dense module-local identifier for one validated trait conformance evidence record.
+/// Dense module-local identifier for one selected type and trait pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TraitEvidenceId(pub(crate) u32);

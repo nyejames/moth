@@ -253,8 +253,10 @@ fn generic_parameter_and_bound_spans_retain_exact_ranges_after_remapping_and_reb
     let source = format!(
         "-- é🦋\n\
 {display_trait_name} = {{\n\
+    display {{This -> String}},\n\
 }}\n\
 {named_trait_name} = {{\n\
+    name {{This -> String}},\n\
 }}\n\
 render_value type {parameter_name} is {display_trait_name} and {named_trait_name} {{value {parameter_name}  -> String:\n\
     return \"ok\"\n\

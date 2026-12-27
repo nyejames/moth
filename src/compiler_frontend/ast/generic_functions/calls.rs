@@ -30,11 +30,11 @@ use crate::compiler_frontend::ast::expressions::function_calls::{
     retained_pending_call_operand,
 };
 use crate::compiler_frontend::ast::generic_bounds::{
-    BoundEvidenceSelection, evidence_for_type, generic_parameter_declares_bound,
+    BoundDemand, BoundEvidenceSelection, BoundLookup, GenericBoundEvidenceContext, select_bound,
 };
 use crate::compiler_frontend::ast::generic_functions::diagnostics::{
     cannot_infer_generic_function_arguments, conflicting_generic_function_argument,
-    missing_generic_function_trait_evidence, recursive_generic_function_instantiation,
+    recursive_generic_function_instantiation,
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericErrorReturn, GenericNumericSignatureInput, link_generic_numeric_signature,
@@ -258,7 +258,7 @@ fn retain_generic_call(
             GenericCallLane::TemplateValidation => None,
         };
         let call = DeferredCall::Generic(Box::new(DeferredGenericCall {
-            template: template_for_deferred_generic_call(template),
+            template: template.clone(),
             parameter_expectations,
             arguments,
             call_span,
@@ -302,7 +302,7 @@ fn retain_generic_call(
         GenericCallLane::TemplateValidation => None,
     };
     let call = DeferredCall::Generic(Box::new(DeferredGenericCall {
-        template: template_for_deferred_generic_call(template),
+        template: template.clone(),
         parameter_expectations,
         arguments,
         call_span,
@@ -346,23 +346,6 @@ fn never_generic_call(
     }
 }
 
-fn template_for_deferred_generic_call(
-    template: &GenericFunctionTemplate,
-) -> GenericFunctionTemplate {
-    GenericFunctionTemplate {
-        function_path: template.function_path,
-        source_file: template.source_file,
-        declaration_identity: template.declaration_identity.clone(),
-        generic_parameter_owner: template.generic_parameter_owner.clone(),
-        generic_parameter_list_id: template.generic_parameter_list_id,
-        signature: template.signature.clone(),
-        fast_math: template.fast_math,
-        required_constraints: template.required_constraints,
-        body_tokens: template.body_tokens.clone(),
-        declaration_span: template.declaration_span,
-    }
-}
-
 fn parse_ready_instance_call(
     input: GenericFunctionCallParseInput<'_, '_, '_>,
     raw_arguments: Vec<CallArgument<OwnedExpr>>,
@@ -394,8 +377,7 @@ fn parse_ready_instance_call(
             expression_builder,
             expected_context,
             call_span,
-            known_receiver_type_id: None,
-            known_receiver_span: None,
+            receiver: None,
             type_environment: type_interner.environment_mut_for_derived_types(),
             string_table,
             path_fork,
@@ -408,6 +390,7 @@ fn parse_ready_instance_call(
         context,
         type_interner.environment(),
         path_fork,
+        string_table,
         call_span,
     )?;
 
@@ -543,8 +526,7 @@ fn validate_ready_template_call(
             expression_builder,
             expected_context,
             call_span,
-            known_receiver_type_id: None,
-            known_receiver_span: None,
+            receiver: None,
             type_environment: type_interner.environment_mut_for_derived_types(),
             string_table,
             path_fork,
@@ -557,6 +539,7 @@ fn validate_ready_template_call(
         context,
         type_interner.environment(),
         path_fork,
+        string_table,
         call_span,
     )?;
 
@@ -765,8 +748,7 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
             expression_builder,
             expected_context,
             call_span,
-            known_receiver_type_id: None,
-            known_receiver_span: None,
+            receiver: None,
             type_environment: type_interner.environment_mut_for_derived_types(),
             string_table,
             path_fork,
@@ -793,6 +775,7 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
         context,
         type_interner.environment(),
         path_fork,
+        string_table,
         call_span,
     )?;
 
@@ -843,6 +826,7 @@ fn complete_reserved_generic_call<'env, S: DeferredExpressionCompletion<'env> + 
                 path_fork,
             )
             .map_err(ExpressionParseError::from)?;
+
             (template.function_path, resolved)
         }
     };
@@ -1111,16 +1095,18 @@ pub(crate) struct GenericFunctionInferenceInput<'a> {
     pub(crate) context: &'a ScopeContext,
     pub(crate) raw_arguments: &'a [CallArgument<OwnedExpr>],
     pub(crate) expression_builder: &'a AstExpressionBuilder,
-    /// The hidden receiver's concrete type, derived from its actual argument for ready calls or
-    /// supplied directly by a retained chain that has not produced the receiver expression yet.
-    pub(crate) known_receiver_type_id: Option<TypeId>,
-    /// Source span for the hidden receiver type fact, when present.
-    pub(crate) known_receiver_span: Option<SourceSpan>,
+    pub(super) receiver: Option<GenericReceiverInferenceFacts>,
     pub(crate) expected_context: GenericCallExpectedContext<'a>,
     pub(crate) call_span: Option<SourceSpan>,
     pub(crate) type_environment: &'a mut TypeEnvironment,
     pub(crate) string_table: &'a mut StringTable,
     pub(crate) path_fork: &'a mut PathInternerFork,
+}
+
+/// The hidden receiver's exact type, available even before a retained chain produces its value.
+pub(super) struct GenericReceiverInferenceFacts {
+    pub(super) type_id: TypeId,
+    pub(super) span: Option<SourceSpan>,
 }
 
 pub(crate) struct GenericFunctionInference {
@@ -1201,19 +1187,14 @@ fn infer_generic_function_call_with_expectations(
         context,
         raw_arguments,
         expression_builder,
-        known_receiver_type_id,
-        known_receiver_span,
+        receiver,
         expected_context,
         call_span,
         type_environment,
         string_table,
         path_fork,
     } = input;
-    let receiver_slot_offset = if known_receiver_type_id.is_some() {
-        1
-    } else {
-        0
-    };
+    let receiver_slot_offset = usize::from(receiver.is_some());
     let routed_arguments = order_call_argument_refs_by_retained_slot(
         raw_arguments,
         expectations.len(),
@@ -1225,8 +1206,7 @@ fn infer_generic_function_call_with_expectations(
         template,
         &routed_arguments,
         expectations,
-        known_receiver_type_id,
-        known_receiver_span,
+        receiver.as_ref(),
         &mut bindings,
         &mut evidence_locations,
         expression_builder,
@@ -1278,6 +1258,27 @@ fn infer_generic_function_call_with_expectations(
             )
         })?;
     let signature = substitute_function_signature(&template.signature, &mapping, type_environment);
+    let concrete = GenericBoundEvidenceContext {
+        type_environment,
+        trait_environment: Some(context.trait_environment()),
+        lookup: Some(BoundLookup::in_scope(context, path_fork)),
+        strings: string_table,
+    };
+    concrete.retain_argument_selections(&type_arguments, call_span)?;
+    concrete.validate_substituted_applications(
+        signature
+            .parameters
+            .iter()
+            .map(|parameter| parameter.type_id)
+            .chain(
+                signature
+                    .return_contract
+                    .ordinary()
+                    .into_iter()
+                    .flat_map(|returns| returns.success().iter().copied().chain(returns.error())),
+            ),
+        call_span,
+    )?;
     for (argument, parameter) in routed_arguments.iter().zip(&signature.parameters) {
         if let (Some(argument), Some(slot)) = (argument, &parameter.callback)
             && let ExpressionOperationView::Closure(closure) =
@@ -1293,6 +1294,44 @@ fn infer_generic_function_call_with_expectations(
         string_table,
         call_span,
     )?;
+
+    // Record only parameters the callee receives symbolically. A concrete argument
+    // does not acquire a symbolic dependency through a different argument slot.
+    if context.generic_template_validation
+        && let Some(span) = call_span
+        && let Some(active) = context.active_generic_type_context()
+        && let Some(parameters) = type_environment.generic_parameters(active.parameter_list_id)
+    {
+        use crate::compiler_frontend::ast::receiver_methods::TemplateCall;
+        let mut slots = Vec::new();
+        let mut nested = Vec::new();
+        for (index, &argument) in type_arguments.iter().enumerate() {
+            let mut forward = |id| {
+                if let Some(source) = parameters
+                    .parameters
+                    .iter()
+                    .position(|entry| entry.id == id)
+                {
+                    slots.push((index, source));
+                }
+            };
+            if let Some(id) = type_environment.bare_generic_parameter(argument) {
+                forward(id);
+            } else {
+                type_environment.collect_generic_parameters(argument, &mut nested);
+                nested.drain(..).for_each(forward);
+            }
+        }
+        if !slots.is_empty() {
+            context.receiver_methods.template_calls.borrow_mut().insert(
+                span,
+                TemplateCall::Forward {
+                    callee: template.function_path,
+                    slots: slots.into_boxed_slice(),
+                },
+            );
+        }
+    }
 
     Ok(GenericFunctionInference {
         key: GenericFunctionInstanceKey {
@@ -1310,6 +1349,7 @@ pub(crate) fn validate_generic_function_bound_evidence(
     context: &ScopeContext,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    string_table: &StringTable,
     call_span: Option<SourceSpan>,
 ) -> Result<Box<[BoundEvidenceSelection]>, ExpressionParseError> {
     let Some(parameter_list) =
@@ -1319,7 +1359,6 @@ pub(crate) fn validate_generic_function_bound_evidence(
     };
 
     let trait_environment = context.trait_environment();
-    let evidence_environment = context.trait_evidence_environment();
 
     let mut selected_evidence = Vec::new();
     for (parameter, concrete_type_id) in parameter_list.parameters.iter().zip(type_arguments) {
@@ -1327,44 +1366,21 @@ pub(crate) fn validate_generic_function_bound_evidence(
             return Err(names_declarations::anonymous_type_boundary(call_span).into());
         }
         for trait_id in &parameter.trait_bounds {
-            if context.generic_template_validation
-                && generic_parameter_declares_bound(*concrete_type_id, *trait_id, type_environment)
-            {
-                // A template can forward its own bound into a nested generic request. The
-                // concrete instance is reparsed later, where the requester selects the actual
-                // evidence identity, so template validation must not manufacture a local row.
-                continue;
-            }
-            // Names never gate this lookup. A conformance reaches this requester only through
-            // evidence its imports and declarations carried in, so the selected row decides.
-            if let Some(evidence_selection) = evidence_for_type(
+            if let Some(selection) = select_bound(
                 *concrete_type_id,
                 *trait_id,
                 type_environment,
                 trait_environment,
-                evidence_environment,
-            ) {
-                selected_evidence.push(evidence_selection);
-                continue;
+                BoundLookup::in_scope(context, path_fork),
+                string_table,
+                BoundDemand::Function {
+                    name: path_fork.component(template.function_path),
+                    parameter: parameter.name,
+                    span: call_span,
+                },
+            )? {
+                selected_evidence.push(selection);
             }
-
-            let trait_name = trait_environment
-                .get(*trait_id)
-                .map(|definition| definition.name)
-                .unwrap_or(
-                    path_fork
-                        .component(template.function_path)
-                        .unwrap_or(parameter.name),
-                );
-
-            return Err(missing_generic_function_trait_evidence(
-                path_fork.component(template.function_path),
-                parameter.name,
-                trait_name,
-                *concrete_type_id,
-                call_span,
-            )
-            .into());
         }
     }
 
@@ -1395,8 +1411,7 @@ fn collect_call_argument_bindings(
     template: &GenericFunctionTemplate,
     routed_arguments: &[Option<&CallArgument<OwnedExpr>>],
     expectations: &[ParameterExpectation],
-    known_receiver_type_id: Option<TypeId>,
-    known_receiver_span: Option<SourceSpan>,
+    receiver: Option<&GenericReceiverInferenceFacts>,
     bindings: &mut GenericTypeBindings,
     evidence_locations: &mut GenericBindingEvidenceLocations,
     expression_builder: &AstExpressionBuilder,
@@ -1414,8 +1429,8 @@ fn collect_call_argument_bindings(
     };
 
     for (slot, argument) in routed_arguments.iter().enumerate() {
-        let (argument_type_id, argument_span) = match (slot, known_receiver_type_id, *argument) {
-            (0, Some(receiver_type_id), _) => (receiver_type_id, known_receiver_span),
+        let (argument_type_id, argument_span) = match (slot, receiver, *argument) {
+            (0, Some(receiver), _) => (receiver.type_id, receiver.span),
             (_, _, Some(argument)) => {
                 let argument_view = expression_builder.view_owned(argument.value)?;
                 // A closure takes its types from the slot, so it says nothing about them.

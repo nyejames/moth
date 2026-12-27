@@ -1243,7 +1243,6 @@ display {this Label  -> String:
     return this.text
 }
 
-Label must DISPLAY_TEXT
 
 $export
 Box type T is DISPLAY_TEXT = (value T)

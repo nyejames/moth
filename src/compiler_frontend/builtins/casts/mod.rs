@@ -14,6 +14,7 @@
 //!      precision on `FixedScalar::binary_float_precision`; there is no separate cast-owned
 //!      numeric-limit module.
 
+pub(crate) mod conventions;
 pub(crate) mod evidence;
 pub(crate) mod policies;
 pub(crate) mod resolution;

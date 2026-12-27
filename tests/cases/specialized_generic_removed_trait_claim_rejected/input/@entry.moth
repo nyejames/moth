@@ -1,0 +1,3 @@
+Box type Item = (value Item)
+
+Box of I32 must DISPLAY_TEXT

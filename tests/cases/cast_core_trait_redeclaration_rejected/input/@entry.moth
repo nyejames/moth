@@ -1,2 +1,2 @@
 CASTABLE_TO_STRING = {
-}
+    describe {This -> String}}

@@ -11,4 +11,3 @@ show_box type T is CASTABLE_TO_STRING {value T  -> String:
 to_string {this Card  -> String:
     return this.text
 }
-Card must CASTABLE_TO_STRING

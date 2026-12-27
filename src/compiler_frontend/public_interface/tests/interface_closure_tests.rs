@@ -1,6 +1,6 @@
 //! Focused invariants for indexed interface closure.
 //!
-//! WHAT: proves the transient interface view and declaration/evidence work queue close deep
+//! WHAT: proves the transient interface view and declaration work queue close deep
 //! re-export chains exactly once, copy no unrelated provider facts, fail deterministically on
 //! disagreeing publishers and duplicate keys, and publish in an order independent of provider
 //! dependency order.
@@ -9,18 +9,18 @@
 use super::super::model::{
     ConcreteCallSummaryRecord, PublicAliasSemantics, PublicChoiceVariantSurface,
     PublicConstantSemantics, PublicCustomSemantics, PublicFieldTypeSlot,
-    PublicGenericParameterSurface,
+    PublicGenericParameterSurface, PublicGenericTemplateDescriptor,
 };
 use super::super::{
     LocalPublicInterface, PublicCallableReturnContract, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceOwnership, PublicEvidenceRecord,
-    PublicEvidenceRequirementMapping, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicInterfaceDraft, PublicParameterTypeSlot, PublicSemanticInterface, PublicTraitSemantics,
+    PublicDeclarationSemantics, PublicFunctionCategory, PublicFunctionSemantics,
+    PublicInterfaceDraft, PublicParameterTypeSlot, PublicSemanticInterface,
+    PublicTraitRequirementKind, PublicTraitRequirementSurface, PublicTraitSemantics,
     SourceProviderDependency, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
-    ExportedGenericParameterIdentity, GenericDeclarationOrigin, StableTraitRequirementIdentity,
+    CanonicalBuiltinType, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    ExportedGenericParameterIdentity, GenericDeclarationOrigin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
@@ -158,23 +158,12 @@ fn trait_record(module: &StableModuleOriginIdentity, name: &str) -> PublicDeclar
         origin: OriginDeclarationId::Trait(trait_origin(module, name)),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Trait(PublicTraitSemantics {
-            requirements: Vec::new(),
-            incompatibilities: Vec::new(),
+            requirements: vec![PublicTraitRequirementSurface {
+                name: "label".to_owned(),
+                kind: PublicTraitRequirementKind::Field(CanonicalTypeIdentity::string()),
+            }],
+            requirement_sites: Default::default(),
         }),
-    }
-}
-
-fn evidence_record(
-    target: OriginTypeId,
-    trait_identity: CanonicalTraitIdentity,
-) -> PublicEvidenceRecord {
-    PublicEvidenceRecord {
-        identity: CanonicalEvidenceIdentity::new(
-            CanonicalTypeIdentity::SourceNominal(target),
-            trait_identity,
-        ),
-        ownership: PublicEvidenceOwnership::SourceCanonical,
-        requirement_mappings: Vec::new(),
     }
 }
 
@@ -182,7 +171,6 @@ fn provider_interface(
     module: &StableModuleOriginIdentity,
     declarations: Vec<PublicDeclarationRecord>,
     summaries: Vec<ConcreteCallSummaryRecord>,
-    evidence: Vec<PublicEvidenceRecord>,
 ) -> PublicSemanticInterface {
     PublicSemanticInterface {
         module_origin: module.clone(),
@@ -190,7 +178,6 @@ fn provider_interface(
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations,
-        reusable_evidence: evidence,
         concrete_call_summaries: summaries,
         ordered_call_descriptors: Vec::new(),
     }
@@ -204,7 +191,6 @@ fn local_interface(bindings: Vec<ExportBinding>) -> LocalPublicInterface {
             export_diagnostic_provenance: Vec::new(),
             binding_exports: Vec::new(),
             declarations: Vec::new(),
-            reusable_evidence: Vec::new(),
         },
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
@@ -238,17 +224,17 @@ fn close(
     )
 }
 
-/// One deep re-export fixture: the facade exports `Card` and `make_card` from the `alpha`
-/// provider, whose struct field references the hidden `Label` alias in `beta` and whose
-/// evidence names the `DISPLAY_TEXT` trait declared by `alpha`.
+/// The facade re-exports `Card`, `make_card` and `describe` from `alpha`. The card's field type
+/// and the generic function's trait bound refer to declarations in `beta` without exporting
+/// either name from the facade.
 struct DeepReexportFixture {
     alpha: PublicSemanticInterface,
     beta: PublicSemanticInterface,
     card_origin: OriginTypeId,
     make_origin: OriginFunctionId,
+    describe_origin: OriginFunctionId,
     label_origin: OriginTypeId,
     display_text_origin: OriginTraitId,
-    card_evidence_identity: CanonicalEvidenceIdentity,
 }
 
 impl DeepReexportFixture {
@@ -257,12 +243,30 @@ impl DeepReexportFixture {
         let beta = provider_origin("beta");
         let card_origin = type_origin(&alpha, "Card");
         let make_origin = function_origin(&alpha, "make_card");
+        let describe_origin = function_origin(&alpha, "describe");
         let label_origin = alias_type_origin(&beta, "Label");
-        let display_text_origin = trait_origin(&alpha, "DISPLAY_TEXT");
-        let card_evidence_identity = CanonicalEvidenceIdentity::new(
-            CanonicalTypeIdentity::SourceNominal(card_origin.clone()),
-            CanonicalTraitIdentity::Source(display_text_origin.clone()),
+        let display_text_origin = trait_origin(&beta, "DISPLAY_TEXT");
+
+        let mut describe = function_record(&alpha, "describe", 1);
+        let PublicDeclarationSemantics::Function(function) = &mut describe.semantics else {
+            unreachable!("describe is a function");
+        };
+        let parameter_identity = ExportedGenericParameterIdentity::new(
+            GenericDeclarationOrigin::free_function(describe_origin.clone())
+                .expect("generic free-function origin should be valid"),
+            0,
+            "T".to_owned(),
         );
+        function.parameters[0].type_identity =
+            CanonicalTypeIdentity::GenericParameter(parameter_identity.clone());
+        function.category =
+            PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
+                symbolic_guarantee_dependencies: Default::default(),
+                generic_parameters: vec![PublicGenericParameterSurface {
+                    identity: parameter_identity,
+                    bounds: vec![CanonicalTraitIdentity::Source(display_text_origin.clone())],
+                }],
+            });
 
         let alpha = provider_interface(
             &alpha,
@@ -279,7 +283,7 @@ impl DeepReexportFixture {
                     }],
                 ),
                 function_record(&alpha, "make_card", 0),
-                trait_record(&alpha, "DISPLAY_TEXT"),
+                describe,
                 struct_record(&alpha, "Unused", Vec::new()),
                 function_record(&alpha, "unused_fn", 0),
             ],
@@ -293,21 +297,12 @@ impl DeepReexportFixture {
                     summary: empty_summary(),
                 },
             ],
-            vec![
-                evidence_record(
-                    card_origin.clone(),
-                    CanonicalTraitIdentity::Source(display_text_origin.clone()),
-                ),
-                evidence_record(
-                    type_origin(&alpha, "Unused"),
-                    CanonicalTraitIdentity::Source(display_text_origin.clone()),
-                ),
-            ],
         );
 
         let beta = provider_interface(
             &beta,
             vec![
+                trait_record(&beta, "DISPLAY_TEXT"),
                 alias_record(&beta, "Label", CanonicalTypeIdentity::string()),
                 alias_record(
                     &beta,
@@ -318,7 +313,6 @@ impl DeepReexportFixture {
                 ),
             ],
             Vec::new(),
-            Vec::new(),
         );
 
         Self {
@@ -326,9 +320,9 @@ impl DeepReexportFixture {
             beta,
             card_origin,
             make_origin,
+            describe_origin,
             label_origin,
             display_text_origin,
-            card_evidence_identity,
         }
     }
 
@@ -345,6 +339,12 @@ impl DeepReexportFixture {
                 PublicExportRoute::ROOT,
                 "make_card".to_owned(),
                 OriginDeclarationId::Function(self.make_origin.clone()),
+            ),
+            ExportBinding::new(
+                provider_origin("facade"),
+                PublicExportRoute::ROOT,
+                "describe".to_owned(),
+                OriginDeclarationId::Function(self.describe_origin.clone()),
             ),
         ]
     }
@@ -367,6 +367,7 @@ fn deep_reexport_closure_visits_each_record_once() {
     for origin in [
         OriginDeclarationId::Type(fixture.card_origin.clone()),
         OriginDeclarationId::Function(fixture.make_origin.clone()),
+        OriginDeclarationId::Function(fixture.describe_origin.clone()),
         OriginDeclarationId::Type(fixture.label_origin.clone()),
         OriginDeclarationId::Trait(fixture.display_text_origin.clone()),
     ] {
@@ -389,14 +390,12 @@ fn deep_reexport_closure_visits_each_record_once() {
         1,
         "the reachable concrete summary must be copied exactly once"
     );
-    assert_eq!(
+    assert!(
         closed
-            .reusable_evidence
+            .export_bindings
             .iter()
-            .filter(|evidence| evidence.identity == fixture.card_evidence_identity)
-            .count(),
-        1,
-        "the reachable evidence record must be copied exactly once"
+            .all(|binding| binding.public_name() != "DISPLAY_TEXT"),
+        "the bound keeps its trait definition without exporting its name from the facade",
     );
 }
 
@@ -432,8 +431,6 @@ fn nested_canonical_and_folded_identities_select_origins() {
         owner: ConstSiteOwner::Declaration(OriginDeclarationId::Constant(constant_origin.clone())),
         ordinal: 0,
     });
-    let display_text = trait_origin(&module, "DISPLAY_TEXT");
-
     let nested_field_identity = CanonicalTypeIdentity::Collection {
         element: Box::new(CanonicalTypeIdentity::GenericInstance {
             base: box_origin.clone(),
@@ -614,13 +611,8 @@ fn nested_canonical_and_folded_identities_select_origins() {
             },
             struct_record(&module, "MapValue", Vec::new()),
             struct_record(&module, "PayloadDefaultOnly", Vec::new()),
-            trait_record(&module, "DISPLAY_TEXT"),
         ],
         Vec::new(),
-        vec![evidence_record(
-            container_origin.clone(),
-            CanonicalTraitIdentity::Source(display_text),
-        )],
     );
 
     let closed = close(
@@ -659,17 +651,11 @@ fn nested_canonical_and_folded_identities_select_origins() {
         OriginDeclarationId::Type(map_value_origin),
         OriginDeclarationId::Type(payload_default_origin),
         OriginDeclarationId::Constant(constant_origin),
-        OriginDeclarationId::Trait(trait_origin(&module, "DISPLAY_TEXT")),
     ];
     expected_origins.sort();
     assert_eq!(
         declaration_origins, expected_origins,
         "nested canonical and folded identities should retain stable selected order",
-    );
-    assert_eq!(
-        closed.reusable_evidence.len(),
-        1,
-        "only evidence attached to the selected public origin should be closed",
     );
 }
 
@@ -692,7 +678,6 @@ fn closure_clones_provider_declaration_provenance() {
             origin: origin.clone(),
             summary: empty_summary(),
         }],
-        Vec::new(),
     );
 
     let closed = close(
@@ -754,11 +739,6 @@ fn unrelated_provider_facts_are_not_copied() {
                 != function_origin(&fixture.alpha.module_origin, "unused_fn")),
         "unrelated provider summaries must not be copied"
     );
-    assert_eq!(
-        closed.reusable_evidence.len(),
-        1,
-        "only the evidence for the closed card surface may be copied"
-    );
 }
 
 #[test]
@@ -776,7 +756,6 @@ fn closure_output_is_independent_of_provider_dependency_order() {
     .expect("closure with beta first should succeed");
 
     assert_eq!(first.declarations, second.declarations);
-    assert_eq!(first.reusable_evidence, second.reusable_evidence);
     assert_eq!(
         first.concrete_call_summaries,
         second.concrete_call_summaries
@@ -790,12 +769,10 @@ fn disagreeing_provider_declarations_fail_deterministically() {
         &module,
         vec![function_record(&module, "make_card", 1)],
         Vec::new(),
-        Vec::new(),
     );
     let second = provider_interface(
         &module,
         vec![function_record(&module, "make_card", 0)],
-        Vec::new(),
         Vec::new(),
     );
 
@@ -840,7 +817,6 @@ fn disagreeing_provider_summaries_fail_deterministically() {
             origin: origin.clone(),
             summary: empty_summary(),
         }],
-        Vec::new(),
     );
     let second = provider_interface(
         &module,
@@ -849,7 +825,6 @@ fn disagreeing_provider_summaries_fail_deterministically() {
             origin: origin.clone(),
             summary: differing_summary,
         }],
-        Vec::new(),
     );
 
     let error = SourceProviderDependencySet::new(vec![
@@ -889,7 +864,6 @@ fn duplicate_keys_in_one_interface_fail_at_view_construction() {
             function_record(&module, "make_card", 0),
         ],
         Vec::new(),
-        Vec::new(),
     );
 
     let error = SourceProviderDependencySet::new(vec![SourceProviderDependency {
@@ -909,55 +883,51 @@ fn duplicate_keys_in_one_interface_fail_at_view_construction() {
 }
 
 #[test]
-fn disagreeing_evidence_records_fail_in_both_provider_orders() {
-    let alpha = provider_origin("alpha");
-    let beta = provider_origin("beta");
-    let card = type_origin(&alpha, "Card");
-    let trait_id = CanonicalTraitIdentity::Source(trait_origin(&alpha, "DISPLAY_TEXT"));
-    let first = evidence_record(card.clone(), trait_id.clone());
-    let mut second = evidence_record(card.clone(), trait_id.clone());
-    second
-        .requirement_mappings
-        .push(PublicEvidenceRequirementMapping {
-            requirement_identity: StableTraitRequirementIdentity::new(
-                trait_id.clone(),
-                "show".to_owned(),
-            ),
-            method_origin: function_origin(&alpha, "show"),
-        });
+fn bound_trait_replicas_must_agree_in_both_provider_orders() {
+    let fixture = DeepReexportFixture::new();
+    let trait_origin = OriginDeclarationId::Trait(fixture.display_text_origin.clone());
+    let trait_record = fixture
+        .beta
+        .declarations
+        .iter()
+        .find(|record| record.origin == trait_origin)
+        .expect("beta provides the trait required by describe");
+    let mut mirror = provider_interface(
+        &provider_origin("mirror"),
+        vec![trait_record.clone()],
+        Vec::new(),
+    );
+    let closed = close(
+        fixture.facade_bindings(),
+        vec![&fixture.alpha, &fixture.beta, &mirror],
+    )
+    .expect("equal trait definitions carried by two providers should agree");
+    assert_eq!(
+        closed
+            .declarations
+            .iter()
+            .filter(|record| record.origin == trait_origin)
+            .count(),
+        1,
+    );
 
-    let alpha_provider = provider_interface(
-        &alpha,
-        vec![
-            struct_record(&alpha, "Card", Vec::new()),
-            trait_record(&alpha, "DISPLAY_TEXT"),
-        ],
-        Vec::new(),
-        vec![first],
+    let PublicDeclarationSemantics::Trait(trait_surface) = &mut mirror.declarations[0].semantics
+    else {
+        unreachable!("the mirror carries the same trait");
+    };
+    trait_surface.requirements[0].kind = PublicTraitRequirementKind::Field(
+        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::Bool),
     );
-    let beta_provider = provider_interface(
-        &beta,
-        vec![struct_record(&beta, "Card", Vec::new())],
-        Vec::new(),
-        vec![second],
-    );
-    let bindings = vec![ExportBinding::new(
-        provider_origin("facade"),
-        PublicExportRoute::ROOT,
-        "Card".to_owned(),
-        OriginDeclarationId::Type(card),
-    )];
 
     for providers in [
-        vec![&alpha_provider, &beta_provider],
-        vec![&beta_provider, &alpha_provider],
+        vec![&fixture.alpha, &fixture.beta, &mirror],
+        vec![&fixture.alpha, &mirror, &fixture.beta],
     ] {
-        let error = close(bindings.clone(), providers)
-            .expect_err("differing evidence records with one identity must fail in either order");
+        let error = close(fixture.facade_bindings(), providers)
+            .expect_err("a bound cannot resolve to disagreeing definitions of one trait");
         assert!(
-            error
-                .message
-                .contains("disagree on reusable evidence identity"),
+            error.message.contains("disagree on declaration origin")
+                && error.message.contains("DISPLAY_TEXT"),
             "unexpected error: {}",
             error.message
         );
@@ -965,46 +935,24 @@ fn disagreeing_evidence_records_fail_in_both_provider_orders() {
 }
 
 #[test]
-fn equal_repeated_evidence_materialises_once() {
-    let alpha = provider_origin("alpha");
-    let beta = provider_origin("beta");
-    let card = type_origin(&alpha, "Card");
-    let evidence = evidence_record(
-        card.clone(),
-        CanonicalTraitIdentity::Source(trait_origin(&alpha, "DISPLAY_TEXT")),
-    );
-    let alpha_provider = provider_interface(
-        &alpha,
-        vec![
-            struct_record(&alpha, "Card", Vec::new()),
-            trait_record(&alpha, "DISPLAY_TEXT"),
-        ],
-        Vec::new(),
-        vec![evidence.clone()],
-    );
-    let beta_provider = provider_interface(
-        &beta,
-        vec![struct_record(&beta, "Card", Vec::new())],
-        Vec::new(),
-        vec![evidence.clone()],
-    );
-    let bindings = vec![ExportBinding::new(
-        provider_origin("facade"),
-        PublicExportRoute::ROOT,
-        "Card".to_owned(),
-        OriginDeclarationId::Type(card),
-    )];
+fn closure_rejects_missing_trait_referenced_only_from_a_bound() {
+    let mut fixture = DeepReexportFixture::new();
+    let trait_origin = OriginDeclarationId::Trait(fixture.display_text_origin.clone());
+    fixture
+        .beta
+        .declarations
+        .retain(|record| record.origin != trait_origin);
 
-    let closed = close(bindings, vec![&alpha_provider, &beta_provider])
-        .expect("equal repeated evidence records should agree");
-    assert_eq!(
-        closed
-            .reusable_evidence
-            .iter()
-            .filter(|record| record.identity == evidence.identity)
-            .count(),
-        1,
-        "equal repeated evidence must materialise exactly once"
+    let error = close(
+        fixture.facade_bindings(),
+        vec![&fixture.alpha, &fixture.beta],
+    )
+    .expect_err("a published bound must carry its provider's trait definition");
+    assert!(
+        error.message.contains("reachable declaration origin")
+            && error.message.contains("DISPLAY_TEXT"),
+        "unexpected error: {}",
+        error.message,
     );
 }
 
@@ -1049,7 +997,6 @@ fn disagreeing_provider_summary_constraint_bits_fail_deterministically() {
                 origin: origin.clone(),
                 summary: empty_summary(),
             }],
-            Vec::new(),
         );
         let refreshed = provider_interface(
             &module,
@@ -1058,7 +1005,6 @@ fn disagreeing_provider_summary_constraint_bits_fail_deterministically() {
                 origin: origin.clone(),
                 summary: stale,
             }],
-            Vec::new(),
         );
 
         let error =
@@ -1109,7 +1055,6 @@ fn facade_reexport_preserves_constraint_bits() {
             origin: origin.clone(),
             summary: summary.clone(),
         }],
-        Vec::new(),
     );
 
     let closed = close(

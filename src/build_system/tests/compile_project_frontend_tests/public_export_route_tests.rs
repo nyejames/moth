@@ -3829,10 +3829,6 @@ fn route_only_export_change_invalidates_the_provider_binding_and_rejects_the_sta
         after_provider.binding_exports
     );
     assert_eq!(
-        before_provider.reusable_evidence,
-        after_provider.reusable_evidence
-    );
-    assert_eq!(
         before_provider.concrete_call_summaries,
         after_provider.concrete_call_summaries
     );

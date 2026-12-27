@@ -32,7 +32,9 @@ use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_domain;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
-use crate::compiler_frontend::folded_template::{BindingRead, LocalLeaves, SlotValue};
+use crate::compiler_frontend::folded_template::{
+    BindingRead, LocalBindingField, LocalLeaves, SlotValue,
+};
 use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -529,14 +531,15 @@ fn is_constant_operand(view: ExpressionView<'_>, const_values: &ConstValueStore)
 /// A read of one binding, whole or through common fields, before its level is known.
 pub(crate) struct BindingProjection {
     pub(crate) subject: PathId,
-    /// Common-field indices, outermost owner first.
-    pub(crate) fields: Box<[u32]>,
+    /// Outermost owner first. A promised field has no slot until specialisation,
+    /// but validation still needs the binding root for read and predicate checks.
+    pub(crate) fields: Box<[LocalBindingField]>,
     /// The type the read is coerced to, when it isn't the value's own.
     pub(crate) coerced: Option<TypeId>,
 }
 
 impl BindingProjection {
-    pub(crate) fn at(self, level: u32) -> BindingRead<TypeId> {
+    pub(crate) fn at(self, level: u32) -> BindingRead<LocalLeaves> {
         BindingRead {
             level,
             fields: self.fields,
@@ -558,10 +561,18 @@ pub(crate) fn binding_projection(
     }
     let mut fields = Vec::new();
     while let ExpressionOperationView::FieldAccess {
-        base, common_index, ..
+        base,
+        field,
+        common_index,
     } = view.operation()
     {
-        fields.push(common_index);
+        fields.push(match common_index {
+            Some(index) => LocalBindingField::Common(index),
+            None => LocalBindingField::Promised {
+                name: field,
+                type_id: view.value_type_id()?,
+            },
+        });
         view = base;
     }
     let ExpressionOperationView::Reference(subject) = view.operation() else {

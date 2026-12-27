@@ -1,0 +1,11 @@
+$export
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+$export
+Box type T = (value T)
+
+describe type T is READS {this Box of T -> String:
+    return [:value [this.value.read()]]
+}

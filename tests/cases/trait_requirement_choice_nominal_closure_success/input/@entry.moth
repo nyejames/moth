@@ -1,6 +1,6 @@
-@provider Kind, KIND_LABEL, Maker, make_maker, show
+@provider Kind, KIND_LABEL, Maker, make_maker, show, kind_of
 
 maker = make_maker()
-chosen = maker.kind()
+chosen = kind_of(maker)
 $runtime
 [:[show(chosen)]]

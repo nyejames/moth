@@ -17,6 +17,8 @@ use super::artefact_emit::{ModuleMaterialisationContext, check_materialisation_r
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
 use super::stable_types::GeneratedFoldedValueMaterialiser;
+use crate::build_system::create_project_modules::compile_project_frontend;
+use crate::builder_surface::BuilderSurface;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::ast::AstBuildResult;
 use crate::compiler_frontend::ast::Stage0ResolutionFacts;
@@ -33,18 +35,23 @@ use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTraitIdentity, CanonicalTypeIdentity,
     ModulePrivateNominalIdentity, ModulePrivateTraitIdentity,
 };
-use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
+use crate::compiler_frontend::compiler_errors::{
+    CompilationOutcome, InfrastructureFailure, InfrastructureFailureKind,
+};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
+use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::unexpected_token_from_tag;
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
 use crate::compiler_frontend::compiler_messages::render::terminal::format_guidance_view;
+use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_reports;
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::{builtin_type_ids, environment::TypeEnvironment};
-use crate::compiler_frontend::execution_constraints::{ConstraintObligations, ExecutionConstraint};
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintObligations, ExecutionConstraint, SelectedMethod,
+};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicFoldedValue,
@@ -95,8 +102,10 @@ use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TestSourceTokensBuilder, TokenIndex, TokenRange, TokenTag, TokenViewError,
     TokenizerEntryMode,
 };
+use crate::compiler_frontend::traits::definitions::TraitRequirementKind;
 use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::{AstBuildRequest, CompilerFrontend};
+use crate::projects::settings::Config;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 use moth_lexical::numeric::grammar::{NumericExponentSign, NumericLiteralKind, NumericLiteralSign};
 use rustc_hash::FxHashMap;
@@ -1646,7 +1655,6 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         .detach(
             &build_result.ast.const_values,
             &[],
-            &[],
             &ModuleResourceTable::new(),
             &donor_paths,
         )
@@ -1658,7 +1666,6 @@ fn detachment_releases_recursive_lookup_owners_before_ast_lowering() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -1936,6 +1943,7 @@ fn retained_template(
         signature: FunctionSignature::default(),
         fast_math: false,
         required_constraints: ConstraintObligations::default(),
+        symbolic_guarantee_dependencies: Default::default(),
         body_tokens: has_body.then(|| {
             let owner = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT)
                 .finish()
@@ -2060,14 +2068,12 @@ fn resource_default_materialisation_fixture(
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
     let prepared = builder
         .detach(
             &build_result.ast.const_values,
-            &[],
             &[],
             &declaring_resources,
             &path_fork,
@@ -2320,14 +2326,12 @@ fn resource_body_materialisation_fixture(
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
     let prepared = builder
         .detach(
             &build_result.ast.const_values,
-            &[],
             &[],
             &ModuleResourceTable::new(),
             &path_fork,
@@ -3601,6 +3605,42 @@ pub(super) fn materialise_closure_request(
 }
 
 #[test]
+fn replayed_nested_nominal_application_demands_its_private_builtin_proof() {
+    let (build, mut paths, mut strings) = parse_single_file_ast_build_result(
+        r#"
+READS = { get {must NOT_FAIL, This, index I32 -> I32, Error!}, }
+Inspection type Subject is READS = (subject Subject)
+
+probe type Marker {marker Marker, items [I32] -> I32:
+    inspections [Inspection of [I32]] = [Inspection(items)]
+    return inspections.length()
+}
+"#,
+    )
+    .expect("template validation should check the builtin signature without requiring its proof");
+    let preparation = prepare_closure_fixture(build, &paths);
+    let identity = closure_request(&preparation, "probe");
+    let materialised = materialise_closure_request(
+        &preparation,
+        &preparation,
+        &identity,
+        &mut strings,
+        &mut paths,
+    );
+    assert!(
+        materialised
+            .build_result
+            .selected_method_constraints
+            .iter()
+            .any(|check| matches!(
+                check.method,
+                SelectedMethod::FallibleBuiltin(name) if strings.resolve(name) == "get"
+            ) && check.constraint == Some(ExecutionConstraint::NotFail)),
+        "the concrete application must demand the private limit's unused builtin proof"
+    );
+}
+
+#[test]
 fn generated_private_trait_requirement_retains_provider_request() {
     let provider_origin = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("frozen-tests"),
@@ -3611,18 +3651,33 @@ fn generated_private_trait_requirement_retains_provider_request() {
         parse_single_file_ast_build_result_with_path(
             r#"
 Request = (:Query,)
+Stamp = (sequence I32)
 
 HANDLER = {
-    handle {This, request Request -> String}
+    stamp Stamp,
+    handle {This, request Request -> String},
 }
 
-keep type T {value T  -> T:
-    return value
+Packet type T = (payload T, stamp Stamp)
+
+handle type T {
+    this Packet of T, query Request -> String
+:
+    return "handled"
+}
+
+render type T is HANDLER {
+    value T -> String
+:
+    return value.handle(request = Request::Query)
 }
 
 $export
-show type T {value T  -> T:
-    return keep(value)
+show type T {
+    value T -> String
+:
+    packet Packet of I32 = Packet(42, Stamp(7))
+    return render(packet)
 }
 "#,
             "provider/@mod.moth",
@@ -3661,8 +3716,7 @@ show type T {value T  -> T:
             )
             .expect("the provider should retain its declaring paths in the requester"),
     );
-    // The nested keep call makes the sidecar retain its installed environment for later requests.
-    let generated =
+    let mut generated =
         materialise_closure_request(&provider, &requester, &identity, &mut strings, &mut paths);
     let context = generated
         .build_result
@@ -3690,12 +3744,32 @@ show type T {value T  -> T:
         paths.render_portable(handler.source_file, &strings, &mut Vec::new()),
         "provider/@mod.moth",
     );
+    let TraitRequirementKind::Field(stamp) = handler.requirements[0].kind else {
+        panic!("HANDLER must retain its common field");
+    };
+    assert_eq!(
+        context
+            .type_environment
+            .canonical_identity_for_type_id(stamp),
+        Some(&CanonicalTypeIdentity::ModulePrivateNominal(
+            ModulePrivateNominalIdentity::new(
+                provider_origin.clone(),
+                "provider/@mod.moth/Stamp".to_owned(),
+                OriginTypeCategory::Custom
+            )
+        ))
+    );
     let requirement = handler
         .requirements
         .iter()
         .find(|requirement| strings.resolve(requirement.name) == "handle")
         .expect("HANDLER must retain its authored method");
-    let [request] = requirement.parameters.as_slice() else {
+    let [request] = requirement
+        .method()
+        .expect("method requirement")
+        .parameters
+        .as_slice()
+    else {
         panic!("HANDLER.handle must retain its non-receiver parameter");
     };
     let request_identity =
@@ -3738,6 +3812,343 @@ show type T {value T  -> T:
             .iter()
             .all(|path| !visibility.visible_declaration_paths.contains(path)),
         "the signature dependency must not make Request visible through declaration fallback",
+    );
+
+    let capture = generated
+        .build_result
+        .materialisation_context
+        .take()
+        .expect("render has a requester context");
+    let mut requests = install_generated_request_contracts(
+        &generated.build_result.deferred_generic_requests,
+        capture.context(),
+        capture.context().generic_function_templates(),
+        &capture.context().external_package_registry,
+        &paths,
+        &mut generated.build_result.ast,
+    )
+    .expect("the frozen private handler selection must issue the render request");
+    let render = requests.pop().expect("show requests render").identity;
+    assert_eq!(render.declaration().defining_name(), "render");
+    assert!(requests.is_empty());
+    assert_eq!(render.evidence()[0].trait_identity(), &trait_identity);
+    let resources = generated
+        .build_result
+        .module_resources
+        .as_ref()
+        .expect("sidecar resources")
+        .borrow();
+    let replay = capture
+        .finish_preparation(&generated.build_result.ast.const_values, &resources, &paths)
+        .expect("render's exact concrete selection must detach");
+    drop(resources);
+    drop(generated);
+
+    let mut rendered =
+        materialise_closure_request(&provider, &replay, &render, &mut strings, &mut paths);
+    let capture = rendered
+        .build_result
+        .materialisation_context
+        .as_ref()
+        .expect("the generated handle has a requester context");
+    let requests = install_generated_request_contracts(
+        &rendered.build_result.deferred_generic_requests,
+        capture.context(),
+        capture.context().generic_function_templates(),
+        &capture.context().external_package_registry,
+        &paths,
+        &mut rendered.build_result.ast,
+    )
+    .expect("render should dispatch to the retained private receiver template");
+    let [handle] = requests.as_slice() else {
+        panic!("render must request exactly one handler");
+    };
+    let original_handle = provider
+        .stable_context
+        .declaration_rows()
+        .find_map(|(declaration, _)| {
+            (declaration.defining_name() == "handle").then_some(declaration)
+        })
+        .expect("the provider owns the handler template");
+    assert_eq!(handle.identity.declaration(), original_handle);
+    assert_eq!(
+        handle.identity.type_arguments(),
+        &[CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::FixedScalar(FixedScalar::I32,)
+        )],
+    );
+}
+
+#[test]
+fn replay_projects_unnamed_receiver_methods_and_retains_only_reachable_summaries() {
+    let project = tempfile::tempdir().expect("the project fixture should create");
+    for (name, source) in [
+        ("@config.moth", "[in project_name:docs]\n"),
+        (
+            "@entry.moth",
+            r#"
+@carrier make_numbers, make_flags
+@consumer from_concrete, from_symbolic, receipt_from_factory, keep
+
+number = from_concrete(false, make_numbers())
+flag = from_symbolic(make_flags())
+receipt = receipt_from_factory(false)
+marker = keep(true)
+
+$runtime
+[:[number] [flag] [receipt] [marker]]
+"#,
+        ),
+        (
+            "carrier/@package.moth",
+            r#"
+$export
+Box type T = (payload T, code I32)
+
+read_code type T {
+    this Box of T -> I32
+:
+    return this.code
+}
+
+$export
+Receipt = (total I32)
+
+receipt_total {
+    this Receipt -> I32
+:
+    return this.total
+}
+
+$export
+Unused = (count I32)
+
+unrelated {
+    this Unused -> I32
+:
+    return this.count
+}
+
+$export
+Envelope type T = (boxed Box of T, receipt Receipt)
+
+$export
+make_numbers {
+    -> Envelope of I32
+:
+    return Envelope(Box(9, 17), Receipt(31))
+}
+
+$export
+make_flags {
+    -> Envelope of Bool
+:
+    return Envelope(Box(true, 23), Receipt(37))
+}
+"#,
+        ),
+        (
+            "consumer/@mod.moth",
+            r#"
+@carrier make_numbers
+
+$export
+@carrier Envelope, Unused
+
+READ_CODE = {
+    read_code {This -> I32},
+}
+
+read_bound type Data is READ_CODE {
+    item Data -> I32
+:
+    return item.read_code()
+}
+
+HAS_RECEIPT = {
+    receipt_total {This -> I32},
+}
+
+total_bound type Value is HAS_RECEIPT {value Value -> I32:
+    return value.receipt_total()
+}
+
+$export
+from_concrete type Marker {
+    marker Marker, envelope Envelope of I32 -> I32
+:
+    code = read_bound(envelope.boxed)
+    return total_bound(envelope.receipt)
+}
+
+$export
+from_symbolic type T {
+    envelope Envelope of T -> I32
+:
+    return read_bound(envelope.boxed)
+}
+
+$export
+receipt_from_factory type Marker {
+    marker Marker -> I32
+:
+    return make_numbers().receipt.total
+}
+
+$export
+keep type T {
+    item T -> T
+:
+    return item
+}
+"#,
+        ),
+    ] {
+        let path = project.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("fixture file has a parent"))
+            .expect("the project fixture directory should create");
+        std::fs::write(path, source).expect("the project fixture source should write");
+    }
+
+    let mut config = Config::new(project.path().to_owned());
+    config.project_name = "docs".to_owned();
+    let frontend = match compile_project_frontend(
+        &mut config,
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut BuilderSurface::with_mandatory_core(),
+        &mut BoundaryAccumulator::with_root_string_table(StringTable::new()),
+    )
+    .expect("the canonical frontend should complete")
+    {
+        CompilationOutcome::Success { value, .. } => value,
+        CompilationOutcome::Diagnosed(reports) => panic!(
+            "receiver replay must succeed: {}",
+            format_terse_diagnostic_reports(&reports).join("\n"),
+        ),
+    };
+    frontend
+        .project
+        .require_all_successful()
+        .expect("all three module artefacts must publish");
+
+    let carrier = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .filter_map(|artifact| artifact.support_interface.as_ref())
+        .find(|interface| {
+            interface
+                .concrete_call_summaries
+                .iter()
+                .any(|record| record.origin.defining_name() == "receipt_total")
+        })
+        .expect("the carrier package publishes receiver summaries on its support interface");
+    let box_origin = OriginTypeId::new(
+        carrier.module_origin.clone(),
+        "Box".to_owned(),
+        OriginTypeCategory::Custom,
+    );
+    let read_code = GeneratedDeclarationIdentity::Public(OriginFunctionId::new_receiver(
+        carrier.module_origin.clone(),
+        "read_code".to_owned(),
+        box_origin,
+    ));
+
+    let generated_methods = frontend
+        .project
+        .generated
+        .sidecars()
+        .filter(|sidecar| sidecar.identity.declaration() == &read_code)
+        .map(|sidecar| sidecar.identity.type_arguments())
+        .collect::<Vec<_>>();
+    for scalar in [
+        CanonicalBuiltinType::FixedScalar(FixedScalar::I32),
+        CanonicalBuiltinType::Bool,
+    ] {
+        let argument = [CanonicalTypeIdentity::Builtin(scalar)];
+        assert!(
+            generated_methods.contains(&argument.as_slice()),
+            "both concrete and symbolic field receivers must reach Box's actual method body",
+        );
+    }
+
+    let summary = |name| {
+        carrier
+            .concrete_call_summaries
+            .iter()
+            .find(|record| record.origin.defining_name() == name)
+            .expect("the same provider publishes both concrete receiver methods")
+    };
+    let receipt = summary("receipt_total");
+    let unrelated = summary("unrelated");
+    let consumer = frontend
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find(|artifact| {
+            artifact.normal_interface.as_ref().is_some_and(|interface| {
+                interface
+                    .module_origin
+                    .logical_module_path()
+                    .ends_with("consumer")
+            })
+        })
+        .expect("the consumer publishes its normal interface");
+    assert!(
+        consumer
+            .normal_interface
+            .as_ref()
+            .expect("the consumer publishes its facade")
+            .concrete_call_summaries
+            .iter()
+            .any(|record| record.origin == unrelated.origin),
+        "the unrelated method must be available at both detach and publication",
+    );
+    let declaring = consumer
+        .module
+        .metadata
+        .materialisation_context
+        .as_ref()
+        .expect("the consumer publishes its retained templates");
+    assert!(
+        declaring
+            .concrete_call_summaries
+            .iter()
+            .any(|record| record.origin == receipt.origin && record.summary == receipt.summary),
+        "the factory's returned Envelope must carry its unnamed Receipt summary",
+    );
+    let concrete = declaring
+        .artefacts
+        .iter()
+        .find(|artefact| artefact.declaration_identity.defining_name() == "from_concrete")
+        .expect("signature-only envelope consumer");
+    assert!(
+        concrete.receiver_summary_origins.contains(&receipt.origin),
+        "the selected concrete receiver's origin is needed even without a direct import"
+    );
+    assert!(
+        declaring
+            .concrete_call_summaries
+            .iter()
+            .all(|record| record.origin != unrelated.origin),
+        "an unrelated nominal from the same provider must not retain its method summary",
+    );
+    let factory = declaring
+        .artefacts
+        .iter()
+        .find(|artefact| artefact.declaration_identity.defining_name() == "receipt_from_factory")
+        .expect("the factory wrapper is retained");
+    assert_eq!(
+        factory.receiver_summary_origins.as_ref(),
+        std::slice::from_ref(&receipt.origin),
+    );
+    let keep = declaring
+        .artefacts
+        .iter()
+        .find(|artefact| artefact.declaration_identity.defining_name() == "keep")
+        .expect("the generic identity is retained");
+    assert!(
+        keep.receiver_summary_origins.is_empty(),
+        "the identity sidecar must not inherit the wrapper's receiver summary",
     );
 }
 
@@ -4271,7 +4682,8 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             concat!(
                 "@label DISPLAY_TEXT, Label\n@box Box\n",
                 "LabelBox as Box of Label\n",
-                "inner type InnerValue is DISPLAY_TEXT {value InnerValue  -> String:\n",
+                "SHORT_DISPLAY = {\n    display {This -> String},\n}\n",
+                "inner type InnerValue is SHORT_DISPLAY {value InnerValue  -> String:\n",
                 "    return value.display()\n}\n",
                 "middle type MiddleValue is DISPLAY_TEXT {value MiddleValue  -> String:\n",
                 "    return inner(value)\n}\n",
@@ -4283,20 +4695,18 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         (
             "label.moth",
             concat!(
-                "DISPLAY_TEXT = {\n    display {This -> String}\n}\n",
-                "Label = (text String)\n",
+                "DISPLAY_TEXT = {\n    display {This -> String},\n    quality I32,\n}\n",
+                "Label = (text String, quality I32 = 0)\n",
                 "display {this Label  -> String:\n    return this.text\n}\n",
-                "Label must DISPLAY_TEXT\n",
             ),
         ),
         (
             "box.moth",
             concat!(
                 "@label DISPLAY_TEXT\n",
-                "Box type T is DISPLAY_TEXT = (value T)\n",
+                "Box type T is DISPLAY_TEXT = (value T, quality I32 = 0)\n",
                 "display type T is DISPLAY_TEXT {this Box of T  -> String:\n",
                 "    return this.value.display()\n}\n",
-                "Box must DISPLAY_TEXT\n",
             ),
         ),
     ]);
@@ -4345,7 +4755,7 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             &build_result.ast.const_values,
             &origin,
             &FxHashMap::from_iter([(method_path, method_origin.clone())]),
-            &FxHashMap::from_iter([(box_path, box_origin)]),
+            &FxHashMap::from_iter([(box_path, box_origin.clone())]),
             &ModuleResourceTable::new(),
             &path_fork,
         )
@@ -4439,9 +4849,33 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
     );
     assert_eq!(issued[0].call_span, Some(active_span));
     let mut identity = issued.remove(0).identity;
-    assert_eq!(identity.type_arguments(), &[target_identity]);
-    assert_eq!(identity.evidence().len(), 1);
+    assert_eq!(
+        identity.type_arguments(),
+        std::slice::from_ref(&target_identity),
+    );
+    let [selected] = identity.evidence() else {
+        panic!("outer must retain its one selected bound");
+    };
+    assert_eq!(
+        selected.target_type_identity(),
+        &target_identity,
+        "the issued evidence must select the applied Box of Label, not bare Box",
+    );
 
+    let strong_trait = selected.trait_identity().clone();
+    let weak_trait = builder
+        .context()
+        .trait_environment
+        .definitions()
+        .find(|definition| strings.resolve(definition.name) == "SHORT_DISPLAY")
+        .and_then(|definition| {
+            builder
+                .context()
+                .trait_environment
+                .canonical_identity_for_id(definition.id)
+        })
+        .expect("the inner function has its own private trait identity")
+        .clone();
     // Both concrete arguments satisfy the real bound, but their canonical identities and
     // selected evidence differ. A colliding local path must not select the first one's body.
     let label_type = *builder
@@ -4455,6 +4889,10 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
                 .then_some(type_id)
         })
         .expect("the real Label nominal owns a requester-local type");
+    let label_identity = builder
+        .context()
+        .stable_type_identity(label_type)
+        .expect("Label has its own canonical nominal identity");
     let label_evidence = evidence_for_type(
         label_type,
         trait_id,
@@ -4503,13 +4941,6 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             &path_fork,
         )
         .expect("the bodyless receiver contract should detach");
-    assert!(
-        preparation
-            .type_environment
-            .type_id_for_canonical_identity(identity.evidence()[0].target_type_identity(),)
-            .is_some(),
-        "the issued evidence must resolve its actual requester-owned target, not a fabricated pair",
-    );
     let original = preparation
         .generic_callable_for_path(&method_path)
         .expect("bodyless contract");
@@ -4517,11 +4948,10 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
         .generic_parameter_owner
         .clone()
         .expect("public receiver parameter owner");
-    let receiver_identity = CanonicalTypeIdentity::SourceNominal(
-        receiver_owner
-            .nominal_type_origin()
-            .cloned()
-            .expect("receiver parameters belong to the nominal"),
+    assert_eq!(
+        receiver_owner.nominal_type_origin(),
+        Some(&box_origin),
+        "the original bodyless contract must use Box's own parameter-list owner",
     );
     let parameter_identity = original.generic_parameters[0]
         .exported_identity
@@ -4574,6 +5004,19 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             &mut materialised.build_result.ast,
         )
         .expect("nested canonical requests must use their actual selected evidence");
+        let capture = next_builder.context();
+        let receiver = capture.resolved_function_signatures_by_path[&method_path]
+            .receiver
+            .as_ref()
+            .expect("the installed signature retains its receiver key");
+        let method_name = paths.component(method_path).expect("the method has a name");
+        assert!(
+            capture
+                .receiver_methods
+                .value_carried(receiver, method_name)
+                .is_none(),
+            "a bodyless requester contract must not add a value-carried method",
+        );
         let next = next_builder
             .finish_preparation(
                 &materialised.build_result.ast.const_values,
@@ -4584,6 +5027,22 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
                 "repeated bodyless receiver reconstruction must reuse the nominal parameter owner",
             );
         drop(resources);
+        let reinstalled = next
+            .selected_members
+            .get(&identity.evidence()[0])
+            .and_then(|evidence_id| next.trait_evidence_environment.get(*evidence_id))
+            .expect("the consumer must reinstall the selected row");
+        assert_eq!(
+            next.stable_type_identity(reinstalled.target_type_id)
+                .expect("the installed receiver has a canonical identity"),
+            target_identity,
+            "the consumer must rebase the exact application",
+        );
+        assert_eq!(
+            reinstalled.requirements[0].member.source_path(),
+            Some(method_path),
+            "the consumer must reuse the selected Box method",
+        );
         let contract = next
             .generic_callable_for_path(&method_path)
             .expect("bodyless receiver survives");
@@ -4600,22 +5059,42 @@ fn repeated_bounded_forwarding_preserves_bodyless_receiver_parameter_owner() {
             contract
                 .generic_parameter_owner
                 .as_ref()
-                .and_then(|owner| owner.nominal_type_origin())
-                .cloned()
-                .map(CanonicalTypeIdentity::SourceNominal)
-                .as_ref(),
-            Some(&receiver_identity),
+                .and_then(|owner| owner.nominal_type_origin()),
+            Some(&box_origin),
             "the receiver parameter owner must retain the same canonical nominal identity",
         );
         assert_eq!(
             contract.generic_parameters[0].exported_identity.as_ref(),
             Some(&parameter_identity)
         );
+        let next_identity = &issued[0].identity;
         if name == "inner" {
             assert_eq!(
-                issued[0].identity.declaration(),
+                next_identity.declaration(),
                 &GeneratedDeclarationIdentity::Public(method_origin.clone()),
-                "the final bounded dispatch must target the original public Box method"
+                "the final bounded dispatch must target the original public Box method",
+            );
+            assert_eq!(
+                next_identity.type_arguments(),
+                std::slice::from_ref(&label_identity),
+                "the receiver method must infer the original Box argument",
+            );
+            let [selected] = next_identity.evidence() else {
+                panic!("the Box method must retain its own selected bound");
+            };
+            assert_eq!(selected.target_type_identity(), &label_identity);
+            assert_eq!(selected.trait_identity(), &strong_trait);
+        } else if name == "middle" {
+            let [selected] = next_identity.evidence() else {
+                panic!("the weaker call must retain its selected member");
+            };
+            assert_eq!(selected.target_type_identity(), &target_identity);
+            assert_eq!(selected.trait_identity(), &weak_trait);
+        } else {
+            assert_eq!(
+                next_identity.evidence(),
+                identity.evidence(),
+                "forwarding must not change the selected applied target or trait",
             );
         }
         preparation = next;

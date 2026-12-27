@@ -1,0 +1,8 @@
+@contract count_items
+@counts stored_count
+
+record = stored_count("Archive", 9)
+count = count_items(record)
+
+$runtime
+[:[count]]

@@ -1,0 +1,8 @@
+@storage read_stored
+
+entries ~[String -> String] = ["north" -> "ready"]
+view = read_stored(entries, "north")!
+~entries.set("north", "updated")!
+
+$runtime
+[:[view]]

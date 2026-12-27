@@ -13,12 +13,7 @@ pub enum MapBuiltinOp {
     Length,
 }
 
-/// Each map operation is characterized by four static attributes:
-///
-/// - `arity`: positional arguments required at the call site
-/// - `requires_mutable_receiver`: borrow-checker mutability classification
-/// - `is_fallible`: whether the operation may produce a runtime error
-/// - `is_property`: whether the operation is parsed without call parentheses
+/// All public map operations use method syntax; member rules own their typed slots.
 impl MapBuiltinOp {
     /// Resolves a source member name to a compiler-owned map operation.
     pub(crate) fn from_source_name(name: &str) -> Option<Self> {
@@ -52,11 +47,5 @@ impl MapBuiltinOp {
             self,
             MapBuiltinOp::Set | MapBuiltinOp::Remove | MapBuiltinOp::Clear
         )
-    }
-
-    /// Whether this operation is parsed as a property (no parentheses).
-    pub fn is_property(self) -> bool {
-        // Length is accessed field-like, without call parentheses.
-        matches!(self, MapBuiltinOp::Length)
     }
 }

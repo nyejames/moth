@@ -4,7 +4,8 @@
 //! WHY: declaration parsing, dependency parsing, and runtime-body validation have separate owners; this
 //! module only answers which branch the per-file parser should try next.
 
-use crate::compiler_frontend::declaration_syntax::type_syntax::builtin_scalar_type_name_for_tag;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
+use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, InvalidDeclarationReason};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRef, TokenTag,
@@ -15,7 +16,6 @@ use crate::compiler_frontend::utilities::token_scan::{
 
 pub(super) enum HeaderFileItem {
     Symbol(StringId),
-    BuiltinTypeConformanceTarget(&'static str),
     Dependency,
     /// A direct entry bracket. Its attached run selects runtime output or const metadata.
     DirectBracketFragment,
@@ -30,88 +30,75 @@ pub(super) enum HeaderFileItem {
     StartBodyToken,
 }
 
-/// Shared tag-based header-item core for source-view callers.
-///
-/// WHAT: maps one already-read top-level token to its header-parser action without
-///       cloning cold payloads.
-/// WHY: the outer file walk classifies through canonical shapes/spans so downstream
-///      declaration parsers share one tag-based entry point.
-pub(super) fn classify_tagged_item(
-    current_tag: TokenTag,
-    current_symbol: Option<StringId>,
-    follower_tag: Option<TokenTag>,
-    at_statement_boundary: bool,
-) -> HeaderFileItem {
-    if current_tag == TokenTag::SYMBOL {
-        if at_statement_boundary && let Some(name_id) = current_symbol {
-            return HeaderFileItem::Symbol(name_id);
+/// Classify an item without publishing a header for retired trait syntax.
+pub(super) fn classify_current_item_ref(
+    mut cursor: TokenCursor<'_>,
+    current: TokenRef<'_>,
+) -> Result<HeaderFileItem, DiagnosticDraft> {
+    let tag = current.tag();
+    let at_statement_boundary = statement_boundary_at_source(cursor.source_tokens(), current);
+    if at_statement_boundary && (tag == TokenTag::SYMBOL || tag.is_builtin_scalar_type_name()) {
+        cursor.advance();
+        if let Some(diagnostic) = removed_trait_relation_diagnostic(cursor) {
+            return Err(diagnostic);
         }
-        return HeaderFileItem::StartBodyToken;
     }
 
-    if current_tag.is_builtin_scalar_type_name() && at_statement_boundary {
-        if let Some(type_name) = builtin_scalar_type_name_for_tag(current_tag)
-            && follower_tag == Some(TokenTag::MUST)
-        {
-            return HeaderFileItem::BuiltinTypeConformanceTarget(type_name);
-        }
-
-        return HeaderFileItem::StartBodyToken;
-    }
-
-    if current_tag == TokenTag::PATH && at_statement_boundary {
-        return HeaderFileItem::Dependency;
-    }
-
-    if current_tag == TokenTag::TEMPLATE_HEAD {
-        if at_statement_boundary {
-            return HeaderFileItem::DirectBracketFragment;
-        }
-        return HeaderFileItem::StartBodyToken;
-    }
-
-    if current_tag == TokenTag::STYLE_DIRECTIVE {
-        if at_statement_boundary && let Some(name_id) = current_symbol {
-            return HeaderFileItem::StyleDirective(name_id);
-        }
-        return HeaderFileItem::StartBodyToken;
-    }
-
-    if current_tag == TokenTag::MUST && at_statement_boundary {
-        return HeaderFileItem::ConstraintPrefix;
-    }
-
-    if current_tag == TokenTag::DOC_COMMENT && at_statement_boundary {
-        return HeaderFileItem::Documentation;
-    }
-
-    if current_tag == TokenTag::MUST || current_tag == TokenTag::TRAIT_THIS {
-        return HeaderFileItem::ReservedTraitSyntax;
-    }
-
-    if current_tag == TokenTag::EOF {
-        return HeaderFileItem::Eof;
-    }
-
-    HeaderFileItem::StartBodyToken
+    let item = match tag {
+        TokenTag::SYMBOL if at_statement_boundary => current
+            .string_id()
+            .map_or(HeaderFileItem::StartBodyToken, HeaderFileItem::Symbol),
+        TokenTag::PATH if at_statement_boundary => HeaderFileItem::Dependency,
+        TokenTag::TEMPLATE_HEAD if at_statement_boundary => HeaderFileItem::DirectBracketFragment,
+        TokenTag::STYLE_DIRECTIVE if at_statement_boundary => current.string_id().map_or(
+            HeaderFileItem::StartBodyToken,
+            HeaderFileItem::StyleDirective,
+        ),
+        TokenTag::MUST if at_statement_boundary => HeaderFileItem::ConstraintPrefix,
+        TokenTag::DOC_COMMENT if at_statement_boundary => HeaderFileItem::Documentation,
+        TokenTag::MUST | TokenTag::TRAIT_THIS => HeaderFileItem::ReservedTraitSyntax,
+        TokenTag::EOF => HeaderFileItem::Eof,
+        _ => HeaderFileItem::StartBodyToken,
+    };
+    Ok(item)
 }
 
-/// Classify one already-read token through short-lived source views.
-///
-/// WHAT: tag-based entry point for the outer file walk; borrows the current
-///       source token without cloning cold payloads and retains no durable reference.
-/// WHY: branch classification observes canonical shapes/spans through `SourceTokens`.
-pub(super) fn classify_current_item_ref(
-    canonical: &SourceTokens,
-    current: TokenRef<'_>,
-    follower: Option<TokenRef<'_>>,
-) -> HeaderFileItem {
-    classify_tagged_item(
-        current.tag(),
-        current.string_id(),
-        follower.map(|token| token.tag()),
-        statement_boundary_at_source(canonical, current),
-    )
+/// Diagnose the retired operator after a target name, including after `of` arguments.
+/// Neither the target nor the trait list needs to parse: these spellings never produce a declaration.
+pub(super) fn removed_trait_relation_diagnostic(
+    mut follower: TokenCursor<'_>,
+) -> Option<DiagnosticDraft> {
+    let mut token = follower.current()?;
+    if token.tag() == TokenTag::OF {
+        follower.advance();
+        loop {
+            token = follower.current()?;
+            match token.tag() {
+                TokenTag::MUST => break,
+                TokenTag::ASSIGN
+                | TokenTag::OPEN_CURLY
+                | TokenTag::NEWLINE
+                | TokenTag::END
+                | TokenTag::EOF => return None,
+                _ => {
+                    follower.advance();
+                }
+            }
+        }
+    }
+    if token.tag() != TokenTag::MUST {
+        return None;
+    }
+
+    let reason = match follower.peek_next().map(TokenRef::tag) {
+        Some(TokenTag::NOT) => InvalidDeclarationReason::RemovedTraitExclusion,
+        _ => InvalidDeclarationReason::RemovedTraitClaim,
+    };
+    Some(names_declarations::invalid_declaration(
+        reason,
+        None,
+        Some(token.source_span()),
+    ))
 }
 
 /// A closer does not itself start a new statement. Only a source boundary or a
@@ -153,10 +140,6 @@ pub(super) enum SymbolStatementStart {
     TypeAlias,
     /// `NAME = { ... }`.
     Trait,
-    /// `Type must TRAIT` or `NAME must not OTHER`.
-    TraitRelation,
-    /// `Name of T must TRAIT` (specialized generic conformance).
-    SpecializedGenericConformance,
     /// Not a declaration start.
     Other,
 }
@@ -203,14 +186,6 @@ pub(crate) fn classify_symbol_statement_start_at_scanned(
             SymbolStatementStart::Function
         }
         TokenTag::HASH => SymbolStatementStart::CompileTimeBinding,
-        TokenTag::MUST => SymbolStatementStart::TraitRelation,
-        TokenTag::OF => {
-            if starts_specialized_generic_conformance_at_scanned(tokens, follower_index) {
-                SymbolStatementStart::SpecializedGenericConformance
-            } else {
-                SymbolStatementStart::Other
-            }
-        }
         _ => SymbolStatementStart::Other,
     }
 }
@@ -285,8 +260,6 @@ impl SymbolStatementStart {
                 | Self::Custom
                 | Self::TypeAlias
                 | Self::Trait
-                | Self::TraitRelation
-                | Self::SpecializedGenericConformance
         )
     }
 }
@@ -294,31 +267,3 @@ impl SymbolStatementStart {
 #[cfg(test)]
 #[path = "tests/top_level_classifier_tests.rs"]
 mod top_level_classifier_tests;
-
-fn starts_specialized_generic_conformance_at_scanned(
-    tokens: TokenFactView<'_>,
-    start_index: usize,
-) -> bool {
-    if tokens
-        .get(start_index)
-        .is_none_or(|token| token.tag != TokenTag::OF)
-    {
-        return false;
-    }
-
-    let mut index = start_index;
-    while let Some(token) = tokens.get(index) {
-        match token.tag {
-            TokenTag::MUST => return true,
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => return false,
-            _ => {
-                let Some(next) = index.checked_add(1) else {
-                    return false;
-                };
-                index = next;
-            }
-        }
-    }
-
-    false
-}

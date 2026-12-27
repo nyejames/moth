@@ -10,7 +10,7 @@ code = "MOTH-RULE-0091"
 occurrence = 1
 reason = "invalid_source_constraint.unknown_suspension"
 path = "input/@entry.moth"
-line = 27
+line = 29
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1
@@ -27,7 +27,7 @@ code = "MOTH-RULE-0091"
 occurrence = 2
 reason = "invalid_source_constraint.unknown_suspension"
 path = "input/@entry.moth"
-line = 27
+line = 29
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

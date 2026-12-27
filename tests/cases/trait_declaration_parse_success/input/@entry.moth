@@ -1,6 +1,5 @@
-MARKER = {}
-
 DISPLAYABLE = {
+    text String,
     display {This -> String},
     identifier {This -> I32}
 }

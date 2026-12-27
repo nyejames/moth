@@ -2,7 +2,7 @@
 Status = (: Ready, Busy)
 
 MARKER = {
-}
+    describe {This -> String}}
 
 wrap {value I32  -> I32: return value + 1}
 

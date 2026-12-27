@@ -1,0 +1,6 @@
+@factory make_inspection
+@provider wrap
+
+wrapped = wrap(make_inspection())
+$runtime
+[:reading=[wrapped.item.subject.amount]]

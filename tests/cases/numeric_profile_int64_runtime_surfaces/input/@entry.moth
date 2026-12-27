@@ -121,7 +121,7 @@ collision_first = collision_map.get(9007199254740992) catch {
 collision_second = collision_map.get(9007199254740993) catch {
     then "missing"
 }
-collision_length = collision_map.length
+collision_length = collision_map.length()
 collision_length_checked = format_checked_offset(collision_length) catch {
     then "overflow"
 }

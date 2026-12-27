@@ -21,16 +21,17 @@ use failure_equation::{EquationProjection, InactiveAssertionMessage, InactiveDef
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::compiler_frontend::ast::AstConstraintBoundary;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstFunctionIdentity, AstNode, Declaration, NodeKind,
 };
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, ExpressionOperationView, ExpressionStore, ExpressionView,
-    PlaceProjectionView,
+    PlaceProjectionView, ResolvedCallableTarget,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::{
-    CastHandling, FallibleExpressionHandling, FallibleHandling,
+    CastHandling, FallibleExpressionHandling, FallibleHandling, ResolvedCastEvidence,
 };
 use crate::compiler_frontend::ast::expressions::failure_facts::{
     ExpressionFailureFacts, FailureDisposition, FailureSummary, ImplicitFailureContributor,
@@ -45,6 +46,7 @@ use crate::compiler_frontend::ast::statements::control_flow_exits::{
     StaticIfArm, StaticIfSelections, StaticIfSite,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
+use crate::compiler_frontend::ast::statements::never_call::NeverCallTarget;
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
 use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeSlotApplicationHandoff, OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
@@ -71,6 +73,7 @@ use crate::compiler_frontend::instrumentation::{
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A classifier binds roots in their issuing phase or frozen AST owner. TIR is only
 /// readable in the phase case; frozen payloads have already become neutral handoffs.
@@ -291,8 +294,13 @@ pub(crate) struct PendingFailureFacts {
     pub(crate) summary: ExpressionFailureFacts,
     pub(crate) implicit: Vec<ImplicitFailureContributor>,
     pub(crate) deferred_custom_catches: Vec<CollectedDeferredCustomCatchCheck>,
-    /// Closures formed in code that can run.
-    pub(crate) formed_closures: Vec<PathId>,
+    pub(crate) formed_closures: Vec<ClosureFormation>,
+}
+
+pub(crate) struct ClosureFormation {
+    pub(crate) path: PathId,
+    /// A closure in a validation-only region does not contribute symbolic guarantees.
+    pub(crate) selected: bool,
 }
 
 pub(crate) struct CollectedDeferredCustomCatchCheck<Candidate = ImplicitFailureContributor> {
@@ -303,10 +311,27 @@ pub(crate) struct CollectedDeferredCustomCatchCheck<Candidate = ImplicitFailureC
     pub(crate) eligibility_only: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SelectedSourceCall {
+    pub(crate) span: SourceSpan,
+    /// Skipped selected source counts for fast math, but cannot fail or suspend.
+    pub(crate) executable: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct PendingFunctionFailureFacts {
     pub(crate) body: PendingFailureFacts,
     pub(crate) assertion_message_calls: Vec<ImplicitFailureContributor>,
+    pub(crate) selected_source_calls: Vec<SelectedSourceCall>,
+    live_statement_sites: Option<Vec<SourceSpan>>,
+}
+
+impl PendingFunctionFailureFacts {
+    /// Authored sites reached in a body with statement constraints. Skipped calls can still
+    /// supply fast-use evidence, but only a boundary with a live site can use it.
+    pub(crate) fn live_statement_sites(&self) -> &[SourceSpan] {
+        self.live_statement_sites.as_deref().unwrap_or_default()
+    }
 }
 
 pub(crate) struct ConditionedFailureContributor {
@@ -321,6 +346,54 @@ pub(crate) struct SelectedFunctionFailureFacts {
     pub(crate) assertion_message_calls: Vec<ConditionedFailureContributor>,
     pub(crate) deferred_custom_catches:
         Vec<CollectedDeferredCustomCatchCheck<ConditionedFailureContributor>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SkippedRequests {
+    pub(crate) bodies: FxHashSet<PathId>,
+    // A dead tail has no branch owner. Match the authored call or constructor token
+    // rather than its instance, which an active occurrence can also request.
+    pub(crate) sites: FxHashSet<SourceSpan>,
+}
+
+/// Transient executable ownership for delayed request slots, not a HIR failure fact.
+#[derive(Default)]
+pub(crate) struct SelectedRequestActivity {
+    skipped_bodies: RefCell<SkippedRequests>,
+    formations: FxHashMap<AstFunctionIdentity, Vec<PathId>>,
+}
+
+impl SelectedRequestActivity {
+    /// A constant short-circuit can erase a whole operand before this walk. Keep
+    /// constructor demands only if their authored expression survives selection.
+    pub(crate) fn expect_constructor(&mut self, site: Option<SourceSpan>) {
+        if let Some(site) = site {
+            self.skipped_bodies.get_mut().sites.insert(site);
+        }
+    }
+
+    pub(crate) fn into_active_bodies(
+        self,
+        closure_bodies: &FxHashSet<PathId>,
+    ) -> (SkippedRequests, FxHashSet<PathId>) {
+        let mut formed_closures = FxHashSet::default();
+        let mut pending = Vec::new();
+        for (identity, formations) in &self.formations {
+            if !matches!(identity, AstFunctionIdentity::Authored(path) if closure_bodies.contains(path))
+            {
+                pending.extend(formations.iter().copied());
+            }
+        }
+        // An unformed closure cannot activate a nested closure by mentioning its literal.
+        while let Some(path) = pending.pop() {
+            if formed_closures.insert(path)
+                && let Some(formations) = self.formations.get(&AstFunctionIdentity::Authored(path))
+            {
+                pending.extend(formations.iter().copied());
+            }
+        }
+        (self.skipped_bodies.into_inner(), formed_closures)
+    }
 }
 
 impl SelectedFunctionFailureFacts {
@@ -347,6 +420,7 @@ pub(crate) fn selected_function_failure_facts<'a>(
     template_ir_store: &TemplateIrStore,
     constants: &ConstValueStore,
     expression_builder: impl Into<FailureClassificationExpressions<'a>>,
+    mut request_activity: Option<&mut SelectedRequestActivity>,
 ) -> Result<HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>, InfrastructureFailure> {
     let expression_builder = expression_builder.into();
     let selections = StaticIfSelections::default();
@@ -359,6 +433,7 @@ pub(crate) fn selected_function_failure_facts<'a>(
         };
         let predicates = RefCell::default();
         let handler_routes = RefCell::default();
+        let formed_closures = RefCell::default();
         let mut state = TraversalState::new(
             TraversalPurpose::SelectedProjection(SelectedFunctionFailureFacts::default()),
             expression_builder,
@@ -369,6 +444,10 @@ pub(crate) fn selected_function_failure_facts<'a>(
             &handler_routes,
             &selections,
         ));
+        if let Some(activity) = request_activity.as_deref() {
+            state.skipped_request_bodies = Some(&activity.skipped_bodies);
+            state.formed_closure_paths = Some(&formed_closures);
+        }
         classify_nodes(body, template_ir_store, &mut state)?;
         let TraversalPurpose::SelectedProjection(mut facts) =
             std::mem::replace(&mut state.purpose, TraversalPurpose::AuthoredEquation)
@@ -379,6 +458,12 @@ pub(crate) fn selected_function_failure_facts<'a>(
             );
         };
         drop(state);
+        let formed = formed_closures.into_inner();
+        if !formed.is_empty()
+            && let Some(activity) = request_activity.as_deref_mut()
+        {
+            activity.formations.insert(identity, formed);
+        }
         let conditions = facts
             .contributors
             .iter_mut()
@@ -425,11 +510,18 @@ pub(crate) fn pending_function_failure_facts<'a>(
     template_ir_store: &TemplateIrStore,
     expression_builder: impl Into<FailureClassificationExpressions<'a>>,
 ) -> Result<PendingFunctionFailureFacts, InfrastructureFailure> {
-    let expression_builder = expression_builder.into();
-    let mut state = TraversalState::new(
+    let state = TraversalState::new(
         TraversalPurpose::FunctionProjection(PendingFunctionFailureFacts::default()),
-        expression_builder,
+        expression_builder.into(),
     );
+    project_function_failure_facts(nodes, template_ir_store, state)
+}
+
+fn project_function_failure_facts(
+    nodes: &[AstNode],
+    template_ir_store: &TemplateIrStore,
+    mut state: TraversalState<'_>,
+) -> Result<PendingFunctionFailureFacts, InfrastructureFailure> {
     classify_nodes(nodes, template_ir_store, &mut state)?;
 
     // Traversal mutates the selected job's result, never replaces its purpose.
@@ -482,36 +574,6 @@ pub(crate) fn project_failure_equation<'a>(
         inactive_assertions,
     })
 }
-fn pending_function_failure_facts_with_call_summaries(
-    nodes: &[AstNode],
-    template_ir_store: &TemplateIrStore,
-    active_private_calls: &HashSet<PathId>,
-    known_function_paths: &HashSet<PathId>,
-    summary_dependencies: &RefCell<HashSet<PathId>>,
-    constants: &ConstValueStore,
-    expression_builder: FailureClassificationExpressions<'_>,
-) -> Result<PendingFunctionFailureFacts, InfrastructureFailure> {
-    increment_ast_counter(AstCounter::FailureSummaryBodiesClassified);
-    add_ast_counter(AstCounter::FailureSummaryBodyNodesClassified, nodes.len());
-    let mut state = TraversalState::new(
-        TraversalPurpose::FunctionProjection(PendingFunctionFailureFacts::default()),
-        expression_builder,
-    )
-    .with_constants(constants)
-    .with_call_summaries(
-        active_private_calls,
-        known_function_paths,
-        summary_dependencies,
-    );
-    classify_nodes(nodes, template_ir_store, &mut state)?;
-    let TraversalPurpose::FunctionProjection(facts) = state.purpose else {
-        crate::compiler_bug!(
-            CompilerStage::AstConstruction,
-            "function projection retains its purpose"
-        );
-    };
-    Ok(facts)
-}
 
 /// Closed AST-local verdicts for retained typed bodies, never public concrete call summaries.
 ///
@@ -529,9 +591,16 @@ pub(crate) struct AstBuiltinFailureSummaries {
     known_functions: HashSet<PathId>,
 }
 
+/// Extra selection facts available while validating a dormant generic body.
+pub(crate) struct TemplateFailureSelection<'a> {
+    pub(crate) boundaries: &'a [AstConstraintBoundary],
+    pub(crate) typed_call_is_infallible: &'a dyn Fn(SourceSpan) -> bool,
+}
+
 impl AstBuiltinFailureSummaries {
     pub(crate) fn compute<'a>(
         node_groups: &[&[AstNode]],
+        template_selection: Option<TemplateFailureSelection<'_>>,
         template_ir_store: &TemplateIrStore,
         constants: &ConstValueStore,
         expression_builder: impl Into<FailureClassificationExpressions<'a>>,
@@ -558,6 +627,12 @@ impl AstBuiltinFailureSummaries {
                 AstFunctionIdentity::Entry => None,
             })
             .collect();
+        let statement_boundary_functions: FxHashSet<_> = template_selection
+            .iter()
+            .flat_map(|selection| selection.boundaries)
+            .filter(|boundary| boundary.statement.is_some())
+            .map(|boundary| boundary.function)
+            .collect();
         let mut functions = HashMap::with_capacity(bodies.len());
         let mut active = HashSet::new();
         let mut activation_queue = Vec::new();
@@ -573,16 +648,29 @@ impl AstBuiltinFailureSummaries {
             let mut batch: Vec<_> = dirty.drain().collect();
             batch.sort_unstable();
             for identity in batch {
-                let dependencies = RefCell::new(HashSet::new());
-                let facts = pending_function_failure_facts_with_call_summaries(
-                    bodies[&identity],
-                    template_ir_store,
-                    &active,
-                    &known_functions,
-                    &dependencies,
-                    constants,
+                let body = bodies[&identity];
+                increment_ast_counter(AstCounter::FailureSummaryBodiesClassified);
+                add_ast_counter(AstCounter::FailureSummaryBodyNodesClassified, body.len());
+                let dependencies = RefCell::default();
+                let source_calls = RefCell::default();
+                let projection = PendingFunctionFailureFacts {
+                    live_statement_sites: statement_boundary_functions
+                        .contains(&identity)
+                        .then(Vec::new),
+                    ..PendingFunctionFailureFacts::default()
+                };
+                let mut state = TraversalState::new(
+                    TraversalPurpose::FunctionProjection(projection),
                     expression_builder,
-                )?;
+                )
+                .with_constants(constants)
+                .with_call_summaries(&active, &known_functions, &dependencies);
+                state.selected_source_calls = Some(&source_calls);
+                state.typed_call_is_infallible = template_selection
+                    .as_ref()
+                    .map(|selection| selection.typed_call_is_infallible);
+                let mut facts = project_function_failure_facts(body, template_ir_store, state)?;
+                facts.selected_source_calls = source_calls.into_inner();
                 for dependency in dependencies.into_inner() {
                     classification_dependants
                         .entry(dependency)
@@ -833,6 +921,11 @@ struct TraversalState<'a> {
     active_private_calls: Option<&'a HashSet<PathId>>,
     known_function_paths: Option<&'a HashSet<PathId>>,
     summary_dependencies: Option<&'a RefCell<HashSet<PathId>>>,
+    /// Records symbolic guarantees from selected source, including skipped fast-math evidence.
+    selected_source_calls: Option<&'a RefCell<Vec<SelectedSourceCall>>>,
+    typed_call_is_infallible: Option<&'a dyn Fn(SourceSpan) -> bool>,
+    skipped_request_bodies: Option<&'a RefCell<SkippedRequests>>,
+    formed_closure_paths: Option<&'a RefCell<Vec<PathId>>>,
     equation: Option<EquationProjection<'a>>,
     typed_error_seen: bool,
     expression_steps: Vec<ExpressionStep<'a>>,
@@ -869,6 +962,10 @@ impl<'a> TraversalState<'a> {
             active_private_calls: None,
             known_function_paths: None,
             summary_dependencies: None,
+            selected_source_calls: None,
+            typed_call_is_infallible: None,
+            skipped_request_bodies: None,
+            formed_closure_paths: None,
             equation: None,
             typed_error_seen: false,
             expression_steps: Vec::new(),
@@ -925,6 +1022,7 @@ impl<'a> TraversalState<'a> {
         state.active_private_calls = self.active_private_calls;
         state.known_function_paths = self.known_function_paths;
         state.summary_dependencies = self.summary_dependencies;
+        state.typed_call_is_infallible = self.typed_call_is_infallible;
         state.equation = self
             .equation
             .as_ref()
@@ -950,14 +1048,108 @@ impl<'a> TraversalState<'a> {
         }
     }
 
-    fn record_typed_error(&mut self, facts: &ExpressionFailureFacts) {
-        if matches!(self.purpose, TraversalPurpose::CatchFailureCandidates(_))
-            && facts.typed_error.is_some()
-        {
-            self.typed_error_seen = true;
-            if let Some(equation) = &mut self.equation {
-                equation.record(EquationPredicate::Always);
+    fn record_live_statement_site(&mut self, node: &AstNode) {
+        let TraversalPurpose::FunctionProjection(facts) = &mut self.purpose else {
+            return;
+        };
+        let (Some(sites), Some(span)) = (&mut facts.live_statement_sites, node.span) else {
+            return;
+        };
+        let folded_condition = |condition| {
+            folded_bool_condition(condition, self.expression_builder.store(), self.constants)
+        };
+        // The active sequence can still contain statements that lowering omits entirely.
+        // In particular a folded-false loop selects fast evidence but has no live header.
+        let emits_work = match &node.kind {
+            NodeKind::WhileLoop(condition, _) => folded_condition(*condition) != Some(false),
+            NodeKind::Assert { condition, .. } => folded_condition(*condition) != Some(true),
+            NodeKind::VariableDeclaration(declaration) => {
+                declaration.value.initializer().is_some()
+                    && self
+                        .constants
+                        .is_none_or(|constants| constants.value_for_path(&declaration.id).is_none())
             }
+            NodeKind::Function(..) | NodeKind::EntryStart(..) | NodeKind::StructDefinition(..) => {
+                false
+            }
+            _ => true,
+        };
+        if emits_work {
+            sites.push(span);
+        }
+    }
+
+    fn record_source_call(&self, span: Option<SourceSpan>, executable: bool) {
+        if !executable {
+            self.skip_request_at(span);
+        }
+        if let (Some(calls), Some(span)) = (self.selected_source_calls, span) {
+            calls
+                .borrow_mut()
+                .push(SelectedSourceCall { span, executable });
+        }
+    }
+
+    fn record_closure_formation(&mut self, body: PathId, executable: bool) {
+        if executable && let Some(paths) = self.formed_closure_paths {
+            paths.borrow_mut().push(body);
+        }
+        let selected = executable && self.selected_source_calls.is_some();
+        if let Some(facts) = self.projection_mut() {
+            facts.formed_closures.push(ClosureFormation {
+                path: body,
+                selected,
+            });
+        }
+    }
+
+    fn skip_request_at(&self, span: Option<SourceSpan>) {
+        if let (Some(activity), Some(site)) = (self.skipped_request_bodies, span) {
+            activity.borrow_mut().sites.insert(site);
+        }
+    }
+
+    fn mark_skipped_request_body(&self, scope: Option<PathId>) {
+        if let Some(bodies) = self.skipped_request_bodies
+            && let Some(scope) = scope
+        {
+            bodies.borrow_mut().bodies.insert(scope);
+        }
+    }
+
+    fn record_typed_error(
+        &mut self,
+        facts: &ExpressionFailureFacts,
+        operation: &ExpressionOperationView<'_>,
+    ) {
+        if !matches!(self.purpose, TraversalPurpose::CatchFailureCandidates(_))
+            || facts.typed_error.is_none()
+        {
+            return;
+        }
+        // A declared guarantee excludes the call's failure edge, not its typed error slot.
+        // Keep the authored producer fact for catch eligibility and handler type checking.
+        if let Some(is_infallible) = self.typed_call_is_infallible {
+            // Recovery may attach the same producer fact to a carrier around the source call.
+            let producer;
+            let operation = if let ExpressionOperationView::HandleFallible { value, .. } = operation
+            {
+                producer = value.operation();
+                &producer
+            } else {
+                operation
+            };
+            if let ExpressionOperationView::Call(call)
+            | ExpressionOperationView::MethodCall { call, .. } = operation
+                && matches!(call.metadata().target, ResolvedCallableTarget::Function(_))
+                && call.metadata().span.is_some_and(is_infallible)
+            {
+                return;
+            }
+        }
+        self.typed_error_seen = true;
+        if let Some(equation) = &mut self.equation {
+            equation.record(EquationPredicate::Always);
         }
     }
 
@@ -1073,6 +1265,7 @@ fn collect_deferred_check(
         template_ir_store,
         state,
         RootProtection::Ignore,
+        false,
     )?;
     let check = CollectedDeferredCustomCatchCheck {
         catch_span: facts
@@ -1152,8 +1345,13 @@ fn collect_private_call_candidates(
     template_ir_store: &TemplateIrStore,
     state: &TraversalState<'_>,
     protection: RootProtection,
+    records_formed_closures: bool,
 ) -> Result<DeferredPrivateCallCandidates, InfrastructureFailure> {
     let mut candidates = state.with_purpose(TraversalPurpose::PrivateCallCandidates(Vec::new()));
+    if records_formed_closures {
+        candidates.formed_closure_paths = state.formed_closure_paths;
+        candidates.skipped_request_bodies = state.skipped_request_bodies;
+    }
     classify_expression_with_root_protection(
         expression,
         template_ir_store,
@@ -1179,13 +1377,24 @@ fn retain_assertion_message_calls(
     message: ExprId,
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
+    selected: bool,
 ) -> Result<(), InfrastructureFailure> {
     if let TraversalPurpose::FunctionProjection(facts) = &mut state.purpose {
-        let message_facts = collect_expression_failure_facts(
-            state.expression_builder.view(message)?,
-            template_ir_store,
+        let expression = state.expression_builder.view(message)?;
+        let mut message_state = TraversalState::new(
+            TraversalPurpose::ExpressionProjection(PendingFailureFacts::default()),
             state.expression_builder,
-        )?;
+        );
+        if selected {
+            message_state.selected_source_calls = state.selected_source_calls;
+        }
+        classify_expression(expression, template_ir_store, &mut message_state)?;
+        let TraversalPurpose::ExpressionProjection(message_facts) = message_state.purpose else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "assertion message projection retains its purpose"
+            );
+        };
         facts
             .body
             .formed_closures
@@ -1202,6 +1411,7 @@ fn retain_assertion_message_calls(
             template_ir_store,
             state,
             RootProtection::Respect,
+            selected,
         )?;
         if let TraversalPurpose::SelectedProjection(facts) = &mut state.purpose {
             facts.assertion_message_calls.extend(condition_candidates(
@@ -1221,6 +1431,7 @@ fn retain_assertion_message_calls(
             template_ir_store,
             state,
             RootProtection::Respect,
+            false,
         )?;
         if !candidates.contributors.is_empty()
             && let Some(equation) = &mut state.equation
@@ -1384,7 +1595,7 @@ fn enter_expression<'a>(
         // The propagating parent already merged this producer's remaining failures.
         // Its own channel must not be reintroduced while walking its operands.
         if !propagated_producer {
-            state.record_typed_error(expression_facts);
+            state.record_typed_error(expression_facts, &operation);
         }
         if let TraversalPurpose::AssertionMessage = state.purpose {
             // Private candidates wait for exact callee convergence. Numeric failure takes
@@ -1420,6 +1631,9 @@ fn enter_expression<'a>(
     match operation {
         operation @ (ExpressionOperationView::Call(call)
         | ExpressionOperationView::MethodCall { call, .. }) => {
+            if let ResolvedCallableTarget::Function(_) = call.metadata().target {
+                state.record_source_call(call.metadata().span, true);
+            }
             let handling = call.handling();
             if state.classifies_exits()
                 && handling.is_some_and(|handling| {
@@ -1499,6 +1713,9 @@ fn enter_expression<'a>(
             Ok(None)
         }
         ExpressionOperationView::Cast { source, facts } => {
+            if !matches!(facts.evidence, ResolvedCastEvidence::Builtin { .. }) {
+                state.record_source_call(facts.span, true);
+            }
             let recovers = !ignores_root && matches!(facts.handling, CastHandling::Recover);
             open_expression_frame(
                 template_ir_store,
@@ -1622,6 +1839,10 @@ fn enter_expression<'a>(
         }
         ExpressionOperationView::Struct { fields }
         | ExpressionOperationView::Choice { fields, .. } => {
+            if let (Some(activity), Some(site)) = (state.skipped_request_bodies, expression.span())
+            {
+                activity.borrow_mut().sites.remove(&site);
+            }
             open_expression_frame(
                 template_ir_store,
                 state,
@@ -1723,9 +1944,7 @@ fn enter_expression<'a>(
         }
         ExpressionOperationView::Closure(body) => {
             // Forming a closure runs none of its body.
-            if let Some(facts) = state.projection_mut() {
-                facts.formed_closures.push(body);
-            }
+            state.record_closure_formation(body, true);
             finish_expression(exit(false), template_ir_store, state)?;
             Ok(None)
         }
@@ -2013,9 +2232,24 @@ fn classify_catch_handler(
         && !contributors
             .iter()
             .any(|contributor| state.contributor_may_fail(contributor));
-    state.protected_failure_depth += usize::from(dead_handler);
+    if !dead_handler {
+        return classify_nodes(body, template_ir_store, state);
+    }
+
+    // The skipped handler contributes selected fast-math evidence, not executable failures.
+    if state.selected_source_calls.is_some()
+        && matches!(state.purpose, TraversalPurpose::FunctionProjection(_))
+    {
+        collect_inactive_validation_obligations(body, template_ir_store, state)?;
+        return Ok(None);
+    }
+
+    // Other projections still need their existing authored failure checks.
+    let source_calls = state.selected_source_calls.take();
+    state.protected_failure_depth += 1;
     let effect = classify_nodes(body, template_ir_store, state);
-    state.protected_failure_depth -= usize::from(dead_handler);
+    state.protected_failure_depth -= 1;
+    state.selected_source_calls = source_calls;
     effect
 }
 
@@ -2059,14 +2293,18 @@ fn classify_match_arm(
     template_ir_store: &TemplateIrStore,
     state: &mut TraversalState<'_>,
 ) -> Result<Option<EnclosingExitEffect>, InfrastructureFailure> {
-    if let Some(guard) = &arm.guard
-        && let Some(effect) = classify_expression(
-            state.expression_builder.view(*guard)?,
+    if let Some(guard) = arm.guard {
+        if let Some(effect) = classify_expression(
+            state.expression_builder.view(guard)?,
             template_ir_store,
             state,
-        )?
-    {
-        return Ok(Some(effect));
+        )? {
+            return Ok(Some(effect));
+        }
+        if state.folded_condition(guard) == Some(false) {
+            classify_skipped_body(&arm.body, arm.request_body_scope, template_ir_store, state)?;
+            return Ok(None);
+        }
     }
     classify_nodes(&arm.body, template_ir_store, state)
 }
@@ -2090,17 +2328,22 @@ fn classify_declarations(
     Ok(None)
 }
 
-/// Collects deferred validation obligations from statements lowering will omit.
+fn classify_skipped_body(
+    body: &[AstNode],
+    request_body_scope: Option<PathId>,
+    template_ir_store: &TemplateIrStore,
+    state: &mut TraversalState<'_>,
+) -> Result<(), InfrastructureFailure> {
+    state.mark_skipped_request_body(request_body_scope);
+    collect_inactive_validation_obligations(body, template_ir_store, state)
+}
+
+/// Walks source lowering will omit without creating any executable failure facts or exits.
 ///
-/// WHAT: walks the inactive region iteratively, statement by statement, and keeps the
-///       `assertion_message_calls` and `deferred_custom_catches` that convergence validates.
-///       It records no executable failure facts, exits or witnesses, so the region still
-///       contributes no runtime lane.
-/// WHY: the parser defers private-call checking for assertion messages and catches, so
-///      convergence must still reject a fallible message or an ineligible catch in an
-///      authored-dead tail or folded-false loop body. A fresh recursive projection per later
-///      `return` would overflow the stack and go quadratic on a long flat tail with no source
-///      nesting. One explicit worklist therefore walks the region once for both obligations.
+/// The omitted statements still own deferred checks and selected fast-math call sites. Mark
+/// nested request bodies too: entering the inactive walk bypasses their live classification,
+/// but none of their requests can execute. Keep one worklist so a long dead tail is walked
+/// once rather than recursively projecting its remainder at every terminator.
 fn collect_inactive_validation_obligations(
     nodes: &[AstNode],
     template_ir_store: &TemplateIrStore,
@@ -2121,6 +2364,8 @@ fn collect_inactive_validation_obligations(
         LeaveStaticBody(EquationPredicate),
         Node(&'a AstNode),
         Expression(ExprId),
+        ValidationOnlyExpression(ExprId),
+        RestoreSelectedCalls,
         /// Registers one expression's deferred catch check after its children.
         ///
         /// WHY: the live walk collects a check from `finish_expression`, after the expression's
@@ -2130,10 +2375,20 @@ fn collect_inactive_validation_obligations(
 
     /// Queues one statement's immediate expression roots in authored order.
     fn push_expression_roots<'a>(node: &'a AstNode, tasks: &mut Vec<WalkTask<'a>>) {
-        let mut roots = Vec::new();
-        node.visit_immediate_expression_ids(&mut |expression| roots.push(expression));
-        for expression in roots.into_iter().rev() {
-            tasks.push(WalkTask::Expression(expression));
+        let start = tasks.len();
+        node.visit_immediate_expression_ids(&mut |id| tasks.push(WalkTask::Expression(id)));
+        tasks[start..].reverse();
+    }
+
+    fn push_match_arm<'a>(
+        arm: &'a MatchArm,
+        tasks: &mut Vec<WalkTask<'a>>,
+        state: &TraversalState<'_>,
+    ) {
+        state.mark_skipped_request_body(arm.request_body_scope);
+        tasks.push(WalkTask::Body(&arm.body));
+        if let Some(guard) = arm.guard {
+            tasks.push(WalkTask::Expression(guard));
         }
     }
 
@@ -2150,6 +2405,8 @@ fn collect_inactive_validation_obligations(
     }
 
     let mut tasks = vec![WalkTask::Body(nodes)];
+    let mut visited_templates = HashSet::new();
+    let selected_source_calls = state.selected_source_calls;
     while let Some(task) = tasks.pop() {
         match task {
             WalkTask::Body(body) => {
@@ -2171,9 +2428,20 @@ fn collect_inactive_validation_obligations(
                 }
             }
             WalkTask::Node(node) => match &node.kind {
-                NodeKind::Assert { message, .. } => {
-                    retain_assertion_message_calls(*message, template_ir_store, state)?;
+                NodeKind::VariableDeclaration(declaration) => {
+                    state.skip_request_at(declaration.binding_span.or(node.span));
                     push_expression_roots(node, &mut tasks);
+                }
+                NodeKind::Assert { condition, message } => {
+                    retain_assertion_message_calls(*message, template_ir_store, state, false)?;
+                    // Like the live walk, keep validating a true assertion's message, but
+                    // never let its calls become fast-use evidence.
+                    if state.folded_condition(*condition) == Some(true) {
+                        tasks.push(WalkTask::ValidationOnlyExpression(*message));
+                    } else {
+                        tasks.push(WalkTask::Expression(*message));
+                    }
+                    tasks.push(WalkTask::Expression(*condition));
                 }
                 // A nested declaration is its own callable; this dead region does not make its
                 // body unreachable, and its obligations are classified with that body.
@@ -2215,30 +2483,44 @@ fn collect_inactive_validation_obligations(
                         tasks.push(WalkTask::Body(default));
                     }
                     for arm in arms.iter().rev() {
-                        tasks.push(WalkTask::Body(&arm.body));
-                        if let Some(guard) = arm.guard {
-                            tasks.push(WalkTask::Expression(guard));
-                        }
+                        push_match_arm(arm, &mut tasks, state);
                     }
                     tasks.push(WalkTask::Expression(*scrutinee));
                 }
+                NodeKind::WhileLoop(_, body) => {
+                    state.mark_skipped_request_body(Some(node.scope));
+                    tasks.push(WalkTask::Body(body));
+                    push_expression_roots(node, &mut tasks);
+                }
+                NodeKind::NeverCall(call) => {
+                    if let NeverCallTarget::Source(_) = call.target {
+                        state.record_source_call(call.span, false);
+                    }
+                    push_expression_roots(node, &mut tasks);
+                }
                 NodeKind::RangeLoop { body, .. }
                 | NodeKind::CollectionLoop { body, .. }
-                | NodeKind::WhileLoop(_, body)
                 | NodeKind::LexicalScope { body } => {
                     tasks.push(WalkTask::Body(body));
                     push_expression_roots(node, &mut tasks);
                 }
                 _ => push_expression_roots(node, &mut tasks),
             },
+            WalkTask::ValidationOnlyExpression(expression) => {
+                if state.selected_source_calls.take().is_some() {
+                    tasks.push(WalkTask::RestoreSelectedCalls);
+                }
+                tasks.push(WalkTask::Expression(expression));
+            }
+            WalkTask::RestoreSelectedCalls => state.selected_source_calls = selected_source_calls,
             // Reach assertions inside value-block statement bodies at the expression's authored
             // position. Header expressions are queued before the bodies they guard.
             WalkTask::Expression(expression) => {
                 let view = state.expression_builder.view(expression)?;
                 // Queue the check before the children below so it pops after they are walked.
                 tasks.push(WalkTask::FinishExpression(expression));
-                if let ExpressionOperationView::ValueBlock(block) = view.operation() {
-                    match block {
+                match view.operation() {
+                    ExpressionOperationView::ValueBlock(block) => match block {
                         ValueBlock::If(value_if) => {
                             let site = state
                                 .equation
@@ -2270,10 +2552,7 @@ fn collect_inactive_validation_obligations(
                                 tasks.push(WalkTask::Body(default));
                             }
                             for arm in value_match.arms.iter().rev() {
-                                tasks.push(WalkTask::Body(&arm.body));
-                                if let Some(guard) = arm.guard {
-                                    tasks.push(WalkTask::Expression(guard));
-                                }
+                                push_match_arm(arm, &mut tasks, state);
                             }
                             tasks.push(WalkTask::Expression(value_match.scrutinee));
                         }
@@ -2286,12 +2565,63 @@ fn collect_inactive_validation_obligations(
                                 tasks.push(WalkTask::Body(body));
                             }
                         }
+                    },
+                    ExpressionOperationView::Template(template) => {
+                        let reference = template.tir_reference;
+                        // A validation-only visit must not hide evidence if this view is also
+                        // reachable through a selected expression in the same skipped region.
+                        if visited_templates
+                            .insert((reference, state.selected_source_calls.is_some()))
+                        {
+                            let template = TirView::new(
+                                template_ir_store,
+                                reference.root,
+                                reference.phase,
+                                reference.context,
+                            )?;
+                            let start = tasks.len();
+                            walk_tir_view_failure_payloads(
+                                &template,
+                                state.expression_builder.builder()?,
+                                &mut |payload| {
+                                    if let TemplatePayload::Expression(expression) = payload {
+                                        tasks.push(WalkTask::Expression(expression.id()));
+                                    }
+                                    Ok(())
+                                },
+                            )?;
+                            tasks[start..].reverse();
+                        }
                     }
-                } else {
-                    let mut children = Vec::new();
-                    view.visit_child_ids(&mut |child| children.push(child))?;
-                    for child in children.into_iter().rev() {
-                        tasks.push(WalkTask::Expression(child));
+                    operation => {
+                        match operation {
+                            ExpressionOperationView::Struct { .. }
+                            | ExpressionOperationView::Choice { .. } => {
+                                state.skip_request_at(view.span());
+                            }
+                            ExpressionOperationView::Closure(body) => {
+                                state.record_closure_formation(body, false);
+                            }
+                            ExpressionOperationView::Call(call)
+                            | ExpressionOperationView::MethodCall { call, .. } => {
+                                let metadata = call.metadata();
+                                if let ResolvedCallableTarget::Function(_) = metadata.target {
+                                    state.record_source_call(metadata.span, false);
+                                }
+                            }
+                            ExpressionOperationView::Cast { facts, .. }
+                                if !matches!(
+                                    facts.evidence,
+                                    ResolvedCastEvidence::Builtin { .. }
+                                ) =>
+                            {
+                                state.record_source_call(facts.span, false);
+                            }
+                            _ => {}
+                        }
+                        let start = tasks.len();
+                        view.visit_child_ids(&mut |id| tasks.push(WalkTask::Expression(id)))?;
+                        tasks[start..].reverse();
                     }
                 }
             }
@@ -2360,6 +2690,7 @@ fn classify_node_sequence(
             collect_inactive_validation_obligations(&nodes[index..], template_ir_store, state)?;
             break;
         }
+        state.record_live_statement_site(node);
         let effect = match &node.kind {
             NodeKind::Return(values) if !classifies_statement_exits => {
                 classify_expressions(values, template_ir_store, state)?
@@ -2375,6 +2706,9 @@ fn classify_node_sequence(
             // The call itself has no enclosing exit effect, but evaluating its receiver and
             // arguments can still contribute failures or exits.
             NodeKind::NeverCall(call) => {
+                if let NeverCallTarget::Source(_) = call.target {
+                    state.record_source_call(call.span, true);
+                }
                 let mut effect = match call.receiver {
                     Some((receiver, _)) => classify_expression(
                         state.expression_builder.view(receiver)?,
@@ -2584,7 +2918,7 @@ fn classify_node_sequence(
                     // A folded-false statement loop never runs its body.
                     // HIR lowering omits the body and records its selected evidence instead, but
                     // deferred validation obligations still need their checks.
-                    collect_inactive_validation_obligations(body, template_ir_store, state)?;
+                    classify_skipped_body(body, Some(node.scope), template_ir_store, state)?;
                     None
                 } else {
                     classify_loop_body(body, template_ir_store, state)?
@@ -2626,7 +2960,15 @@ fn classify_node_sequence(
                             state,
                         )?));
                     }
-                    _ => retain_assertion_message_calls(*message, template_ir_store, state)?,
+                    _ => {
+                        let selected = state.folded_condition(*condition) != Some(true);
+                        retain_assertion_message_calls(
+                            *message,
+                            template_ir_store,
+                            state,
+                            selected,
+                        )?;
+                    }
                 }
                 effect
             }

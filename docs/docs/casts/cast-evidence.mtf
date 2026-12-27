@@ -13,11 +13,12 @@ conversion's contract. Builtin conversions also cover `Byte` and the
 
 ### Source-authored evidence
 
-Define the receiver method in the same file as the named Custom Type.
-Moth checks its exact signature after substitution for each application
-of a generic type. An infallible method
-must handle any inferred failure before it escapes. A fallible method
-declares a builtin `Error!` slot.
+Define a runtime method with only a shared receiver in the same file as
+the named Custom Type. Moth checks the exact signature after substituting
+the arguments of the applied source type and resolving transparent aliases.
+An infallible method returns only the target and must discharge any
+recoverable failure. A fallible method returns the target followed by
+builtin `Error!`.
 
 [codeblock, $code "moth":
     Digits = ( text String )
@@ -40,7 +41,9 @@ its caller can recover with an ordinary `catch`.
 and the required method signatures. The compiler owns those trait names.
 Use them without an import. A type can meet only one of the two contracts
 for a given target. The traits provide source conversions to those
-targets only.
+targets only. A core limit lets a generic body write `cast`, not call a
+conversion method by name. A named Custom Type can expose that method for
+ordinary dot calls, but a builtin cast doesn't create a receiver method.
 
 ### Outside cast design scope
 

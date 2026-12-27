@@ -12,8 +12,6 @@ describe type T {value T -> String:
     return "goods"
 }
 
-Crate must LABELLED
-
 pack type T {value T -> Crate of T:
     return Crate(value)
 }

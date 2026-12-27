@@ -1,0 +1,33 @@
+$export
+@stock Envelope
+
+COUNTED_BIN = {
+    bin_count {This -> I32},
+}
+
+count_box type Item is COUNTED_BIN {
+    item Item -> I32
+:
+    return item.bin_count()
+}
+
+PACKED = {
+    packet Envelope,
+}
+
+Dispatch = (packet Envelope)
+
+scan_envelope type Parcel is PACKED {
+    parcel Parcel -> I32
+:
+    return parcel.packet.contents.bin_count()
+}
+
+$export
+inspect_envelope type Ticket {
+    envelope Envelope, ticket Ticket -> String, Ticket
+:
+    count = count_box(envelope.contents)
+    scanned = scan_envelope(Dispatch(envelope))
+    return [:[envelope.dispatch_note()]: [count] items, [scanned] scanned], ticket
+}

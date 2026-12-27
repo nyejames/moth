@@ -38,10 +38,7 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
     parse_type_annotation_cursor,
 };
 
-use super::trait_headers::{
-    conformance_header_path, incompatibility_header_path, parse_specialized_conformance_target,
-    parse_trait_conformance, parse_trait_declaration, parse_trait_incompatibility,
-};
+use super::trait_headers::parse_trait_declaration;
 use crate::compiler_frontend::headers::HeaderParseFailure;
 use crate::compiler_frontend::headers::ordering_hints::{
     collect_constant_type_hints, collect_named_type_ordering_hint, collect_slot_source_type_hints,
@@ -58,9 +55,7 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{
     SourceTokens, TokenCursor, TokenIndex, TokenRange, TokenRef, TokenTag,
 };
-use crate::compiler_frontend::traits::syntax::{
-    ConformanceTargetKind, ConformanceTargetSyntax, TraitReferenceSyntax,
-};
+use crate::compiler_frontend::traits::syntax::TraitRequirementSyntaxKind;
 use crate::compiler_frontend::utilities::token_scan::{
     InitializerReference, RetainedDelimiters, TokenFactView, collect_scanned_symbol_references,
     skip_balanced_bracket,
@@ -81,7 +76,6 @@ type HeaderDispatchResult<T> = Result<T, HeaderParseFailure>;
 /// Source position and visibility metadata for one declaration header.
 pub(super) struct HeaderDeclarationMetadata {
     pub(super) declaration_span: SourceSpan,
-    pub(super) declaration_order: usize,
     pub(super) export_mode: HeaderExportMode,
     /// Authored span of a pending `$config` source modifier, if one attaches to this declaration.
     pub(super) config_input_span: Option<SourceSpan>,
@@ -190,7 +184,6 @@ pub(super) fn create_header(
 ) -> HeaderDispatchResult<Header> {
     let HeaderDeclarationMetadata {
         declaration_span,
-        declaration_order,
         export_mode,
         config_input_span,
     } = metadata;
@@ -219,183 +212,60 @@ pub(super) fn create_header(
         evaluation = CallableEvaluation::Const;
     }
 
-    if current_tag == TokenTag::OF {
-        if !generic_parameters.is_empty() {
-            return Err(HeaderParseFailure::Diagnostic(
-                names_declarations::invalid_declaration(
+    match current_tag {
+        TokenTag::ASSIGN if next_tag == Some(TokenTag::OPEN_CURLY) => {
+            if !generic_parameters.is_empty() {
+                return Err(names_declarations::invalid_declaration(
                     InvalidDeclarationReason::GenericTraitsUnsupported,
                     Some(declaration_name),
                     Some(name_span),
-                ),
-            ));
-        }
+                )
+                .into());
+            }
 
-        let mut trait_cursor = *cursor;
-        let target =
-            parse_specialized_conformance_target(&mut trait_cursor, declaration_name, name_span)?;
-        let _ = trait_cursor.advance(); // past must
-
-        let conformance = parse_trait_conformance(&mut trait_cursor, target, context)?;
-        let cursor_position = trait_cursor.position();
-        set_cursor_position(
-            cursor,
-            cursor_position,
-            "specialized conformance cursor handoff exceeded its source owner",
-        )?;
-        let conformance_id = conformance_header_path(
-            full_name,
-            name_span,
-            context.path_fork,
-            context.string_table,
-        )?;
-        return Ok(Header {
-            kind: HeaderKind::TraitConformance { conformance },
-            file_role: context.file_role,
-            export_mode,
-            local_ordering_hints,
-            name_span: Some(name_span),
-            source_directives: Vec::new(),
-            synthetic_content_payload: None,
-            tokens: body_range,
-            declaration_path: conformance_id,
-            token_sequence: None,
-            capacity_references,
-        });
-    }
-
-    let trait_declaration =
-        current_tag == TokenTag::ASSIGN && next_tag == Some(TokenTag::OPEN_CURLY);
-    if trait_declaration || current_tag == TokenTag::MUST {
-        if !generic_parameters.is_empty() {
-            return Err(HeaderParseFailure::Diagnostic(
-                names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::GenericTraitsUnsupported,
-                    Some(declaration_name),
-                    Some(name_span),
-                ),
-            ));
-        }
-
-        if next_tag == Some(TokenTag::NOT) {
-            // Trait incompatibility declaration: `Name must not TRAIT, TRAIT`
-            let mut trait_cursor = *cursor;
-            let _ = trait_cursor.advance(); // past must
-            let _ = trait_cursor.advance(); // past not
-            let subject = TraitReferenceSyntax {
-                name: declaration_name,
-                span: name_span,
-            };
-            let incompatibility = parse_trait_incompatibility(
-                &mut trait_cursor,
-                subject,
-                declaration_order,
-                context,
-            )?;
-            let cursor_position = trait_cursor.position();
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "trait incompatibility cursor handoff exceeded its source owner",
-            )?;
-            kind = HeaderKind::TraitIncompatibility { incompatibility };
-        } else if trait_declaration {
-            ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
-            validate_identifier_naming(
-                declaration_name,
-                Some(name_span),
-                IdentifierNamingKind::Trait,
-                context.string_table,
-            )?;
             cursor.advance(); // `=`
-            let declaration = parse_trait_declaration(
-                cursor,
-                full_name,
-                name_span,
-                declaration_name,
-                declaration_order,
-                context,
-            )?;
+            let declaration =
+                parse_trait_declaration(cursor, full_name, name_span, declaration_name, context)?;
 
-            // Collect local declaration-ordering hints from requirement signatures.
             for requirement in &declaration.requirements {
-                for param in &requirement.signature.parameters {
-                    collect_member_type_ordering_hints(
-                        param,
-                        &generic_parameters,
-                        full_name,
-                        context,
-                        &mut local_ordering_hints,
-                        &mut capacity_references,
-                    )?;
-                }
-                for ret in requirement.signature.ordinary_return_slots() {
-                    collect_type_ordering_hints(
-                        &ret.value.type_annotation,
-                        &generic_parameters,
-                        full_name,
-                        context,
-                        &mut local_ordering_hints,
-                        &mut capacity_references,
-                    )?;
+                match &requirement.kind {
+                    TraitRequirementSyntaxKind::Field(annotation) => {
+                        collect_type_ordering_hints(
+                            annotation,
+                            &generic_parameters,
+                            full_name,
+                            context,
+                            &mut local_ordering_hints,
+                            &mut capacity_references,
+                        )?;
+                    }
+                    TraitRequirementSyntaxKind::Method(signature) => {
+                        for param in &signature.parameters {
+                            collect_member_type_ordering_hints(
+                                param,
+                                &generic_parameters,
+                                full_name,
+                                context,
+                                &mut local_ordering_hints,
+                                &mut capacity_references,
+                            )?;
+                        }
+                        for ret in signature.ordinary_return_slots() {
+                            collect_type_ordering_hints(
+                                &ret.value.type_annotation,
+                                &generic_parameters,
+                                full_name,
+                                context,
+                                &mut local_ordering_hints,
+                                &mut capacity_references,
+                            )?;
+                        }
+                    }
                 }
             }
 
             kind = HeaderKind::Trait { declaration };
-        } else {
-            // Conformance declaration: `Name must TRAIT, TRAIT`
-            let mut trait_cursor = *cursor;
-            let _ = trait_cursor.advance(); // past must
-
-            let conformance = parse_trait_conformance(
-                &mut trait_cursor,
-                ConformanceTargetSyntax {
-                    name: declaration_name,
-                    kind: ConformanceTargetKind::Named,
-                    span: name_span,
-                },
-                context,
-            )?;
-            let cursor_position = trait_cursor.position();
-            set_cursor_position(
-                cursor,
-                cursor_position,
-                "trait conformance cursor handoff exceeded its source owner",
-            )?;
-
-            kind = HeaderKind::TraitConformance { conformance };
         }
-
-        let header_id = match &kind {
-            HeaderKind::TraitConformance { .. } => conformance_header_path(
-                full_name,
-                name_span,
-                context.path_fork,
-                context.string_table,
-            )?,
-            HeaderKind::TraitIncompatibility { .. } => incompatibility_header_path(
-                full_name,
-                name_span,
-                context.path_fork,
-                context.string_table,
-            )?,
-            _ => full_name,
-        };
-        return Ok(Header {
-            kind,
-            file_role: context.file_role,
-            export_mode,
-            local_ordering_hints,
-            name_span: Some(name_span),
-            source_directives: Vec::new(),
-            synthetic_content_payload: None,
-            tokens: body_range,
-            declaration_path: header_id,
-            token_sequence: None,
-            capacity_references,
-        });
-    }
-
-    match current_tag {
         TokenTag::OPEN_CURLY => {
             let opening = source_token_at_index(
                 cursor.source_tokens(),
@@ -615,7 +485,6 @@ pub(super) fn create_header(
         _ => {}
     }
 
-    let header_id = full_name;
     Ok(Header {
         kind,
         file_role: context.file_role,
@@ -625,7 +494,7 @@ pub(super) fn create_header(
         source_directives: Vec::new(),
         synthetic_content_payload: None,
         tokens: body_range,
-        declaration_path: header_id,
+        declaration_path: full_name,
         token_sequence: None,
         capacity_references,
     })

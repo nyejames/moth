@@ -3,3 +3,20 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0073"]
 message_contains = ["same-file runtime receiver method 'display'"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0073"
+reason = "invalid_trait_conformance.missing_method"
+path = "input/@entry.moth"
+line = 19
+column = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 9

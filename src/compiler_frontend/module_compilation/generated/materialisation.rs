@@ -23,10 +23,12 @@ use crate::compiler_frontend::ast::generic_functions::{
     ModuleMaterialisationInput, ModuleMaterialisationPreparation,
     recursive_generic_function_instantiation,
 };
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, PreparedFailure};
+use crate::compiler_frontend::execution_constraints::{SelectedMethod, SelectedMethodConstraint};
 use crate::compiler_frontend::hir::failure_facts::HirBuiltinFailureBoundary;
 use crate::compiler_frontend::hir::functions::HirFunctionOriginLookup;
 use crate::compiler_frontend::hir::reachability::{
@@ -45,8 +47,10 @@ use crate::compiler_frontend::module_compilation::generated::never_proofs::Gener
 use crate::compiler_frontend::module_compilation::generated::provider_materialisations::{
     DeclaringMaterialisation, declaring_materialisation,
 };
-use crate::compiler_frontend::module_compilation::generated::requests::canonicalize_generated_request;
-use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
+use crate::compiler_frontend::module_compilation::generated::requests::{
+    canonicalize_generated_request, canonicalize_selected_method_constraints,
+    install_generated_request_contracts, register_generated_requests,
+};
 use crate::compiler_frontend::module_compilation::generated::transaction::{
     GeneratedFunctionTransaction, GeneratedRequestEntry, GeneratedRequestFacts, GeneratedRequestId,
 };
@@ -61,6 +65,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Ordering;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -100,19 +105,205 @@ pub(super) struct GeneratedFailureValidation {
 /// A generated body with inactive obligations, or the path of a closure in that body.
 pub(super) type GeneratedObligationOwner = (Rc<GeneratedFunctionIdentity>, Option<PathId>);
 
+/// Proof owner and immediate incoming edge, including intermediate executable calls.
+#[derive(Clone, Copy)]
+struct MethodProofAncestry {
+    root: GeneratedRequestId,
+    consumer: Option<GeneratedRequestId>,
+}
+
 /// Detached authored facts from every sidecar produced by the existing transaction.
 ///
 /// Both executable and assertion-validation requests materialise source owners. Pure failure
 /// demands use the separate detacher and contribute equations without adding source owners here.
 pub(in crate::compiler_frontend::module_compilation) struct SelectedGeneratedFailureFacts {
     entries: FxHashMap<Rc<GeneratedFunctionIdentity>, GeneratedFailureValidation>,
+    method_proof_ancestry: FxHashMap<GeneratedRequestId, MethodProofAncestry>,
+    /// Shares materialisation's lifetime, but is consumed by settled constraint verification
+    /// rather than by authored failure validation.
+    pub(super) method_constraints:
+        FxHashMap<GeneratedFunctionIdentity, Vec<SelectedMethodConstraint>>,
 }
 
 impl SelectedGeneratedFailureFacts {
     pub(in crate::compiler_frontend::module_compilation) fn new() -> Self {
         Self {
             entries: FxHashMap::default(),
+            method_proof_ancestry: FxHashMap::default(),
+            method_constraints: FxHashMap::default(),
         }
+    }
+
+    pub(in crate::compiler_frontend::module_compilation) fn take_method_constraints(
+        &mut self,
+    ) -> FxHashMap<GeneratedFunctionIdentity, Vec<SelectedMethodConstraint>> {
+        std::mem::take(&mut self.method_constraints)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "proof roots reuse the active materialisation transaction and compiler owners"
+    )]
+    /// Resolve obligations only after callable recursion has unwound and latent catch
+    /// edges have settled. A proof may call its consumer without forming a call cycle.
+    pub(super) fn materialise_method_proofs(
+        &mut self,
+        active: &rustc_hash::FxHashSet<GeneratedFunctionIdentity>,
+        base_checks: &[SelectedMethodConstraint],
+        base_requester: &ModuleMaterialisationPreparation,
+        context: &ModuleCompilationContext<'_>,
+        transaction: &mut GeneratedFunctionTransaction<'_>,
+        never_proofs: &mut GeneratedNeverProofs,
+        compiler: &mut CompilerFrontend<'_>,
+        #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
+    ) -> Result<bool, PreparedFailure> {
+        let mut owners = self
+            .method_constraints
+            .keys()
+            .filter(|identity| active.contains(*identity))
+            .cloned()
+            .collect::<Vec<_>>();
+        owners.sort_unstable();
+        let mut added = false;
+        for owner in std::iter::once(None).chain(owners.iter().map(Some)) {
+            let checks = owner.map_or(base_checks, |identity| {
+                self.method_constraints[identity].as_slice()
+            });
+            let ids = transaction.register_requests(checks.iter().filter_map(|check| {
+                let SelectedMethod::Generic(identity) = &check.method else {
+                    return None;
+                };
+                Some(GeneratedRequestFacts {
+                    identity: identity.clone(),
+                    display_name: identity.declaration().defining_name().to_owned(),
+                    call_span: Some(check.site.span),
+                })
+            }));
+            if ids.is_empty() {
+                continue;
+            }
+            let requester = owner.map(|identity| {
+                self.entries
+                    .get_mut(identity)
+                    .and_then(|entry| entry.requester.take())
+                    .expect("selected method retains its requester until proof validation")
+            });
+            let consumer = owner.and_then(|identity| transaction.request_id(identity));
+
+            for root in ids {
+                materialise_generated_request(
+                    context,
+                    root,
+                    transaction,
+                    self,
+                    requester.as_ref().unwrap_or(base_requester),
+                    never_proofs,
+                    compiler,
+                    Some(MethodProofAncestry { root, consumer }),
+                    #[cfg(feature = "timers")]
+                    timing_context,
+                )?;
+            }
+            if let Some(identity) = owner {
+                self.entries
+                    .get_mut(identity)
+                    .expect("proof owner remains in the transaction")
+                    .requester = requester;
+            }
+            added = true;
+        }
+        Ok(added)
+    }
+
+    fn expands_method_proof(
+        &self,
+        request: GeneratedRequestId,
+        edge: MethodProofAncestry,
+        transaction: &GeneratedFunctionTransaction<'_>,
+    ) -> bool {
+        let identity = transaction.identity(request);
+        if request != edge.root {
+            return self.expands_executable_proof_calls(identity, edge, transaction);
+        }
+        // Compare the whole resolved call path between proof roots. A common
+        // relay can be reached by different receiver implementations, each of
+        // which is allowed to wrap its input before selecting the next one.
+        let callers = |edge: MethodProofAncestry| {
+            std::iter::successors(edge.consumer, |id| {
+                let parent = self.method_proof_ancestry.get(id)?;
+                (parent.root != *id).then_some(parent.consumer).flatten()
+            })
+            .map(|id| transaction.identity(id).declaration())
+        };
+        let previous_root = |edge: MethodProofAncestry| {
+            self.method_proof_ancestry
+                .get(&edge.consumer?)
+                .map(|owner| owner.root)
+        };
+        let ancestors = std::iter::successors(previous_root(edge), |id| {
+            previous_root(self.method_proof_ancestry[id])
+        });
+        let same_path = ancestors.filter_map(|id| {
+            let prior = transaction.identity(id);
+            (prior.declaration() == identity.declaration()
+                && callers(self.method_proof_ancestry[&id]).eq(callers(edge)))
+            .then_some(prior)
+        });
+        has_specialization_growth(identity, same_path)
+    }
+
+    /// A proof can diverge before another selection is made: its ordinary generated calls
+    /// still materialise depth-first. Compare repeated executable paths within this proof root
+    /// so a relay visiting a finite sequence of distinct receiver methods does not count as
+    /// recursive growth.
+    fn expands_executable_proof_calls(
+        &self,
+        identity: &GeneratedFunctionIdentity,
+        edge: MethodProofAncestry,
+        transaction: &GeneratedFunctionTransaction<'_>,
+    ) -> bool {
+        let ancestors = std::iter::successors(edge.consumer, |id| {
+            if *id == edge.root {
+                None
+            } else {
+                self.method_proof_ancestry[id].consumer
+            }
+        });
+        let path = std::iter::once(identity).chain(ancestors.map(|id| transaction.identity(id)));
+        for (distance, prior) in path.clone().enumerate().skip(1) {
+            if prior.declaration() != identity.declaration() {
+                continue;
+            }
+
+            // A relay can grow even while a method elsewhere in the cycle consumes a
+            // finite nested input. Require every aligned frame to be non-decreasing
+            // before counting another growth step at the relay.
+            let mut aligned = path
+                .clone()
+                .zip(path.clone().skip(distance))
+                .take_while(|(later, earlier)| later.declaration() == earlier.declaration());
+            let mut growth = 0;
+            while let Some((later, earlier)) = aligned.next() {
+                let head_change = specialization_size_change(later, earlier);
+                if head_change == SpecializationSizeChange::Decreases
+                    || !(1..distance).all(|_| {
+                        aligned.next().is_some_and(|(later, earlier)| {
+                            specialization_size_change(later, earlier)
+                                != SpecializationSizeChange::Decreases
+                        })
+                    })
+                {
+                    break;
+                }
+                if head_change == SpecializationSizeChange::Increases {
+                    growth += 1;
+                    if growth > identity.type_arguments().len() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub(super) fn into_obligations_and_memo(
@@ -141,6 +332,54 @@ impl SelectedGeneratedFailureFacts {
             .collect();
         (obligations, self.entries)
     }
+}
+
+/// Fixed substitutions may propagate through each slot once before the identity repeats.
+/// Peeling a finite input can also grow a different slot, so count only strictly growing
+/// tuples without a decreasing component. Visit inside nominal wrappers as well.
+fn has_specialization_growth<'a>(
+    mut later: &'a GeneratedFunctionIdentity,
+    earlier: impl Iterator<Item = &'a GeneratedFunctionIdentity>,
+) -> bool {
+    let mut growth = 0;
+    for previous in earlier {
+        if specialization_size_change(later, previous) == SpecializationSizeChange::Increases {
+            growth += 1;
+            if growth > later.type_arguments().len() {
+                return true;
+            }
+            later = previous;
+        }
+    }
+    false
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpecializationSizeChange {
+    Decreases,
+    Unchanged,
+    Increases,
+}
+
+/// A decrease in any slot can drive finite dispatch, even if another slot grows faster.
+fn specialization_size_change(
+    later: &GeneratedFunctionIdentity,
+    earlier: &GeneratedFunctionIdentity,
+) -> SpecializationSizeChange {
+    let size = |argument: &CanonicalTypeIdentity| {
+        let mut size = 0;
+        argument.visit(&mut |_| size += 1);
+        size
+    };
+    let mut change = SpecializationSizeChange::Unchanged;
+    for (before, after) in earlier.type_arguments().iter().zip(later.type_arguments()) {
+        match size(after).cmp(&size(before)) {
+            Ordering::Less => return SpecializationSizeChange::Decreases,
+            Ordering::Greater => change = SpecializationSizeChange::Increases,
+            Ordering::Equal => {}
+        }
+    }
+    change
 }
 
 /// Resolve every occurrence of a failure-demand path to the same concrete identity.
@@ -310,23 +549,17 @@ pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_re
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<(), PreparedFailure> {
     for request_id in request_ids {
-        let identity = transaction.identity(*request_id).clone();
-        let (display_name, call_span) = transaction.request_facts(*request_id);
         materialise_generated_request(
             context,
             *request_id,
-            &MaterialisingRequest {
-                identity,
-                display_name,
-                call_span,
-                #[cfg(feature = "timers")]
-                timing_context,
-            },
             transaction,
             selected_failure_facts,
             requester_context,
             never_proofs,
             compiler,
+            None,
+            #[cfg(feature = "timers")]
+            timing_context,
         )?;
     }
     Ok(())
@@ -339,40 +572,60 @@ pub(in crate::compiler_frontend::module_compilation) fn materialise_generated_re
 fn materialise_generated_request<'build>(
     context: &ModuleCompilationContext<'build>,
     request_id: GeneratedRequestId,
-    request: &MaterialisingRequest,
     transaction: &mut GeneratedFunctionTransaction<'_>,
     selected_failure_facts: &mut SelectedGeneratedFailureFacts,
     requester_context: &ModuleMaterialisationPreparation,
     never_proofs: &mut GeneratedNeverProofs,
     compiler: &mut CompilerFrontend<'_>,
+    method_proof: Option<MethodProofAncestry>,
+    #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<(), PreparedFailure> {
-    match transaction.enter(request_id) {
-        GeneratedRequestEntry::Complete => return Ok(()),
-        GeneratedRequestEntry::Recursive => {
-            let display_name = compiler.string_table.intern(&request.display_name);
-            let diagnostic =
-                recursive_generic_function_instantiation(Some(display_name), request.call_span);
-            let diagnostic = if request.call_span.is_some() {
-                diagnostic.with_primary_frozen_identity_handle(
-                    requester_context.frozen_identity_handle.clone(),
-                )
-            } else {
-                diagnostic
-            };
-            let batch = PreparedDiagnosticBatch::capture_with_required_paths(
-                DiagnosticBag::from(diagnostic),
-                compiler.string_table.take_for_handoff(),
-                None,
-                || Some(Arc::new(compiler.path_fork.shared_table())),
+    let entry = transaction.enter(request_id);
+    if entry == GeneratedRequestEntry::Complete {
+        return Ok(());
+    }
+    let (display_name, call_span) = transaction.request_facts(request_id);
+    let request = MaterialisingRequest {
+        identity: transaction.identity(request_id).clone(),
+        display_name,
+        call_span,
+        #[cfg(feature = "timers")]
+        timing_context,
+    };
+    if entry == GeneratedRequestEntry::Recursive
+        || method_proof.is_some_and(|ancestry| {
+            selected_failure_facts.expands_method_proof(request_id, ancestry, transaction)
+        })
+    {
+        let display_name = compiler.string_table.intern(&request.display_name);
+        let diagnostic =
+            recursive_generic_function_instantiation(Some(display_name), request.call_span);
+        let diagnostic = if request.call_span.is_some() {
+            diagnostic.with_primary_frozen_identity_handle(
+                requester_context.frozen_identity_handle.clone(),
             )
-            .map_err(PreparedFailure::from)?;
-            return Err(PreparedFailure::Diagnosed(batch));
-        }
-        GeneratedRequestEntry::Materialise => {}
+        } else {
+            diagnostic
+        };
+        let batch = PreparedDiagnosticBatch::capture_with_required_paths(
+            DiagnosticBag::from(diagnostic),
+            compiler.string_table.take_for_handoff(),
+            None,
+            || Some(Arc::new(compiler.path_fork.shared_table())),
+        )
+        .map_err(PreparedFailure::from)?;
+        return Err(PreparedFailure::Diagnosed(batch));
+    }
+    if let Some(ancestry) = method_proof {
+        // Executable descendants inherit the originating proof. New selection edges are
+        // followed only once convergence finds their consumers live.
+        selected_failure_facts
+            .method_proof_ancestry
+            .insert(request_id, ancestry);
     }
     let (declaring_source_identity_handle, materialised) = materialise_declaring_ast(
         context,
-        request,
+        &request,
         requester_context,
         compiler,
         GenericMaterialisationPurpose::Executable,
@@ -385,6 +638,7 @@ fn materialise_generated_request<'build>(
     let AstBuildResult {
         ast: mut generated_ast,
         authored_failure_validation,
+        selected_method_constraints,
         materialisation_context: generated_context_builder,
         deferred_generic_requests: nested_requests,
         assertion_validation_generic_requests: nested_validation_requests,
@@ -412,6 +666,29 @@ fn materialise_generated_request<'build>(
             .as_ref()
             .map(|builder| builder.context()),
     )?;
+    let installed_requests = if let Some(builder) = generated_context_builder.as_ref() {
+        install_generated_request_contracts(
+            nested_requests
+                .iter()
+                .chain(nested_validation_requests.iter()),
+            builder.context(),
+            builder.context().generic_function_templates(),
+            context.external_packages.as_ref(),
+            &compiler.path_fork,
+            &mut generated_ast,
+        )
+        .map_err(PreparedFailure::from)?
+    } else {
+        Vec::new()
+    };
+    let selected_method_constraints = canonicalize_selected_method_constraints(
+        selected_method_constraints,
+        generated_context_builder
+            .as_ref()
+            .map(|builder| builder.context()),
+        &generated_ast,
+        context.external_packages.as_ref(),
+    )?;
     let needs_failure_requester = failure_validation
         .callees
         .values()
@@ -421,33 +698,14 @@ fn materialise_generated_request<'build>(
     // their completed sidecars.
     let nested = match generated_context_builder {
         Some(builder) => {
-            let nested_requests = install_generated_request_contracts(
-                nested_requests
-                    .iter()
-                    .chain(nested_validation_requests.iter()),
-                builder.context(),
-                builder.context().generic_function_templates(),
-                context.external_packages.as_ref(),
-                &compiler.path_fork,
-                &mut generated_ast,
-            )
-            .map_err(PreparedFailure::from)?;
+            let nested_requests = installed_requests;
             let generated_context = builder.finish_preparation(
                 &generated_ast.const_values,
                 &module_resources.borrow(),
                 &compiler.path_fork,
             )?;
             let nested_request_ids =
-                transaction.register_requests(nested_requests.iter().map(|request| {
-                    GeneratedRequestFacts {
-                        identity: request.identity.clone(),
-                        display_name: request
-                            .function_name
-                            .map(|name| compiler.string_table.resolve(name).to_owned())
-                            .unwrap_or_else(|| "<generated>".to_owned()),
-                        call_span: request.call_span,
-                    }
-                }));
+                register_generated_requests(transaction, &nested_requests, &compiler.string_table);
             // The sidecar's own nodes translate against this domain's registered spellings, so
             // push after registration and before recursing into nested materialisation.
             never_proofs.push_sidecar(
@@ -492,29 +750,30 @@ fn materialise_generated_request<'build>(
     );
     let lowered = (|| -> Result<(Module, DiagnosticBag), PreparedFailure> {
         if let Some((generated_context, nested_request_ids)) = nested {
-            for nested_request_id in &nested_request_ids {
-                let nested_identity = transaction.identity(*nested_request_id).clone();
-                let (nested_name, nested_span) = transaction.request_facts(*nested_request_id);
+            for nested_request_id in nested_request_ids {
                 materialise_generated_request(
                     context,
-                    *nested_request_id,
-                    &MaterialisingRequest {
-                        identity: nested_identity,
-                        display_name: nested_name,
-                        call_span: nested_span,
-                        #[cfg(feature = "timers")]
-                        timing_context: request.timing_context,
-                    },
+                    nested_request_id,
                     transaction,
                     selected_failure_facts,
                     &generated_context,
                     never_proofs,
                     &mut generated_compiler,
+                    method_proof.map(|owner| MethodProofAncestry {
+                        root: owner.root,
+                        consumer: Some(request_id),
+                    }),
+                    #[cfg(feature = "timers")]
+                    timing_context,
                 )?;
             }
             // Preparation holds only detached data. Keep it for later failure demands when
             // needed, after executable recursion finishes borrowing the same owner.
-            if needs_failure_requester {
+            if needs_failure_requester
+                || selected_method_constraints
+                    .iter()
+                    .any(|check| matches!(check.method, SelectedMethod::Generic(_)))
+            {
                 failure_validation.requester = Some(generated_context);
             }
         }
@@ -648,6 +907,11 @@ fn materialise_generated_request<'build>(
     selected_failure_facts
         .entries
         .insert(Rc::new(request.identity.clone()), failure_validation);
+    if !selected_method_constraints.is_empty() {
+        selected_failure_facts
+            .method_constraints
+            .insert(request.identity.clone(), selected_method_constraints);
+    }
 
     // The boundary install tail replaces each sidecar placeholder with the one final path table
     // after all publications, so successful materialisation does not snapshot the growing table.

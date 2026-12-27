@@ -291,6 +291,7 @@ fn range_loop_step_failures_follow_the_header_operand_evaluation() {
     // The exported-boundary diagnostic blames the start arithmetic, never the later guard.
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -541,6 +542,7 @@ fn inactive_assertion_keeps_private_call_facts_after_ast_release() {
         .expect("the inactive message retains validated failure facts");
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -594,6 +596,7 @@ fn deferred_custom_catch_keeps_typed_locations_and_candidates_after_ast_release(
                 .expect("custom-error catch facts project before expression release");
         let summaries = AstBuiltinFailureSummaries::compute(
             &[&ast.nodes],
+            None,
             &TemplateIrStore::new(),
             &ast.const_values,
             &ast.expressions,
@@ -665,6 +668,7 @@ fn authored_dead_tail_collects_validation_obligations_only() {
     // `pending_function_failure_facts` has no such values and walks every statement.
     let facts = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -918,6 +922,7 @@ fn failure_witness_prefers_only_the_same_compound_updates_writeback_through_priv
         ));
         let summaries = AstBuiltinFailureSummaries::compute(
             &[&ast.nodes],
+            None,
             &TemplateIrStore::new(),
             &ast.const_values,
             &ast.expressions,
@@ -976,6 +981,7 @@ fn recursive_witness_skips_back_edge_before_later_numeric_origin() {
         let (ast, path_fork, string_table) = parse_single_file_ast(source);
         let summaries = AstBuiltinFailureSummaries::compute(
             &[&ast.nodes],
+            None,
             &TemplateIrStore::new(),
             &ast.const_values,
             &ast.expressions,
@@ -1052,6 +1058,7 @@ fn origin_free_recursion_stays_free_of_recoverable_numeric_failure() {
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1079,6 +1086,7 @@ fn unavailable_call_before_numeric_origin_stops_at_the_visible_leaf() {
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1119,6 +1127,7 @@ fn recursive_back_edge_before_compound_update_keeps_writeback_origin() {
     );
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1178,6 +1187,7 @@ fn mutually_recursive_component_with_late_origin_expands_each_body_once() {
     let (ast, path_fork, string_table) = parse_single_file_ast(&source);
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1389,6 +1399,7 @@ fn generic_failure_chain_classification_visits_are_linear_in_authored_bodies() {
                 ));
                 let summaries = AstBuiltinFailureSummaries::compute(
                     &[&ast.nodes],
+                    None,
                     &TemplateIrStore::new(),
                     &ast.const_values,
                     &ast.expressions,
@@ -1429,6 +1440,7 @@ fn summary_convergence_keeps_nested_handler_origins_outside_protected_scopes() {
     let (ast, path_fork, string_table) = parse_single_file_ast(source);
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1479,6 +1491,7 @@ fn infallible_protected_work_retains_validation_without_executable_handler_failu
     assert!(pending.body.implicit.is_empty());
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,
@@ -1523,6 +1536,7 @@ fn catch_dependencies_batch_activation_before_reclassifying_the_consumer() {
         reset_ast_counters();
         let summaries = AstBuiltinFailureSummaries::compute(
             &[&ast.nodes],
+            None,
             &TemplateIrStore::new(),
             &ast.const_values,
             &ast.expressions,
@@ -1755,6 +1769,7 @@ fn collection_loop_step_failure_follows_the_header_operand_evaluation() {
     // The exported-boundary diagnostic selects the source hop and its inner overflow origin.
     let summaries = AstBuiltinFailureSummaries::compute(
         &[&ast.nodes],
+        None,
         &TemplateIrStore::new(),
         &ast.const_values,
         &ast.expressions,

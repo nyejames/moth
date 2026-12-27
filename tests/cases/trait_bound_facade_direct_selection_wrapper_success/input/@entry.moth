@@ -8,7 +8,5 @@ display {this Label  -> String:
     return this.text
 }
 
-Label must PUBLIC_DISPLAY
-
 $runtime
 [:trait_bound_facade_grouped_wrapper_success [show(Label("facade"))]]

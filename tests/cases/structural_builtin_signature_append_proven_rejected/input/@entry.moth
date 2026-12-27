@@ -1,0 +1,12 @@
+PROVEN_APPEND = {
+    append_proven {~This, value I32},
+}
+
+append type Items is PROVEN_APPEND {
+    items ~Items, value I32
+:
+    ~items.append_proven(value)
+}
+
+fixed ~[8 I32] = [1]
+append(~fixed, 2)

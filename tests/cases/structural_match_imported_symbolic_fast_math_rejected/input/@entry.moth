@@ -1,0 +1,9 @@
+@bridge Parcel
+@catalog READER
+
+probe type T is READER {
+    item Parcel of T -> I32
+:
+    must NOT_USE_FAST_MATH
+    return item.total()
+}

@@ -1,0 +1,9 @@
+READABLE = {
+    read {This -> String},
+}
+
+WRITABLE = {
+    write {~This, text String},
+}
+
+READABLE must not WRITABLE

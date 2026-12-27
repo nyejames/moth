@@ -4,9 +4,20 @@
 
 [$md:
     [codeblock, $code "moth":
-        -- trait declaration
+        -- trait requirements and execution guarantees
         DISPLAY_TEXT = {
             display {This -> [Char]}
+        }
+        SERIALIZABLE = {
+            must NOT_FAIL,
+            text [Char],
+            encode {This -> [Char]},
+        }
+        COMPARABLE = {
+            compare {This, other This -> I32},
+        }
+        FROZEN = {
+            revision I32,
         }
 
         -- nominal types
@@ -15,10 +26,10 @@
             count I32,
         )
 
-        -- conformances
-        Label must DISPLAY_TEXT
-        Label must SERIALIZABLE and COMPARABLE
-        Color must not FROZEN
+        -- map method with a statement guarantee
+        scores ~[String -> I32] = ["Rob" -> 12]
+        must NOT_FAIL
+        entries = scores.length()
 
         -- functions, calls and methods
         render {
@@ -105,19 +116,28 @@
         :
             return value
         }
-        render type Item is DISPLAY_TEXT {
+        display {
+            this Label -> [Char]
+        :
+            return this.text
+        }
+        render_label type Item is DISPLAY_TEXT {
             item Item -> [Char]
         :
             return item.display()
         }
+        label_title = render_label(Label("Guide", 1))
 
         -- contract names follow the compiler uppercase policy
-        A = {}
-        Label must TRAIT2
+        A = {value I32}
+        TRAIT2 = {size {This -> I32}}
 
-        -- conformance lists continue after a comma across newlines
-        Label must FIRST,
-            SECOND
+        -- generic bound lists continue with and
+        summarize type Item is SERIALIZABLE and COMPARABLE {
+            value Item -> [Char]
+        :
+            return value.text
+        }
 
         -- Unicode path boundaries stay visible when attached to identifiers
         π@core/io

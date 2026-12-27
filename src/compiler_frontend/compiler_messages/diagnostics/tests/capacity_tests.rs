@@ -61,7 +61,7 @@ fn foreign_capacity_draft() -> DiagnosticDraft {
 }
 
 /// A draft on the test family with one label, so compacting it needs a label row and an extra part.
-fn labelled_test_draft(message: LabelDraftMessage) -> DiagnosticDraft {
+fn labelled_test_draft(message: LabelDraftMessage<'_>) -> DiagnosticDraft {
     DiagnosticDraft::with_facts(&TEST_LABEL_FAMILY, None, |_cursor| Ok(()))
         .with_label(Some(exact_span(0, 2)), Some(message))
 }

@@ -3,7 +3,7 @@ ranked #[String -> I32] = ["Priya" -> 10]
 unused_helper {  -> I32:
     scores ~= ["Priya" -> 10]
     local #[String -> I32] = ["Rob" -> 3]
-    return scores.length + local.length + ranked.length
+    return scores.length() + local.length() + ranked.length()
 }
 
 $runtime

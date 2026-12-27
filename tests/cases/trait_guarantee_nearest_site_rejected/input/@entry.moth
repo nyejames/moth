@@ -30,8 +30,10 @@ turn {this Pair -> I32:
     return this.right // this.left
 }
 
-Pair must READS
+select_reads type Item is READS {item Item -> I32: return 42}
+select_again type Item is READS_AGAIN {item Item -> I32: return 42}
 
-Pair must READS_AGAIN
+first_result = select_reads(Pair(1, 2))
+second_result = select_again(Pair(1, 2))
 
 io.line("unused")

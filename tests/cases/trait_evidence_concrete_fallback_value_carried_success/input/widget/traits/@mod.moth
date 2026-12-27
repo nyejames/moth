@@ -1,4 +1,0 @@
-$export
-DISPLAY_TEXT = {
-    display {This -> String}
-}

@@ -145,7 +145,7 @@ fn captured_type_words(draft: &DiagnosticDraft) -> Vec<u32> {
             }
         }
         for substitution in &extra.substitutions {
-            let DraftType::Captured(word) = substitution.concrete else {
+            let DraftType::Captured(word) = substitution.type_word else {
                 panic!("test expected every substitution type to be captured");
             };
             words.push(word);
@@ -224,7 +224,7 @@ fn capture_rewrites_label_and_substitution_type_words() {
     assert_eq!(extra.labels[0].pending_types, 0);
     assert_eq!(extra.labels[0].data[0], display_word(3));
     assert_eq!(
-        extra.substitutions[0].concrete,
+        extra.substitutions[0].type_word,
         DraftType::Captured(display_word(7))
     );
 }
@@ -475,14 +475,12 @@ fn rebase_overflow_leaves_facts_labels_and_substitutions_unchanged() {
         .iter()
         .map(|label| (label.type_words, label.pending_types, label.data))
         .collect();
-    let substitutions_before: Vec<_> = draft
+    let substitutions_before = draft
         .extra
         .as_deref()
         .expect("substitutions create the extra part")
         .substitutions
-        .iter()
-        .map(|entry| (entry.parameter, entry.concrete))
-        .collect();
+        .clone();
 
     assert_eq!(draft.rebase_type_displays(1), Err(TypeDisplayCapacityError));
 
@@ -498,14 +496,7 @@ fn rebase_overflow_leaves_facts_labels_and_substitutions_unchanged() {
             .collect::<Vec<_>>(),
         labels_before
     );
-    assert_eq!(
-        extra
-            .substitutions
-            .iter()
-            .map(|entry| (entry.parameter, entry.concrete))
-            .collect::<Vec<_>>(),
-        substitutions_before
-    );
+    assert_eq!(extra.substitutions, substitutions_before);
 }
 
 #[test]

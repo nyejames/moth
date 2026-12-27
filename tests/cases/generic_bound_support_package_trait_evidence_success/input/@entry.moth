@@ -1,5 +1,5 @@
 @shapes Item
-@contracts LABELED, show
+@contracts show
 
 shown = show(Item(text = "x"))
 

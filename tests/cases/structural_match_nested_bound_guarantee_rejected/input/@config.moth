@@ -1,0 +1,4 @@
+@consumer::2027.1 as use_boxes
+@receiver::2027.1 as containers
+
+[in project_name:test_project]

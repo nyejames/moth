@@ -1,0 +1,13 @@
+$export
+READS = { read {must NOT_FAIL, This -> I32}, }
+$export
+Meter = (amount I32)
+read {this Meter -> I32:
+    return this.amount
+}
+$export
+Inspection type Subject is READS = (subject Subject)
+$export
+make_inspection {-> Inspection of Meter:
+    return Inspection(Meter(31))
+}

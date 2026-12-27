@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "First (stock:First)=ink {stock:First}=ink / (desk:Reference)=spare | Second (archive:Second)=typeset {archive:Second}=typeset / (desk:Reference)=spare | index=2:typeset,missing"

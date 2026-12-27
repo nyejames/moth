@@ -1,0 +1,7 @@
+@contract inspect
+@provider make_gauge
+
+station = inspect(make_gauge("north", -5))
+
+$runtime
+[:station=[station]]

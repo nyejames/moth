@@ -510,6 +510,7 @@ pub(crate) struct CatchProtectedCall {
 pub(crate) struct CatchHandlerRecord {
     pub handler: CatchHandlerTarget,
     pub owner: FunctionId,
+    pub scope: Option<PathId>,
 }
 
 // WHAT: generates a typed `allocate_*_id` method for each HIR entity kind.
@@ -754,12 +755,14 @@ impl<'a> HirBuilder<'a> {
     pub(super) fn with_active_catch_handler<T>(
         &mut self,
         target: CatchHandlerTarget,
+        scope: Option<PathId>,
         emit: impl FnOnce(&mut HirBuilder<'_>) -> Result<T, HirConstructionFailure>,
     ) -> Result<T, HirConstructionFailure> {
         if let Some(owner) = self.current_function {
             self.catch_handlers.push(CatchHandlerRecord {
                 handler: target,
                 owner,
+                scope,
             });
         }
         let previous_handler = self.active_catch_handler.replace(target);
@@ -1069,7 +1072,9 @@ impl<'a> HirBuilder<'a> {
     //  Module Assembly
     // -------------------------
 
-    pub(super) fn push_block(&mut self, block: HirBlock) {
+    /// A block inside the current function inherits its open operand scopes. A function
+    /// entry starts with none, even when declared while lowering a closure argument.
+    pub(super) fn push_body_block(&mut self, block: HirBlock) {
         if !self.open_call_operand_sites.as_slice().is_empty() {
             self.block_call_operand_sites.insert(
                 block.id,
@@ -1079,6 +1084,10 @@ impl<'a> HirBuilder<'a> {
                 },
             );
         }
+        self.push_block(block);
+    }
+
+    pub(super) fn push_block(&mut self, block: HirBlock) {
         let index = self.module.blocks.len();
         self.block_index_by_id.insert(block.id, index);
         self.module.blocks.push(block);

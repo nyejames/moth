@@ -1,4 +1,4 @@
-@utils DISPLAY_TEXT, make
+@utils make
 
 Label = (
     text String,
@@ -7,8 +7,6 @@ Label = (
 display {this Label  -> String:
     return this.text
 }
-
-Label must DISPLAY_TEXT
 
 value = make(Label("private generic receiver evidence"))
 

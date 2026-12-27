@@ -80,7 +80,6 @@ pub(crate) fn trait_root(
         canonical_path: path(name, string_table, path_fork),
         this_type,
         requirements,
-        incompatible_trait_ids: Vec::new(),
     }
 }
 

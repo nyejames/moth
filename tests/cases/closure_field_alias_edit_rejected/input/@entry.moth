@@ -14,4 +14,4 @@ run({:
     holder ~= Holder(model.title)
     ~holder.title.push('!')
 })
-io.line([:[table.length]])
+io.line([:[table.length()]])

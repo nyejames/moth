@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "map=31/41/51 list=32/42/52 rack=90/53 trace=APAPAP"

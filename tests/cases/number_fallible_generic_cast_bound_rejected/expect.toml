@@ -2,6 +2,7 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0057"]
+message_contains = ["no builtin conversion from Dec2 satisfies 'TRY_CASTABLE_TO_STRING'"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0057"

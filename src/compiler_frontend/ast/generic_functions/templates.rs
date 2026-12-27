@@ -12,6 +12,7 @@ use crate::compiler_frontend::canonical_type_identity::GenericDeclarationOrigin;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::execution_constraints::ConstraintObligations;
+use crate::compiler_frontend::public_interface::PublicSymbolicGuaranteeDependency;
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceId};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathTable};
@@ -420,6 +421,8 @@ pub(crate) struct GenericFunctionTemplate {
     /// WHY: a materialised body is an independent callable. Each diagnostic must point at the
     ///      provider's failing constraint or conformance, not at the requester call site.
     pub(crate) required_constraints: ConstraintObligations,
+    /// Selected slot dependencies for imported contracts and locally published templates.
+    pub(crate) symbolic_guarantee_dependencies: Arc<[PublicSymbolicGuaranteeDependency]>,
     /// Only the declaring module retains body syntax. Source templates use the active module's
     /// ordinary facts; generated templates use the `Materialised` variant, which owns retained
     /// donor file-reference facts for its canonical source range.

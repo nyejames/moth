@@ -1,0 +1,4 @@
+@model/typing Box
+
+Letters as [Char]
+CaptionBox as Box of Letters

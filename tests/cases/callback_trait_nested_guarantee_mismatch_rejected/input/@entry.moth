@@ -10,6 +10,10 @@ run {this Kid, action {read {-> String} -> String} -> String:
     return "x"
 }
 
-Kid must READS
+read_title type T is READS {
+    value T -> String
+:
+    return value.run({read: return read()})
+}
 
-io.line("unreachable")
+io.line(read_title(Kid("Priya")))

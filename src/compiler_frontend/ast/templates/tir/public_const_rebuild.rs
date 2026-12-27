@@ -57,8 +57,8 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::folded_template::{
-    BindingRead, ConstTemplatePattern, LocalLeaves, LocalTemplateSites, SlotReceiver,
-    SlotReceiverDefault, TemplatePatternKind, TemplatePiece, TemplateSlot,
+    BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, LocalTemplateSites,
+    SlotReceiver, SlotReceiverDefault, TemplatePatternKind, TemplatePiece, TemplateSlot,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -436,7 +436,7 @@ struct LoopBindingContext {
 }
 
 /// An index read has no field chain.
-fn index_read(level: u32, coerced: Option<TypeId>) -> BindingRead<TypeId> {
+fn index_read(level: u32, coerced: Option<TypeId>) -> BindingRead<LocalLeaves> {
     BindingRead {
         level,
         fields: Box::default(),
@@ -1624,7 +1624,7 @@ impl Rebuild<'_> {
 
     fn binding_test_node(
         &mut self,
-        read: &BindingRead<TypeId>,
+        read: &BindingRead<LocalLeaves>,
         test: LocalBindingTest,
         body: TemplateIrNodeId,
         span: Option<SourceSpan>,
@@ -1655,7 +1655,7 @@ impl Rebuild<'_> {
     fn binding_value(
         &mut self,
         index: bool,
-        read: &BindingRead<TypeId>,
+        read: &BindingRead<LocalLeaves>,
         span: Option<SourceSpan>,
         value_mode: ValueMode,
     ) -> Result<(OwnedExpr, TypeId), ExpressionParseError> {
@@ -1671,18 +1671,26 @@ impl Rebuild<'_> {
         let mut expression = self
             .expression_builder
             .reference_with_type_id(path, type_id, span, value_mode)?;
-        for &common_index in &read.fields {
-            let field = self
-                .type_environment
-                .fields_for(type_id)
-                .and_then(|fields| fields.get(common_index as usize))
-                .ok_or_else(|| broken("Slot field read lost its field in the owner type."))?;
-            let name = self
-                .paths
-                .get()
-                .component(field.name)
-                .ok_or_else(|| broken("Slot field read lost its field name."))?;
-            type_id = field.type_id;
+        for &selector in &read.fields {
+            let (name, common_index, result) = match selector {
+                LocalBindingField::Common(index) => {
+                    let field = self
+                        .type_environment
+                        .fields_for(type_id)
+                        .and_then(|fields| fields.get(index as usize))
+                        .ok_or_else(|| {
+                            broken("Slot field read lost its field in the owner type.")
+                        })?;
+                    let name = self
+                        .paths
+                        .get()
+                        .component(field.name)
+                        .ok_or_else(|| broken("Slot field read lost its field name."))?;
+                    (name, Some(index), field.type_id)
+                }
+                LocalBindingField::Promised { name, type_id } => (name, None, type_id),
+            };
+            type_id = result;
             expression = self.expression_builder.field_access(
                 expression,
                 name,
@@ -1702,7 +1710,7 @@ impl Rebuild<'_> {
     fn loop_binding_read(
         &mut self,
         index: bool,
-        read: &BindingRead<TypeId>,
+        read: &BindingRead<LocalLeaves>,
         output: ConstructionOutput,
         role: Option<OrderedContributionRole>,
     ) -> Result<TemplateIrNodeId, ExpressionParseError> {

@@ -14,7 +14,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExprId, OwnedExpr,
 };
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericRequestRange, IfGenericRequestRanges,
+    GenericRequestBody, GenericRequestRange, IfGenericRequestRanges,
 };
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredExpressionCompletion,
@@ -167,6 +167,7 @@ impl ParsedMatchArm {
         Ok(MatchArm {
             pattern,
             guard,
+            request_body_scope: guard.map(|_| self.body.scope),
             body: self.body.into_nodes(position)?,
         })
     }
@@ -351,6 +352,16 @@ fn publish_binary_decision(
                     scope: context.scope,
                 }),
             };
+            if predicate.guard.is_some() {
+                let range = requests.ranges().then_branch;
+                GenericRequestBody::Conditional(then_body.scope).record_range(
+                    &mut context
+                        .shared
+                        .generic_function_instantiation_requests
+                        .borrow_mut(),
+                    range,
+                );
+            }
             let parsed = build_predicate_match(
                 predicate.scrutinee,
                 predicate.pattern,
@@ -472,6 +483,7 @@ pub(crate) struct MatchArmBodyWait {
     pattern_span: Option<SourceSpan>,
     colon_span: SourceSpan,
     position: usize,
+    request_start: usize,
 }
 
 pub(crate) struct OrderedWait {
@@ -1124,6 +1136,7 @@ enum NumericMatchPhase {
         subject_type: TypeId,
         pattern: MatchPattern,
         guard: Option<OwnedExpr>,
+        body_scope: PathId,
     },
     Default {
         scrutinee: OwnedExpr,
@@ -1397,6 +1410,7 @@ fn finish_match_guard<'env>(
                 .emit_warning(choices_control_flow::unreachable_match_arm(pattern.span()));
         }
     }
+    let body_scope = body.scope;
     let result = match receiver {
         DeferredMatchBodyReceiver::Inherit => completion.resolve_deferred_body(body),
         DeferredMatchBodyReceiver::Own(expectations) => {
@@ -1408,6 +1422,7 @@ fn finish_match_guard<'env>(
         subject_type,
         pattern,
         guard,
+        body_scope,
     };
     continue_match_body(frame, result)
 }
@@ -1423,11 +1438,13 @@ fn continue_match_body(
             subject_type,
             pattern,
             guard,
+            body_scope,
         } => {
             frame.resolved_arms.push(MatchArm {
                 pattern,
                 guard: guard.map(OwnedExpr::id),
                 body,
+                request_body_scope: guard.map(|_| body_scope),
             });
             Ok(MatchProgress::Next(frame, scrutinee, subject_type))
         }
@@ -1625,7 +1642,7 @@ fn parse_match_arm(
     let saved = match_context.directive_frame_if(|frame| {
         matches!(frame, DirectiveFrame::Decision(saved) if matches!(**saved, DecisionWait::MatchBody(_)))
     });
-    let (header, colon_span) = if let Some(DirectiveFrame::Decision(saved)) = saved {
+    let (header, colon_span, request_start) = if let Some(DirectiveFrame::Decision(saved)) = saved {
         let DecisionWait::MatchBody(saved) = *saved else {
             return Err(DirectiveFrame::wrong_owner().into());
         };
@@ -1639,6 +1656,7 @@ fn parse_match_arm(
                 pattern_span: saved.pattern_span,
             },
             saved.colon_span,
+            saved.request_start,
         )
     } else {
         // The arm header owns its capture identities. A sibling may reuse the same name.
@@ -1658,7 +1676,11 @@ fn parse_match_arm(
         )?;
         let colon_span = token_stream.current_span();
         consume_arm_colon(token_stream, arm_span)?;
-        (header, colon_span)
+        (
+            header,
+            colon_span,
+            match_context.generic_request_checkpoint(),
+        )
     };
     let ParsedMatchArmHeader {
         pattern,
@@ -1692,12 +1714,22 @@ fn parse_match_arm(
                     pattern_span,
                     colon_span,
                     position,
+                    request_start,
                 })))
             });
         }
     };
     if body.is_empty() {
         return Err(empty_arm_body(colon_span));
+    }
+    if guard.is_some() {
+        GenericRequestBody::Conditional(body.scope).record(
+            &mut match_context
+                .shared
+                .generic_function_instantiation_requests
+                .borrow_mut(),
+            request_start,
+        );
     }
 
     Ok(ParsedMatchArm {

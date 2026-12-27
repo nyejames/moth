@@ -15,9 +15,8 @@
 //! declaration-centric shape. Building records in export-binding order checks that every root,
 //! trait root and receiver method joins exactly one binding. Keeping the builder and folded-value context in
 //! one module separates the join from the model vocabulary, type projection, receiver
-//! projection, trait projection, evidence projection and local finalization.
+//! projection, trait projection and local finalization.
 
-use super::evidence_projection::{EvidenceProjectionContext, project_reusable_evidence};
 use super::export_projection::{DirectExportSeed, DirectExportSeedParts};
 use super::model::{
     PublicAliasSemantics, PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationRecord,
@@ -168,7 +167,6 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
     ///    trait binding projects its final `PublicTraitSemantics`. Receiver methods attach
     ///    once to their owning struct or choice record, and constant values fold by exact
     ///    defining path.
-    /// 5. project reusable evidence from the completed declaration records.
     ///
     /// Each step is total: invalid generic receiver ownership/alignment and duplicate canonical
     /// bounds produce typed diagnostics; all other missing, duplicate, unmatched or malformed
@@ -194,30 +192,11 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         let AstPublicInterfaceProjectionInput {
             root_table,
             trait_roots,
-            trait_environment,
-            trait_evidence_environment,
             callable_body_provenance,
         } = public_interface_projection_input;
 
-        let trait_environment = trait_environment.ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "public-interface draft construction: AST finalization did not retain its \
-                 resolved trait environment; the reusable-evidence projection cannot look up \
-                 trait definitions without it",
-            )
-        })?;
-        let trait_evidence_environment = trait_evidence_environment.ok_or_else(|| {
-            InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "public-interface draft construction: AST finalization did not retain its \
-                 validated trait evidence environment; the reusable-evidence projection cannot \
-                 iterate source-authored evidence without it",
-            )
-        })?;
-
-        // One shared transient nominal origin resolver backs the type, trait, folded-value
-        // and evidence projections. It reads the expanded public source-nominal origin index
+        // One shared transient nominal origin resolver backs the type and folded-value
+        // projections. It reads the expanded public source-nominal origin index
         // (the builder input), distinct from the directly-defined nominal index carried on the
         // seed for receiver-method resolution.
         let nominal_resolver = TransientNominalOriginResolver::new(
@@ -338,7 +317,6 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
         let mut trait_projection =
             DirectTraitProjection::new(super::trait_projection::DirectTraitProjectionInput {
                 trait_roots: &trait_roots,
-                trait_source_facts: &root_table.trait_source_facts,
                 public_source_nominal_type_origins,
                 public_source_trait_origins,
                 type_environment,
@@ -390,24 +368,6 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
             })
             .collect();
 
-        let evidence_projection_context = EvidenceProjectionContext {
-            trait_environment: &trait_environment,
-            trait_evidence_environment: &trait_evidence_environment,
-            public_source_nominal_type_origins,
-            public_source_trait_origins,
-            type_environment,
-            string_table,
-            path_fork,
-            projection_context: &folded_projection_context,
-        };
-        // Reusable evidence projection runs after the declaration-centric projection so the
-        // already-finalized `PublicReceiverMethodSemantics` values attached to each struct
-        // or choice record are the evidence projection's sole receiver-origin authority. The
-        // evidence projection never reconstructs receiver-method origins and never iterates
-        // `ReceiverMethodCatalog`.
-        let reusable_evidence =
-            project_reusable_evidence(&declarations, &evidence_projection_context)?;
-
         // Consume the seed: the module origin and export bindings move into the draft and the
         // directly-defined nominal origin index is dropped.
         let DirectExportSeedParts {
@@ -424,7 +384,6 @@ impl<'a> PublicInterfaceDraftBuilder<'a> {
                 export_diagnostic_provenance,
                 binding_exports,
                 declarations,
-                reusable_evidence,
             },
             function_origin_seeds,
             callable_seeds,
@@ -567,10 +526,7 @@ fn project_declaration_records<'a>(
                     type_context.public_source_trait_origins,
                     type_context.string_table,
                     type_context.folded_value_context,
-                    type_context
-                        .generic_function_templates
-                        .get(&root.path)
-                        .and_then(|template| template.declaration_span),
+                    type_context.generic_function_templates.get(&root.path),
                 )?;
                 declarations.push(PublicDeclarationRecord {
                     origin: binding.origin().clone(),

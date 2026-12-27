@@ -857,25 +857,30 @@ test("documentation marks only its dashes and leaves other dashes to line commen
     ]);
 });
 
-test("constraint-only heads, root constraints and dangling must use exact roles", (t) => {
+test("callable, trait, statement and dangling constraints use exact roles", (t) => {
     const valid = [
         "must NOT_FAIL",
         "work()",
-        "foo {must NOT_FAIL: return 1}",
+        "foo {must NOT_FAIL: return}",
         "take {cb {must NOT_FAIL}, fn {x I32 -> I32} into this:",
         "    apply({must NOT_FAIL: assert(true)})",
         "}",
-        "REQ = {",
-        "    empty {},",
+        "SAFE_LABEL = {",
+        "    must NOT_USE_FAST_MATH,",
+        "    caption String,",
+        "    display {must NOT_FAIL, This -> String},",
         "}",
     ].join("\r\n");
     const validBytes = Buffer.from(valid);
     const validCaps = captureRanges(parserFixture(t, "moth"), valid);
-    const mustCount = validCaps.filter(([role, start, end]) =>
+    const mustRanges = validCaps.filter(([role, start, end]) =>
         role === "keyword" && validBytes.subarray(start, end).toString() === "must");
-    assert.equal(mustCount.length, 4);
-    assert.deepEqual(validCaps.filter(([role]) => role === "function.method"), [
-        namedRange(validBytes, "function.method", "empty"),
+    assert.deepEqual(mustRanges, [
+        "must NOT_FAIL\r\n", "foo {", "take {", "apply({", "SAFE_LABEL", "display {",
+    ].map(context => namedRange(validBytes, "keyword", "must", validBytes.indexOf(context))));
+    assert.deepEqual(validCaps.filter(([role]) => role === "property" || role === "function.method"), [
+        namedRange(validBytes, "property", "caption"),
+        namedRange(validBytes, "function.method", "display"),
     ]);
     assert.deepEqual(validCaps.filter(([role]) => role === "function.builtin"), [
         namedRange(validBytes, "function.builtin", "assert"),

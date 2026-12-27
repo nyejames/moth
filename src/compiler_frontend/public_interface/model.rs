@@ -1,21 +1,21 @@
 //! Semantic value types and phase types for the pre-HIR public-semantic handoff.
 //!
 //! WHAT: owns every `Public*` semantic leaf type, the declaration-centric record model, the
-//! reusable-evidence record model, the pre-HIR [`PublicInterfaceDraft`] aggregate and the
-//! completed [`LocalPublicInterface`] phase. These types carry only owned stable values: no
-//! donor-local `TypeId`, `NominalTypeId`, `GenericParameterId`, `TraitId`, `PathId` or
-//! `StringId` crosses this boundary.
+//! pre-HIR [`PublicInterfaceDraft`] aggregate and the completed [`LocalPublicInterface`] phase.
+//! These types carry only owned stable values: no donor-local `TypeId`, `NominalTypeId`,
+//! `GenericParameterId`, `TraitId`, `PathId` or `StringId` crosses this boundary.
 //!
 //! WHY: distinct draft and completed types separate pre-HIR declaration facts from concrete
 //!      summaries produced after borrow validation. Local finalization creates the completed
 //!      type once, and this module gives projection and finalization one vocabulary owner.
 
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
-    ExportedGenericParameterIdentity, StableTraitRequirementIdentity,
+    CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::execution_constraints::ConstraintSet;
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintSet, ExecutionConstraint, RequiredConstraints,
+};
 use crate::compiler_frontend::external_packages::CanonicalBindingSymbolIdentity;
 use crate::compiler_frontend::folded_template::PublicTemplateSites;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
@@ -23,7 +23,7 @@ use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescripto
 use crate::compiler_frontend::public_call_summary::{PublicCallParameterAccess, PublicCallSummary};
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, OriginDeclarationId, OriginFunctionId, PublicExportRoute,
-    StableModuleOriginIdentity,
+    StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
@@ -214,7 +214,7 @@ pub(crate) struct PublicTraitCallback {
     pub(crate) constraints: ConstraintSet,
 }
 
-/// Required receiver access for one trait requirement, stored separately from the self type.
+/// Required receiver access for one trait method, stored separately from the self type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PublicTraitReceiverAccess {
     Immutable,
@@ -249,10 +249,22 @@ pub(crate) enum PublicTraitReturnContract {
     Never,
 }
 
-/// One method requirement in a trait surface, in authored order.
+/// One named requirement in a trait surface, in authored order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicTraitRequirementSurface {
     pub(crate) name: String,
+    pub(crate) kind: PublicTraitRequirementKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PublicTraitRequirementKind {
+    Field(CanonicalTypeIdentity),
+    Method(PublicTraitMethodRequirement),
+}
+
+/// A required method's canonical callable contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PublicTraitMethodRequirement {
     pub(crate) receiver_access: PublicTraitReceiverAccess,
     pub(crate) parameters: Vec<PublicTraitRequirementParameter>,
     pub(crate) return_contract: PublicTraitReturnContract,
@@ -284,15 +296,14 @@ pub(crate) enum PublicDeclarationSemantics {
 /// receiver method.
 ///
 /// WHAT: owns the stable generic parameter identities and their ordered canonical trait
-/// bounds — the current required-evidence shape — that a cross-module consumer needs for
-/// generic inference. It is present only on generic free-function and generic receiver-method
+/// bounds needed for generic inference, plus selected symbolic guarantee dependencies.
+/// It is present only on generic free-function and generic receiver-method
 /// records: a non-generic callable carries no descriptor. The enclosing
 /// [`PublicDeclarationRecord`] remains the stable declaration-origin owner and the enclosing
 /// callable semantics ([`PublicFunctionSemantics`] or [`PublicReceiverMethodSemantics`]) remain
 /// the canonical parameter and return contract owner, so the descriptor does not duplicate
-/// origin or signature types. No raw tokens, donor-local path, source span,
-/// `GenericParameterListId`, `GenericParameterId`, `TypeId`, `TraitId` or other local registry
-/// handle enters this descriptor.
+/// origin or signature types. Diagnostic sites retain their original source domain. No raw tokens
+/// or donor-local semantic handles enter this descriptor.
 ///
 /// WHY: consumer-visible generic identity is separate from the declaring module's retained
 ///      template body and compilation context. This descriptor carries the consumer-visible
@@ -300,6 +311,38 @@ pub(crate) enum PublicDeclarationSemantics {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicGenericTemplateDescriptor {
     pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
+    pub(crate) symbolic_guarantee_dependencies: Arc<[PublicSymbolicGuaranteeDependency]>,
+}
+
+/// A selected symbolic call that cannot prove one guarantee when this slot is forwarded.
+/// The witness may come from a private helper; this does not expose that helper or its trait.
+#[derive(Clone, Debug)]
+pub(crate) struct PublicSymbolicGuaranteeDependency {
+    pub(crate) parameter: usize,
+    pub(crate) constraint: ExecutionConstraint,
+    pub(crate) witness: Arc<PublicSymbolicGuaranteeWitness>,
+}
+
+impl PartialEq for PublicSymbolicGuaranteeDependency {
+    fn eq(&self, other: &Self) -> bool {
+        self.parameter == other.parameter && self.constraint == other.constraint
+    }
+}
+
+impl Eq for PublicSymbolicGuaranteeDependency {}
+
+#[derive(Debug)]
+pub(crate) struct PublicSymbolicGuaranteeWitness {
+    pub(crate) trait_name: Box<str>,
+    pub(crate) method_name: Box<str>,
+    pub(crate) call: PublicSymbolicGuaranteeSite,
+    pub(crate) requirement: Option<PublicSymbolicGuaranteeSite>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PublicSymbolicGuaranteeSite {
+    pub(crate) span: SourceSpan,
+    pub(crate) package: Arc<StablePackageIdentity>,
 }
 
 /// The explicit callable category for one exported free function.
@@ -357,18 +400,33 @@ pub(crate) enum PublicReceiverMethodCategory {
 
 /// The semantic facts for one exported receiver method, attached to its owning struct or choice
 /// declaration record. The receiver origin is the parent record's origin and is not repeated here.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicReceiverMethodSemantics {
     pub(crate) method_origin: OriginFunctionId,
+    /// Diagnostic-only source site in `method_origin`'s package, never the importing package.
+    pub(crate) declaration_span: Option<SourceSpan>,
     /// The callable category: concrete-local or generic-template.
     pub(crate) category: PublicReceiverMethodCategory,
     pub(crate) evaluation: CallableEvaluation,
     pub(crate) parameters: Vec<PublicParameterTypeSlot>,
     pub(crate) return_contract: PublicCallableReturnContract,
-    /// The guarantees the method's own head states. A conformance adds none here, because the
-    /// trait and its evidence already publish that promise.
+    /// Only the method's declared guarantees. A consumer checks its own requirements
+    /// against this method's settled summary without changing the provider surface.
     pub(crate) constraints: ConstraintSet,
 }
+
+impl PartialEq for PublicReceiverMethodSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.method_origin == other.method_origin
+            && self.category == other.category
+            && self.evaluation == other.evaluation
+            && self.parameters == other.parameters
+            && self.return_contract == other.return_contract
+            && self.constraints == other.constraints
+    }
+}
+
+impl Eq for PublicReceiverMethodSemantics {}
 
 impl PublicReceiverMethodSemantics {
     /// Concrete runtime methods have both a local HIR body and a published borrow summary.
@@ -413,21 +471,33 @@ impl PartialEq for PublicConstantSemantics {
 
 impl Eq for PublicConstantSemantics {}
 
-/// The semantic facts for one exported trait: its ordered requirements with receiver access,
-/// parameter modes/types and return channels/types, plus the ordered, duplicate-free
-/// canonical identities of the publicly-authored traits this trait must not be claimed
-/// alongside.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The ordered field and method requirements of one exported trait.
+#[derive(Clone, Debug)]
 pub(crate) struct PublicTraitSemantics {
     pub(crate) requirements: Vec<PublicTraitRequirementSurface>,
-    pub(crate) incompatibilities: Vec<CanonicalTraitIdentity>,
+    /// Diagnostic-only side table in requirement order, in the defining trait's package.
+    pub(crate) requirement_sites: Box<[PublicTraitRequirementSites]>,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PublicTraitRequirementSites {
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) constraints: RequiredConstraints,
+}
+
+impl PartialEq for PublicTraitSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.requirements == other.requirements
+    }
+}
+
+impl Eq for PublicTraitSemantics {}
 
 impl PublicTraitSemantics {
     /// Visit every concrete canonical identity a trait requirement names, in authored order.
     ///
-    /// WHAT: walks each requirement's parameter and return identities, including those inside a
-    ///       callback, and skips `Self`, which names no nominal.
+    /// WHAT: walks field types and method parameter and return identities, including those inside
+    ///       a callback. It skips `Self`, which names no nominal.
     /// WHY: the interface closure retains these identities and consumer nominal projection must
     ///      declare the nominals they name, so both read the trait surface through this one walk.
     pub(crate) fn visit_concrete_type_identities(
@@ -435,11 +505,16 @@ impl PublicTraitSemantics {
         visitor: &mut impl FnMut(&CanonicalTypeIdentity),
     ) {
         for requirement in &self.requirements {
-            visit_trait_callable_identities(
-                &requirement.parameters,
-                &requirement.return_contract,
-                visitor,
-            );
+            match &requirement.kind {
+                PublicTraitRequirementKind::Field(identity) => visitor(identity),
+                PublicTraitRequirementKind::Method(method) => {
+                    visit_trait_callable_identities(
+                        &method.parameters,
+                        &method.return_contract,
+                        visitor,
+                    );
+                }
+            }
         }
     }
 }
@@ -491,64 +566,19 @@ pub(crate) struct PublicDeclarationRecord {
     pub(crate) semantics: PublicDeclarationSemantics,
 }
 
-// ===========================================================================
-//  Reusable evidence value types
-// ===========================================================================
-
-/// Semantic ownership classification for one reusable evidence record.
-///
-/// WHAT: marks source-authored canonical conformance evidence owned by the declaring module.
-/// Direct module drafts contain only [`PublicEvidenceOwnership::SourceCanonical`] records because
-/// builtin evidence is compiler-global and must not be duplicated into every source-module draft.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PublicEvidenceOwnership {
-    /// Source-authored canonical conformance evidence owned by the declaring module.
-    SourceCanonical,
-}
-
-/// One trait requirement mapped to the stable receiver-method origin that implements it.
-///
-/// WHAT: carries the stable requirement identity (canonical trait identity plus owned
-/// defining requirement name) and the stable [`OriginFunctionId`] of the exact receiver method
-/// selected by conformance validation. The mapping order matches the trait's authored
-/// requirement order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicEvidenceRequirementMapping {
-    pub(crate) requirement_identity: StableTraitRequirementIdentity,
-    pub(crate) method_origin: OriginFunctionId,
-}
-
-/// One stable reusable evidence record in the public interface draft.
-///
-/// WHAT: carries one [`CanonicalEvidenceIdentity`] (the canonical target-plus-trait key),
-/// a semantic ownership classification, and every trait requirement in authored order mapped
-/// to the stable implementing receiver-method origin. It never embeds
-/// `TraitEvidenceId`, `TraitId`, `TraitRequirementId`, `TypeId`, `PathId`, `StringId`,
-/// source span or declaration order. Evidence for a private target or private source trait,
-/// or whose requirement methods are absent from the completed public receiver surface, does not
-/// enter the draft.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PublicEvidenceRecord {
-    pub(crate) identity: CanonicalEvidenceIdentity,
-    pub(crate) ownership: PublicEvidenceOwnership,
-    pub(crate) requirement_mappings: Vec<PublicEvidenceRequirementMapping>,
-}
-
 /// The one aggregate pre-HIR public-semantic handoff for one compiled module.
 ///
 /// WHAT: owns the owning [`StableModuleOriginIdentity`] (even when the module exports nothing),
 /// the deterministic [`ExportBinding`] values distinct from declaration records, one
-/// [`PublicDeclarationRecord`] per stable [`OriginDeclarationId`], and one separate
-/// deterministic [`PublicEvidenceRecord`] collection for direct reusable evidence. It carries
-/// only owned stable values: no donor-local `TypeId`, `NominalTypeId`, `GenericParameterId`,
+/// [`PublicDeclarationRecord`] per stable [`OriginDeclarationId`]. It carries only owned
+/// stable values: no donor-local `TypeId`, `NominalTypeId`, `GenericParameterId`,
 /// `TraitId`, `PathId` or `StringId` crosses this boundary.
 ///
 /// The draft is not the final `PublicSemanticInterface`. Generic template bodies live in compiler
 /// metadata, and cross-module call lowering belongs to executable compilation. Exported-name
 /// diagnostic spans and donor-owned re-export origins are retained here.
-/// Folded constant values are owned by each constant declaration record. Reusable evidence is a
-/// separate collection, not a declaration variant. Concrete callable borrow summaries never enter
-/// the pre-HIR draft: [`finalize_after_borrow_validation_with_allowed_origins`](Self::finalize_after_borrow_validation_with_allowed_origins)
+/// Each constant declaration record owns its folded value. Concrete callable borrow summaries
+/// never enter the draft: [`finalize_after_borrow_validation_with_allowed_origins`](Self::finalize_after_borrow_validation_with_allowed_origins)
 /// consumes the draft and returns the completed [`LocalPublicInterface`] phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PublicInterfaceDraft {
@@ -557,7 +587,6 @@ pub(crate) struct PublicInterfaceDraft {
     pub(crate) export_diagnostic_provenance: Vec<PublicExportDiagnosticProvenance>,
     pub(crate) binding_exports: Vec<PublicBindingExport>,
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
-    pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
 }
 
 /// One binding-backed symbol re-exported by a source module.
@@ -623,7 +652,7 @@ pub(crate) struct LocalPublicInterface {
 
 /// Immutable semantic surface published to modules in later graph waves.
 ///
-/// WHAT: owns the stable export bindings, declaration records, reusable evidence and concrete
+/// WHAT: owns the stable export bindings, declaration records and concrete
 /// callable summaries that a consumer may observe. Construction consumes the completed local
 /// interface so an incomplete pre-borrow draft cannot enter the provider store.
 /// WHY: graph scheduling needs a phase-distinct success value. Keeping provider lookup on this
@@ -637,8 +666,6 @@ pub(crate) struct PublicSemanticInterface {
     pub(crate) binding_exports: Vec<PublicBindingExport>,
     /// Sorted by declaration origin; `declaration` uses binary search.
     pub(crate) declarations: Vec<PublicDeclarationRecord>,
-    /// Sorted by canonical evidence identity.
-    pub(crate) reusable_evidence: Vec<PublicEvidenceRecord>,
     /// Sorted by callable origin.
     pub(crate) concrete_call_summaries: Vec<ConcreteCallSummaryRecord>,
     /// Qualified-only structural publications, sorted by callable origin for binary search.

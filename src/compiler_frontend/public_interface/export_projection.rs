@@ -574,7 +574,7 @@ pub(in crate::compiler_frontend) fn build_public_source_nominal_origin_index(
 ///       imported or alias-target project-graph trait resolves to that trait's defining provider
 ///       module origin rather than the active module origin. Source-package headers outside the
 ///       project-module graph are deliberately absent from the index because their traits are not
-///       project-graph-owned. A bound or evidence that requires such an imported trait still
+///       project-graph-owned. A bound that requires such an imported trait still
 ///       projects: `ResolvedTraitSourceFact::classify` reads its registered `Source` identity
 ///       before this index is consulted.
 ///
@@ -1108,16 +1108,15 @@ fn reexport_declaration_origin(
             defining_name.to_owned(),
         ))),
         // Non-declaration headers are not valid re-export targets.
-        HeaderKind::StartFunction { .. }
-        | HeaderKind::ConstTemplate { .. }
-        | HeaderKind::TraitConformance { .. }
-        | HeaderKind::TraitIncompatibility { .. } => Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "re-export binding construction: a re-export target is a non-declaration header kind (path: {:?})",
-                header.declaration_path
-            ),
-        )),
+        HeaderKind::StartFunction { .. } | HeaderKind::ConstTemplate { .. } => {
+            Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!(
+                    "re-export binding construction: a re-export target is a non-declaration header kind (path: {:?})",
+                    header.declaration_path
+                ),
+            ))
+        }
     }
 }
 
@@ -1125,8 +1124,7 @@ fn reexport_declaration_origin(
 /// or `None` when the header is not a directly-defined public export.
 ///
 /// Returns `None` for receiver methods (handled by the receiver-surface path), private
-/// declarations, imported-module-root declarations, the compiler-owned entry, const templates
-/// and trait relations that are not declarations.
+/// declarations, imported-module-root declarations, the compiler-owned entry and const templates.
 fn free_export_declaration_origin(
     header: &Header,
     module_origin: &StableModuleOriginIdentity,
@@ -1172,10 +1170,7 @@ fn free_export_declaration_origin(
             module_origin.clone(),
             defining_name.to_owned(),
         ))),
-        HeaderKind::StartFunction { .. }
-        | HeaderKind::ConstTemplate { .. }
-        | HeaderKind::TraitConformance { .. }
-        | HeaderKind::TraitIncompatibility { .. } => None,
+        HeaderKind::StartFunction { .. } | HeaderKind::ConstTemplate { .. } => None,
     }
 }
 

@@ -1,0 +1,62 @@
+RENDERER = {
+    render {
+        This, left String, right String, amount I64, detail I32?,
+        decorate {emit {requirement_text String -> String} -> String},
+        -> String, I64, I32?
+    },
+}
+
+Card type Payload = (title String, payload Payload)
+
+render type Payload {
+    this Card of Payload, first String, last String, units I64, extra Payload,
+    decorate {emit {implementation_text String -> String} -> String},
+    -> String, I64, Payload
+:
+    text = decorate({value: return [:<[value]>]})
+    return [:[this.title] [first]/[last] [text]], units, extra
+}
+
+stamp {sequence ~I32 -> String:
+    ~sequence += 1
+    return [:[sequence]]
+}
+
+hold type T {card T, seed I32 -> T:
+    return card
+}
+
+exercise type T is RENDERER {card T -> String:
+    sequence ~I32 = 0
+    -- Each amount has a wide destination; detail wraps a completed I32 into I32?.
+    ready_units = 4_294_967_296
+    first_detail = 17
+    ready, ready_amount, ready_detail = card.render(
+        right = stamp(~sequence),
+        amount = ready_units,
+        detail = first_detail,
+        decorate = {emit: return emit(requirement_text = "ready")},
+        left = stamp(~sequence),
+    )
+
+    -- The unresolved seed keeps the receiver pending until body completion.
+    seed = 1
+    waiting = hold(card, seed)
+    retained_units = 4_294_967_297
+    next_detail = 23
+    retained, retained_amount, retained_detail = waiting.render(
+        right = stamp(~sequence),
+        amount = retained_units,
+        detail = next_detail,
+        decorate = {emit: return emit(requirement_text = "retained")},
+        left = stamp(~sequence),
+    )
+    first_value = if ready_detail is |detail| then detail else 0
+    next_value = if retained_detail is |detail| then detail else 0
+    return [:[ready] [ready_amount]/[first_value]; [retained] [retained_amount]/[next_value]; [sequence]]
+}
+
+MaybeUnits as I32?
+sample Card of MaybeUnits = Card("Card", none)
+$runtime
+[:[exercise(sample)]]

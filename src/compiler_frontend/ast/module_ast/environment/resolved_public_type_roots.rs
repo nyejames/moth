@@ -147,9 +147,8 @@ impl ResolvedTraitSourceFact {
 /// nominal receivers, selected in a separate pass so private method headers without `$export`
 /// are admitted by receiver ownership rather than their own export binding.
 /// `trait_source_facts` retains the resolved trait identity source facts needed by generic
-/// bounds on the exported free-function, Custom Type roots, and receiver methods, and by
-/// public trait incompatibility relations, so bound and incompatibility projection can resolve
-/// each local `TraitId` without the `TraitEnvironment`.
+/// bounds on exported free functions, Custom Types and receiver methods, so bound projection
+/// can resolve each local `TraitId` without the `TraitEnvironment`.
 /// WHY: the semantic orchestration consumes this immediately before HIR lowering. This
 /// table is type-only: direct trait-root facts and their requirement construction live in
 /// [`super::resolved_public_trait_roots`]. Donor-local `TypeId`s and `TraitId`s must not
@@ -356,9 +355,7 @@ pub(crate) fn build_resolved_public_type_roots(
             // `build_resolved_public_trait_roots` in the dedicated trait-roots owner.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction { .. }
-            | HeaderKind::TraitConformance { .. }
-            | HeaderKind::TraitIncompatibility { .. } => {}
+            | HeaderKind::StartFunction { .. } => {}
         }
     }
 
@@ -465,12 +462,9 @@ pub(crate) fn build_resolved_public_type_roots(
                 });
             }
 
-            // Trait declarations, non-declaration headers and trait relations are not type roots.
             HeaderKind::Trait { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction { .. }
-            | HeaderKind::TraitConformance { .. }
-            | HeaderKind::TraitIncompatibility { .. } => {}
+            | HeaderKind::StartFunction { .. } => {}
         }
     }
 
@@ -522,10 +516,7 @@ pub(crate) fn build_resolved_public_type_roots(
         receiver_method_entries.push(entry.clone());
     }
 
-    // Retain the resolved trait identity source facts needed by exported generic bounds and
-    // public trait incompatibilities. The `TraitEnvironment` is dropped after this table is
-    // built; the projection consumes these facts to resolve each local `TraitId` to a stable
-    // canonical trait identity without reconstructing the trait source.
+    // Retain the trait identities needed to project exported generic bounds.
     let trait_source_facts = build_trait_source_facts(
         &roots,
         &receiver_method_list_ids,
@@ -570,10 +561,8 @@ fn retain_declared_constraints(
 /// trait maps to `Core(CoreTraitKind)`, an imported trait to `Imported(origin)`, and a local
 /// source trait to `Source(canonical_path)`. A `TraitId` without a resolved definition is a
 /// `InfrastructureFailure`, never a silent omission.
-/// WHY: the transient facts let bound projection resolve each local `TraitId` after the
-/// `TraitEnvironment` is dropped. The facts needed by exported generic bounds and by public
-/// trait incompatibility relations are retained, keeping the table minimal while the
-/// public-interface draft classifies evidence trait identity with the same owner.
+/// WHY: the transient facts let bound projection resolve each local `TraitId` without
+/// reconstructing the trait's source.
 fn build_trait_source_facts(
     roots: &[ResolvedPublicTypeRoot],
     receiver_method_list_ids: &[GenericParameterListId],
@@ -583,15 +572,6 @@ fn build_trait_source_facts(
     let mut trait_ids = collect_bound_trait_ids_from_roots(roots, type_environment)?;
     for list_id in receiver_method_list_ids {
         collect_bound_trait_ids_from_list(type_environment, *list_id, &mut trait_ids)?;
-    }
-
-    // Also retain source/core classification for every trait id appearing in a public
-    // incompatibility relation, so the public-interface draft can canonicalize direct
-    // public trait incompatibilities after the `TraitEnvironment` is dropped. The ids are
-    // already resolved by `resolve_trait_incompatibilities`, so each is a registered source
-    // or core trait in this compilation boundary.
-    for trait_id in trait_environment.public_incompatible_trait_ids() {
-        trait_ids.insert(trait_id);
     }
 
     let mut facts = FxHashMap::default();

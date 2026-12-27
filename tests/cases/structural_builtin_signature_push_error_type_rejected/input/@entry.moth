@@ -1,0 +1,15 @@
+CapacityFailure = (message String)
+
+FIXED_PUSH = {
+    push {~This, value I32 -> CapacityFailure!},
+}
+
+append type Items is FIXED_PUSH {
+    items ~Items, value I32
+:
+    ~items.push(value) catch {
+    }
+}
+
+fixed ~[8 I32] = [1]
+append(~fixed, 2)

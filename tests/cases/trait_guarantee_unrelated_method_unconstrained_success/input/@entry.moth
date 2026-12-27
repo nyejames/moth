@@ -17,9 +17,11 @@ divide {this Cell, divisor I32 -> I32:
     return this.value // divisor
 }
 
-Cell must READS
+read_cell type Item is READS {item Item -> I32:
+    return item.read()
+}
 
 cell = Cell(42)
 ratio = Ratio(7, 2)
 $runtime
-[:[cell.read()] [cell.divide(2)] [ratio.read()]]
+[:[read_cell(cell)] [cell.divide(2)] [ratio.read()]]

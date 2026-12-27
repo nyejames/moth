@@ -24,6 +24,8 @@ pub struct MatchArm {
     pub pattern: MatchPattern,
     pub guard: Option<ExprId>,
     pub body: Vec<AstNode>,
+    /// Exact parse owner of the body, excluding its guard and pattern.
+    pub(crate) request_body_scope: Option<PathId>,
 }
 
 /// The match subject a pattern is resolved against.

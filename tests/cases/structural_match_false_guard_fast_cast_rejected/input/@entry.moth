@@ -1,0 +1,22 @@
+Label = (value I32)
+
+$fast_math
+to_string {this Label -> String:
+    next I32 = this.value + 1
+    if next is 0 {
+        return "zero"
+    }
+    return "converted"
+}
+
+probe {must NOT_USE_FAST_MATH, label Label, key I32 -> String:
+    if key {
+        case 0 if false:
+            converted String = cast label
+            return converted
+        else:
+            return "fallback"
+    }
+}
+
+io.line(probe(Label(value = 41), 0))

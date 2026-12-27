@@ -1,0 +1,19 @@
+@containers Box
+
+Label = (value I32)
+
+result #I32 = prepare_label()
+width #I32 = 3
+
+CAPACITY_CHECK = {
+    read {This -> [result I32]},
+}
+
+prepare_label #{ -> I32:
+    stored [Box of Label] = []
+    return 7
+}
+
+items {this Label -> [width I32]:
+    return [this.value]
+}

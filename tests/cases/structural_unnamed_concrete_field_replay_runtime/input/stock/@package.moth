@@ -1,0 +1,48 @@
+$export
+COUNTABLE_STOCK = {
+    item_count {This -> I32},
+}
+
+$export
+Bin = (quantity I32)
+
+item_count {
+    this Bin -> I32
+:
+    return this.quantity
+}
+
+$export
+Box type Item = (payload Item)
+
+bin_count type Item is COUNTABLE_STOCK {
+    this Box of Item -> I32
+:
+    return this.payload.item_count()
+}
+
+$export
+Envelope = (contents Box of Bin, batch String)
+
+dispatch_note {
+    this Envelope -> String
+:
+    return [:batch [this.batch]]
+}
+
+$export
+Catalogue = (display_name String)
+
+catalogue_note {
+    this Catalogue -> String
+:
+    return [:catalogue [this.display_name]]
+}
+
+$export
+make_envelope {
+    count I32, batch String -> Envelope
+:
+    boxed Box of Bin = Box(Bin(count))
+    return Envelope(boxed, batch)
+}

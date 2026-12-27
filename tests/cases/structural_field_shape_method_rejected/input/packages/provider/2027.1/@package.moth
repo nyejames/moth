@@ -1,0 +1,2 @@
+$export
+@method_surface build_label as make_label

@@ -1,0 +1,42 @@
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+Box type T = (item T)
+
+first type T {
+    item T -> I32
+:
+    return second(item)
+}
+
+second type T {
+    item T -> I32
+:
+    return first(item)
+}
+
+read type T {
+    this Box of T -> I32
+:
+    return first(this.item)
+}
+
+inspect type T is READS {
+    candidate T -> I32
+:
+    return 42
+}
+
+message type T {
+    subject Box of T -> String
+:
+    answer = inspect(subject)
+    return [:inspection=[answer]]
+}
+
+boxed Box of I32 = Box(7)
+-- The message is checked, but its unused read proof must not instantiate first or second.
+assert(true, message(boxed))
+$runtime
+[:message skipped]

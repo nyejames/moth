@@ -1,0 +1,15 @@
+$export
+Revision = (body String, title String)
+
+$export
+make_revision {
+    title String, body String -> Revision
+:
+    return Revision(body, title)
+}
+
+stamp {
+    this Revision, prefix String, suffix String -> String
+:
+    return [:[prefix]archive:[this.title][suffix]]
+}

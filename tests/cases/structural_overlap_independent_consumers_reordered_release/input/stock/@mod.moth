@@ -1,0 +1,15 @@
+$export
+Label = (text String)
+
+$export
+make_label {value String -> Label:
+    return Label(value)
+}
+
+render {this Label, heading String -> String:
+    return [:[heading]:[this.text]]
+}
+
+caption {this Label -> String:
+    return this.text
+}

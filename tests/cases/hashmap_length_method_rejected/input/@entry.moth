@@ -1,4 +1,0 @@
-scores ~[String -> I32] = ["Priya" -> 10]
-length = scores.length()
-$runtime
-[:test]

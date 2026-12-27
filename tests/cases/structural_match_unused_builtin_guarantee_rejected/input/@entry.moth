@@ -1,0 +1,13 @@
+READS = {
+    get {must NOT_FAIL, This, index I32 -> I32, Error!},
+}
+
+count type Values is READS {items Values -> I32:
+    return 7
+}
+
+items [I32] = [1, 2, 3]
+result = count(items)
+
+$runtime
+[:[result]]

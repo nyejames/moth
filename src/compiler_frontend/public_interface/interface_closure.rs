@@ -2,23 +2,23 @@
 //!
 //! WHAT: starts from one module's export bindings, joins provider-owned re-export origins to
 //! immutable completed interfaces and retains every declaration, callable summary, canonical
-//! type, trait and reusable evidence fact reachable from that surface.
+//! type and trait reachable from that surface.
 //! WHY: consumers bind from one provider interface only. A facade must carry the closed semantic
 //! facts behind its aliases instead of forcing consumers to reopen transitive providers. Closure
 //! runs against one transient combined index over every completed interface and a
-//! declaration/evidence work queue, so it never scans every provider for each selected fact.
+//! declaration work queue, so it never scans every provider for each selected fact.
 
 use super::model::OrderedCallDescriptorRecord;
 use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
     PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicEvidenceRecord, PublicFunctionCategory, PublicFunctionSemantics,
-    PublicGenericParameterSurface, PublicInterfaceDraft, PublicReceiverMethodCategory,
-    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicTraitSemantics,
+    PublicFunctionCategory, PublicFunctionSemantics, PublicGenericParameterSurface,
+    PublicInterfaceDraft, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitSemantics,
 };
 use super::{ProviderInterfaceId, SourceProviderDependencySet};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalTraitIdentity, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -48,7 +48,6 @@ impl PublicSemanticInterface {
             export_diagnostic_provenance,
             binding_exports,
             declarations,
-            reusable_evidence,
         } = draft;
 
         let mut direct = Self {
@@ -57,7 +56,6 @@ impl PublicSemanticInterface {
             export_diagnostic_provenance,
             binding_exports,
             declarations,
-            reusable_evidence,
             concrete_call_summaries,
             ordered_call_descriptors,
         };
@@ -77,7 +75,7 @@ impl PublicSemanticInterface {
             closure.work.enqueue_declaration(binding.origin().clone());
         }
         closure.compute()?;
-        let (declarations, reusable_evidence, concrete_call_summaries, ordered_call_descriptors) =
+        let (declarations, concrete_call_summaries, ordered_call_descriptors) =
             closure.into_selection().materialize(&mut direct)?;
 
         let interface = Self {
@@ -86,7 +84,6 @@ impl PublicSemanticInterface {
             export_diagnostic_provenance: direct.export_diagnostic_provenance,
             binding_exports: direct.binding_exports,
             declarations,
-            reusable_evidence,
             concrete_call_summaries,
             ordered_call_descriptors,
         };
@@ -99,7 +96,6 @@ impl PublicSemanticInterface {
 /// The closed fact vectors produced by one interface closure.
 type ClosedInterfaceRecords = (
     Vec<PublicDeclarationRecord>,
-    Vec<PublicEvidenceRecord>,
     Vec<ConcreteCallSummaryRecord>,
     Vec<OrderedCallDescriptorRecord>,
 );
@@ -125,8 +121,6 @@ struct ClosureIndex<'direct, 'provider> {
     providers: Vec<&'provider PublicSemanticInterface>,
     declarations_by_origin: FxHashMap<OriginDeclarationId, Vec<RecordRef>>,
     summaries_by_origin: FxHashMap<OriginFunctionId, Vec<RecordRef>>,
-    evidence_by_identity: FxHashMap<CanonicalEvidenceIdentity, Vec<RecordRef>>,
-    evidence_identities_by_origin: FxHashMap<OriginDeclarationId, Vec<CanonicalEvidenceIdentity>>,
 }
 
 impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
@@ -143,12 +137,6 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
             FxHashMap::default();
         let mut summaries_by_origin: FxHashMap<OriginFunctionId, Vec<RecordRef>> =
             FxHashMap::default();
-        let mut evidence_by_identity: FxHashMap<CanonicalEvidenceIdentity, Vec<RecordRef>> =
-            FxHashMap::default();
-        let mut evidence_identities_by_origin: FxHashMap<
-            OriginDeclarationId,
-            Vec<CanonicalEvidenceIdentity>,
-        > = FxHashMap::default();
 
         for (record, declaration) in direct.declarations.iter().enumerate() {
             declarations_by_origin
@@ -161,15 +149,6 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
                 .entry(summary.origin.clone())
                 .or_default()
                 .push(RecordRef { source: 0, record });
-        }
-        for (record, evidence) in direct.reusable_evidence.iter().enumerate() {
-            index_evidence(
-                evidence,
-                0,
-                record,
-                &mut evidence_by_identity,
-                &mut evidence_identities_by_origin,
-            );
         }
 
         for (source, interface) in providers.iter().enumerate() {
@@ -186,15 +165,6 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
                     .or_default()
                     .push(RecordRef { source, record });
             }
-            for (record, evidence) in interface.reusable_evidence.iter().enumerate() {
-                index_evidence(
-                    evidence,
-                    source,
-                    record,
-                    &mut evidence_by_identity,
-                    &mut evidence_identities_by_origin,
-                );
-            }
         }
 
         Self {
@@ -202,8 +172,6 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
             providers,
             declarations_by_origin,
             summaries_by_origin,
-            evidence_by_identity,
-            evidence_identities_by_origin,
         }
     }
 
@@ -252,32 +220,6 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
             .ok_or_else(|| {
                 closure_error(format!(
                     "closure index references missing summary row {} in source {}",
-                    reference.record, reference.source
-                ))
-            })
-    }
-
-    fn evidence_at(
-        &self,
-        reference: RecordRef,
-    ) -> Result<&PublicEvidenceRecord, InfrastructureFailure> {
-        let interface = if reference.source == 0 {
-            Some(self.direct)
-        } else {
-            self.providers.get(reference.source - 1).copied()
-        }
-        .ok_or_else(|| {
-            closure_error(format!(
-                "closure index references missing source interface {}",
-                reference.source
-            ))
-        })?;
-        interface
-            .reusable_evidence
-            .get(reference.record)
-            .ok_or_else(|| {
-                closure_error(format!(
-                    "closure index references missing evidence row {} in source {}",
                     reference.record, reference.source
                 ))
             })
@@ -351,56 +293,17 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
 
         Ok(())
     }
-
-    /// Validate that every interface publishing one evidence identity agrees on it.
-    fn validate_evidence_agreement(
-        &self,
-        identity: &CanonicalEvidenceIdentity,
-    ) -> Result<&PublicEvidenceRecord, InfrastructureFailure> {
-        let references = self.evidence_by_identity.get(identity).ok_or_else(|| {
-            closure_error(format!(
-                "reachable reusable evidence identity {:?} is absent from the local and completed provider interfaces",
-                identity
-            ))
-        })?;
-        let first = self.evidence_at(references[0])?;
-
-        for reference in &references[1..] {
-            let candidate = self.evidence_at(*reference)?;
-            if first != candidate {
-                return Err(closure_error(format!(
-                    "provider interfaces disagree on reusable evidence identity {:?}",
-                    identity
-                )));
-            }
-        }
-
-        Ok(first)
-    }
 }
 
-/// Mutable closure queues and selection sets.
+/// Mutable closure queue and selection sets.
 ///
 /// Kept separate from [`ClosureIndex`] so dependency walking can borrow records from the state
-/// while enqueueing new declarations and evidence.
-///
-/// One explicit queue carries both work classes; queued and selected sets prevent duplicate
-/// queue entries and duplicate processing.
+/// while enqueueing new declarations. The selection sets prevent processing a declaration or
+/// checking a callable summary more than once.
 struct ClosureWork {
-    pending: VecDeque<ClosureWorkItem>,
+    pending: VecDeque<OriginDeclarationId>,
     selected_declarations: FxHashSet<OriginDeclarationId>,
     selected_summaries: FxHashSet<OriginFunctionId>,
-    selected_evidence: FxHashSet<CanonicalEvidenceIdentity>,
-}
-
-/// One explicit closure work item.
-///
-/// Declaration items process the declaration record and its dependencies; evidence items
-/// validate agreement and enqueue the evidence's target, trait and requirement dependencies.
-#[derive(Clone, Debug)]
-enum ClosureWorkItem {
-    Declaration(OriginDeclarationId),
-    Evidence(CanonicalEvidenceIdentity),
 }
 
 impl ClosureWork {
@@ -409,19 +312,12 @@ impl ClosureWork {
             pending: VecDeque::new(),
             selected_declarations: FxHashSet::default(),
             selected_summaries: FxHashSet::default(),
-            selected_evidence: FxHashSet::default(),
         }
     }
 
     fn enqueue_declaration(&mut self, origin: OriginDeclarationId) {
         if self.selected_declarations.insert(origin.clone()) {
-            self.pending.push_back(ClosureWorkItem::Declaration(origin));
-        }
-    }
-
-    fn enqueue_evidence(&mut self, identity: CanonicalEvidenceIdentity) {
-        if self.selected_evidence.insert(identity.clone()) {
-            self.pending.push_back(ClosureWorkItem::Evidence(identity));
+            self.pending.push_back(origin);
         }
     }
 
@@ -516,11 +412,10 @@ impl ClosureWork {
 
     fn enqueue_trait_dependencies(&mut self, trait_semantics: &PublicTraitSemantics) {
         trait_semantics.visit_concrete_type_identities(&mut |identity| self.enqueue_type(identity));
-        for incompatibility in &trait_semantics.incompatibilities {
-            self.enqueue_trait(incompatibility);
-        }
     }
 
+    // A signature makes the bounded trait's requirements reachable even when this facade has
+    // no public binding for its name.
     fn enqueue_generic_parameters(&mut self, parameters: &[PublicGenericParameterSurface]) {
         for parameter in parameters {
             for bound in &parameter.bounds {
@@ -569,6 +464,33 @@ impl ClosureWork {
     }
 }
 
+/// Find concrete receiver contracts below the declaration roots replay will project.
+///
+/// The declaring capture already indexes its available records. Follow the same public
+/// dependencies as interface publication without validating or copying provider summaries.
+pub(in crate::compiler_frontend) fn reachable_receiver_summary_origins<'a>(
+    roots: impl IntoIterator<Item = OriginDeclarationId>,
+    declaration: impl Fn(&OriginDeclarationId) -> Option<&'a PublicDeclarationRecord>,
+) -> Box<[OriginFunctionId]> {
+    let mut work = ClosureWork::new();
+    for origin in roots {
+        work.enqueue_declaration(origin);
+    }
+    while let Some(origin) = work.pending.pop_front() {
+        let Some(record) = declaration(&origin) else {
+            continue;
+        };
+        work.enqueue_declaration_dependencies(record);
+        if let PublicDeclarationSemantics::Custom(custom) = &record.semantics {
+            work.selected_summaries
+                .extend(concrete_receiver_origins(&custom.receiver_methods).cloned());
+        }
+    }
+    let mut origins = work.selected_summaries.into_iter().collect::<Vec<_>>();
+    origins.sort_unstable();
+    origins.into_boxed_slice()
+}
+
 /// Work-queue closure over indexed completed interfaces.
 struct InterfaceClosure<'direct, 'provider> {
     state: ClosureIndex<'direct, 'provider>,
@@ -587,31 +509,11 @@ impl<'direct, 'provider> InterfaceClosure<'direct, 'provider> {
     }
 
     fn compute(&mut self) -> Result<(), InfrastructureFailure> {
-        while let Some(item) = self.work.pending.pop_front() {
-            match item {
-                ClosureWorkItem::Declaration(origin) => {
-                    let declaration = self.state.find_declaration(&origin)?;
-                    self.work.enqueue_declaration_dependencies(declaration);
-                    self.work
-                        .copy_callable_summaries(&self.state, declaration)?;
-                    if let Some(identities) = self.state.evidence_identities_by_origin.get(&origin)
-                    {
-                        for identity in identities {
-                            self.work.enqueue_evidence(identity.clone());
-                        }
-                    }
-                }
-                ClosureWorkItem::Evidence(identity) => {
-                    let evidence = self.state.validate_evidence_agreement(&identity)?;
-                    self.work
-                        .enqueue_type(evidence.identity.target_type_identity());
-                    self.work.enqueue_trait(evidence.identity.trait_identity());
-                    for mapping in &evidence.requirement_mappings {
-                        self.work
-                            .enqueue_trait(mapping.requirement_identity.trait_identity());
-                    }
-                }
-            }
+        while let Some(origin) = self.work.pending.pop_front() {
+            let declaration = self.state.find_declaration(&origin)?;
+            self.work.enqueue_declaration_dependencies(declaration);
+            self.work
+                .copy_callable_summaries(&self.state, declaration)?;
         }
 
         Ok(())
@@ -624,13 +526,11 @@ impl<'direct, 'provider> InterfaceClosure<'direct, 'provider> {
             providers,
             declarations_by_origin,
             summaries_by_origin,
-            evidence_by_identity,
             ..
         } = state;
         let ClosureWork {
             selected_declarations,
             selected_summaries,
-            selected_evidence,
             ..
         } = work;
 
@@ -638,10 +538,8 @@ impl<'direct, 'provider> InterfaceClosure<'direct, 'provider> {
             provider_sources: providers,
             declarations_by_origin,
             summaries_by_origin,
-            evidence_by_identity,
             selected_declarations,
             selected_summaries,
-            selected_evidence,
         }
     }
 }
@@ -654,10 +552,8 @@ struct ClosureSelection<'provider> {
     provider_sources: Vec<&'provider PublicSemanticInterface>,
     declarations_by_origin: FxHashMap<OriginDeclarationId, Vec<RecordRef>>,
     summaries_by_origin: FxHashMap<OriginFunctionId, Vec<RecordRef>>,
-    evidence_by_identity: FxHashMap<CanonicalEvidenceIdentity, Vec<RecordRef>>,
     selected_declarations: FxHashSet<OriginDeclarationId>,
     selected_summaries: FxHashSet<OriginFunctionId>,
-    selected_evidence: FxHashSet<CanonicalEvidenceIdentity>,
 }
 
 impl<'provider> ClosureSelection<'provider> {
@@ -711,52 +607,6 @@ impl<'provider> ClosureSelection<'provider> {
             declarations.push(record.clone());
         }
         declarations.sort_by(|left, right| left.origin.cmp(&right.origin));
-
-        let mut reusable_evidence = Vec::with_capacity(self.selected_evidence.len());
-        let mut moved_evidence = FxHashSet::default();
-        drain_selected_direct_records(
-            &mut direct.reusable_evidence,
-            &self.selected_evidence,
-            |evidence| evidence.identity.clone(),
-            &mut moved_evidence,
-            &mut reusable_evidence,
-        );
-        for identity in self
-            .selected_evidence
-            .iter()
-            .filter(|identity| !moved_evidence.contains(*identity))
-        {
-            let reference = self
-                .evidence_by_identity
-                .get(identity)
-                .and_then(|references| references.iter().find(|reference| reference.source != 0))
-                .ok_or_else(|| {
-                    closure_error(format!(
-                        "selected evidence identity {:?} lost its provider record",
-                        identity
-                    ))
-                })?;
-            let source = self
-                .provider_sources
-                .get(reference.source - 1)
-                .ok_or_else(|| {
-                    closure_error(format!(
-                        "selected evidence identity {:?} references missing source {}",
-                        identity, reference.source
-                    ))
-                })?;
-            let record = source
-                .reusable_evidence
-                .get(reference.record)
-                .ok_or_else(|| {
-                    closure_error(format!(
-                        "selected evidence identity {:?} references missing row {}",
-                        identity, reference.record
-                    ))
-                })?;
-            reusable_evidence.push(record.clone());
-        }
-        reusable_evidence.sort_by(|left, right| left.identity.cmp(&right.identity));
 
         let mut concrete_call_summaries = Vec::with_capacity(self.selected_summaries.len());
         let mut moved_summaries = FxHashSet::default();
@@ -816,45 +666,9 @@ impl<'provider> ClosureSelection<'provider> {
         ordered_call_descriptors.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         Ok((
             declarations,
-            reusable_evidence,
             concrete_call_summaries,
             ordered_call_descriptors,
         ))
-    }
-}
-
-/// Index one evidence record by its canonical identity and by every declaration origin its
-/// target type references.
-///
-/// The per-evidence origin list is deduplicated before insertion so deep repeated canonical
-/// type references queue one declaration trigger once.
-fn index_evidence(
-    evidence: &PublicEvidenceRecord,
-    source: usize,
-    record: usize,
-    evidence_by_identity: &mut FxHashMap<CanonicalEvidenceIdentity, Vec<RecordRef>>,
-    evidence_identities_by_origin: &mut FxHashMap<
-        OriginDeclarationId,
-        Vec<CanonicalEvidenceIdentity>,
-    >,
-) {
-    evidence_by_identity
-        .entry(evidence.identity.clone())
-        .or_default()
-        .push(RecordRef { source, record });
-
-    let mut referenced_origins = Vec::new();
-    collect_type_origins(
-        evidence.identity.target_type_identity(),
-        &mut referenced_origins,
-    );
-    referenced_origins.sort();
-    referenced_origins.dedup();
-    for origin in referenced_origins {
-        let identities = evidence_identities_by_origin.entry(origin).or_default();
-        if !identities.contains(&evidence.identity) {
-            identities.push(evidence.identity.clone());
-        }
     }
 }
 
@@ -898,7 +712,7 @@ fn collect_concrete_callable_origins(
             }
         }
         PublicDeclarationSemantics::Custom(custom) => {
-            collect_concrete_receiver_origins(&custom.receiver_methods, origins)
+            origins.extend(concrete_receiver_origins(&custom.receiver_methods).cloned());
         }
         PublicDeclarationSemantics::TransparentAlias(_)
         | PublicDeclarationSemantics::Constant(_)
@@ -906,40 +720,13 @@ fn collect_concrete_callable_origins(
     }
 }
 
-fn collect_concrete_receiver_origins(
+fn concrete_receiver_origins(
     methods: &[PublicReceiverMethodSemantics],
-    origins: &mut Vec<OriginFunctionId>,
-) {
-    for method in methods {
-        if method.has_concrete_runtime_body() {
-            origins.push(method.method_origin.clone());
-        }
-    }
-}
-
-/// Collect every declaration origin referenced by one canonical type identity.
-///
-/// CanonicalTypeIdentity owns recursive traversal. This callback only selects public source
-/// nominals and generic bases; module-private generic instances are traversed by the visitor,
-/// but their private nominal bases are never selected.
-fn collect_type_origins(identity: &CanonicalTypeIdentity, origins: &mut Vec<OriginDeclarationId>) {
-    identity.visit(&mut |nested| match nested {
-        CanonicalTypeIdentity::SourceNominal(origin) => {
-            origins.push(OriginDeclarationId::Type(origin.clone()));
-        }
-        CanonicalTypeIdentity::GenericInstance { base, .. } => {
-            origins.push(OriginDeclarationId::Type(base.clone()));
-        }
-        CanonicalTypeIdentity::Builtin(_)
-        | CanonicalTypeIdentity::ModulePrivateNominal(_)
-        | CanonicalTypeIdentity::ModulePrivateGenericInstance { .. }
-        | CanonicalTypeIdentity::ExternalOpaque(_)
-        | CanonicalTypeIdentity::Collection { .. }
-        | CanonicalTypeIdentity::OrderedMap { .. }
-        | CanonicalTypeIdentity::Option(_)
-        | CanonicalTypeIdentity::Function(_)
-        | CanonicalTypeIdentity::GenericParameter(_) => {}
-    });
+) -> impl Iterator<Item = &OriginFunctionId> {
+    methods
+        .iter()
+        .filter(|method| method.has_concrete_runtime_body())
+        .map(|method| &method.method_origin)
 }
 
 fn closure_error(detail: impl Into<String>) -> InfrastructureFailure {

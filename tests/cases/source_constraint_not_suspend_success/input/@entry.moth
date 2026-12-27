@@ -11,7 +11,9 @@ read {must NOT_SUSPEND, this Counter -> I32:
     return this.total
 }
 
-Counter must SAFE
+checked_read type Item is SAFE {must NOT_SUSPEND, value Item -> I32:
+    return value.read()
+}
 
 helper {value I32 -> I32:
     io.line("helper")
@@ -56,4 +58,4 @@ in_dead_handler {must NOT_SUSPEND -> I32:
 
 counter = Counter(3)
 $runtime
-[:[proven(1)] [same(2)] [counter.read()] [collected()] [closed_even(4)] [after_return()] [in_dead_handler()]]
+[:[proven(1)] [same(2)] [checked_read(counter)] [collected()] [closed_even(4)] [after_return()] [in_dead_handler()]]

@@ -1,0 +1,34 @@
+CaptionLetters as [Char]
+Caption as CaptionLetters
+
+TEXT_VALUE = {
+    value String,
+}
+
+Box type Item = (
+    shelf I32 = 4,
+    value Item,
+)
+
+TextBox as Box of Caption
+
+Delivery = (
+    shelf I32 = 2,
+    value Caption = "pending",
+:
+    Queued,
+    Arrived = (recipient String),
+)
+
+read_value type Item is TEXT_VALUE {
+    item Item -> String
+:
+    return item.value
+}
+
+boxed TextBox = Box(value = "Priya")
+queued = Delivery::Queued()
+arrived = Delivery::Arrived(value = "received", recipient = "Rob")
+
+$runtime
+[:box=[read_value(boxed)] | queued=[read_value(queued)] | arrived=[read_value(arrived)]]

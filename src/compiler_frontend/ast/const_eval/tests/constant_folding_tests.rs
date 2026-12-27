@@ -53,7 +53,6 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
 };
-use crate::compiler_frontend::traits::ids::TraitEvidenceId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass, FixedScalarValue};
@@ -3413,6 +3412,7 @@ fn catch_cast(
         &mut f.builder,
         cast,
         FallibleHandling::Handler {
+            scope: None,
             error: None,
             body: catch_handler_body(handler_value),
         },
@@ -3553,10 +3553,7 @@ fn fold_cast_user_defined_evidence_rejected_in_const_context() {
         .expect("test path fits");
     let cast = f.cast_expr(
         source,
-        ResolvedCastEvidence::UserDefined {
-            evidence_id: TraitEvidenceId(0),
-            method_path,
-        },
+        ResolvedCastEvidence::UserDefined { method_path },
         target_type_id,
         BuiltinCastFallibility::Infallible,
         CastHandling::Implicit,

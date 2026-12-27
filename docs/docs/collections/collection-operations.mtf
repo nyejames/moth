@@ -89,6 +89,9 @@ One source spelling resolves statically to two contracts, chosen by the receiver
 - receiver access: shared
 - returns logical length, not fixed capacity
 
+Maps use the same `length()` call form to count entries.
+See @#hash-maps (Hash maps).
+
 ### `clear`
 
 [codeblock, $code "moth":

@@ -24,6 +24,8 @@ third {this Cell -> I32:
     return add_one(this.value)
 }
 
-Cell must WHOLE, ONE_METHOD
+select_cell type Item is WHOLE and ONE_METHOD {item Item -> I32: return 42}
+
+result = select_cell(Cell(1))
 
 io.line("unused")

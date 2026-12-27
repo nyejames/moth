@@ -1,7 +1,7 @@
 //! Private closure-work invariants.
 //!
-//! WHAT: verifies that private generic arguments enter the closure queue and evidence index
-//! without selecting the private generic base.
+//! WHAT: verifies that private generic arguments enter the closure queue without selecting the
+//! private generic base.
 //! WHY: this exercises the production owner's private traversal callback without placing tests
 //! in the implementation file.
 
@@ -40,17 +40,8 @@ fn private_generic_arguments_remain_closure_reachable_without_private_base_selec
         1,
         "only the public argument should enter the closure queue",
     );
-    assert!(matches!(
-        work.pending.front(),
-        Some(ClosureWorkItem::Declaration(OriginDeclarationId::Type(origin)))
-            if origin == &argument
-    ));
-
-    let mut evidence_origins = Vec::new();
-    collect_type_origins(&identity, &mut evidence_origins);
     assert_eq!(
-        evidence_origins,
-        vec![OriginDeclarationId::Type(argument)],
-        "evidence indexing must retain private-generic arguments without selecting the base",
+        work.pending.front(),
+        Some(&OriginDeclarationId::Type(argument))
     );
 }

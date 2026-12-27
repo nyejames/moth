@@ -1,4 +1,0 @@
-INT_MARKER = {
-}
-
-I32 must INT_MARKER

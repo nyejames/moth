@@ -21,7 +21,7 @@ keyed {-> I32:
         ~kids.set("a", Kid("z")) catch {}
     })
     ~kids.set("b", Kid("y")) catch {}
-    return kids.length
+    return kids.length()
 }
 
 -- Each capture gains its own new values, so all of them stay separate afterwards.
@@ -40,7 +40,7 @@ several {-> String:
     })
     ~first.push(Kid("w"))
     ~last.title.push('?')
-    return [:[first.length()]-[second.length()]-[kids.length]-[last.title]-[total]]
+    return [:[first.length()]-[second.length()]-[kids.length()]-[last.title]-[total]]
 }
 
 -- Comparing, printing or measuring a capture keeps nothing of it.
@@ -84,7 +84,7 @@ cleared(~kids)
 
 io.line([: containers
     added=[names.length()]
-    cleared=[kids.length]
+    cleared=[kids.length()]
     keyed=[keyed()]
     several=[several()]
     observed=[observed()]

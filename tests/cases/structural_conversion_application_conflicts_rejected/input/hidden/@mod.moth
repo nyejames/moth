@@ -1,0 +1,12 @@
+@model/typing Box
+
+Envelope type Item = (
+    payload = (
+        boxes [Box of Item],
+    ),
+)
+
+unused {
+    envelope Envelope of String
+:
+}

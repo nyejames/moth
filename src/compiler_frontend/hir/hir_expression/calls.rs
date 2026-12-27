@@ -213,8 +213,8 @@ impl<'a> HirBuilder<'a> {
 
     /// Lowers a compiler-owned map builtin call into a dedicated `MapOp` HIR statement.
     ///
-    /// WHAT: converts `map.get`, `map.contains`, `~map.set`, `~map.remove`, `~map.clear`, and
-    ///       `map.length` into explicit HIR map operations.
+    /// WHAT: converts calls such as `map.get(key)`, `~map.set(key, value)` and `map.length()`
+    ///       into explicit HIR map operations.
     /// WHY: map builtins are language constructs, not external calls. This keeps lowering,
     ///      borrow validation, and reachability explicit and backend-neutral.
     pub(crate) fn lower_map_builtin_call_results(

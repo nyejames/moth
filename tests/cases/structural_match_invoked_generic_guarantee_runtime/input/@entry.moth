@@ -1,0 +1,33 @@
+@guards Guarded
+
+WEIGHS = {
+    weight {This -> I32},
+}
+
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+Parcel = (grams I32)
+
+
+weight {this Parcel -> I32:
+    return this.grams
+}
+
+
+Box type Item is WEIGHS = (contents Item)
+
+read type Item is WEIGHS {this Box of Item -> I32:
+    return this.contents.weight()
+}
+
+inspect type Item is READS {item Item -> I32:
+    return item.read()
+}
+
+parcel = inspect(Box(Parcel(7)))
+guarded = Box(Guarded(3)).read()
+
+$runtime
+[:[parcel] | [guarded]]

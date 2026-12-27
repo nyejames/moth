@@ -1,0 +1,13 @@
+$export
+Label = (number I32)
+
+$export
+make_label {number I32 -> Label:
+    return Label(number)
+}
+
+label {
+    this Label -> I32
+:
+    return this.number
+}

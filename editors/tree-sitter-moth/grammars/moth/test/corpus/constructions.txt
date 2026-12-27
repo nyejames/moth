@@ -1,8 +1,9 @@
 ==================
-Construction empties retain their delimiter and body roles
+Empty constructions retain their roles and map length is a call
 ==================
 empty String = []
 lookup [String -> I32] = [->]
+size = lookup.length()
 blank [I32] = [:   ]
 no_body String = [:]
 ---
@@ -14,6 +15,10 @@ no_body String = [:]
   (binding name: (identifier)
     type: (type_annotation (map_type key: (type_name (builtin_type)) operator: (map_separator) value: (type_name (builtin_type))))
     value: (construction))
+  (binding name: (identifier)
+    value: (call
+      callee: (member receiver: (identifier) name: (identifier))
+      arguments: (arguments)))
   (binding name: (identifier)
     type: (type_annotation (collection_type element: (type_name (builtin_type))))
     value: (construction body: (template_body (template_text))))

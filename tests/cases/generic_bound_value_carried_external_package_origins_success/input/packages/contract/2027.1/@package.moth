@@ -1,0 +1,22 @@
+$export
+Label = (text String)
+
+$export
+make_label {text String -> Label:
+    return Label(text)
+}
+
+label {this Label -> String:
+    return [:contract [this.text]]
+}
+
+$export
+LABELED = {
+    label {This -> String},
+}
+
+$export
+show type Item is LABELED {item Item -> String:
+    other = make_label("decoy")
+    return [:[item.label()] | [other.label()]]
+}

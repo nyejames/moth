@@ -145,7 +145,7 @@ fn requester_template_contract_slots_use_nonidentity_generated_domain_remap() {
     install_generated_requester_template(
         method_path,
         requester_contract,
-        &requester,
+        (&requester).into(),
         &mut generated,
         &mut value_services,
         &requester,

@@ -1,0 +1,15 @@
+$export
+Label = (text String)
+
+value {
+    this Label -> String
+:
+    return this.text
+}
+
+$export
+build_label {
+    text String -> Label
+:
+    return Label(text)
+}

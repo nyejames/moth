@@ -30,9 +30,9 @@ use crate::compiler_frontend::builtins::casts::targets::is_folded_collection_cap
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::folded_template::{
-    BindingRead, ConstTemplatePattern, LocalLeaves, LocalTemplateSites, PublicLeaves, SlotReceiver,
-    SlotValue, TemplateOutput, TemplatePatternKind, TemplatePiece, TemplateReceiverSite,
-    TemplateSites, TemplateSlot,
+    BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, LocalTemplateSites,
+    PublicLeaves, SlotReceiver, SlotValue, TemplateOutput, TemplatePatternKind, TemplatePiece,
+    TemplateReceiverSite, TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::folded_value::{FoldedSite, FoldedSites};
 use crate::compiler_frontend::folded_value::{
@@ -815,7 +815,7 @@ enum ImportParent<'a> {
     /// A binding test's compared constant, whose body is materialized after it.
     BindingConstant {
         list: PieceList<'a>,
-        read: BindingRead<TypeId>,
+        read: BindingRead<LocalLeaves>,
         negated: bool,
         type_id: TypeId,
         provenance: SyntheticInterfaceProvenance,
@@ -824,7 +824,7 @@ enum ImportParent<'a> {
     },
     BindingBody(
         PieceList<'a>,
-        BindingRead<TypeId>,
+        BindingRead<LocalLeaves>,
         BindingTest<TypeId, SlotValue<LocalLeaves>>,
     ),
 }
@@ -1680,14 +1680,20 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
     }
     fn binding_read(
         &mut self,
-        read: &BindingRead<CanonicalTypeIdentity>,
-    ) -> Result<BindingRead<TypeId>, ConstValueStoreError> {
-        self.budget
-            .charge_scratch(std::mem::size_of_val::<[u32]>(&read.fields))?;
-        read.try_map(|identity| {
-            self.materialiser
-                .intern_canonical_type(identity, self.strings)
-        })
+        read: &BindingRead<PublicLeaves>,
+    ) -> Result<BindingRead<LocalLeaves>, ConstValueStoreError> {
+        self.budget.charge_scratch(
+            read.fields
+                .len()
+                .saturating_mul(std::mem::size_of::<LocalBindingField>()),
+        )?;
+        read.try_map(
+            |identity| {
+                self.materialiser
+                    .intern_canonical_type(identity, self.strings)
+            },
+            |&slot| Ok(LocalBindingField::Common(slot)),
+        )
     }
     fn optional_type(
         &mut self,

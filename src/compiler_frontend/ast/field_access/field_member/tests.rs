@@ -255,7 +255,7 @@ fn folded_choice_projects_common_fields_but_not_selected_payload() {
     })
     .unwrap()
     .expect("common field resolves on a known receiver");
-    assert_eq!(common.common_index, 0);
+    assert_eq!(common.common_index, Some(0));
     assert_eq!(common.type_id, bool_type);
     assert!(common.const_inline_value.is_none());
 }

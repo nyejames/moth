@@ -1,6 +1,6 @@
 SHOW = {
-    show {This, decorate {must NOT_FAIL, value This -> String} -> String},
-    edit {~This, change {must NOT_FAIL, target ~This, label String}},
+    show {must NOT_FAIL, must NOT_SUSPEND, This, decorate {must NOT_FAIL, value This -> String} -> String},
+    edit {must NOT_FAIL, must NOT_SUSPEND, ~This, change {must NOT_FAIL, target ~This, label String}},
     pick {This, choose {must NOT_FAIL, left This, right This -> This} -> This}
 }
 
@@ -20,8 +20,6 @@ pick {this Kid, choose {must NOT_FAIL, left Kid, right Kid -> Kid} -> Kid:
     return choose(this, copy this)
 }
 
-Kid must SHOW
-
 describe type T is SHOW {value T, suffix String -> String:
     return value.show({kid: return [:[kid.show({other: return "inner"})][suffix]]})
 }
@@ -32,7 +30,6 @@ rename type T is SHOW {value ~T:
     })
 }
 
-
 -- A method may ask its callback for less than the requirement promises.
 NAMED = {
     name {This, give {must NOT_FAIL, -> String} -> String}
@@ -42,14 +39,18 @@ name {this Kid, give {-> String} -> String:
     return give()
 }
 
-Kid must NAMED
+provided_name type T is NAMED {
+    value T -> String
+:
+    return value.name({: return "given"})
+}
 
 kid ~= Kid("Priya")
 io.line(describe(kid, "!"))
 rename(~kid)
 renamed = copy kid.title
 picked = kid.pick({left, right: return copy right})
-named = kid.name({: return "given"})
+named = provided_name(kid)
 
 io.line([: traits
     renamed=[renamed]

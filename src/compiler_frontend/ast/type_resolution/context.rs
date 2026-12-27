@@ -12,6 +12,7 @@
 
 use crate::compiler_frontend::ast::TopLevelDeclarationTable;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_parameters::{
     ActiveGenericTypeContext, GenericParameterScope,
@@ -26,7 +27,6 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -67,7 +67,7 @@ pub(crate) struct TypeResolutionContext<'a> {
     /// Visible namespace records for resolving namespace-qualified type names.
     pub visible_namespace_records: Option<&'a FxHashMap<StringId, NamespaceRecord>>,
     pub trait_environment: Option<&'a TraitEnvironment>,
-    pub trait_evidence_environment: Option<&'a TraitEvidenceEnvironment>,
+    pub trait_evidence_environment: Option<BoundLookup<'a>>,
     pub visible_trait_names: Option<&'a FxHashMap<StringId, SourceDeclarationTarget>>,
     /// Skip collecting unknown-type candidates in this context.
     ///
@@ -98,7 +98,7 @@ pub(crate) struct TypeResolutionContextInputs<'a> {
     /// Visible namespace records for resolving namespace-qualified type names.
     pub visible_namespace_records: Option<&'a FxHashMap<StringId, NamespaceRecord>>,
     pub trait_environment: Option<&'a TraitEnvironment>,
-    pub trait_evidence_environment: Option<&'a TraitEvidenceEnvironment>,
+    pub trait_evidence_environment: Option<BoundLookup<'a>>,
     pub visible_trait_names: Option<&'a FxHashMap<StringId, SourceDeclarationTarget>>,
 }
 

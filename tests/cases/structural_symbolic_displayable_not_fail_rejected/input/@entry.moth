@@ -1,0 +1,7 @@
+receipt type Item is DISPLAYABLE {
+    must NOT_FAIL,
+    item Item -> String
+:
+    caption = item.display()
+    return [:Receipt: [caption]]
+}

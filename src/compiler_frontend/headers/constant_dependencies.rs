@@ -17,7 +17,7 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    SignatureDefaultTokens, SignatureDefaultView, SignatureDependency,
+    FunctionReturnContractSyntax, SignatureDefaultTokens, SignatureDefaultView, SignatureDependency,
 };
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::headers::binding_environment::{
@@ -41,6 +41,7 @@ use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenRange, TokenTag};
+use crate::compiler_frontend::traits::syntax::TraitRequirementSyntaxKind;
 use crate::compiler_frontend::utilities::token_scan::{
     BodyLocalBindings, InitializerReference, TokenFactView, collect_body_local_bindings,
     collect_cursor_symbol_references, collect_scanned_symbol_references,
@@ -492,6 +493,38 @@ pub(crate) fn add_constant_initializer_dependencies(
                     &mut capacity_slots,
                     true,
                 );
+                &[]
+            }
+
+            HeaderKind::Trait { declaration } => {
+                let mut bind_annotation = |annotation| {
+                    bind_local_type_uses(
+                        annotation,
+                        visibility,
+                        module_symbols,
+                        &mut capacity_slots,
+                        true,
+                    );
+                };
+                for requirement in &mut declaration.requirements {
+                    match &mut requirement.kind {
+                        TraitRequirementSyntaxKind::Field(annotation) => {
+                            bind_annotation(annotation)
+                        }
+                        TraitRequirementSyntaxKind::Method(signature) => {
+                            for parameter in &mut signature.parameters {
+                                parameter.visit_type_annotations_mut(&mut bind_annotation);
+                            }
+                            if let FunctionReturnContractSyntax::Returns(returns) =
+                                &mut signature.return_contract
+                            {
+                                for slot in returns {
+                                    bind_annotation(&mut slot.value.type_annotation);
+                                }
+                            }
+                        }
+                    }
+                }
                 &[]
             }
 

@@ -8,7 +8,7 @@ A successful module compilation produces an immutable **`CompiledModuleArtifact`
 
 Think of four layers plus records of what changed:
 
-**Public semantic interface.** Exported identities, types, values, access and effect facts, plus stable lifetime summaries covering fresh roots, aliases, retained parameters and outlives constraints.
+**Public semantic interface.** Exported identities, types, values, access and effect facts, plus stable lifetime summaries covering fresh roots, aliases, retained parameters and outlives constraints. It carries generic limits and visible member surfaces, not the requester's structural matches.
 
 **Executable state.** Module-local `TypeEnvironment`, validated HIR, the resource table, borrow facts, local lifetime-region and escape facts and optional numeric proofs keyed by lowered operation identity.
 
@@ -115,7 +115,6 @@ The **compiler**, for one module compilation:
 
 The **build system**, across the boundary:
 
-- aggregates requests
 - lends the published set as an immutable view
 - stores completed sidecars and publishes them transactionally
 

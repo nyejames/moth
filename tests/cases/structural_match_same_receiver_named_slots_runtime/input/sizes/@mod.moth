@@ -1,0 +1,16 @@
+@traits TALL
+@traits WIDE
+
+-- Substitution makes both parameters Frame, but held uses the second limit.
+$export
+size_second type A is WIDE, B is TALL {first A, second B -> String:
+    held = second
+    return held.size(width = 1, height = 2)
+}
+
+$export
+size_first type A is WIDE, B is TALL {
+    first A, second B -> String
+:
+    return first.size(width = 1, height = 2)
+}

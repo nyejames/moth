@@ -272,7 +272,7 @@ pub(crate) enum FoldedConstTemplatePiece {
         span: Option<SourceSpan>,
     },
     BindingTest {
-        read: BindingRead<TypeId>,
+        read: BindingRead<LocalLeaves>,
         test: LocalBindingTest,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
@@ -288,7 +288,7 @@ pub(crate) enum FoldedConstTemplatePiece {
     LoopAggregate,
     LoopItem {
         role: Option<OrderedContributionRole>,
-        read: BindingRead<TypeId>,
+        read: BindingRead<LocalLeaves>,
     },
     LoopIndex {
         role: Option<OrderedContributionRole>,
@@ -1231,7 +1231,7 @@ impl FoldOutputState {
     /// Append one selection on a lexical binding with its already-folded body projection.
     pub(super) fn append_binding_test(
         &mut self,
-        read: BindingRead<TypeId>,
+        read: BindingRead<LocalLeaves>,
         test: LocalBindingTest,
         body: Vec<FoldedConstTemplatePiece>,
         span: Option<SourceSpan>,
@@ -2843,7 +2843,9 @@ pub(super) fn materialize_selected_subject(
     )? {
         let view = context.expression_builder.view(rewritten)?;
         let result = if let ExpressionOperationView::FieldAccess {
-            base, common_index, ..
+            base,
+            common_index: Some(common_index),
+            ..
         } = view.operation()
         {
             // Publish the entire base, including siblings, before selecting a field.

@@ -24,14 +24,17 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, CompletedOperation, ExprId, ExpressionOperationView,
 };
 use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
+use crate::compiler_frontend::ast::expressions::failure_classification::SkippedRequests;
+use crate::compiler_frontend::ast::generic_bounds::NominalDemand;
 use crate::compiler_frontend::ast::generic_functions::{
-    GenericFunctionInstantiationRequest, GenericRequestRange, GenericRequestSlot,
-    IfGenericRequestRanges,
+    GenericFunctionInstantiationRequest, GenericRequestBody, GenericRequestRange,
+    GenericRequestSlot, IfGenericRequestRanges,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::analyze_control_flow_exits;
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     StaticIfSelections, StaticIfSite,
 };
+use crate::compiler_frontend::ast::statements::value_production::completeness::validate_value_match_completeness;
 use crate::compiler_frontend::ast::statements::value_production::types::{
     ValueBlock, ValueLexicalScope,
 };
@@ -111,6 +114,7 @@ impl StaticIfCandidate {
 pub(super) struct CommittedGenericRequests {
     pub(super) executable: Vec<GenericFunctionInstantiationRequest>,
     pub(super) assertion_validation: Vec<GenericFunctionInstantiationRequest>,
+    pub(super) nominal_demands: Vec<NominalDemand>,
 }
 
 pub(super) struct StaticIfSpecialization {
@@ -204,27 +208,57 @@ impl StaticIfSpecialization {
         self,
         mut slots: Vec<GenericRequestSlot>,
         assertion_validation_paths: &FxHashSet<PathId>,
+        skipped: &SkippedRequests,
+        formed_closures: &FxHashSet<PathId>,
     ) -> Result<CommittedGenericRequests, InfrastructureFailure> {
-        for range in &self.inactive_generic_requests {
-            let inactive = slots.get_mut(range.start..range.end).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "static-if inactive generic request range falls outside the request ledger",
-                )
-            })?;
-            for slot in inactive {
-                if matches!(
-                    slot,
-                    GenericRequestSlot::Pending | GenericRequestSlot::AssertionValidationPending
-                ) {
-                    return Err(pending_generic_request_error());
+        for range in self.inactive_generic_requests {
+            prune_generic_request_range(&mut slots, range, RequestPruning::Inactive)?;
+        }
+
+        // A marker follows the exact slots it owns. Walk from the outside in so a
+        // discarded body also removes any markers nested inside it.
+        for index in (0..slots.len()).rev() {
+            let GenericRequestSlot::Body { owner, range } = slots[index] else {
+                continue;
+            };
+            let pruning = match owner {
+                GenericRequestBody::Conditional(scope) if skipped.bodies.contains(&scope) => {
+                    RequestPruning::SkippedSource
                 }
-                *slot = GenericRequestSlot::Dropped;
+                GenericRequestBody::Closure(path) if !formed_closures.contains(&path) => {
+                    RequestPruning::Inactive
+                }
+                _ => continue,
+            };
+            prune_generic_request_range(&mut slots, range, pruning)?;
+        }
+
+        if !skipped.sites.is_empty() {
+            let omitted =
+                |span: Option<SourceSpan>| span.is_some_and(|site| skipped.sites.contains(&site));
+            for slot in &mut slots {
+                match slot {
+                    GenericRequestSlot::Concrete(request) if omitted(request.call_span) => {
+                        prune_generic_request_range(
+                            std::slice::from_mut(slot),
+                            GenericRequestRange::new(0, 1),
+                            RequestPruning::SkippedSource,
+                        )?;
+                    }
+                    GenericRequestSlot::NominalDemand(demand) if omitted(demand.span) => {
+                        *slot = GenericRequestSlot::Dropped
+                    }
+                    GenericRequestSlot::DeferredNominal { demands, .. } => {
+                        demands.retain(|demand| !omitted(demand.span))
+                    }
+                    _ => (),
+                }
             }
         }
 
         let (kept, active_count, validation_count) = {
             let mut active_keys = FxHashSet::default();
+
             let mut kept = Vec::with_capacity(slots.len());
             let mut active_count = 0;
             for slot in &slots {
@@ -233,9 +267,12 @@ impl StaticIfSpecialization {
                     | GenericRequestSlot::AssertionValidationPending => {
                         return Err(pending_generic_request_error());
                     }
-                    GenericRequestSlot::Dropped | GenericRequestSlot::AssertionValidation(_) => {
-                        false
-                    }
+                    GenericRequestSlot::Dropped
+                    | GenericRequestSlot::Body { .. }
+                    | GenericRequestSlot::NominalDemand(_)
+                    | GenericRequestSlot::DeferredNominal { .. }
+                    | GenericRequestSlot::SourceValidation(_)
+                    | GenericRequestSlot::AssertionValidation(_) => false,
                     GenericRequestSlot::Concrete(request) => active_keys.insert(&request.key),
                 };
                 active_count += usize::from(keep);
@@ -244,22 +281,35 @@ impl StaticIfSpecialization {
             let mut validation_keys = FxHashSet::default();
             let mut validation_count = 0;
             for (slot, kept) in slots.iter().zip(&mut kept) {
-                if let GenericRequestSlot::AssertionValidation(request) = slot {
-                    *kept = assertion_validation_paths.contains(&request.instance_path)
-                        && !active_keys.contains(&request.key)
-                        && validation_keys.insert(&request.key);
-                    validation_count += usize::from(*kept);
-                }
+                let request = match slot {
+                    GenericRequestSlot::AssertionValidation(request)
+                        if assertion_validation_paths.contains(&request.instance_path) =>
+                    {
+                        request
+                    }
+                    GenericRequestSlot::SourceValidation(request) => request,
+                    _ => continue,
+                };
+                *kept = !active_keys.contains(&request.key) && validation_keys.insert(&request.key);
+                validation_count += usize::from(*kept);
             }
             (kept, active_count, validation_count)
         };
 
+        let mut nominal_demands = Vec::new();
         let mut active = Vec::with_capacity(active_count);
         let mut assertion_validation = Vec::with_capacity(validation_count);
         for (slot, kept) in slots.into_iter().zip(kept) {
             match slot {
                 GenericRequestSlot::Concrete(request) if kept => active.push(request),
-                GenericRequestSlot::AssertionValidation(request) if kept => {
+                GenericRequestSlot::NominalDemand(demand) => nominal_demands.push(demand),
+                GenericRequestSlot::DeferredNominal { demands, .. } => {
+                    nominal_demands.extend(demands)
+                }
+                GenericRequestSlot::AssertionValidation(request)
+                | GenericRequestSlot::SourceValidation(request)
+                    if kept =>
+                {
                     assertion_validation.push(request);
                 }
                 _ => {}
@@ -267,9 +317,49 @@ impl StaticIfSpecialization {
         }
         Ok(CommittedGenericRequests {
             executable: active,
+            nominal_demands,
             assertion_validation,
         })
     }
+}
+
+enum RequestPruning {
+    Inactive,
+    SkippedSource,
+}
+
+/// Prune before deduplicating: a later active use of the same instance owns the proof site.
+fn prune_generic_request_range(
+    slots: &mut [GenericRequestSlot],
+    range: GenericRequestRange,
+    pruning: RequestPruning,
+) -> Result<(), InfrastructureFailure> {
+    let owned = slots.get_mut(range.start..range.end).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            "inactive generic request range falls outside the request ledger",
+        )
+    })?;
+    for slot in owned {
+        *slot = match (
+            std::mem::replace(slot, GenericRequestSlot::Dropped),
+            &pruning,
+        ) {
+            (GenericRequestSlot::Pending | GenericRequestSlot::AssertionValidationPending, _) => {
+                return Err(pending_generic_request_error());
+            }
+            (_, RequestPruning::Inactive) => GenericRequestSlot::Dropped,
+            (
+                GenericRequestSlot::NominalDemand(_) | GenericRequestSlot::DeferredNominal { .. },
+                _,
+            ) => GenericRequestSlot::Dropped,
+            (GenericRequestSlot::Concrete(request), RequestPruning::SkippedSource) => {
+                GenericRequestSlot::SourceValidation(request)
+            }
+            (slot, RequestPruning::SkippedSource) => slot,
+        };
+    }
+    Ok(())
 }
 
 struct StaticIfSpecializer<'a> {
@@ -721,6 +811,7 @@ impl StaticIfSpecializer<'_> {
             }
             ValueBlock::Match(value_match) => {
                 self.specialize_expression(&mut value_match.scrutinee, environment)?;
+                let before = self.selection_count;
                 for arm in &mut value_match.arms {
                     if let Some(guard) = &mut arm.guard {
                         self.specialize_expression(guard, environment)?;
@@ -731,6 +822,16 @@ impl StaticIfSpecializer<'_> {
                 if let Some(default) = &mut value_match.default {
                     let mut default_environment = environment.clone();
                     self.specialize_body(default, &mut default_environment)?;
+                }
+                // A nested selection can finish the arm before its only `then`.
+                if self.selection_count != before {
+                    validate_value_match_completeness(
+                        &value_match.arms,
+                        value_match.default.as_deref(),
+                        value_match.span,
+                        self.resolver.builder(),
+                        self.resolver.const_values(),
+                    )?;
                 }
                 None
             }

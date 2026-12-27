@@ -24,8 +24,8 @@ listed = sync_navigation(sidebar_id)!
       static site generation. HTML-Wasm remains experimental behind
       `--html-wasm`.
     - **Alpha vs final design:** Alpha still uses declaration-local `type` and
-      `is` bounds and explicit trait conformance. Accepted final design uses
-      reusable generics (`Item = {}`) and structural traits, both deferred.
+      `is` bounds. Reusable declarations
+      (`Item = {}`) and direct trait inputs remain deferred.
       Value-producing scopes (`{ ... then value }`) remain pending design.
       Channel syntax (`>>`, `<<`, `when`) is accepted design with deferred
       execution. Callbacks last for one call. Retained handlers stay
@@ -76,6 +76,16 @@ listed = sync_navigation(sidebar_id)!
       (Numbers), @../casts/ (Casts), @../constants/ (Constants),
       @../custom-types/ (Custom Types), @../collections/ (Collections and
       maps), @../aliases/ (Aliases) and @../generics/ (Generics).
+    - **Structural traits:** `show type Item is DISPLAY_TEXT` checks the
+      fully applied type against the trait's common fields and methods. A
+      type needs no claim. Generic calls can forward a stronger limit to a
+      weaker one, even across packages. Named arguments use the requirement's
+      names. Field access follows ordinary borrowing rules. Public builtin
+      methods such as `scores.length()` can meet a limit. An active use must
+      prove every required method guarantee, even for an uncalled method.
+      Exact conversion methods enable explicit casts. A source cannot supply
+      both conversion forms for the same target. See @../traits/ (Traits)
+      and @../casts/ (Casts).
     - **Errors and options:** builtin `Error` (`message String`, `code U32 = 0`),
       typed results and options, postfix `?` and `!` through HIR `Invoke`,
       multiple returns and multi-bind, expression-wide `catch` with
@@ -246,18 +256,12 @@ listed = sync_navigation(sidebar_id)!
             [: HTML-JS formats exact binary floats and validates foreign results at declared F16/F32/F64 precision without coercing non-Number carriers. HTML-Wasm formats supported F16/F32/F64 scalars and lowers trapping F32/F64 guards, while F16 validation, recoverable guards, foreign calls and String-to-numeric parsing stay target-rejected.]
         ]
 
-        [matrix_data:
-            [: Traits (Alpha explicit conformance)]
-            [:[status_partial]]
-            [: Frontend]
-            [$md: Uses `NAME = { ... }` with `must` conformance and incompatibility. Trait-wide and per-method `must` guarantees are proved per concrete conforming method and materialised generic instance, so generic callers are not yet rejected for omitting a guarantee that every selected concrete method happens to provide. Structural traits remain deferred. See @../traits/ (Traits).]
-        ]
 
         [matrix_data:
             [: Generic functions]
             [:[status_partial]]
             [: Frontend / HIR / HTML-JS]
-            [$md: Free functions and aligned receiver templates infer types from immediate evidence and materialise concrete requests only. Explicit call-site type application, general later-result inference and outer-parameter forwarding remain outside this Alpha rule. See @../generics/ (Generics).]
+            [$md: Free functions and aligned receiver templates infer types from immediate evidence and materialise concrete requests only. Explicit call-site type application and general later-result inference remain outside this Alpha rule. See @../generics/ (Generics).]
         ]
 
         [matrix_data:
@@ -346,12 +350,6 @@ listed = sync_navigation(sidebar_id)!
     [matrix_table:
         [matrix_header:[: Surface][: Status][: Validated on][: Gap and current scope]]
 
-        [matrix_data:
-            [: Structural traits]
-            [:[status_deferred]]
-            [: None (design only)]
-            [$md: Accepted @../traits/ (V1 design) checks exact common fields and public methods per applied type (maps use `length()`). No payload-only fields, marker traits, explicit claims, user-defined incompatibilities or runtime trait values. Competing core conversions between a source and target are rejected even without a cast. Alpha uses explicit conformance.]
-        ]
 
         [matrix_data:
             [: Reusable generics and direct trait inputs]

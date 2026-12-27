@@ -1,0 +1,14 @@
+Box type Item = (value Item,)
+
+to_string type Item {this Box of Item -> Item:
+    return this.value
+}
+try_to_string type Item {this Box of Item -> String, Error!:
+    return "display"
+}
+
+$export
+wrap type Item {value Item -> Item:
+    hidden Box of Item = Box(value)
+    return hidden.value
+}

@@ -1,0 +1,11 @@
+$export
+RESET = {
+    clear {~This},
+}
+
+$export
+reset type Store is RESET {
+    target ~Store
+:
+    ~target.clear()
+}

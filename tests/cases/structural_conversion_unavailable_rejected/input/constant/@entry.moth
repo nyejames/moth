@@ -1,0 +1,9 @@
+Label = (text String)
+
+to_string #{
+    this Label -> String
+:
+    return this.text
+}
+
+caption String = cast Label("const only")

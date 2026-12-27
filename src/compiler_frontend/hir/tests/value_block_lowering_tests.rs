@@ -119,6 +119,7 @@ fn value_match_lowering_joins_ordered_slot_at_shared_merge_block() {
         )
         .expect("fixture pattern must be valid");
     let arm_a = MatchArm {
+        request_body_scope: None,
         pattern: MatchPattern::Literal(PatternValue {
             kind: PatternValueKind::Constant(pattern_a),
             type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),
@@ -141,6 +142,7 @@ fn value_match_lowering_joins_ordered_slot_at_shared_merge_block() {
     };
 
     let arm_b = MatchArm {
+        request_body_scope: None,
         pattern: MatchPattern::Literal(PatternValue {
             kind: PatternValueKind::Constant(pattern_b),
             type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),

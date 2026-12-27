@@ -5493,7 +5493,7 @@ fn summary_refill_preserves_duplicate_child_occurrences() {
         let observe = if duplicate {
             "remaining = entries.get(\"second\") catch then [0]\n    return remaining.length()"
         } else {
-            "return entries.length"
+            "return entries.length()"
         };
         let source = format!(
             r#"

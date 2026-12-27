@@ -14,4 +14,4 @@ run({:
     ~graph.table.set(word, Kid("x")) catch {}
     ~graph.last = Kid(word)
 })
-io.line([:[graph.table.length]])
+io.line([:[graph.table.length()]])

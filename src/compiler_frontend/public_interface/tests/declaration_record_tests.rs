@@ -25,6 +25,7 @@ use crate::compiler_frontend::ast::ast_nodes::Declaration;
 use crate::compiler_frontend::ast::const_values::store::{
     ConstStringValue, ConstValueId, ConstValuePayload, ConstValueStore,
 };
+use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::{
     ReceiverMethodEntry, ResolvedPublicTypeRoot, ResolvedPublicTypeRootKind,
@@ -62,8 +63,6 @@ use crate::compiler_frontend::semantic_identity::{
 };
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
@@ -447,12 +446,38 @@ fn build_draft_with_constants(
     refs: &DraftRefs<'_>,
 ) -> Result<Vec<PublicDeclarationRecord>, PublicInterfaceDraftBuildFailure> {
     let table = root_table(roots, receiver_methods, trait_source_facts);
+    // Model the paired callable contracts that accompany generic roots. These
+    // declaration-only fixtures have no bodies or selected symbolic calls.
+    let mut templates = FxHashMap::default();
+    for root in &table.roots {
+        if let ResolvedPublicTypeRootKind::Function {
+            signature,
+            generic_parameter_list_id: Some(list),
+            ..
+        } = &root.kind
+        {
+            templates.insert(
+                root.path,
+                GenericFunctionTemplate {
+                    function_path: root.path,
+                    source_file: PathId::ROOT,
+                    declaration_identity: None,
+                    generic_parameter_owner: None,
+                    generic_parameter_list_id: *list,
+                    signature: signature.clone(),
+                    fast_math: false,
+                    required_constraints: Default::default(),
+                    symbolic_guarantee_dependencies: Default::default(),
+                    body_tokens: None,
+                    declaration_span: None,
+                },
+            );
+        }
+    }
     let export_seed = DirectExportSeed::new(active_module_origin(), bindings, FxHashMap::default());
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table: table,
         trait_roots: Vec::new(),
-        trait_environment: Some(Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
@@ -465,7 +490,7 @@ fn build_draft_with_constants(
         type_environment: refs.env,
         external_registry: &registry,
         string_table: refs.string_table,
-        generic_function_templates: &FxHashMap::default(),
+        generic_function_templates: &templates,
         const_values: module_constants,
         module_resources: None,
     })
@@ -1909,8 +1934,6 @@ fn project_struct_with_receiver_method(
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table: table,
         trait_roots: Vec::new(),
-        trait_environment: Some(Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();

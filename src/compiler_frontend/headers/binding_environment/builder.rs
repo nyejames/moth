@@ -113,8 +113,8 @@ struct ProviderDeclarationBindingInput<'a> {
 
 /// Insert one provider fact only when every publisher of the same key agrees.
 ///
-/// WHAT: declaration origins, evidence identities and concrete summary origins are stable
-///       semantic keys. A malformed successful artefact may publish one key from more than one
+/// WHAT: declaration and concrete summary origins are stable semantic keys. A malformed
+///       successful artefact may publish one key from more than one
 ///       provider; first-provider-wins would make the accepted facts depend on dependency order.
 /// WHY: this is an internal successful-interface invariant, so disagreement is a
 ///      `InfrastructureFailure`, never a user-facing source diagnostic.
@@ -173,9 +173,9 @@ pub(crate) struct BindingEnvironmentBuilder<'a> {
     /// Provider IDs whose closed semantics have already been imported into the module-wide
     /// header environment.
     ///
-    /// WHAT: the first shell referencing a provider registers its declarations, evidence and
-    ///       summaries once; later direct-selection, namespace, receiver and implicit-template dependencies
-    ///       reuse those tables.
+    /// WHAT: the first shell referencing a provider registers its declarations and summaries once.
+    ///       Later direct-selection, namespace, receiver and implicit-template dependencies reuse
+    ///       those tables.
     pub(super) provider_semantics_registered: FxHashMap<ProviderInterfaceId, Option<SourceSpan>>,
 }
 
@@ -604,9 +604,8 @@ impl<'a> BindingEnvironmentBuilder<'a> {
 
     /// Register one provider's closed semantics in the module-wide environment exactly once.
     ///
-    /// WHAT: the first shell referencing a provider ID stores its declaration records, evidence
-    ///       records and concrete call summaries in the shared tables; later shells resolve the
-    ///       same records by origin and identity without cloning the provider payloads again.
+    /// WHAT: the first shell referencing a provider ID stores its declaration closure and concrete
+    ///       call summaries. Later shells resolve the same records by origin without cloning them.
     /// WHY: repeated per-shell full-interface projection made binding quadratic in shells and
     ///      duplicated every provider fact per alias.
     pub(super) fn register_provider_semantics_once(
@@ -634,13 +633,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                         .or_insert(span);
                 }
             }
-            for evidence in &interface.reusable_evidence {
-                self.environment
-                    .imported_evidence_spans
-                    .entry(evidence.identity.clone())
-                    .and_modify(|previous| *previous = (*previous).min(span))
-                    .or_insert(span);
-            }
         }
         if !first_registration {
             return Ok(());
@@ -652,15 +644,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 provider_declaration.origin.clone(),
                 provider_declaration,
                 "declaration origin",
-            )?;
-        }
-
-        for evidence in &interface.reusable_evidence {
-            insert_agreed(
-                &mut self.environment.imported_evidence_by_identity,
-                evidence.identity.clone(),
-                evidence,
-                "evidence identity",
             )?;
         }
 

@@ -11,8 +11,10 @@ use crate::compiler_frontend::declaration_syntax::custom_type::VARIANT_NAMESPACE
 use crate::compiler_frontend::public_interface::{
     PublicCallableReturnContract, PublicFieldTypeSlot,
 };
-use crate::compiler_frontend::semantic_identity::CustomTypeMemberRouteSegment;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::semantic_identity::{
+    CustomTypeMemberRouteSegment, StablePackageIdentity,
+};
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 
 fn collect_semantic_type_origins(
     semantics: &PublicDeclarationSemantics,
@@ -252,7 +254,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 )
                 .into());
             };
-            self.project_imported_custom_members(type_id, semantics, string_table)?;
+            self.project_imported_custom_members(
+                type_id,
+                semantics,
+                origin.module_origin().package(),
+                string_table,
+            )?;
         }
 
         // Folded defaults may contain any other imported nominal, so all members must be
@@ -420,15 +427,13 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             pending.extend(discovered);
             walk(&mut pending, span);
         }
+        pending.extend(bindings.retained_nominal_projection_roots.iter().cloned());
+        walk(&mut pending, None);
+
         // Prefer a visible declaration. For closure-only members follow the actual provider
         // root, not a different import of a declaration in the same defining module.
         let mut extra = Vec::new();
         let mut discovered = FxHashSet::default();
-        for identity in bindings.imported_evidence_by_identity.keys() {
-            collect_canonical_type_origins(identity.target_type_identity(), &mut discovered);
-            let span = bindings.imported_evidence_spans.get(identity).copied();
-            extra.extend(discovered.drain().map(|origin| (span, origin)));
-        }
         for record in bindings.imported_declarations_by_origin.values() {
             if matches!(&record.semantics, PublicDeclarationSemantics::Trait(_))
                 && !visited_bindings.contains(&record.origin)
@@ -514,6 +519,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         type_id: TypeId,
         semantics: &PublicCustomSemantics,
+        package: &StablePackageIdentity,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         let nominal_path = self
@@ -526,8 +532,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 )
             })?
             .path;
-        let fields =
-            self.project_imported_field_definitions(nominal_path, &semantics.fields, string_table)?;
+        let fields = self.project_imported_field_definitions(
+            nominal_path,
+            &semantics.fields,
+            Some(package),
+            string_table,
+        )?;
         let mut variants = Vec::with_capacity(semantics.variants.len());
         for (tag, variant) in semantics.variants.iter().enumerate() {
             let name = string_table.intern(&variant.name);
@@ -542,6 +552,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let payload = self.project_imported_field_definitions(
                 variant_path,
                 &variant.payload_fields,
+                None,
                 string_table,
             )?;
             variants.push(CustomVariantDefinition {
@@ -563,17 +574,28 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         parent_path: PathId,
         fields: &[PublicFieldTypeSlot],
+        common_field_package: Option<&StablePackageIdentity>,
         string_table: &mut StringTable,
     ) -> Result<Vec<FieldDefinition>, ExpressionParseError> {
+        let mut source_owner = None;
         let mut definitions = Vec::with_capacity(fields.len());
         for field in fields {
             let name = self
                 .path_fork
                 .try_intern_child(parent_path, string_table.intern(&field.name))
                 .ok_or_else(token_lexical::logical_path_capacity)?;
+            let type_id = self.intern_imported_canonical_type(&field.type_identity)?;
+            if let Some(package) = common_field_package
+                && let Some(span) = field.binding_span
+            {
+                let owner = source_owner
+                    .get_or_insert_with(|| FrozenIdentityHandle::for_domain(package.clone()));
+                self.type_environment
+                    .register_imported_field_site(name, span, owner.clone());
+            }
             definitions.push(FieldDefinition {
                 name,
-                type_id: self.intern_imported_canonical_type(&field.type_identity)?,
+                type_id,
                 span: None,
             });
         }
@@ -584,7 +606,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_custom_defaults(
         &mut self,
         type_id: TypeId,
-        owner: &crate::compiler_frontend::semantic_identity::StablePackageIdentity,
+        owner: &StablePackageIdentity,
         semantics: &PublicCustomSemantics,
         string_table: &mut StringTable,
         span: Option<SourceSpan>,
@@ -665,7 +687,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     fn project_imported_field_declarations(
         &mut self,
         type_id: TypeId,
-        owner: &crate::compiler_frontend::semantic_identity::StablePackageIdentity,
+        owner: &StablePackageIdentity,
         variant: Option<usize>,
         fields: &[PublicFieldTypeSlot],
         string_table: &mut StringTable,

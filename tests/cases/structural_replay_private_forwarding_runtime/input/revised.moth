@@ -1,0 +1,8 @@
+@archive make_revision as prepare_copy
+@publication format_copy as print_revision
+
+render_revision {
+    title String, body String -> String
+:
+    return print_revision(prepare_copy(title, body))
+}

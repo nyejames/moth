@@ -3,7 +3,7 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["generic builtin evidence: 42|true|Z"]
+rendered_output_exact = "generic builtin evidence: 42|true|Z"
 
 [backends.html_wasm]
 mode = "failure"

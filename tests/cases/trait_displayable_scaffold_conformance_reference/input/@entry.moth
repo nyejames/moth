@@ -1,11 +1,16 @@
-Label = (
-    text String,
-)
+Label = (text String)
 
-display {this Label  -> String:
-    return this.text
+display {
+    this Label -> String
+:
+    return [:[this.text] resolved]
 }
 
-Label must DISPLAYABLE
+show type Item is DISPLAYABLE {
+    item Item -> String
+:
+    return item.display()
+}
 
-io.line("displayable scaffold reference resolved")
+$runtime
+[:[show(Label("displayable scaffold reference"))]]

@@ -6,5 +6,5 @@ WIDE = {
 
 $export
 TALL = {
-    size {This, height I32, width I32 -> String},
+    size {This, height I32, breadth I32 -> String},
 }

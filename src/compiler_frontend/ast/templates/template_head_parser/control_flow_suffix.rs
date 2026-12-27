@@ -936,6 +936,7 @@ fn parse_slot_loop_header(
         type_interner,
         const_values,
         string_table,
+        path_fork,
     )?;
     let type_end = token_stream.position();
     let element_type = {

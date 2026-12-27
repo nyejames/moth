@@ -14,7 +14,7 @@ use crate::compiler_frontend::compiler_messages::{
     GenericInferenceSubject, GenericSubstitutionDiagnostic, InvalidGenericInstantiationReason,
 };
 use crate::compiler_frontend::datatypes::generic_bindings::BindingConflict;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 
@@ -60,24 +60,6 @@ pub(crate) fn conflicting_generic_function_argument(
         parameter_name,
         current_evidence_span,
         previous_evidence_span,
-    )
-}
-
-pub(crate) fn missing_generic_function_trait_evidence(
-    function_name: Option<StringId>,
-    parameter_name: StringId,
-    trait_name: StringId,
-    concrete_type_id: TypeId,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    invalid_generic_instantiation(
-        function_name,
-        InvalidGenericInstantiationReason::MissingTraitEvidence {
-            parameter_name,
-            trait_name,
-            concrete_type_id,
-        },
-        span,
     )
 }
 

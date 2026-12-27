@@ -1,14 +1,22 @@
 $export
-public_fn {  -> String:
-    return "ok"
+public_fn { -> String:
+    return [:[first(Label("o"))][second(Label("k"))]]
 }
 
 PRIVATE_ONE = {
-    a {This -> String}
+    text String,
 }
 
 PRIVATE_TWO = {
-    b {This -> String}
+    text String,
 }
 
-PRIVATE_ONE must not PRIVATE_TWO
+Label = (text String)
+
+first type Value is PRIVATE_ONE {value Value -> String:
+    return value.text
+}
+
+second type Value is PRIVATE_TWO {value Value -> String:
+    return value.text
+}

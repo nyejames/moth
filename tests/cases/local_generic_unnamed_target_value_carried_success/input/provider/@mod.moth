@@ -16,5 +16,3 @@ make_label {text String  -> Label:
 display {this Label  -> String:
     return this.text
 }
-
-Label must DISPLAY_TEXT

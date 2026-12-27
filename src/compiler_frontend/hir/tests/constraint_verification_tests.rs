@@ -39,9 +39,7 @@ fn a_cross_module_witness_label_names_its_own_source_domain() {
         None,
         ConstraintSite {
             span: constraint,
-            origin: ConstraintOrigin::Authored {
-                required_by_trait: false,
-            },
+            origin: ConstraintOrigin::Authored,
         },
         Some(evidence),
         &[Some(boundary_hop), Some(base_hop)],
@@ -103,7 +101,7 @@ fn builds_universe(source: &str) -> Result<bool, InfrastructureFailure> {
     let known = KnownGeneratedFunctions::new(&records, &by_identity);
     let transaction = GeneratedFunctionTransaction::new(known);
     let report = BorrowCheckReport::default();
-    ConstraintUniverse::build(&hir, &report, &transaction, registry.as_ref())
+    ConstraintUniverse::build(&hir, &report, &transaction, registry.as_ref(), false)
         .map(|universe| universe.is_some())
 }
 

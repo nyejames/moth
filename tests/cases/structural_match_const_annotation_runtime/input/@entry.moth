@@ -1,0 +1,32 @@
+@containers Box
+
+SCORED = { score {This -> I32} }
+Score = (value I32)
+
+score {this Score -> I32:
+    return this.value
+}
+
+Label type Item = (value Item)
+AppliedLabel as Label of Score
+
+result #I32 = prepare_label()
+Capacity as [result I32]
+width #I32 = 2
+
+CAPACITY_CHECK = {
+    read {This -> Capacity},
+}
+
+prepare_label #{ -> I32:
+    inferred = Box(Label(Score(7)))
+    stored Box of AppliedLabel = inferred
+    return stored.item.value.value
+}
+
+items type Item is SCORED {this Label of Item -> [width I32]:
+    return [this.value.score()]
+}
+
+$runtime
+[:label=[result]]

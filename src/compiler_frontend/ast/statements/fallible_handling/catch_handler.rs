@@ -76,8 +76,24 @@ use super::validation::{
 };
 
 pub(crate) struct CatchFallibleHandler {
-    pub(crate) error: Option<CatchErrorBinding>,
+    pub(super) head: CatchHandlerHead,
     pub(crate) body: Vec<AstNode>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CatchHandlerHead {
+    pub(super) scope: Option<PathId>,
+    pub(super) error: Option<CatchErrorBinding>,
+}
+
+impl CatchHandlerHead {
+    pub(super) fn with_body(self, body: Vec<AstNode>) -> FallibleHandling {
+        FallibleHandling::Handler {
+            scope: self.scope,
+            error: self.error,
+            body,
+        }
+    }
 }
 
 /// One catch handler body as parsed: complete where it was parsed, or retained for the body root.
@@ -110,7 +126,7 @@ pub(crate) enum CatchHandlerBody {
 ///      finish them, and it must rebuild the catch exactly as this site would have.
 #[derive(Debug, Clone)]
 pub(crate) struct RetainedCatchHandler {
-    pub(crate) error: Option<CatchErrorBinding>,
+    pub(super) head: CatchHandlerHead,
     pub(crate) body: CatchHandlerBody,
 }
 
@@ -234,7 +250,7 @@ pub(crate) enum NumericCatchFrame {
         handled_expression: OwnedExpr,
         error_return_type_id: TypeId,
         success_result_type_ids: Vec<TypeId>,
-        error: Option<CatchErrorBinding>,
+        head: CatchHandlerHead,
         progress: NumericCatchBodyProgress,
     },
 }
@@ -335,13 +351,13 @@ pub(crate) fn resume_deferred_catch_handler<'env>(
             handled_expression,
             error_return_type_id,
             success_result_type_ids,
-            error,
+            head,
             progress,
         } => finish_deferred_catch_body(
             handled_expression,
             error_return_type_id,
             success_result_type_ids,
-            error,
+            head,
             None,
             Some(progress),
             completion,
@@ -384,7 +400,7 @@ fn finish_deferred_catch_protected<'env>(
         handled_expression,
         error_return_type_id,
         success_result_type_ids,
-        handler.error,
+        handler.head,
         Some((handler.body, provisional_site)),
         None,
         completion,
@@ -395,7 +411,7 @@ fn finish_deferred_catch_body<'env>(
     handled_expression: OwnedExpr,
     error_return_type_id: TypeId,
     success_result_type_ids: Vec<TypeId>,
-    error: Option<CatchErrorBinding>,
+    head: CatchHandlerHead,
     body: Option<(CatchHandlerBody, bool)>,
     progress: Option<NumericCatchBodyProgress>,
     completion: &mut impl DeferredExpressionCompletion<'env>,
@@ -452,7 +468,7 @@ fn finish_deferred_catch_body<'env>(
                             handled_expression,
                             error_return_type_id,
                             success_result_type_ids,
-                            error,
+                            head,
                             progress: NumericCatchBodyProgress::PendingThen(continuation),
                         },
                     )));
@@ -484,7 +500,7 @@ fn finish_deferred_catch_body<'env>(
                             handled_expression,
                             error_return_type_id,
                             success_result_type_ids,
-                            error,
+                            head,
                             progress: NumericCatchBodyProgress::Draft {
                                 value_required,
                                 value_required_span,
@@ -531,7 +547,7 @@ fn finish_deferred_catch_body<'env>(
                             handled_expression,
                             error_return_type_id,
                             success_result_type_ids,
-                            error,
+                            head,
                             progress,
                         },
                     )));
@@ -569,7 +585,7 @@ fn finish_deferred_catch_body<'env>(
     let mut recovered = wrap_catch_expression(
         services.expression_builder,
         handled_expression,
-        FallibleHandling::Handler { error, body },
+        head.with_body(body),
         success_result_type_ids,
     )?;
 
@@ -1492,14 +1508,18 @@ fn finish_catch_handler_body(
     // authored-order draft. A draft that retained no numeric continuation converts straight to
     // nodes; one that did keeps every retained statement (never fabricating, defaulting or
     // dropping an entry) for the enclosing root to rebuild at this catch's own site.
+    let head = CatchHandlerHead {
+        scope: Some(handler_scope),
+        error,
+    };
     let handler_outcome = match parsed_body {
         ParsedBody::Complete(nodes) => {
-            ParsedCatchHandler::Ready(CatchFallibleHandler { error, body: nodes })
+            ParsedCatchHandler::Ready(CatchFallibleHandler { head, body: nodes })
         }
         ParsedBody::Draft(draft) => {
             if draft.has_pending() {
                 ParsedCatchHandler::Retained(Box::new(RetainedCatchHandler {
-                    error,
+                    head,
                     body: CatchHandlerBody::Draft {
                         body: DeferredBody {
                             draft,
@@ -1511,7 +1531,7 @@ fn finish_catch_handler_body(
                 }))
             } else {
                 ParsedCatchHandler::Ready(CatchFallibleHandler {
-                    error,
+                    head,
                     body: draft.into_nodes_for_host("a catch-handler body")?,
                 })
             }
@@ -1658,6 +1678,10 @@ fn finish_inline_catch_handler_body(
         .into());
     }
 
+    let head = CatchHandlerHead {
+        scope: Some(handler_context.scope),
+        error,
+    };
     if values
         .iter()
         .all(|value| matches!(value, StatementExpression::Built(_)))
@@ -1680,7 +1704,7 @@ fn finish_inline_catch_handler_body(
         }];
 
         return Ok(ParsedCatchHandler::Ready(CatchFallibleHandler {
-            error,
+            head,
             body,
         }));
     }
@@ -1699,7 +1723,7 @@ fn finish_inline_catch_handler_body(
 
     Ok(ParsedCatchHandler::Retained(Box::new(
         RetainedCatchHandler {
-            error,
+            head,
             body: CatchHandlerBody::PendingThen { continuation },
         },
     )))

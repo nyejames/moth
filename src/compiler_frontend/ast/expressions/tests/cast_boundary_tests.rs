@@ -44,6 +44,7 @@ fn assert_invalid_cast(source: &str, expected_reason: InvalidCastReason) {
         InvalidCastReason::TargetArityMismatch => "invalid_cast.target_arity_mismatch",
         InvalidCastReason::CastPropagationRemoved => "invalid_cast.cast_propagation_removed",
         InvalidCastReason::NoEvidence => "invalid_cast.no_evidence",
+        InvalidCastReason::BuiltinOnlyTarget => "invalid_cast.builtin_only_target",
         InvalidCastReason::BuiltinEvidenceNotConstFoldable => {
             "invalid_cast.builtin_evidence_not_const_foldable"
         }

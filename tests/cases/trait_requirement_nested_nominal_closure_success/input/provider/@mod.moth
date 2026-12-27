@@ -27,4 +27,3 @@ boxed {this Maker  -> Box of Helper:
     return Box(Helper(text = this.label))
 }
 
-Maker must BOX_SOURCE

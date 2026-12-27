@@ -78,7 +78,6 @@ use crate::compiler_frontend::module_compilation::AstRecoveryPolicy;
 use crate::compiler_frontend::style_directives::{DocumentationFoldResources, fold_documentation};
 use std::sync::Arc;
 
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::generic_parameters::{
     ActiveGenericTypeContext, GenericParameterScope,
 };
@@ -723,9 +722,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     HeaderKind::Custom { .. }
                     | HeaderKind::Constant { .. }
                     | HeaderKind::TypeAlias { .. }
-                    | HeaderKind::Trait { .. }
-                    | HeaderKind::TraitConformance { .. }
-                    | HeaderKind::TraitIncompatibility { .. } => continue,
+                    | HeaderKind::Trait { .. } => continue,
                 }
             }
 
@@ -877,13 +874,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     // Type aliases are compile-time-only metadata; they do not emit runtime nodes.
                 }
 
-                HeaderKind::Trait { .. }
-                | HeaderKind::TraitConformance { .. }
-                | HeaderKind::TraitIncompatibility { .. } => {
-                    // Trait metadata is compile-time-only. AST environment construction has
-                    // already resolved trait identities, evidence, and incompatibility relations
-                    // before body emission.
-                }
+                HeaderKind::Trait { .. } => {}
             }
         }
 
@@ -984,7 +975,6 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
         &self,
         parameter_list_id: GenericParameterListId,
         substitutions: Option<FxHashMap<GenericParameterId, TypeId>>,
-        source_parameter_by_rebased_path: FxHashMap<PathId, GenericParameterId>,
     ) -> Result<ActiveGenericTypeContext, InfrastructureFailure> {
         let Some(parameter_list) = self
             .environment
@@ -1001,34 +991,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             parameter_list_id,
             parameter_scope: GenericParameterScope::from_canonical_parameter_list(parameter_list),
             substitutions,
-            source_parameter_by_rebased_path,
         })
-    }
-
-    fn source_parameter_origins_for_signature(
-        &self,
-        source_signature: &FunctionSignature,
-        emitted_signature: &FunctionSignature,
-    ) -> FxHashMap<PathId, GenericParameterId> {
-        let mut origins = FxHashMap::default();
-
-        for (source_parameter, emitted_parameter) in source_signature
-            .parameters
-            .iter()
-            .zip(emitted_signature.parameters.iter())
-        {
-            let Some(TypeDefinition::GenericParameter(parameter)) = self
-                .environment
-                .type_environment
-                .get(source_parameter.type_id)
-            else {
-                continue;
-            };
-
-            origins.insert(emitted_parameter.id, parameter.id);
-        }
-
-        origins
     }
 
     fn generic_substitution_diagnostics(
@@ -1157,11 +1120,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
                     None,
                 )
             })?;
-        let generic_type_context = self.build_active_generic_type_context(
-            template.generic_parameter_list_id,
-            Some(mapping),
-            self.source_parameter_origins_for_signature(&template.signature, &signature),
-        )?;
+        let generic_type_context = self
+            .build_active_generic_type_context(template.generic_parameter_list_id, Some(mapping))?;
 
         // --------------------------
         //  Build body parsing context
@@ -1379,11 +1339,8 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             template.fast_math,
             template.required_constraints,
         );
-        let generic_type_context = self.build_active_generic_type_context(
-            template.generic_parameter_list_id,
-            None,
-            FxHashMap::default(),
-        )?;
+        let generic_type_context =
+            self.build_active_generic_type_context(template.generic_parameter_list_id, None)?;
         context = context.with_active_generic_type_context(generic_type_context);
         context.enclosing_callable = Some(enclosing_callable_contract(
             &resolved_signature.signature,
@@ -1488,15 +1445,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             source_file_scope,
             scope_frame_capacity,
         });
-        let mut required_constraints = ConstraintObligations::from(header.required_constraints());
-        if let Some(owed) = self
-            .environment
-            .lookups
-            .conformance_constraints
-            .get(&header.declaration_path)
-        {
-            required_constraints.add_conformance_obligations(owed);
-        }
+        let required_constraints = ConstraintObligations::from(header.required_constraints());
         context = context.with_callable_constraints(
             AstFunctionIdentity::Authored(header.declaration_path),
             header.selects_fast_math(),

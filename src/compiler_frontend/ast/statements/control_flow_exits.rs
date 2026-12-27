@@ -761,6 +761,11 @@ fn match_exits<Paths: ControlFlowPaths>(
     let mut combined: Option<ControlFlowExitSummary<Paths::Condition>> = None;
 
     for arm in arms {
+        if arm.guard.is_some_and(|guard| {
+            folded_bool_condition(guard, expressions, constants) == Some(false)
+        }) {
+            continue;
+        }
         let arm_exits =
             analyze_control_flow_exits_in_scratch(&arm.body, expressions, constants, scratch);
         combined = Some(match combined {

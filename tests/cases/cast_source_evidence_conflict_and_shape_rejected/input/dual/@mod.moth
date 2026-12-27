@@ -1,12 +1,13 @@
-Token = ( raw I32 )
+Token = (raw String)
 
-to_i32 {this Token  -> I32:
+to_string {
+    this Token -> String
+:
     return this.raw
 }
 
-try_to_i32 {this Token  -> I32, Error!:
+try_to_string {
+    this Token -> String, Error!
+:
     return this.raw
 }
-
-Token must CASTABLE_TO_I32
-Token must TRY_CASTABLE_TO_I32

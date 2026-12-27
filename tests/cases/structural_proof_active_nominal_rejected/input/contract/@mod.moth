@@ -1,0 +1,8 @@
+$export
+SAFE_GAUGE = {
+    station String,
+    read {must NOT_FAIL, This -> String},
+}
+
+$export
+Inspection type Item is SAFE_GAUGE = (gauge Item)

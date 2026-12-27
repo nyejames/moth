@@ -1,0 +1,97 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097", "MOTH-RULE-0097"]
+message_contains = ["`try_to_string {this Box of String -> String, Error!}`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 1
+reason = "conversion_conflict.application"
+path = "input/alias_only/@mod.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/model/shapes.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/model/shapes.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 2
+reason = "conversion_conflict.application"
+path = "input/direct/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 3
+reason = "conversion_conflict.application"
+path = "input/eligible/@mod.moth"
+line = 14
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 4
+reason = "conversion_conflict.application"
+path = "input/hidden/@mod.moth"
+line = 10
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 5
+reason = "conversion_conflict.application"
+path = "input/limit/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 6
+reason = "conversion_conflict.application"
+path = "input/multi/@mod.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/model/parcel.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/model/parcel.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 7
+reason = "conversion_conflict.application"
+path = "input/open/@mod.moth"
+line = 16
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 8
+reason = "conversion_conflict.application"
+path = "input/plain/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 9
+reason = "conversion_conflict.application"
+path = "input/within/@mod.moth"
+line = 8
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0097"
+occurrence = 10
+reason = "conversion_conflict.application"
+path = "input/wrappers/@mod.moth"
+line = 21

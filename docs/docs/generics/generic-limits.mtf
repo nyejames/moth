@@ -19,9 +19,10 @@ See @../custom-types/#anonymous-custom-types (Anonymous Custom Types).
 ### Trait limits
 
 An ordinary trait limit such as `Textual = DISPLAY_TEXT` permits access to
-the trait's required fields and calls to its required methods. Only the declared requirements count, even
-when every known implementation happens to provide another method.
-See @../traits/#generic-trait-bounds (Generic trait limits).
+the trait's required fields and calls to its required methods. Only the
+declared requirements and guarantees count, even when every known type
+supplies more. A core cast limit instead promises an explicit `cast` to
+its concrete target. See @../traits/#generic-trait-bounds (Generic trait limits).
 
 ### Numeric families
 

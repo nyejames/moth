@@ -1,0 +1,5 @@
+@provider wrap
+
+result = wrap("consumer")
+$runtime
+[:[result]]

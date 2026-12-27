@@ -7,19 +7,22 @@ Status = (:
     Busy,
 )
 
-text {this Status  -> String:
-    result ~= "unknown"
-
-    if this {
-        case Ready: ~result = "ready"
-        case Busy: ~result = "busy"
+text {
+    this Status -> String
+:
+    return if this {
+        case Ready: then "ready"
+        case Busy: then "busy"
     }
-
-    return result
 }
 
-Status must STATE_TEXT
+show type Item is STATE_TEXT {
+    item Item -> String
+:
+    return item.text()
+}
 
 selected Status = Status::Ready
+occupied Status = Status::Busy
 $runtime
-[:trait_conformance_choice_success [selected.text()]]
+[:trait_conformance_choice_success [show(selected)]/[show(occupied)]]

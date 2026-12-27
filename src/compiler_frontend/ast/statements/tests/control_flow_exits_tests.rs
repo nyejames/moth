@@ -177,6 +177,7 @@ fn literal_match(
     let arms = arms
         .into_iter()
         .map(|body| MatchArm {
+            request_body_scope: None,
             pattern: pattern.clone(),
             guard: None,
             body,

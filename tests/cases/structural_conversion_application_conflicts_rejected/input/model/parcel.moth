@@ -1,0 +1,13 @@
+Parcel type Item, Flag = (value Item, enabled Flag)
+
+to_string type Item, Flag {
+    this Parcel of Item, Flag -> Item
+:
+    return this.value
+}
+
+try_to_string type Item, Flag {
+    this Parcel of Item, Flag -> String, Error!
+:
+    return "fallback"
+}

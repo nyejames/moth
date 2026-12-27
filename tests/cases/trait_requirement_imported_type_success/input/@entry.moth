@@ -1,5 +1,5 @@
-@requirements Badge
+@requirements Badge, describe_with
 @shapes Label
 
 $runtime
-[:trait_requirement_imported_type_success [Badge(1).describe(Label("ok"))]]
+[:trait_requirement_imported_type_success [describe_with(Badge(1), Label("ok"))]]

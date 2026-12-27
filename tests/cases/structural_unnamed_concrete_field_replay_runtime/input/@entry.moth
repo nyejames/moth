@@ -1,0 +1,8 @@
+@stock make_envelope
+@dispatch inspect_envelope
+
+envelope = make_envelope(42, "C4")
+inspection, reference = inspect_envelope(envelope, "R7")
+
+$runtime
+[:[inspection] / ticket [reference]]

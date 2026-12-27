@@ -1,0 +1,12 @@
+@containers Box
+@use_boxes consume
+
+Number = (value I32)
+
+read {this Number -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+$runtime
+[:[consume(Box(Number(0)))]]

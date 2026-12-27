@@ -109,7 +109,7 @@ fn unsuitable_targets_are_rejected_before_region_capability() {
         "case 1: return",
         "when << reader: return",
         "Shape = (value I32,)",
-        "DISPLAY = {}",
+        "DISPLAY = { text String }",
         "[:page]",
     ] {
         let source = format!("run_test {{:\n$region scratch\n{target}\n}}\n");

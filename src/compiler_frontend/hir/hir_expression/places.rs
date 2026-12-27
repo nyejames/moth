@@ -66,7 +66,7 @@ impl<'a> HirBuilder<'a> {
             match projection {
                 PlaceProjectionView::Field {
                     field,
-                    common_index,
+                    common_index: Some(common_index),
                     result_type,
                 } => {
                     let field_id = self.common_field_id_for_selector(
@@ -81,6 +81,14 @@ impl<'a> HirBuilder<'a> {
                         metadata.span,
                     )?;
                     current_type = result_type;
+                }
+                PlaceProjectionView::Field {
+                    common_index: None, ..
+                } => {
+                    return Err(InfrastructureFailure::hir_transformation(
+                        "Unresolved common field place reached HIR construction",
+                    )
+                    .into());
                 }
                 PlaceProjectionView::Index { index, result_type } => {
                     let value = self.lower_child_expression_for_parent(&mut prelude, index)?;

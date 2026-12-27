@@ -2,4 +2,6 @@ Card = (
     title String,
 )
 
-Card must MISSING_TRAIT
+identity type T is MISSING_TRAIT {value T -> T:
+    return value
+}

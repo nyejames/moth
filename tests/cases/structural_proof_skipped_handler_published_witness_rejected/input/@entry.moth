@@ -1,0 +1,24 @@
+@provider fast_generic
+
+READS = {
+    read {must NOT_USE_FAST_MATH, This -> I32},
+}
+
+Box type Item = (label Item)
+
+read type Item {
+    this Box of Item -> I32
+:
+    result I32 = 1 + 1 catch |error| {
+        return fast_generic(this.label)
+    }
+    return result
+}
+
+inspect type Item is READS {
+    item Item -> I32
+:
+    return 42
+}
+
+answer = inspect(Box("proof only"))

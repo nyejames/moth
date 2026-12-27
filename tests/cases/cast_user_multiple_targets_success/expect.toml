@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["user multiple targets: string:x|error:x"]
+rendered_output_contains = ["user multiple targets: string:x|error:x|42|8080"]

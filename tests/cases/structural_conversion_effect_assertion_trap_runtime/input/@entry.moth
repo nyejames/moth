@@ -1,0 +1,13 @@
+Count = (value U8)
+
+to_u8 {
+    this Count -> U8
+:
+    assert(this.value < 100)
+    return this.value
+}
+
+healthy U8 = cast Count(12)
+io.line([:converted [healthy]])
+trapped U8 = cast Count(200) catch then 99
+io.line([:unexpected recovery [trapped]])

@@ -1,0 +1,9 @@
+@cards make_card
+@seals make_seal
+@publication print_detailed, print_brief
+
+card = make_card("A")
+seal = make_seal("B")
+
+$runtime
+[:[print_detailed(card)] | [print_brief(seal)]]

@@ -1,0 +1,4 @@
+@shipping::2027.1 as freight
+@routing::2027.1 as desk
+
+[in project_name:test_project]

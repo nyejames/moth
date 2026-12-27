@@ -1,7 +1,9 @@
-Token = ( raw I32 )
+Token = (raw I32)
 
-to_i32 {this Token  -> I32:
-    return this.raw
+to_i32 {
+    this Token, fallback I32 -> I32
+:
+    return if this.raw >= 0 then this.raw else fallback
 }
 
 value I32 = cast Token(7)

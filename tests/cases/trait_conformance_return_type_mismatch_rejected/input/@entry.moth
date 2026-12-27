@@ -1,13 +1,15 @@
 MEASURABLE = {
-    measure {This -> I32}
+    measure {This -> I32, String},
 }
 
-Label = (
-    text String,
-)
+Label = (text String)
 
-measure {this Label  -> String:
-    return this.text
+measure {
+    this Label -> String, I32
+:
+    return this.text, this.text.length()
 }
 
-Label must MEASURABLE
+Measurement type Item is MEASURABLE = (item Item)
+
+reading Measurement of Label = Measurement(Label("mismatched"))

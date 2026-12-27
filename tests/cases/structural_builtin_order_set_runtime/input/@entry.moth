@@ -1,0 +1,35 @@
+@updates set_positional, set_reordered
+
+Rack = (slots [I32])
+
+set {
+    this ~Rack, bin I32, count I32 = 90 -> Error!
+:
+    ~this.slots.set(bin, count)!
+}
+
+ledger ~[I32 -> I32] = [0 -> 10, 1 -> 20, 2 -> 30]
+slots ~[I32] = [10, 20, 30]
+rack ~= Rack([10, 20, 30])
+trace ~= ""
+
+~ledger.set(0, 31)!
+~slots.set(0, 32)!
+set_positional(~ledger, 1, 41)!
+set_positional(~slots, 1, 42)!
+set_reordered(~ledger, ~trace, 2, 51)!
+set_reordered(~slots, ~trace, 2, 52)!
+~rack.set(0)!
+set_reordered(~rack, ~trace, 1, 53)!
+
+map_direct = ledger.get(0)!
+map_positional = ledger.get(1)!
+map_named = ledger.get(2)!
+list_direct = slots.get(0)!
+list_positional = slots.get(1)!
+list_named = slots.get(2)!
+source_default = rack.slots.get(0)!
+source_named = rack.slots.get(1)!
+
+$runtime
+[:map=[map_direct]/[map_positional]/[map_named] list=[list_direct]/[list_positional]/[list_named] rack=[source_default]/[source_named] trace=[trace]]

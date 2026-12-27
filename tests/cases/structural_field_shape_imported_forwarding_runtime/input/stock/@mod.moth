@@ -1,0 +1,33 @@
+$export
+Packet type Content = (
+    shelf I32 = 1,
+    value Content,
+    copies I32 = 3,
+)
+
+$export
+Folder = (
+    copies I32 = 2,
+    label String,
+    value String,
+)
+
+$export
+make_packet {
+    value String -> Packet of String
+:
+    return Packet(value = value)
+}
+
+$export
+make_folder {
+    label String, value String -> Folder
+:
+    return Folder(label = label, value = value)
+}
+
+heading {
+    this Folder -> String
+:
+    return this.label
+}

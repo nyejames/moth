@@ -1,0 +1,4 @@
+scores [String -> I32] = ["Priya" -> 10, "Rob" -> 12]
+length I32 = scores.length()
+$runtime
+[:length=[length]]

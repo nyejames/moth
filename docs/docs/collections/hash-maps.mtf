@@ -200,10 +200,12 @@ key. A failed insertion retains nothing. The normal last-use rules apply.
 
 `length()`:
 
-- shared method
+- shared receiver
 - no arguments
-- returns `I32`
-- cannot be assigned
+- infallible
+- returns the entry count as `I32`
+
+Call `length()` with parentheses. The result is a value, not an assignable field.
 
 [codeblock, $code "moth":
     score = scores.get("Priya") catch {

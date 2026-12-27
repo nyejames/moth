@@ -1,0 +1,14 @@
+@contract inspect
+@provider make_gauge
+
+-- Constructing an applied type does not demand the consumer's trait.
+stored = make_gauge("north", -5)
+
+-- An inactive use checks the limit's shape but does not demand its effect proof.
+if false {
+    station = inspect(make_gauge("south", -7))
+    assert(station is "south")
+}
+
+$runtime
+[:stored=[stored.station]]

@@ -1,0 +1,11 @@
+$export
+Seal = (code String)
+
+$export
+make_seal {code String -> Seal:
+    return Seal(code)
+}
+
+stamp {this Seal, prefix String, suffix String -> String:
+    return [:seal [prefix]-[this.code]-[suffix]]
+}

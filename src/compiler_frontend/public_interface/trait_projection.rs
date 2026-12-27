@@ -2,26 +2,23 @@
 //!
 //! WHAT: owns [`DirectTraitProjection`], which projects one direct trait export binding at a
 //! time into its final [`PublicTraitSemantics`]. Each trait binding joins exactly one resolved
-//! trait root, preserves authored requirement order, and carries the publicly-authored
-//! incompatibilities as stable canonical identities.
+//! trait root and preserves authored requirement order.
 //!
-//! WHY: the trait-requirement projection validates receiver `this_type`, maps direct self-type
-//! occurrences to [`TraitSurfaceTypeIdentity::SelfType`] and projects every other `TypeId`
-//! through the existing canonical type projection. Keeping this projection in its own module
-//! separates trait-semantics construction from the per-binding declaration join, evidence
-//! projection and local finalization. The declaration join calls `project_binding` once per
-//! direct trait binding and reads `remaining_names` to prove every trait root joined.
+//! WHY: the trait-requirement projection validates method receiver `this_type`, maps direct
+//! self-type occurrences to [`TraitSurfaceTypeIdentity::SelfType`] and projects field types and
+//! every other `TypeId` through the existing canonical type projection. This separates trait
+//! semantics from the per-binding declaration join and local finalisation.
 
 use super::model::{
-    PublicTraitCallback, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
+    PublicTraitCallback, PublicTraitMethodRequirement, PublicTraitReceiverAccess,
+    PublicTraitRequirementKind, PublicTraitRequirementParameter, PublicTraitRequirementSites,
     PublicTraitRequirementSurface, PublicTraitReturnContract, PublicTraitSemantics,
     TraitSurfaceTypeIdentity,
 };
-use super::type_projection::project_trait_source_fact_to_canonical_identity;
+use crate::compiler_frontend::ast::ResolvedPublicTraitRoot;
 use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
-use crate::compiler_frontend::ast::{ResolvedPublicTraitRoot, ResolvedTraitSourceFact};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTraitIdentity, CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
+    CanonicalTypeProjectionContext, ExportedGenericParameterIdentity,
     GenericParameterOriginResolver, project_type_id_to_canonical_identity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -37,9 +34,9 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitRequirement, TraitReceiverRequirement,
+    ResolvedTraitRequirement, TraitMethodRequirement, TraitReceiverRequirement,
+    TraitRequirementKind,
 };
-use crate::compiler_frontend::traits::ids::TraitId;
 use rustc_hash::FxHashMap;
 
 /// A generic-parameter resolver that rejects every request.
@@ -75,13 +72,12 @@ impl GenericParameterOriginResolver for TraitRequirementGenericParameterResolver
 /// WHAT: indexes the resolved trait roots by defining name and projects one direct trait export
 /// binding at a time into its final [`PublicTraitSemantics`]. Each binding joins exactly one
 /// root, validates the root's canonical path resolves through the public source-trait origin
-/// index to the exact binding origin, and projects the requirements and incompatibilities.
+/// index to the exact binding origin, and projects the requirements.
 /// Roots are marked consumed so a duplicate trait binding is rejected and a leftover root is
 /// reported through [`DirectTraitProjection::remaining_names`].
 pub(super) struct DirectTraitProjection<'a> {
     roots_by_name: FxHashMap<&'a str, &'a ResolvedPublicTraitRoot>,
     consumed: FxHashMap<&'a str, ()>,
-    trait_source_facts: &'a FxHashMap<TraitId, ResolvedTraitSourceFact>,
     public_source_nominal_type_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTypeId>,
     public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
@@ -93,13 +89,10 @@ pub(super) struct DirectTraitProjection<'a> {
 
 /// Named inputs for [`DirectTraitProjection::new`].
 ///
-/// WHAT: bundles the resolved trait roots and the shared projection side tables (trait source
-/// facts, both public source origin indexes, the type environment, the external registry and
-/// the string table) into one construction value so the projection state does not take a long
-/// positional parameter list.
+/// WHAT: bundles the resolved trait roots with the canonical identity and name lookups
+/// needed to project their requirements.
 pub(crate) struct DirectTraitProjectionInput<'a> {
     pub(super) trait_roots: &'a [ResolvedPublicTraitRoot],
-    pub(super) trait_source_facts: &'a FxHashMap<TraitId, ResolvedTraitSourceFact>,
     pub(super) public_source_nominal_type_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTypeId>,
     pub(super) public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
@@ -118,7 +111,6 @@ impl<'a> DirectTraitProjection<'a> {
     ) -> Result<Self, InfrastructureFailure> {
         let DirectTraitProjectionInput {
             trait_roots,
-            trait_source_facts,
             public_source_nominal_type_origins,
             public_source_trait_origins,
             type_environment,
@@ -153,7 +145,6 @@ impl<'a> DirectTraitProjection<'a> {
         Ok(Self {
             roots_by_name,
             consumed: FxHashMap::default(),
-            trait_source_facts,
             public_source_nominal_type_origins,
             public_source_trait_origins,
             type_environment,
@@ -166,15 +157,11 @@ impl<'a> DirectTraitProjection<'a> {
     /// Project one direct trait export binding into its final [`PublicTraitSemantics`].
     ///
     /// WHAT: keys the projection by the exact matching direct [`OriginTraitId`] export binding,
-    /// preserves authored requirement order, and validates every requirement receiver
+    /// preserves authored requirement order, and validates every method requirement's receiver
     /// `this_type` against the owning trait `this_type`. Direct parameter or return occurrences
-    /// of the owning `this_type` become [`TraitSurfaceTypeIdentity::SelfType`]; every other
-    /// `TypeId` projects through the existing canonical type projection as
-    /// [`TraitSurfaceTypeIdentity::Concrete`]. Each projection also carries the
-    /// publicly-authored `must not` incompatibilities for the trait, canonicalized through the
-    /// shared `trait_source_facts` source/core mapping owner, preserving authored source order.
-    /// A missing, duplicate, self, unmatched, wrong-origin or malformed-self fact is a
-    /// `InfrastructureFailure`.
+    /// of the owning `this_type` become [`TraitSurfaceTypeIdentity::SelfType`]. Other signature
+    /// types and all field types project to canonical identities. Missing or duplicate roots,
+    /// origin mismatches and malformed self types are infrastructure failures.
     pub(super) fn project_binding(
         &mut self,
         binding: &'a ExportBinding,
@@ -263,31 +250,33 @@ impl<'a> DirectTraitProjection<'a> {
             self.external_registry,
         );
 
+        let scope = TraitSurfaceScope {
+            owning_this_type: root.this_type,
+            type_environment: self.type_environment,
+            context: &projection_context,
+            string_table: self.string_table,
+            path_fork: self.path_fork,
+        };
         let requirements = root
             .requirements
             .iter()
-            .map(|requirement| {
-                project_trait_requirement(
-                    requirement,
-                    root.this_type,
-                    self.type_environment,
-                    &projection_context,
-                    self.string_table,
-                    self.path_fork,
-                )
-            })
+            .map(|requirement| scope.requirement(requirement))
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
 
-        let incompatibilities = project_trait_incompatibilities(
-            &root.incompatible_trait_ids,
-            trait_origin,
-            self.trait_source_facts,
-            self.public_source_trait_origins,
-        )?;
+        let requirement_sites = root
+            .requirements
+            .iter()
+            .map(|requirement| PublicTraitRequirementSites {
+                span: requirement.span,
+                constraints: requirement
+                    .method()
+                    .map_or_else(Default::default, |method| method.constraint_sites),
+            })
+            .collect();
 
         Ok(PublicTraitSemantics {
             requirements,
-            incompatibilities,
+            requirement_sites,
         })
     }
 
@@ -356,54 +345,6 @@ fn validate_trait_root_this_type(
 
     Ok(())
 }
-fn project_trait_requirement(
-    requirement: &ResolvedTraitRequirement,
-    owning_this_type: TypeId,
-    type_environment: &TypeEnvironment,
-    context: &CanonicalTypeProjectionContext,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> Result<PublicTraitRequirementSurface, InfrastructureFailure> {
-    let (receiver_access, this_type) = match requirement.receiver {
-        TraitReceiverRequirement::Immutable { this_type } => {
-            (PublicTraitReceiverAccess::Immutable, this_type)
-        }
-        TraitReceiverRequirement::Mutable { this_type } => {
-            (PublicTraitReceiverAccess::Mutable, this_type)
-        }
-    };
-    if this_type != owning_this_type {
-        return Err(InfrastructureFailure::internal(
-            CompilerStage::AstConstruction,
-            format!(
-                "public-interface draft trait projection: a requirement receiver this_type TypeId({}) \
-             does not equal the owning trait this_type TypeId({}); receiver self must match the \
-             owning trait before mapping immutable or mutable access",
-                this_type.0, owning_this_type.0
-            ),
-        ));
-    }
-
-    let name = string_table.resolve(requirement.name).to_owned();
-
-    let scope = TraitSurfaceScope {
-        owning_this_type,
-        type_environment,
-        context,
-        string_table,
-        path_fork,
-    };
-    let parameters = scope.parameters(&requirement.parameters)?;
-    let return_contract = scope.return_contract(&requirement.return_contract)?;
-
-    Ok(PublicTraitRequirementSurface {
-        name,
-        receiver_access,
-        parameters,
-        return_contract,
-        constraints: requirement.constraints,
-    })
-}
 
 /// What every slot of one trait requirement projects against.
 struct TraitSurfaceScope<'a> {
@@ -415,6 +356,59 @@ struct TraitSurfaceScope<'a> {
 }
 
 impl TraitSurfaceScope<'_> {
+    fn requirement(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+    ) -> Result<PublicTraitRequirementSurface, InfrastructureFailure> {
+        let kind = match &requirement.kind {
+            TraitRequirementKind::Field(type_id) => {
+                PublicTraitRequirementKind::Field(project_type_id_to_canonical_identity(
+                    *type_id,
+                    self.type_environment,
+                    self.context,
+                )?)
+            }
+            TraitRequirementKind::Method(method) => {
+                PublicTraitRequirementKind::Method(self.method(method)?)
+            }
+        };
+        Ok(PublicTraitRequirementSurface {
+            name: self.string_table.resolve(requirement.name).to_owned(),
+            kind,
+        })
+    }
+
+    fn method(
+        &self,
+        method: &TraitMethodRequirement,
+    ) -> Result<PublicTraitMethodRequirement, InfrastructureFailure> {
+        let (receiver_access, this_type) = match method.receiver {
+            TraitReceiverRequirement::Immutable { this_type } => {
+                (PublicTraitReceiverAccess::Immutable, this_type)
+            }
+            TraitReceiverRequirement::Mutable { this_type } => {
+                (PublicTraitReceiverAccess::Mutable, this_type)
+            }
+        };
+        if this_type != self.owning_this_type {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                format!(
+                    "public-interface draft trait projection: a requirement receiver this_type TypeId({}) \
+                 does not equal the owning trait this_type TypeId({}); receiver self must match the \
+                 owning trait before mapping immutable or mutable access",
+                    this_type.0, self.owning_this_type.0
+                ),
+            ));
+        }
+        Ok(PublicTraitMethodRequirement {
+            receiver_access,
+            parameters: self.parameters(&method.parameters)?,
+            return_contract: self.return_contract(&method.return_contract)?,
+            constraints: method.constraints,
+        })
+    }
+
     fn parameters(
         &self,
         parameters: &[FunctionParameter],
@@ -478,58 +472,6 @@ impl TraitSurfaceScope<'_> {
     }
 }
 
-/// Project the publicly-authored incompatibilities for one direct public trait into ordered,
-/// duplicate-free [`CanonicalTraitIdentity`] values.
-fn project_trait_incompatibilities(
-    incompatible_trait_ids: &[TraitId],
-    owning_trait_origin: &OriginTraitId,
-    trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
-    public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
-) -> Result<Vec<CanonicalTraitIdentity>, InfrastructureFailure> {
-    let owning_canonical = CanonicalTraitIdentity::Source(owning_trait_origin.clone());
-
-    let mut incompatibilities = Vec::with_capacity(incompatible_trait_ids.len());
-    for trait_id in incompatible_trait_ids {
-        let Some(source_fact) = trait_source_facts.get(trait_id) else {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "public-interface draft trait projection: an incompatibility TraitId({}) for trait origin {:?} has no retained trait source fact; a missing local mapping is an internal invariant violation",
-                    trait_id.0, owning_trait_origin
-                ),
-            ));
-        };
-
-        let canonical_identity = project_trait_source_fact_to_canonical_identity(
-            source_fact,
-            public_source_trait_origins,
-        )?;
-
-        if canonical_identity == owning_canonical {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "public-interface draft trait projection: the trait origin {:?} carries an incompatibility that resolves to itself; an internal self-relation must not enter the public trait surface",
-                    owning_trait_origin
-                ),
-            ));
-        }
-
-        if incompatibilities.contains(&canonical_identity) {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                format!(
-                    "public-interface draft trait projection: two incompatibility trait ids for trait origin {:?} resolved to the same canonical trait identity {:?}; a duplicate must not enter the public trait surface",
-                    owning_trait_origin, canonical_identity
-                ),
-            ));
-        }
-
-        incompatibilities.push(canonical_identity);
-    }
-
-    Ok(incompatibilities)
-}
 fn path_name<'a>(
     path: PathId,
     path_fork: &PathInternerFork,

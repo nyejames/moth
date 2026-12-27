@@ -1,0 +1,7 @@
+@facade/labels make_card, show_card
+@facade/alternate view_card as render_other, read_card as load_other
+
+first = show_card(make_card("re-export"))
+second = render_other(load_other("alternate"))
+$runtime
+[:[first] / [second]]

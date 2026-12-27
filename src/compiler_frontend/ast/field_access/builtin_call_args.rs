@@ -1,14 +1,14 @@
 //! Shared argument expectations and validation for builtin receiver members.
 //!
-//! WHAT: adapts a builtin operation's fixed parameter types to call-validation expectations and
-//!       runs the shared call-argument resolution with the builtin-member diagnostic surface.
-//! WHY: collection, map and error builtins share positional-only routing, arity, access-mode and
-//!      type-compatibility rules, so the completed lane and the retained lane both validate
-//!      through this one owner instead of restating the contract.
+//! Adapts collection and map operation slots to the shared argument parser and validator.
+//! Direct calls are positional. A replayed bound call uses its checked requirement's names
+//! while keeping the concrete operation's argument and receiver contract.
 
+use super::receiver_calls::replayed_bound_method_parameters;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::call_argument::CallArgument;
+use crate::compiler_frontend::ast::expressions::call_arguments::CallArgumentSyntax;
 use crate::compiler_frontend::ast::expressions::call_validation::{
     CallArgumentResolutionContext, CallDiagnosticContext, CallDiagnosticName, ExpectedAccessMode,
     ExpectedParameterType, ParameterExpectation, resolve_call_arguments,
@@ -22,22 +22,13 @@ use crate::compiler_frontend::ast::numeric_known_shape::{
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::member_rules::BuiltinArgumentSlots;
+use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
-
-/// Adapts the shared allocation-free member rule to the AST argument owner's shape list.
-pub(super) fn builtin_argument_shapes(
-    slots: BuiltinArgumentSlots<KnownShapeId>,
-) -> Vec<KnownShapeId> {
-    match slots {
-        BuiltinArgumentSlots::Zero => Vec::new(),
-        BuiltinArgumentSlots::One(value) => vec![value],
-        BuiltinArgumentSlots::Two(first, second) => vec![first, second],
-    }
-}
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// The concrete type a construction shape already names, when it is a concrete leaf.
 pub(crate) fn concrete_shape_type(
@@ -110,91 +101,64 @@ pub(super) fn builtin_success_type_ids(
     concrete_shape_type(scope_context, success_shape).map(|type_id| vec![type_id])
 }
 
-/// Builds one builtin operation's argument expectations from its parameter slots.
+/// Binds requirement names by slot before the shared parser sees any argument expression.
+/// An open operation slot keeps its construction shape until numeric completion.
 pub(super) fn builtin_argument_expectations(
-    slots: Vec<ExpectedParameterType>,
-) -> Vec<ParameterExpectation> {
-    slots
-        .into_iter()
-        .map(|expected_type| ParameterExpectation {
-            name: None,
+    scope_context: &ScopeContext,
+    type_environment: &TypeEnvironment,
+    path_fork: &PathInternerFork,
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+    shapes: BuiltinArgumentSlots<KnownShapeId>,
+) -> Result<(Vec<ParameterExpectation>, CallArgumentSyntax), ExpressionParseError> {
+    let requirement_parameters = replayed_bound_method_parameters(
+        scope_context,
+        type_environment,
+        member_name,
+        member_span,
+    )?;
+    let slot_count = shapes.len();
+    if requirement_parameters.is_some_and(|parameters| parameters.len() != slot_count) {
+        return Err(InfrastructureFailure::internal(
+            CompilerStage::GenericMaterialisation,
+            "Checked builtin method lost its parameter slot correspondence",
+        )
+        .into());
+    }
+
+    let syntax = if requirement_parameters.is_some() {
+        CallArgumentSyntax::Supported {
+            callee_name: Some(member_name),
+        }
+    } else {
+        CallArgumentSyntax::UnsupportedBuiltinMember {
+            member_name: Some(member_name),
+            takes_no_arguments: slot_count == 0,
+        }
+    };
+    if slot_count == 0 {
+        return Ok((Vec::new(), syntax));
+    }
+
+    let state = scope_context.numeric_state();
+    let shape_iter = (0..slot_count).filter_map(|slot| shapes.get(slot));
+    let mut expectations = Vec::with_capacity(slot_count);
+    for (slot, shape) in shape_iter.enumerate() {
+        let name =
+            requirement_parameters.and_then(|parameters| path_fork.component(parameters[slot].id));
+        let expected_type = match state.shape(shape) {
+            KnownShape::Concrete { type_id, .. } => ExpectedParameterType::Known(type_id),
+            _ => ExpectedParameterType::ConstructionShape(shape),
+        };
+        expectations.push(ParameterExpectation {
+            name,
             expected_type,
             access_mode: ExpectedAccessMode::Shared,
             default_value: None,
             callback: None,
-        })
-        .collect()
-}
-
-/// Describes one builtin operation's argument slots for parse-time expectations.
-///
-/// WHAT: a concrete slot stays a canonical type; a numeric or collection slot stays a construction
-///       shape.
-/// WHY: a retained chain must not force an open numeric leaf before body-root completion.
-pub(super) fn builtin_argument_slots(
-    scope_context: &ScopeContext,
-    shapes: &[KnownShapeId],
-) -> Vec<ExpectedParameterType> {
-    let state = scope_context.numeric_state();
-    shapes
-        .iter()
-        .map(|shape| match state.shape(*shape) {
-            KnownShape::Concrete { type_id, .. } => ExpectedParameterType::Known(type_id),
-            KnownShape::Numeric(_)
-            | KnownShape::Collection { .. }
-            | KnownShape::Map { .. }
-            | KnownShape::Optional { .. }
-            | KnownShape::DeclaredSubstitution { .. } => {
-                ExpectedParameterType::ConstructionShape(*shape)
-            }
-        })
-        .collect()
-}
-
-/// Whether any builtin expectation still needs materialising before validation.
-///
-/// WHAT: reports whether the list holds an open numeric/collection slot or an unbound generic
-///       parameter, which the materialiser must resolve or reject before validation runs.
-/// WHY: a concrete expectation list is already the canonical validation form, so materialising it
-///      again would rebuild identical slots and expectations for every builtin call.
-fn has_open_builtin_slots(expectations: &[ParameterExpectation]) -> bool {
-    expectations.iter().any(|expectation| {
-        matches!(
-            &expectation.expected_type,
-            ExpectedParameterType::ConstructionShape(_)
-                | ExpectedParameterType::GenericParameter(_)
-        )
-    })
-}
-
-/// Materialises every construction-only builtin slot before argument validation.
-///
-/// WHAT: a numeric or collection slot becomes its canonical type through the same materialiser the
-///       result slots use; concrete and external slots pass through unchanged.
-/// WHY: validation compares canonical types only, so an open slot must never reach completed call
-///      validation. A ready argument registers its exact receiver before this point, so a
-///      compatible argument materialises to its own type; only an incompatible argument is judged
-///      against the class default.
-fn materialised_builtin_expectations(
-    context: &ScopeContext,
-    type_interner: &mut AstTypeInterner<'_>,
-    expectations: &[ParameterExpectation],
-) -> Result<Vec<ParameterExpectation>, ExpressionParseError> {
-    let mut slots = Vec::with_capacity(expectations.len());
-    for expectation in expectations {
-        slots.push(match &expectation.expected_type {
-            ExpectedParameterType::Known(type_id) => ExpectedParameterType::Known(*type_id),
-            ExpectedParameterType::UnknownExternal => ExpectedParameterType::UnknownExternal,
-            ExpectedParameterType::GenericParameter(_) => crate::compiler_bug!(
-                CompilerStage::AstConstruction,
-                "a builtin member expectation carried a generic template parameter",
-            ),
-            ExpectedParameterType::ConstructionShape(shape) => ExpectedParameterType::Known(
-                materialise_builtin_shape(context, type_interner, *shape)?,
-            ),
         });
     }
-    Ok(builtin_argument_expectations(slots))
+    Ok((expectations, syntax))
 }
 
 /// The authored diagnostic identity of one builtin member call.
@@ -213,12 +177,8 @@ pub(super) struct BuiltinCallSite<'a> {
 
 /// Validate one builtin member's parsed arguments against its operation's expectations.
 ///
-/// WHAT: runs the shared argument resolution — arity, positional-only routing, defaults, access
-///       modes and final type compatibility — with the builtin-member diagnostic surface and
-///       returns the resolved arguments the builtin constructor consumes.
-/// WHY: a builtin member has no callable signature, so its fixed parameter expectations are the
-///      whole contract; the completed lane validates here before construction and the retained lane
-///      resumes the exact same owner once its arguments resolve, so no validation lane is skipped.
+/// Both completed and retained calls consume the parser's slot mapping, including authored
+/// order for named arguments. Materialising an open slot changes only its expected type.
 #[allow(
     clippy::too_many_arguments,
     reason = "builtin argument resolution keeps the call site, argument input, expectations, scope, type interner, expression builder, const store, string table, and path fork as separate inputs"
@@ -226,7 +186,7 @@ pub(super) struct BuiltinCallSite<'a> {
 pub(super) fn resolve_builtin_member_arguments(
     call_site: BuiltinCallSite<'_>,
     arguments: Vec<CallArgument<OwnedExpr>>,
-    expectations: &[ParameterExpectation],
+    expectations: &mut [ParameterExpectation],
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
@@ -234,14 +194,12 @@ pub(super) fn resolve_builtin_member_arguments(
     string_table: &mut StringTable,
     path_fork: &PathInternerFork,
 ) -> Result<Vec<CallArgument<OwnedExpr>>, ExpressionParseError> {
-    let materialised_expectations;
-    let expectations = if has_open_builtin_slots(expectations) {
-        materialised_expectations =
-            materialised_builtin_expectations(context, type_interner, expectations)?;
-        materialised_expectations.as_slice()
-    } else {
-        expectations
-    };
+    for expectation in &mut *expectations {
+        if let ExpectedParameterType::ConstructionShape(shape) = expectation.expected_type {
+            let type_id = materialise_builtin_shape(context, type_interner, shape)?;
+            expectation.expected_type = ExpectedParameterType::Known(type_id);
+        }
+    }
     let type_check_context = type_interner.type_check_context();
 
     Ok(resolve_call_arguments(

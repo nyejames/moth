@@ -1742,18 +1742,867 @@ contract = "language.generics.trait_bound_unnamed_target_acceptance"
 role = "boundary"
 
 [[case]]
-id = "trait_bound_generic_matching_method_without_conformance_rejected"
-path = "trait_bound_generic_matching_method_without_conformance_rejected"
-tags = ["integration","generics","traits","structs","diagnostics"]
-contract = "language.generics.trait_bound_missing_evidence_rejected"
+id = "structural_match_inactive_guarantee_runtime"
+path = "structural_match_inactive_guarantee_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.inactive_trait_guarantee_proof"
+role = "primary"
+
+[[case]]
+id = "structural_match_nested_result_rejected"
+path = "structural_match_nested_result_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_nested_result_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_cast_limit_method_call_rejected"
+path = "structural_match_cast_limit_method_call_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_cast_limit_method_call_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_replayed_guarantee_rejected"
+path = "structural_match_replayed_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_replayed_guarantee_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_carried_guarantee_rejected"
+path = "structural_match_carried_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_carried_guarantee_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_imported_mismatch_rejected"
+path = "structural_match_imported_mismatch_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.imported_mismatch_labels_original_declarations"
+role = "primary"
+
+[[case]]
+id = "structural_match_callback_names_runtime"
+path = "structural_match_callback_names_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "closures", "runtime"]
+contract = "language.generics.structural_match.preserves_nested_callback_requirement_names"
+role = "primary"
+
+[[case]]
+id = "structural_match_active_nominal_guarantee_rejected"
+path = "structural_match_active_nominal_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_active_nominal_guarantee_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_symbolic_nested_result_rejected"
+path = "structural_match_symbolic_nested_result_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_symbolic_nested_result_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_identity_receiver_runtime"
+path = "structural_match_identity_receiver_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_match_identity_receiver_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_match_collection_length_runtime"
+path = "structural_match_collection_length_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_match_collection_length_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_match_nested_bound_guarantee_rejected"
+path = "structural_match_nested_bound_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_match.nested_bound_labels_original_constraint"
+role = "primary"
+
+[[case]]
+id = "structural_overlap_independent_consumers_runtime"
+path = "structural_overlap_independent_consumers_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime"]
+contract = "language.generics.structural_match.independent_overlapping_consumers"
+role = "primary"
+
+
+[[case]]
+id = "structural_overlap_independent_consumers_reordered_release"
+path = "structural_overlap_independent_consumers_reordered_release"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime", "release"]
+contract = "language.generics.structural_match.independent_overlapping_consumers"
+role = "boundary"
+
+
+[[case]]
+id = "structural_overlap_independent_consumers_release"
+path = "structural_overlap_independent_consumers_release"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime", "release"]
+contract = "language.generics.structural_match.independent_overlapping_consumers"
+role = "boundary"
+
+
+[[case]]
+id = "structural_match_invoked_generic_guarantee_rejected_release"
+path = "structural_match_invoked_generic_guarantee_rejected_release"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics", "release"]
+contract = "language.generics.structural_match.invoked_generic_method_guarantee"
 role = "boundary"
 
 [[case]]
-id = "generic_bound_builtin_conformance_target_rejected"
-path = "generic_bound_builtin_conformance_target_rejected"
-tags = ["integration","generics","traits","structs","diagnostics"]
-contract = "language.traits.builtin_conformance_target_rejected"
+id = "structural_match_invoked_generic_guarantee_rejected"
+path = "structural_match_invoked_generic_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.invoked_generic_method_guarantee"
+role = "primary"
+[[case]]
+id = "structural_match_authored_instance_demands_rejected"
+path = "structural_match_authored_instance_demands_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.invoked_generic_method_guarantee"
 role = "boundary"
+
+
+[[case]]
+id = "structural_match_invoked_generic_guarantee_runtime"
+path = "structural_match_invoked_generic_guarantee_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "runtime"]
+contract = "language.generics.structural_match.invoked_guarantee_matches_applied_receiver"
+role = "primary"
+
+[[case]]
+id = "structural_match_invoked_imported_generic_guarantee_rejected"
+path = "structural_match_invoked_imported_generic_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_match.invoked_imported_generic_method_guarantee"
+role = "primary"
+[[case]]
+id = "structural_match_published_generic_guarantee_rejected"
+path = "structural_match_published_generic_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_match.invoked_imported_generic_method_guarantee"
+role = "boundary"
+
+
+[[case]]
+id = "structural_match_invoked_imported_generic_guarantee_runtime"
+path = "structural_match_invoked_imported_generic_guarantee_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime"]
+contract = "language.generics.structural_match.invoked_imported_generic_method_settled_proof"
+role = "primary"
+
+[[case]]
+id = "structural_match_const_annotation_runtime"
+path = "structural_match_const_annotation_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "constants", "packages", "runtime"]
+contract = "language.generics.structural_match.const_body_waits_for_exact_receiver_contract"
+role = "primary"
+
+[[case]]
+id = "structural_match_const_annotation_rejected"
+path = "structural_match_const_annotation_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "constants", "packages", "diagnostics"]
+contract = "language.generics.structural_match.const_body_waits_for_exact_receiver_contract"
+role = "boundary"
+
+[[case]]
+id = "structural_match_inactive_signature_rejected"
+path = "structural_match_inactive_signature_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "closures", "diagnostics"]
+contract = "language.generics.structural_match.validates_signature_in_unformed_closure"
+role = "primary"
+
+[[case]]
+id = "structural_match_formed_closure_guarantee_rejected"
+path = "structural_match_formed_closure_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "closures", "diagnostics"]
+contract = "language.generics.structural_match.proves_guarantees_in_formed_closure"
+role = "primary"
+
+[[case]]
+id = "structural_match_false_guard_no_producer_rejected"
+path = "structural_match_false_guard_no_producer_rejected"
+tags = ["integration", "language", "match", "value-blocks", "diagnostics"]
+contract = "language.expressions.value_if_no_producing_path_rejected"
+role = "boundary"
+
+[[case]]
+id = "structural_match_false_guard_fast_cast_rejected"
+path = "structural_match_false_guard_fast_cast_rejected"
+tags = ["integration", "language", "match", "cast", "constraints", "diagnostics"]
+contract = "language.directives.function_not_use_fast_math_sees_selected_cast_evidence"
+role = "primary"
+
+[[case]]
+id = "structural_match_skipped_fast_math_rejected"
+path = "structural_match_skipped_fast_math_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match.selected_skipped_calls_require_fast_math_guarantee"
+role = "primary"
+
+[[case]]
+id = "structural_match_skipped_closure_failure_rejected"
+path = "structural_match_skipped_closure_failure_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "closures", "diagnostics"]
+contract = "language.generics.structural_match.validates_failure_in_unformed_closure"
+role = "primary"
+
+[[case]]
+id = "structural_match_const_declaration_defaults_runtime"
+path = "structural_match_const_declaration_defaults_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "constants", "defaults", "runtime"]
+contract = "language.generics.structural_match.declaration_defaults_and_const_bodies_check_completed_evidence"
+role = "primary"
+
+[[case]]
+id = "structural_match_plain_constant_runtime"
+path = "structural_match_plain_constant_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "constants", "runtime"]
+contract = "language.generics.structural_match.constant_initializer_checks_completed_receiver_surface"
+role = "primary"
+
+[[case]]
+id = "structural_match_selected_guard_no_producer_rejected"
+path = "structural_match_selected_guard_no_producer_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_selected_guard_no_producer_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_unused_builtin_guarantee_rejected"
+path = "structural_match_unused_builtin_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match_unused_builtin_guarantee_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_field_ambiguous_bounds_rejected"
+path = "structural_field_ambiguous_bounds_rejected"
+tags = ["integration", "generics", "traits", "diagnostics"]
+contract = "language.generics.structural_field_ambiguous_bounds_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_field_rebased_private_runtime"
+path = "structural_field_rebased_private_runtime"
+tags = ["integration", "generics", "traits", "modules"]
+contract = "language.generics.structural_field_rebased_private_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_field_shape_applied_runtime"
+path = "structural_field_shape_applied_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "runtime"]
+contract = "language.generics.structural_match.applied_common_field_shape"
+role = "primary"
+
+[[case]]
+id = "structural_field_shape_applied_i32_rejected"
+path = "structural_field_shape_applied_i32_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "diagnostics"]
+contract = "language.generics.structural_match.applied_common_field_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_field_shape_method_rejected"
+path = "structural_field_shape_method_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.applied_common_field_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_field_shape_repeated_payload_rejected"
+path = "structural_field_shape_repeated_payload_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "diagnostics"]
+contract = "language.generics.structural_match.applied_common_field_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_field_shape_unpromised_rejected"
+path = "structural_field_shape_unpromised_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.body_field_access_on_parameter_rejected"
+role = "boundary"
+
+[[case]]
+id = "structural_field_shape_imported_forwarding_runtime"
+path = "structural_field_shape_imported_forwarding_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime"]
+contract = "language.generics.structural_match.imported_common_field_forwarding"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_package_write"
+path = "structural_field_borrow_package_write"
+tags = ["integration", "traits", "generics", "fields", "borrows", "packages"]
+contract = "language.traits.structural_field_borrow_package_write"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_shared_write_rejected"
+path = "structural_field_borrow_shared_write_rejected"
+tags = ["integration", "traits", "generics", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_shared_write_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_shared_write_direct_rejected"
+path = "structural_field_borrow_shared_write_direct_rejected"
+tags = ["integration", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_shared_write_rejected"
+role = "boundary"
+
+[[case]]
+id = "structural_field_borrow_live_view_replacement_rejected"
+path = "structural_field_borrow_live_view_replacement_rejected"
+tags = ["integration", "traits", "generics", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_live_view_replacement_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_live_view_replacement_direct_rejected"
+path = "structural_field_borrow_live_view_replacement_direct_rejected"
+tags = ["integration", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_live_view_replacement_rejected"
+role = "boundary"
+
+[[case]]
+id = "structural_field_borrow_disjoint_siblings"
+path = "structural_field_borrow_disjoint_siblings"
+tags = ["integration", "traits", "generics", "fields", "borrows"]
+contract = "language.traits.structural_field_borrow_disjoint_siblings"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_aliased_children_rejected"
+path = "structural_field_borrow_aliased_children_rejected"
+tags = ["integration", "traits", "generics", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_aliased_children_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_field_borrow_aliased_children_direct_rejected"
+path = "structural_field_borrow_aliased_children_direct_rejected"
+tags = ["integration", "fields", "borrows", "diagnostics"]
+contract = "language.traits.structural_field_borrow_aliased_children_rejected"
+role = "boundary"
+
+[[case]]
+id = "structural_field_borrow_aliased_children_after_view"
+path = "structural_field_borrow_aliased_children_after_view"
+tags = ["integration", "generics", "traits", "runtime"]
+contract = "language.generics.structural_field_borrow_aliased_children_after_view"
+role = "primary"
+
+[[case]]
+id = "structural_field_slot_loop_runtime"
+path = "structural_field_slot_loop_runtime"
+tags = ["integration", "generics", "traits", "runtime"]
+contract = "language.generics.structural_field_slot_loop_runtime"
+role = "primary"
+
+[[case]]
+id = "hashmap_length_property_rejected"
+path = "hashmap_length_property_rejected"
+tags = ["integration", "diagnostics", "hashmaps"]
+contract = "language.maps.length_property_rejected"
+role = "primary"
+
+[[case]]
+id = "hashmap_length_pending_property_rejected"
+path = "hashmap_length_pending_property_rejected"
+tags = ["integration", "diagnostics", "hashmaps"]
+contract = "language.maps.length_pending_property_rejected"
+role = "primary"
+
+[[case]]
+id = "hashmap_length_pending_arity_rejected"
+path = "hashmap_length_pending_arity_rejected"
+tags = ["integration", "diagnostics", "hashmaps"]
+contract = "language.maps.length_pending_arity_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_order_set_runtime"
+path = "structural_builtin_order_set_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "collections", "hashmaps", "runtime"]
+contract = "language.generics.structural_match.builtin_argument_slots_and_order"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_order_direct_map_named_rejected"
+path = "structural_builtin_order_direct_map_named_rejected"
+tags = ["integration", "named-args", "hashmaps", "diagnostics"]
+contract = "language.generics.structural_match.builtin_argument_slots_and_order"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_order_duplicate_rejected"
+path = "structural_builtin_order_duplicate_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "named-args", "diagnostics"]
+contract = "language.generics.structural_match.builtin_argument_slots_and_order"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_order_unknown_rejected"
+path = "structural_builtin_order_unknown_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "named-args", "diagnostics"]
+contract = "language.generics.structural_match.builtin_argument_slots_and_order"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_order_missing_default_rejected"
+path = "structural_builtin_order_missing_default_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "named-args", "diagnostics"]
+contract = "language.generics.structural_match.builtin_argument_slots_and_order"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_borrow_last_use_runtime"
+path = "structural_builtin_borrow_last_use_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "hashmaps", "borrow", "runtime"]
+contract = "language.generics.structural_match.builtin_borrow_and_retention"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_borrow_live_get_rejected"
+path = "structural_builtin_borrow_live_get_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "hashmaps", "borrow", "diagnostics"]
+contract = "language.generics.structural_match.builtin_borrow_and_retention"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_borrow_retaining_clear_rejected"
+path = "structural_builtin_borrow_retaining_clear_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "hashmaps", "borrow", "diagnostics"]
+contract = "language.generics.structural_match.builtin_borrow_and_retention"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_length_imported_runtime"
+path = "structural_builtin_length_imported_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "collections", "runtime"]
+contract = "language.generics.structural_match.exact_length_members"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_length_field_as_method_rejected"
+path = "structural_builtin_length_field_as_method_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.exact_length_members"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_length_method_as_field_rejected"
+path = "structural_builtin_length_method_as_field_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.exact_length_members"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_push_runtime"
+path = "structural_builtin_signature_push_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "runtime"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_signature_fixed_as_growable_rejected"
+path = "structural_builtin_signature_fixed_as_growable_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_growable_as_fixed_rejected"
+path = "structural_builtin_signature_growable_as_fixed_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_shared_push_rejected"
+path = "structural_builtin_signature_shared_push_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_push_width_rejected"
+path = "structural_builtin_signature_push_width_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_push_error_type_rejected"
+path = "structural_builtin_signature_push_error_type_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_append_proven_rejected"
+path = "structural_builtin_signature_append_proven_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "collections", "diagnostics"]
+contract = "language.generics.structural_match.exact_builtin_push_signature"
+role = "boundary"
+
+[[case]]
+id = "structural_builtin_signature_channel_rejected"
+path = "structural_builtin_signature_channel_rejected"
+tags = ["integration", "diagnostics", "generics", "traits", "collections"]
+contract = "language.generics.structural_builtin_signature_channel_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_signature_argument_access_rejected"
+path = "structural_builtin_signature_argument_access_rejected"
+tags = ["integration", "diagnostics", "generics", "traits", "collections"]
+contract = "language.generics.structural_builtin_signature_argument_access_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_builtin_order_mixed_width_runtime"
+path = "structural_builtin_order_mixed_width_runtime"
+tags = ["integration", "generics", "traits", "hashmaps", "runtime"]
+contract = "language.generics.structural_builtin_order_mixed_width_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_proof_unused_method_runtime"
+path = "structural_proof_unused_method_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime"]
+contract = "language.generics.structural_proof.uninvoked_imported_method_is_proved_without_linking"
+role = "primary"
+
+[[case]]
+id = "structural_proof_unused_method_rejected"
+path = "structural_proof_unused_method_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_proof.uninvoked_imported_method_is_proved_without_linking"
+role = "boundary"
+
+[[case]]
+id = "structural_proof_inactive_and_unused_application_runtime"
+path = "structural_proof_inactive_and_unused_application_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "runtime"]
+contract = "language.generics.structural_proof.uninvoked_imported_method_is_proved_without_linking"
+role = "boundary"
+
+[[case]]
+id = "structural_proof_active_nominal_rejected"
+path = "structural_proof_active_nominal_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_proof.uninvoked_imported_method_is_proved_without_linking"
+role = "boundary"
+
+[[case]]
+id = "structural_replay_private_forwarding_runtime"
+path = "structural_replay_private_forwarding_runtime"
+tags = ["integration", "generics", "traits", "modules"]
+contract = "language.generics.structural_replay.imported_private_forwarding_uses_stable_members"
+role = "primary"
+
+[[case]]
+id = "structural_replay_field_type_change_rejected"
+path = "structural_replay_field_type_change_rejected"
+tags = ["integration", "generics", "traits", "modules", "diagnostics"]
+contract = "language.generics.structural_replay.imported_mixed_limit_rejects_changed_field_type"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_unused_cycle_runtime"
+path = "structural_proof_edge_unused_cycle_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_proof.proof_cycles_do_not_imply_call_cycles"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_inactive_message_runtime"
+path = "structural_proof_edge_inactive_message_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "assertions", "runtime"]
+contract = "language.generics.structural_proof.inactive_assertion_messages_do_not_schedule_proofs"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_fallible_receiver_limits_rejected"
+path = "structural_proof_edge_fallible_receiver_limits_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "diagnostics"]
+contract = "language.generics.structural_proof.cast_failure_is_validated_on_proof_only_paths"
+role = "boundary"
+[[case]]
+id = "structural_displayable_conversion_failure_rejected"
+path = "structural_displayable_conversion_failure_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "diagnostics"]
+contract = "language.generics.structural_proof.cast_failure_is_validated_on_proof_only_paths"
+role = "boundary"
+
+[[case]]
+id = "structural_displayable_receiver_guarantee_rejected"
+path = "structural_displayable_receiver_guarantee_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics"]
+contract = "language.generics.structural_proof.displayable_preserves_receiver_guarantees"
+role = "primary"
+
+[[case]]
+id = "structural_replay_imported_nominal_runtime"
+path = "structural_replay_imported_nominal_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_proof.unconstrained_wrapper_retains_imported_result_selection"
+role = "primary"
+
+[[case]]
+id = "structural_replay_requester_nominal_runtime"
+path = "structural_replay_requester_nominal_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_proof.unconstrained_wrapper_retains_requester_nominal_selection"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_finite_dispatch_runtime"
+path = "structural_proof_edge_finite_dispatch_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_proof.finite_distinct_receiver_steps_allow_growth"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_ordinary_conversion_runtime"
+path = "structural_proof_edge_ordinary_conversion_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "runtime"]
+contract = "language.generics.structural_proof.ordinary_method_is_not_a_conversion_demand"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_bound_conversion_rejected"
+path = "structural_proof_edge_bound_conversion_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "diagnostics"]
+contract = "language.generics.structural_proof.cast_failure_is_validated_on_proof_only_paths"
+role = "boundary"
+
+[[case]]
+id = "structural_proof_edge_checked_conversion_rejected"
+path = "structural_proof_edge_checked_conversion_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "diagnostics"]
+contract = "language.generics.structural_proof.cast_failure_is_validated_on_proof_only_paths"
+role = "primary"
+
+[[case]]
+id = "structural_proof_edge_nominal_transitive_rejected"
+path = "structural_proof_edge_nominal_transitive_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_proof.nominal_demands_follow_transitive_guarantees"
+role = "primary"
+
+[[case]]
+id = "structural_unnamed_concrete_field_replay_runtime"
+path = "structural_unnamed_concrete_field_replay_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "modules", "receivers", "runtime"]
+contract = "language.generics.structural_replay.unnamed_receiver_in_concrete_field"
+role = "primary"
+
+[[case]]
+id = "structural_unnamed_symbolic_field_package_replay_runtime"
+path = "structural_unnamed_symbolic_field_package_replay_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "packages", "receivers", "runtime"]
+contract = "language.generics.structural_replay.unnamed_symbolic_receiver_across_packages"
+role = "primary"
+
+[[case]]
+id = "structural_proof_executable_growth_rejected"
+path = "structural_proof_executable_growth_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_proof.rejects_expanding_executable_descendants"
+role = "primary"
+
+[[case]]
+id = "structural_proof_skipped_handler_published_witness_rejected"
+path = "structural_proof_skipped_handler_published_witness_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "constraints", "modules", "diagnostics"]
+contract = "language.generics.structural_proof.selected_fast_evidence_uses_prior_publication"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_conditional_private_replay_rejected"
+path = "structural_conversion_conditional_private_replay_rejected"
+tags = ["integration", "language", "cast", "generics", "traits", "dependencies", "diagnostics"]
+contract = "language.generics.structural_conversion_conditional_private_replay_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_match_imported_symbolic_not_fail_rejected"
+path = "structural_match_imported_symbolic_not_fail_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "diagnostics", "constraints"]
+contract = "language.generics.structural_match.imported_selected_slot_guarantee"
+role = "primary"
+
+[[case]]
+id = "structural_match_imported_symbolic_fast_math_rejected"
+path = "structural_match_imported_symbolic_fast_math_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "packages", "diagnostics", "constraints"]
+contract = "language.generics.structural_match.transitive_selected_only_package_guarantee"
+role = "primary"
+
+[[case]]
+id = "structural_field_shape_imported_i32_rejected"
+path = "structural_field_shape_imported_i32_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "diagnostics", "dependencies", "packages"]
+contract = "language.generics.structural_match.applied_common_field_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_match_receiver_limit_before_later_missing"
+path = "structural_match_receiver_limit_before_later_missing"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.receiver_limit_before_later_missing"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_declaring_probe_conflict_rejected"
+path = "structural_conversion_declaring_probe_conflict_rejected"
+tags = ["integration", "language", "cast", "generics", "traits", "dependencies", "diagnostics"]
+contract = "language.generics.structural_conversion_declaring_probe_conflict_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_declaring_probe_nonmatch_runtime"
+path = "structural_conversion_declaring_probe_nonmatch_runtime"
+tags = ["integration", "language", "cast", "generics", "traits", "dependencies", "runtime"]
+contract = "language.generics.structural_conversion_declaring_probe_nonmatch_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_symbolic_displayable_not_fail_rejected"
+path = "structural_symbolic_displayable_not_fail_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "constraints", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_displayable_cannot_promise_not_fail"
+role = "primary"
+
+[[case]]
+id = "structural_symbolic_core_cast_not_fail_rejected"
+path = "structural_symbolic_core_cast_not_fail_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "constraints", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_infallible_cast_does_not_exclude_traps"
+role = "primary"
+
+[[case]]
+id = "structural_symbolic_imported_conversion_fast_math_rejected"
+path = "structural_symbolic_imported_conversion_fast_math_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "casts", "constraints", "dependencies", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_imported_conversion_propagates_guarantee_obligations"
+role = "primary"
+
+[[case]]
+id = "structural_match_applied_get_runtime"
+path = "structural_match_applied_get_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "receivers", "runtime"]
+contract = "language.generics.structural_match.applied_generic_member_shape"
+role = "primary"
+
+[[case]]
+id = "structural_match_applied_get_wrong_result_rejected"
+path = "structural_match_applied_get_wrong_result_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.applied_generic_member_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_match_nominal_application_wrong_result_rejected"
+path = "structural_match_nominal_application_wrong_result_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "diagnostics"]
+contract = "language.generics.structural_match.applied_generic_member_shape"
+role = "boundary"
+
+[[case]]
+id = "structural_match_symbolic_get_overpromise_rejected"
+path = "structural_match_symbolic_get_overpromise_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "structs", "receivers", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_application_does_not_overpromise_member_shape"
+role = "primary"
+
+[[case]]
+id = "structural_match_imported_named_forwarding_runtime"
+path = "structural_match_imported_named_forwarding_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "dependencies", "receivers", "runtime"]
+contract = "language.generics.structural_match.imported_symbolic_forwarding_preserves_requirement_argument_names"
+role = "primary"
+
+[[case]]
+id = "structural_match_reverse_forwarding_rejected"
+path = "structural_match_reverse_forwarding_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_forwarding_cannot_strengthen_a_limit"
+role = "primary"
+
+[[case]]
+id = "structural_match_combined_bounds_forwarding_rejected"
+path = "structural_match_combined_bounds_forwarding_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_forwarding_does_not_merge_limits"
+role = "primary"
+
+[[case]]
+id = "structural_match_callback_forwarding_rejected"
+path = "structural_match_callback_forwarding_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "closures", "diagnostics"]
+contract = "language.generics.structural_match.symbolic_forwarding_cannot_strengthen_callback_input_guarantees"
+role = "primary"
+
+[[case]]
+id = "structural_match_same_core_cast_forwarding_runtime"
+path = "structural_match_same_core_cast_forwarding_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "cast", "runtime"]
+contract = "language.generics.structural_match.core_cast_limit_forwards_to_the_same_conversion"
+role = "primary"
+
+[[case]]
+id = "structural_match_method_to_core_cast_forwarding_rejected"
+path = "structural_match_method_to_core_cast_forwarding_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "cast", "diagnostics"]
+contract = "language.generics.structural_match.ordinary_method_limit_does_not_imply_core_conversion"
+role = "primary"
+
+[[case]]
+id = "structural_match_core_cast_to_method_forwarding_rejected"
+path = "structural_match_core_cast_to_method_forwarding_rejected"
+tags = ["integration", "generics", "traits", "structural-match", "cast", "diagnostics"]
+contract = "language.generics.structural_match.core_conversion_does_not_imply_ordinary_method_limit"
+role = "primary"
+
+[[case]]
+id = "structural_match_same_receiver_named_slots_runtime"
+path = "structural_match_same_receiver_named_slots_runtime"
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "runtime"]
+contract = "language.generics.named_slots_survive_identical_receivers"
+role = "primary"
+
+[[case]]
+id = "trait_bound_generic_matching_method_without_conformance_success"
+path = "trait_bound_generic_matching_method_without_conformance_success"
+tags = ["integration","generics","traits","structs","receivers"]
+contract = "language.generics.trait_bound_structural_match"
+role = "primary"
+
+[[case]]
+id = "trait_bound_generic_method_return_near_miss_rejected"
+path = "trait_bound_generic_method_return_near_miss_rejected"
+tags = ["integration","generics","traits","structs","diagnostics"]
+contract = "language.generics.trait_bound_structural_mismatch"
+role = "boundary"
+
+[[case]]
+id = "generic_bound_builtin_receiver_declaration_rejected"
+path = "generic_bound_builtin_receiver_declaration_rejected"
+tags = ["integration","generics","traits","structs","diagnostics"]
+contract = "language.generics.builtin_collection_receiver_declaration_rejected"
+role = "primary"
 
 [[case]]
 id = "trait_bound_trait_name_generic_argument_rejected"
@@ -1947,8 +2796,22 @@ role = "boundary"
 [[case]]
 id = "generic_bound_value_carried_unnamed_trait_success"
 path = "generic_bound_value_carried_unnamed_trait_success"
-tags = ["integration", "generics", "traits", "dependencies"]
+tags = ["integration","generics","traits","dependencies","receivers"]
 contract = "language.generics.trait_bound_unnamed_target_acceptance"
+role = "boundary"
+
+[[case]]
+id = "generic_bound_value_carried_reexported_origins_success"
+path = "generic_bound_value_carried_reexported_origins_success"
+tags = ["integration","generics","traits","dependencies","facade","receivers"]
+contract = "language.generics.trait_bound_reexported_origin"
+role = "boundary"
+
+[[case]]
+id = "generic_bound_value_carried_external_package_origins_success"
+path = "generic_bound_value_carried_external_package_origins_success"
+tags = ["integration","generics","traits","dependencies","packages","receivers"]
+contract = "language.generics.trait_bound_external_package_origin"
 role = "boundary"
 
 [[case]]
@@ -3709,17 +4572,17 @@ contract = "language.config.non_constant_declaration_rejected"
 role = "boundary"
 
 [[case]]
-id = "config_trait_conformance_rejected"
-path = "config_trait_conformance_rejected"
+id = "config_removed_trait_claim_rejected"
+path = "config_removed_trait_claim_rejected"
 tags = ["integration", "config", "traits", "diagnostics"]
-contract = "language.config.non_constant_declaration_rejected"
+contract = "language.traits.removed_claim_rejected"
 role = "boundary"
 
 [[case]]
-id = "config_trait_incompatibility_rejected"
-path = "config_trait_incompatibility_rejected"
+id = "config_removed_trait_exclusion_rejected"
+path = "config_removed_trait_exclusion_rejected"
 tags = ["integration", "config", "traits", "diagnostics"]
-contract = "language.config.non_constant_declaration_rejected"
+contract = "language.traits.removed_exclusion_rejected"
 role = "boundary"
 
 [[case]]
@@ -5272,10 +6135,10 @@ contract = "language.maps.length_assignment_rejected"
 role = "primary"
 
 [[case]]
-id = "hashmap_length_method_rejected"
-path = "hashmap_length_method_rejected"
-tags = ["integration", "diagnostics", "hashmaps"]
-contract = "language.maps.length_method_rejected"
+id = "hashmap_length_method_success"
+path = "hashmap_length_method_success"
+tags = ["integration", "runtime", "hashmaps"]
+contract = "language.maps.length_method"
 role = "primary"
 
 [[case]]
@@ -9793,19 +10656,9 @@ tags = ["integration","diagnostics"]
 contract = "language.traits.reserved_must_keyword_rejected"
 role = "primary"
 
-[[case]]
-id = "trait_conformance_semicolon_rejected"
-path = "trait_conformance_semicolon_rejected"
-tags = ["integration","diagnostics"]
-contract = "language.traits.conformance_semicolon_rejected"
-role = "primary"
 
-[[case]]
-id = "trait_conformance_trailing_comma_rejected"
-path = "trait_conformance_trailing_comma_rejected"
-tags = ["integration","diagnostics"]
-contract = "language.traits.conformance_trailing_comma_rejected"
-role = "primary"
+
+
 
 [[case]]
 id = "trait_conformance_struct_success"
@@ -9850,31 +10703,31 @@ contract = "language.traits.conformance_return_type_mismatch_rejected"
 role = "primary"
 
 [[case]]
-id = "trait_conformance_alias_target_rejected"
-path = "trait_conformance_alias_target_rejected"
-tags = ["integration","traits", "diagnostics"]
-contract = "language.traits.conformance_alias_target_rejected"
+id = "trait_conformance_alias_target_success"
+path = "trait_conformance_alias_target_success"
+tags = ["integration","traits","cast"]
+contract = "language.traits.structural_alias_target_acceptance"
 role = "primary"
 
 [[case]]
-id = "trait_conformance_specialized_generic_rejected"
-path = "trait_conformance_specialized_generic_rejected"
-tags = ["integration","traits", "diagnostics"]
-contract = "language.traits.conformance_specialized_generic_rejected"
+id = "specialized_generic_removed_trait_claim_rejected"
+path = "specialized_generic_removed_trait_claim_rejected"
+tags = ["integration", "generics", "traits", "diagnostics"]
+contract = "language.traits.removed_claim_rejected"
 role = "primary"
 
 [[case]]
-id = "trait_conformance_duplicate_canonical_rejected"
-path = "trait_conformance_duplicate_canonical_rejected"
-tags = ["integration","traits", "diagnostics"]
-contract = "language.traits.conformance_duplicate_canonical_rejected"
+id = "trait_conformance_overlapping_limits_success"
+path = "trait_conformance_overlapping_limits_success"
+tags = ["integration","traits","dependencies"]
+contract = "language.traits.structural_overlapping_limits_acceptance"
 role = "primary"
 
 [[case]]
-id = "trait_conformance_mod_file_rejected"
-path = "trait_conformance_mod_file_rejected"
-tags = ["integration","traits", "diagnostics"]
-contract = "language.traits.conformance_module_facade_rejected"
+id = "trait_conformance_facade_demand_success"
+path = "trait_conformance_facade_demand_success"
+tags = ["integration","traits","facade"]
+contract = "language.traits.structural_facade_demand_acceptance"
 role = "primary"
 
 [[case]]
@@ -9884,12 +10737,7 @@ tags = ["integration","traits"]
 contract = "language.traits.conformance_order_independent_acceptance"
 role = "primary"
 
-[[case]]
-id = "trait_conformance_builtin_target_rejected"
-path = "trait_conformance_builtin_target_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.conformance_nonlocal_target_rejected"
-role = "primary"
+
 
 [[case]]
 id = "receiver_method_builtin_imported_helper_rejected"
@@ -9912,74 +10760,35 @@ tags = ["integration","traits","receiver-methods","diagnostics"]
 contract = "language.traits.receiver_method_external_opaque_target_rejected"
 role = "primary"
 
+
+
+
+
+
+
 [[case]]
-id = "trait_conformance_external_opaque_target_rejected"
-path = "trait_conformance_external_opaque_target_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.conformance_nonlocal_target_rejected"
+id = "trait_conformance_conversion_reversed_order_rejected"
+path = "trait_conformance_conversion_reversed_order_rejected"
+tags = ["integration","traits","cast","diagnostics"]
+contract = "language.casts.source_evidence_conflict_and_method_shape_rejected"
 role = "boundary"
 
 [[case]]
-id = "trait_conformance_imported_source_target_rejected"
-path = "trait_conformance_imported_source_target_rejected"
-tags = ["integration","traits", "diagnostics"]
-contract = "language.traits.conformance_nonlocal_target_rejected"
-role = "boundary"
-
-[[case]]
-id = "trait_conformance_incompatible_same_declaration_rejected"
-path = "trait_conformance_incompatible_same_declaration_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.conformance_incompatible_rejected"
+id = "removed_trait_exclusion_rejected"
+path = "removed_trait_exclusion_rejected"
+tags = ["integration", "traits", "diagnostics"]
+contract = "language.traits.removed_exclusion_rejected"
 role = "primary"
 
-[[case]]
-id = "trait_conformance_incompatible_cross_declaration_rejected"
-path = "trait_conformance_incompatible_cross_declaration_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.conformance_incompatible_rejected"
-role = "boundary"
 
-[[case]]
-id = "trait_incompatibility_parse_success"
-path = "trait_incompatibility_parse_success"
-tags = ["integration","traits"]
-contract = "language.traits.incompatibility_parse_acceptance"
-role = "primary"
 
-[[case]]
-id = "trait_incompatibility_self_rejected"
-path = "trait_incompatibility_self_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.incompatibility_self_rejected"
-role = "primary"
 
-[[case]]
-id = "trait_incompatibility_unknown_trait_rejected"
-path = "trait_incompatibility_unknown_trait_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.incompatibility_unknown_trait_rejected"
-role = "primary"
-
-[[case]]
-id = "trait_incompatibility_forward_relation_rejected"
-path = "trait_incompatibility_forward_relation_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.incompatibility_forward_relation_rejected"
-role = "primary"
-
-[[case]]
-id = "trait_incompatibility_duplicate_rejected"
-path = "trait_incompatibility_duplicate_rejected"
-tags = ["integration","traits","diagnostics"]
-contract = "language.traits.incompatibility_duplicate_rejected"
-role = "primary"
 
 [[case]]
 id = "trait_relation_facade_private_private_success"
 path = "trait_relation_facade_private_private_success"
 tags = ["integration","traits","facade"]
-contract = "language.traits.incompatibility_private_relation_acceptance"
+contract = "language.traits.independent_private_overlap_acceptance"
 role = "primary"
 
 [[case]]
@@ -10212,6 +11021,13 @@ path = "cast_generic_builtin_evidence_success"
 tags = ["integration","language","cast","generics","traits","runtime"]
 contract = "language.casts.generic_builtin_evidence_acceptance"
 role = "primary"
+
+[[case]]
+id = "cast_generic_builtin_error_replay_success"
+path = "cast_generic_builtin_error_replay_success"
+tags = ["integration","language","cast","generics","traits","runtime"]
+contract = "language.casts.generic_builtin_evidence_acceptance"
+role = "boundary"
 
 [[case]]
 id = "cast_generic_user_evidence_success"
@@ -16984,18 +17800,18 @@ contract = "language.dependencies.export_directive_bare_dependency_rejected"
 role = "primary"
 
 [[case]]
-id = "export_directive_conformance_rejected"
-path = "export_directive_conformance_rejected"
+id = "export_directive_removed_trait_claim_rejected"
+path = "export_directive_removed_trait_claim_rejected"
 tags = ["integration", "diagnostics", "dependencies", "facades", "traits"]
-contract = "language.dependencies.export_directive_conformance_rejected"
-role = "primary"
+contract = "language.traits.removed_claim_rejected"
+role = "boundary"
 
 [[case]]
-id = "export_directive_incompatibility_rejected"
-path = "export_directive_incompatibility_rejected"
+id = "export_directive_removed_trait_exclusion_rejected"
+path = "export_directive_removed_trait_exclusion_rejected"
 tags = ["integration", "diagnostics", "dependencies", "facades", "traits"]
-contract = "language.dependencies.export_directive_incompatibility_rejected"
-role = "primary"
+contract = "language.traits.removed_exclusion_rejected"
+role = "boundary"
 
 [[case]]
 id = "export_as_ordinary_identifier_success"
@@ -21187,11 +22003,82 @@ contract = "language.casts.evidence_local_recovery_and_declared_error"
 role = "primary"
 
 [[case]]
-id = "cast_infallible_evidence_unused_generic_failure_rejected"
-path = "cast_infallible_evidence_unused_generic_failure_rejected"
-tags = ["integration", "casts", "diagnostics", "numeric", "generics"]
+id = "structural_conversion_effect_unused_generic_not_materialized"
+path = "structural_conversion_effect_unused_generic_not_materialized"
+tags = ["integration", "casts", "numeric", "generics"]
+contract = "language.casts.unused_generic_evidence_omits_materialization"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_effect_imported_generic_rejected"
+path = "structural_conversion_effect_imported_generic_rejected"
+tags = ["integration", "casts", "diagnostics", "numeric", "generics", "imports"]
 contract = "language.casts.infallible_evidence_rejects_inferred_failure"
 role = "boundary"
+
+[[case]]
+id = "structural_conversion_effect_assertion_trap_runtime"
+path = "structural_conversion_effect_assertion_trap_runtime"
+tags = ["integration", "casts", "runtime", "assertions"]
+contract = "language.casts.infallibility_does_not_imply_not_fail"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_effect_not_fail_rejected"
+path = "structural_conversion_effect_not_fail_rejected"
+tags = ["integration", "casts", "diagnostics", "assertions"]
+contract = "language.casts.infallibility_does_not_imply_not_fail"
+role = "boundary"
+
+[[case]]
+id = "structural_conversion_partial_pair_runtime"
+path = "structural_conversion_partial_pair_runtime"
+tags = ["integration", "cast", "traits", "generics", "runtime"]
+contract = "language.generics.structural_conversion_partial_pair_runtime"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_conditional_limit_runtime"
+path = "structural_conversion_conditional_limit_runtime"
+tags = ["integration", "cast", "traits", "generics", "runtime"]
+contract = "language.generics.structural_conversion_conditional_limit_runtime"
+role = "primary"
+
+
+[[case]]
+id = "structural_conversion_private_replay_conflict_rejected"
+path = "structural_conversion_private_replay_conflict_rejected"
+tags = ["integration", "language", "cast", "generics", "traits", "dependencies", "diagnostics"]
+contract = "language.generics.structural_conversion_private_replay_conflict_rejected"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_unconditional_generic_rejected"
+path = "structural_conversion_unconditional_generic_rejected"
+tags = ["integration", "diagnostics", "cast", "traits", "generics"]
+contract = "language.casts.unconditional_generic_conversion_conflict"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_application_conflicts_rejected"
+path = "structural_conversion_application_conflicts_rejected"
+tags = ["integration", "diagnostics", "cast", "traits", "generics", "dependencies", "facade"]
+contract = "language.casts.instantiated_conversion_conflict"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_dormant_application_success"
+path = "structural_conversion_dormant_application_success"
+tags = ["integration", "cast", "traits", "generics", "runtime"]
+contract = "language.casts.conflict_free_nominal_application_keeps_conversions_dormant"
+role = "primary"
+
+[[case]]
+id = "structural_conversion_unavailable_rejected"
+path = "structural_conversion_unavailable_rejected"
+tags = ["integration", "diagnostics", "cast", "traits", "generics", "const"]
+contract = "language.casts.unavailable_conversion_reasons"
+role = "primary"
 
 [[case]]
 id = "scalar_family_receiver_authored_order_rejected"

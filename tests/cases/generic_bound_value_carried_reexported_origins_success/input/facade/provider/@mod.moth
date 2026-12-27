@@ -1,0 +1,11 @@
+$export
+Label = (text String)
+
+$export
+make_label {text String -> Label:
+    return Label(text)
+}
+
+label {this Label -> String:
+    return [:provider [this.text]]
+}

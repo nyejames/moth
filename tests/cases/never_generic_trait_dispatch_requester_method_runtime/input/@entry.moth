@@ -15,8 +15,6 @@ stop {this Thing  -> !:
     assert(false, "thing stops")
 }
 
-Thing must STOPPABLE
-
 -- This proof depends on abort of Thing without forming a cycle.
 crash {  -> !:
     abort(Thing(code = 1))

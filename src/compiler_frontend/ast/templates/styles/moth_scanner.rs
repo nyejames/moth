@@ -9,8 +9,8 @@ use super::{
     CodeHighlightRole, CodeLanguage, CodeScanner, language_profiles::NON_MOTH_OPERATOR_BYTES,
 };
 use crate::compiler_frontend::builtins::record_types::is_reserved_builtin_symbol;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::IO_NAMESPACE_NAME;
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::identifier_policy::is_uppercase_with_underscores_name;
@@ -19,34 +19,16 @@ use moth_lexical::identifier::is_identifier_continue;
 use moth_lexical::numeric::decimal::NumberScale;
 use moth_lexical::words::{SourceWordClass, classify_source_word};
 
-/// Contract-list kind for the Moth heuristic.
+/// Context for a generic bound list or a single execution constraint.
 ///
-/// WHAT: distinguishes trait conformance lists (`must`, `must not`) from
-///       generic-bound lists after `is` inside a generic declaration.
-/// WHY: commas continue conformance lists but end a generic bound list so the
-///      next identifier can be a new generic parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ContractListKind {
-    Conformance,
-    GenericBound,
-}
-
-/// Bounded contract-list state for the Moth heuristic.
-///
-/// WHAT: remembers whether the next trait-shaped identifier is a contract
-///       name and which kind of list expects it. An expectation
-///       armed by a conformance comma survives a newline; every other
-///       expectation dies at declaration boundaries.
-/// WHY: casing alone must never decide the Contract role, so the scanner
-///      needs a tiny expectation that structural boundaries reset.
+/// `and` continues a bound list. Commas and newlines end both expectations,
+/// so an uppercase name on its own does not pick up the Contract role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContractState {
     None,
-    ExpectName {
-        kind: ContractListKind,
-        continued_after_comma: bool,
-    },
-    AfterName(ContractListKind),
+    ExpectBound,
+    AfterBound,
+    ExpectExecutionConstraint,
 }
 
 /// Bounded presentation state for one delimiter-free source dependency clause.
@@ -259,7 +241,6 @@ impl<'source> CodeScanner<'source> {
                 SourceWordClass::BuiltinType => CodeHighlightRole::Type,
             };
 
-            // Word-level contract-list transitions.
             match word {
                 "case" | "when" | "into" => self.reset_declaration_context(),
                 "type" => {
@@ -268,40 +249,17 @@ impl<'source> CodeScanner<'source> {
                 }
                 "must" => {
                     self.generic_declaration = false;
-                    self.contract_state = ContractState::ExpectName {
-                        kind: ContractListKind::Conformance,
-                        continued_after_comma: false,
-                    };
+                    self.contract_state = ContractState::ExpectExecutionConstraint;
                 }
-                "not"
-                    if matches!(
-                        self.contract_state,
-                        ContractState::ExpectName {
-                            kind: ContractListKind::Conformance,
-                            ..
-                        }
-                    ) => {}
                 "is" => {
                     self.contract_state = if self.generic_declaration {
-                        ContractState::ExpectName {
-                            kind: ContractListKind::GenericBound,
-                            continued_after_comma: false,
-                        }
+                        ContractState::ExpectBound
                     } else {
                         ContractState::None
                     };
                 }
-                "and" if matches!(self.contract_state, ContractState::AfterName(_)) => {
-                    let ContractState::AfterName(kind) = self.contract_state else {
-                        crate::compiler_bug!(
-                            CompilerStage::ProjectBuildAssembly,
-                            "\"and\" arm guard matched AfterName; contract_state unchanged since"
-                        );
-                    };
-                    self.contract_state = ContractState::ExpectName {
-                        kind,
-                        continued_after_comma: false,
-                    };
+                "and" if self.contract_state == ContractState::AfterBound => {
+                    self.contract_state = ContractState::ExpectBound;
                 }
                 _ => self.contract_state = ContractState::None,
             }
@@ -324,20 +282,25 @@ impl<'source> CodeScanner<'source> {
             return Some(CodeHighlightRole::Type);
         }
 
-        // Trait highlighting is contextual; casing alone does not make a contract.
-        if is_uppercase_with_underscores_name(word) {
-            let in_contract_context = self.contract_state != ContractState::None
-                || self.source[next..]
-                    .strip_prefix('=')
-                    .is_some_and(|rhs| rhs.trim_start().starts_with('{'));
-            if in_contract_context {
-                let kind = match self.contract_state {
-                    ContractState::ExpectName { kind, .. } | ContractState::AfterName(kind) => kind,
-                    // A trait declaration starts with `NAME = {`.
-                    ContractState::None => ContractListKind::Conformance,
-                };
-                self.contract_state = ContractState::AfterName(kind);
+        if self.contract_state == ContractState::ExpectExecutionConstraint
+            && ExecutionConstraint::from_name(word).is_some()
+        {
+            self.contract_state = ContractState::None;
+            return Some(CodeHighlightRole::Contract);
+        }
 
+        if is_uppercase_with_underscores_name(word) {
+            if self.contract_state == ContractState::ExpectBound {
+                self.contract_state = ContractState::AfterBound;
+                return Some(CodeHighlightRole::Contract);
+            }
+
+            // A trait declaration starts with `NAME = {`.
+            if self.source[next..]
+                .strip_prefix('=')
+                .is_some_and(|rhs| rhs.trim_start().starts_with('{'))
+            {
+                self.contract_state = ContractState::None;
                 return Some(CodeHighlightRole::Contract);
             }
         }
@@ -362,47 +325,21 @@ impl<'source> CodeScanner<'source> {
         .then_some(CodeHighlightRole::Function)
     }
 
-    /// Resets contract-list and generic-declaration context at structural
+    /// Resets bound-list and generic-declaration context at structural
     /// boundaries so later source cannot inherit stale expectations.
     pub(super) fn reset_declaration_context(&mut self) {
         self.contract_state = ContractState::None;
         self.generic_declaration = false;
     }
 
-    /// Resets declaration context at a newline, preserving only a conformance
-    /// continuation that a comma explicitly armed.
-    ///
-    /// WHY: `Label must FIRST,\n SECOND` stays one conformance list, while an
-    ///      ordinary newline ends every declaration expectation.
+    /// Ends declaration context at a newline, while a dependency selection list
+    /// that expects another name continues.
     pub(super) fn reset_after_newline(&mut self) {
-        self.generic_declaration = false;
-
-        if !matches!(
-            self.contract_state,
-            ContractState::ExpectName {
-                kind: ContractListKind::Conformance,
-                continued_after_comma: true,
-            }
-        ) {
-            self.contract_state = ContractState::None;
-        }
+        self.reset_declaration_context();
 
         if self.dependency_state != DependencyHighlightState::ExpectSelection {
             self.dependency_state = DependencyHighlightState::None;
         }
-    }
-
-    /// Continues a conformance list after a comma or ends a generic bound list
-    /// so the next word can be a new generic parameter.
-    pub(super) fn transition_after_comma(&mut self) {
-        self.contract_state = match self.contract_state {
-            ContractState::AfterName(ContractListKind::Conformance) => ContractState::ExpectName {
-                kind: ContractListKind::Conformance,
-                continued_after_comma: true,
-            },
-            ContractState::AfterName(ContractListKind::GenericBound) => ContractState::None,
-            _ => self.contract_state,
-        };
     }
 
     fn dependency_word_role(&mut self, word: &str) -> Option<CodeHighlightRole> {

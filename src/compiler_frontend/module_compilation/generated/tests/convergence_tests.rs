@@ -9,6 +9,8 @@ use crate::compiler_frontend::analysis::borrow_checker::{
     summarize_call_allocations_with_projection,
 };
 use crate::compiler_frontend::ast::generic_functions::registered_type_projection;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastTarget;
+use crate::compiler_frontend::builtins::casts::traits::CoreCastTrait;
 use crate::compiler_frontend::builtins::error_codes::BuiltinErrorCode;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
@@ -17,6 +19,9 @@ use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationR
 use crate::compiler_frontend::compiler_messages::diagnostic_bag::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::InvalidFallibleHandlingView;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
+    InvalidTraitConformanceShape, InvalidTraitConformanceView,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     InvalidMutableAccessView, ReadOnlyAccess, SharedMutableConflictView, TypeMismatchView,
     type_mismatch,
@@ -27,6 +32,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLab
 use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext;
+use crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_view;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, DiagnosticSeverity, InvalidMutableAccessReason, TypeMismatchContext,
 };
@@ -1834,13 +1840,18 @@ fn omitted_assertion_calls_use_existing_generated_reverse_dependencies() {
     let base_links = link_facts_for_calls(vec![]);
     let private_identities = FxHashSet::from_iter([private.clone()]);
     let public_origins = FxHashSet::default();
-    let model = ConvergenceModel::for_active_transaction(
-        &base,
+    let mut model = ConvergenceModel::from_link_facts_for_base_callees(
         &base_links,
-        &transaction,
+        transaction.completed_link_facts(),
         &public_origins,
         &private_identities,
     );
+    assert!(model.include_failure_dependencies(
+        &base,
+        &transaction,
+        &public_origins,
+        &private_identities,
+    ));
     assert_eq!(
         model.callers(ConvergenceNodeId(0)),
         Some(&[ConvergenceNodeId(1)][..])
@@ -2484,7 +2495,7 @@ fn reachable_generated_sidecars_follow_final_live_call_edges() {
         transaction.complete(request_id, summary(), sidecar, Default::default());
     }
 
-    let reachable = reachable_generated_sidecars(&base_facts, &transaction);
+    let reachable = reachable_generated_sidecars(&base_facts, &transaction, None, |_| &[]).all;
     assert_eq!(
         reachable,
         FxHashSet::from_iter([alpha.clone(), beta.clone()])
@@ -3402,6 +3413,596 @@ $runtime
         "the materialised statement keeps its own constraint: {:?}",
         facts.constraint.boundaries
     );
+}
+
+const CONVERSION_EFFECT_SOURCE: &str = "
+Box type Item = (item Item, factor I32)
+
+compute type Selected {item Selected, factor I32 -> Selected:
+    if factor * 2 is 0 { return item }
+    return item
+}
+
+to_string type Item {this Box of Item -> Item:
+    return compute(this.item, this.factor)
+}
+";
+
+#[test]
+fn selected_generic_guarantee_checks_uninvoked_methods_without_publishing_proof_code() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (body, invoke, reject) in [
+        ("", false, false),
+        ("assert(amount > 0)", false, true),
+        ("", true, false),
+    ] {
+        let result = if invoke { "item.read()" } else { "42" };
+        let source = format!(
+            r#"
+READS = {{
+    read {{must NOT_FAIL, This -> I32}},
+}}
+Box type Item = (label Item, value I32)
+helper type Item {{label Item, amount I32 -> I32:
+    {body}
+    return amount
+}}
+read type Item {{this Box of Item -> I32:
+    return helper(this.label, this.value)
+}}
+inspect type Item is READS {{item Item -> I32:
+    return {result}
+}}
+answer = inspect(Box("local", 7))
+"#
+        );
+        let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+        match outcome {
+            CompilationOutcome::Success { value, .. } => {
+                assert!(
+                    !reject,
+                    "the uncalled method's nested trap still violates its limit"
+                );
+                let mut names = value
+                    .project
+                    .generated
+                    .sidecars()
+                    .map(|body| body.identity.declaration().defining_name())
+                    .collect::<Vec<_>>();
+                let mut expected = vec!["inspect"];
+                if invoke {
+                    expected.extend(["read", "helper"]);
+                }
+                names.sort_unstable();
+                expected.sort_unstable();
+                assert_eq!(names, expected, "only actual calls may publish code");
+            }
+            CompilationOutcome::Diagnosed(reports) => {
+                assert!(reject, "valid selected method: {reports:?}");
+                assert_eq!(reports.counts().errors, 1);
+                let (_, diagnostic) = reports
+                    .iter_severity(DiagnosticSeverity::Error)
+                    .next()
+                    .unwrap();
+                assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0091");
+                assert_eq!(
+                    diagnostic.reason_key(),
+                    Some("invalid_source_constraint.trap_assertion")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn generic_method_proof_recursion_rejects_growth_without_linking_proof_cycles() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (receiver, second_consumer, expected_consumers) in [
+        ("wrap(this)", "", None),
+        ("this", "", Some(1)),
+        ("wrap(true)", "", Some(1)),
+        ("wrap(wrap(true))", "", Some(1)),
+        ("wrap(wrap(\"fixed\"))", "", Some(1)),
+        ("this", "second = inspect(Box(true, 9))", Some(2)),
+    ] {
+        let source = format!(
+            r#"
+READS = {{
+    read {{must NOT_FAIL, This -> I32}},
+}}
+Box type Item = (label Item, number I32)
+
+wrap type Item {{
+    label Item -> Box of Item
+:
+    return Box(label, 7)
+}}
+
+read type Item {{
+    this Box of Item -> I32
+:
+    next = {receiver}
+    return inspect(next)
+}}
+
+inspect type Item is READS {{
+    item Item -> I32
+:
+    return 42
+}}
+
+answer = inspect(Box("local", 7))
+{second_consumer}
+"#
+        );
+        let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+        match outcome {
+            CompilationOutcome::Success { value, .. } => {
+                let expected_consumers = expected_consumers
+                    .expect("an expanding chain of uncalled read proofs must be diagnosed");
+                let names = value
+                    .project
+                    .generated
+                    .sidecars()
+                    .map(|sidecar| sidecar.identity.declaration().defining_name())
+                    .collect::<Vec<_>>();
+                assert_eq!(names, vec!["inspect"; expected_consumers]);
+            }
+            CompilationOutcome::Diagnosed(reports) => {
+                assert!(
+                    expected_consumers.is_none(),
+                    "bounded proof with receiver {receiver}: {reports:?}"
+                );
+                assert_eq!(reports.counts().errors, 1);
+                let (_, diagnostic) = reports
+                    .iter_severity(DiagnosticSeverity::Error)
+                    .next()
+                    .expect("one recursion diagnosis");
+                assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0057");
+                assert_eq!(
+                    diagnostic.reason_key(),
+                    Some("invalid_generic_instantiation.recursive_function_instantiation")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn method_proof_growth_tracks_nested_substitutions_and_finite_slot_shifts() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let inspect = r#"
+READS = { read {must NOT_FAIL, This -> I32}, }
+inspect type Value is READS {value Value -> I32:
+    return 42
+}
+Wrap type Value = (value Value)
+"#;
+    let finite_proofs = format!(
+        r#"{inspect}
+Pair type Left, Right = (left Left, right Right)
+read type Left, Right {{this Pair of Left, Right -> I32:
+    first = Wrap(this.right)
+    second = Wrap("fixed")
+    return inspect(Pair(first, second))
+}}
+answer = inspect(Pair("left", "right"))
+"#
+    );
+    // Each step belongs to its receiver's declaring file. All calls use the same
+    // relay declaration, so growth must distinguish the actual dispatch paths.
+    let flow = r#"
+STEPS = {step {This -> I32}, }
+Wrap type Value = (value Value)
+relay type Value is STEPS {value Value -> I32:
+    return value.step()
+}
+"#;
+    let check = r#"
+@flow STEPS, relay, Wrap
+READS = { read {must NOT_FAIL, This -> I32}, }
+Box type Item = (item Item)
+inspect type Value is READS {value Value -> I32:
+    return 42
+}
+read type Item is STEPS {this Box of Item -> I32:
+    return relay(this.item)
+}
+"#;
+    let finite_calls = format!("@first First\n{check}\nanswer = inspect(Box(First(\"start\")))\n");
+    let distinct = [
+        ("flow.moth", flow),
+        (
+            "first.moth",
+            r#"@flow relay, Wrap
+@second Second
+First type Value = (value Value)
+step type Value {this First of Value -> I32:
+    return relay(Second(Wrap(this.value)))
+}
+"#,
+        ),
+        (
+            "second.moth",
+            r#"@flow relay, Wrap
+@third Third
+Second type Value = (value Value)
+step type Value {this Second of Value -> I32:
+    return relay(Third(Wrap(this.value)))
+}
+"#,
+        ),
+        (
+            "third.moth",
+            r#"Third type Value = (value Value)
+step type Value {this Third of Value -> I32:
+    return 7
+}
+"#,
+        ),
+    ];
+    // Packet repeats its payload in three type slots, so relay's one type argument grows
+    // over several identical cycles even as Node.step consumes the finite chain.
+    let finite_cycle = format!(
+        r#"@node Node
+@done Done
+{check}
+second = Wrap(Wrap(2))
+third = Wrap(Wrap(Wrap(second)))
+fourth = Wrap(Wrap(Wrap(Wrap(third))))
+tail = Node(Done(7), fourth)
+chain = Node(Node(Node(tail, third), second), 1)
+answer = inspect(Box(chain))
+"#
+    );
+    let cycle = [
+        ("flow.moth", flow),
+        (
+            "node.moth",
+            r#"@flow STEPS, relay
+@packet Packet
+Node type Next, Value = (next Next, payload Value)
+step type Next is STEPS, Value {this Node of Next, Value -> I32:
+    return relay(Packet(this.next, this.payload, this.payload, this.payload))
+}
+"#,
+        ),
+        (
+            "packet.moth",
+            r#"@flow STEPS
+Packet type Next, First, Second, Third = (next Next, first First, second Second, third Third)
+step type Next is STEPS, First, Second, Third {this Packet of Next, First, Second, Third -> I32:
+    return this.next.step()
+}
+"#,
+        ),
+        (
+            "done.moth",
+            r#"Done = (number I32)
+step {this Done -> I32:
+    return this.number
+}
+"#,
+        ),
+    ];
+    for (source, files, description) in [
+        (finite_proofs, &[][..], "two parameter shifts"),
+        (
+            finite_calls,
+            &distinct[..],
+            "a finite sequence of executable methods",
+        ),
+        (
+            finite_cycle,
+            &cycle[..],
+            "consuming a finite input along a repeated dispatch cycle",
+        ),
+    ] {
+        let (outcome, _) = compile_owned_service_fixture(&source, files.is_empty(), files);
+        let value = match outcome {
+            CompilationOutcome::Success { value, .. } => value,
+            CompilationOutcome::Diagnosed(reports) => {
+                panic!("the substitutions settle after {description}: {reports:?}")
+            }
+        };
+        assert_eq!(
+            value
+                .project
+                .generated
+                .sidecars()
+                .map(|item| item.identity.declaration().defining_name())
+                .collect::<Vec<_>>(),
+            ["inspect"]
+        );
+    }
+
+    let expanding = format!(
+        r#"{inspect}
+STEPS = {{ step {{This -> I32}}, }}
+Shape type Value = (value Value)
+Box type Item = (item Item)
+read type Item is STEPS {{this Box of Item -> I32:
+    return this.item.step()
+}}
+step type Value {{this Shape of Value -> I32:
+    wrapped = Wrap(this.value)
+    nested = Shape(wrapped)
+    return inspect(Box(nested))
+}}
+answer = inspect(Box(Shape("start")))
+"#
+    );
+    let (outcome, _) = compile_owned_service_fixture(&expanding, true, &[]);
+    let CompilationOutcome::Diagnosed(reports) = outcome else {
+        panic!("growth inside Shape must be rejected")
+    };
+    let (_, diagnostic) = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .next()
+        .unwrap();
+    assert_eq!(
+        diagnostic.reason_key(),
+        Some("invalid_generic_instantiation.recursive_function_instantiation"),
+        "{reports:?}"
+    );
+}
+
+#[test]
+fn conversion_effect_uses_the_emitted_signature_and_settled_nested_call() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let source = format!(
+        r#"{CONVERSION_EFFECT_SOURCE}
+box Box of String = Box("label", 1)
+number_box Box of I32 = Box(3, 1)
+number = number_box.to_string()
+"#
+    );
+    let (dormant, _) = compile_owned_service_fixture(&source, true, &[]);
+    let CompilationOutcome::Success {
+        value: frontend, ..
+    } = dormant
+    else {
+        panic!("the String application is dormant and the selected I32 method is not a conversion");
+    };
+    let mut emitted = frontend
+        .project
+        .generated
+        .sidecars()
+        .filter(|sidecar| sidecar.identity.declaration().defining_name() == "to_string");
+    let called = emitted
+        .next()
+        .expect("the ordinary I32 method must be emitted");
+    assert_eq!(
+        called.identity.type_arguments(),
+        &[CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::FixedScalar(FixedScalar::I32),
+        )]
+    );
+    assert!(
+        emitted.next().is_none(),
+        "the unused String application must not generate a conversion"
+    );
+
+    for demand in [
+        "converted = box.to_string()",
+        "render type Value is CASTABLE_TO_STRING {value Value -> String:
+    return cast value
+}
+converted = render(box)",
+    ] {
+        let active = format!("{source}{demand}\n");
+        let (outcome, _) = compile_owned_service_fixture(&active, true, &[]);
+        let CompilationOutcome::Diagnosed(reports) = outcome else {
+            panic!("the exact conversion must reject the escaping failure of its generated callee");
+        };
+        assert_eq!(reports.counts().errors, 1);
+        let (report, view) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .expect("one diagnosed conversion");
+        assert_eq!(view.descriptor().code, "MOTH-RULE-0073");
+        assert_eq!(
+            view.reason_key(),
+            Some("invalid_trait_conformance.inferred_failure_in_infallible_cast")
+        );
+        let facts = view
+            .family_view::<InvalidTraitConformanceView>()
+            .expect("conversion effect carries its concrete source and target");
+        let InvalidTraitConformanceShape::InferredFailureInInfallibleCast {
+            receiver_type,
+            target: BuiltinCastTarget::String,
+        } = facts.shape
+        else {
+            panic!("unexpected conversion effect facts: {:?}", facts.shape);
+        };
+        assert!(matches!(
+            view.primary_label_message(),
+            Some(DurableLabelMessage::ConversionMethod {
+                method: CoreCastTrait::CastableToString,
+                receiver_type: Some(label_receiver),
+            }) if label_receiver == receiver_type
+        ));
+        let context = DiagnosticRenderContext::for_report(report);
+        assert!(format_terse_diagnostic_view(view, context).ends_with(
+            "Box of String.to_string can fail, but conversion to String must always succeed"
+        ));
+        assert_eq!(
+            context
+                .site_position(view.primary_site())
+                .map(|site| site.line),
+            Some("to_string type Item {this Box of Item -> Item:"),
+            "the primary label names the authored generic signature"
+        );
+        let mut labels = view.durable_labels();
+        let call = labels
+            .next()
+            .expect("the nested generated call is the witness");
+        assert!(matches!(
+            call.message,
+            DurableLabelMessage::BuiltinFailureCall
+        ));
+        assert_eq!(
+            context.site_position(call.site).map(|site| site.line),
+            Some("    return compute(this.item, this.factor)"),
+            "the escaping operation is attributed to the call in the conversion body"
+        );
+        assert!(labels.next().is_none());
+    }
+}
+
+#[test]
+fn generic_proofs_follow_live_consumers_in_late_handlers() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for fallback in ["inspect(boxed)", "read_match({: return inspect(boxed) })"] {
+        for (operation, live) in [("", false), ("if factor * 2 is 0 {return value}", true)] {
+            let source = format!(
+                r#"
+READS = {{ read {{must NOT_FAIL, This -> I32}}, }}
+Box type Item = (label Item, number I32)
+read type Item {{this Box of Item -> I32:
+    assert(this.number > 0)
+    return this.number
+}}
+inspect type Value is READS {{item Value -> Bool:
+    return true
+}}
+calm type Value {{value Value, factor I32 -> Value:
+    {operation}
+    return value
+}}
+read_match {{predicate {{-> Bool}} -> Bool:
+    return predicate()
+}}
+compare type Marker {{marker Marker, boxed Box of String, left I32, right I32 -> Bool:
+    return calm(left, left) < calm(right, right) catch {{
+        then {fallback}
+    }}
+}}
+ordered = compare(true, Box("label",1),1,2)
+"#
+            );
+            let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+            match outcome {
+                CompilationOutcome::Success { value, .. } => {
+                    assert!(
+                        !live,
+                        "a live bounded consumer must prove the unused method"
+                    );
+                    assert!(!value.project.generated.sidecars().any(|sidecar| matches!(
+                        sidecar.identity.declaration().defining_name(),
+                        "inspect" | "read"
+                    )));
+                }
+                CompilationOutcome::Diagnosed(reports) => {
+                    assert!(live, "closed fallback {fallback}: {reports:?}");
+                    let (_, diagnostic) = reports
+                        .iter_severity(DiagnosticSeverity::Error)
+                        .next()
+                        .unwrap();
+                    assert_eq!(
+                        diagnostic.reason_key(),
+                        Some("invalid_source_constraint.trap_assertion"),
+                        "{reports:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generic_conversion_effect_requires_an_executable_catch_fallback() {
+    let _guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (fallback_kind, fallback) in [
+        ("direct", r#"        then boxed.to_string() is "label""#),
+        (
+            "callback",
+            r#"        matched = read_match({:
+            converted = boxed.to_string()
+            return converted is "label"
+        })
+        then matched"#,
+        ),
+    ] {
+        let valid = CONVERSION_EFFECT_SOURCE.replace("if factor * 2 is 0 { return item }", "");
+        let opens = "    if factor * 2 is 0 { return value }\n";
+        for (calm_check, conversion, reject) in [
+            ("", CONVERSION_EFFECT_SOURCE, false),
+            (opens, CONVERSION_EFFECT_SOURCE, true),
+            (opens, valid.as_str(), false),
+        ] {
+            let source = format!(
+                r#"{conversion}
+calm type Value {{
+    value Value, factor I32 -> Value
+:
+{calm_check}    return value
+}}
+
+read_match {{
+    predicate {{-> Bool}} -> Bool
+:
+    return predicate()
+}}
+
+compare type Marker {{
+    marker Marker, boxed Box of String, left I32, right I32 -> Bool
+:
+    return calm(left, left) < calm(right, right) catch {{
+{fallback}
+    }}
+}}
+
+box Box of String = Box("label", 1)
+ordered = compare(true, box, 1, 2)
+"#
+            );
+            let (outcome, _) = compile_owned_service_fixture(&source, true, &[]);
+            match (reject, outcome) {
+                (true, CompilationOutcome::Diagnosed(reports)) => {
+                    assert_eq!(reports.counts().errors, 1, "{fallback_kind}: {reports:?}");
+                    let (_, diagnostic) = reports
+                        .iter_severity(DiagnosticSeverity::Error)
+                        .next()
+                        .expect("the conversion failure should be diagnosed");
+                    assert_eq!(
+                        diagnostic.descriptor().code,
+                        "MOTH-RULE-0073",
+                        "{fallback_kind}: {reports:?}"
+                    );
+                    assert_eq!(
+                        diagnostic.reason_key(),
+                        Some("invalid_trait_conformance.inferred_failure_in_infallible_cast"),
+                        "{fallback_kind}"
+                    );
+                }
+                (
+                    false,
+                    CompilationOutcome::Success {
+                        value: frontend, ..
+                    },
+                ) => {
+                    let sidecar_names = frontend
+                        .project
+                        .generated
+                        .sidecars()
+                        .map(|sidecar| sidecar.identity.declaration().defining_name())
+                        .collect::<FxHashSet<_>>();
+                    let mut expected = FxHashSet::from_iter(["calm", "compare"]);
+                    if !calm_check.is_empty() {
+                        expected.extend(["to_string", "compute"]);
+                    }
+                    assert_eq!(sidecar_names, expected, "{fallback_kind}");
+                }
+                (true, CompilationOutcome::Success { .. }) => {
+                    panic!("the reachable {fallback_kind} fallback must reject the conversion");
+                }
+                (false, CompilationOutcome::Diagnosed(reports)) => {
+                    panic!("the valid {fallback_kind} fallback must compile: {reports:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -25,12 +25,33 @@ pub(crate) enum TraitVisibility {
     Core,
 }
 
-/// Resolved method requirement inside a trait declaration.
+/// Resolved member requirement inside a trait declaration.
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Complete requirement facts are retained for diagnostics and static bounds.
+
 pub(crate) struct ResolvedTraitRequirement {
     pub(crate) id: TraitRequirementId,
     pub(crate) name: StringId,
+    pub(crate) span: Option<SourceSpan>,
+    pub(crate) kind: TraitRequirementKind,
+}
+
+impl ResolvedTraitRequirement {
+    pub(crate) fn method(&self) -> Option<&TraitMethodRequirement> {
+        match &self.kind {
+            TraitRequirementKind::Field(_) => None,
+            TraitRequirementKind::Method(method) => Some(method),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum TraitRequirementKind {
+    Field(TypeId),
+    Method(TraitMethodRequirement),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TraitMethodRequirement {
     pub(crate) receiver: TraitReceiverRequirement,
     /// The parameters after the receiver. Defaults on a callback's inputs mean nothing here,
     /// because only the selected method invokes the callback.
@@ -43,7 +64,6 @@ pub(crate) struct ResolvedTraitRequirement {
     ///
     /// A guarantee stated at both levels keeps the requirement's own site.
     pub(crate) constraint_sites: RequiredConstraints,
-    pub(crate) span: Option<SourceSpan>,
 }
 
 /// Required receiver access for a trait method.
@@ -55,7 +75,7 @@ pub(crate) enum TraitReceiverRequirement {
 
 /// Complete resolved trait definition.
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Complete trait facts are retained for conformance and static bounds.
+
 pub(crate) struct ResolvedTraitDefinition {
     pub(crate) id: TraitId,
     pub(crate) name: StringId,

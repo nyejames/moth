@@ -364,16 +364,6 @@ fn register_header_symbol(
             );
             module_symbols.trait_paths.insert(header.declaration_path);
         }
-
-        HeaderKind::TraitConformance { .. } => {
-            // Conformance declarations are compile-time metadata. They do not introduce a new
-            // dependency-bindable symbol; AST validates and indexes evidence later.
-        }
-
-        HeaderKind::TraitIncompatibility { .. } => {
-            // Incompatibility declarations are compile-time metadata. They do not introduce a new
-            // dependency-bindable symbol; AST validates and records the relation after trait registration.
-        }
     }
 }
 

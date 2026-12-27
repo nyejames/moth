@@ -1,0 +1,9 @@
+@provider Card, HEADING
+
+exact_caption type Item is HEADING {
+    must NOT_USE_FAST_MATH,
+    item Item -> String
+:
+    card Card of Item = Card(item)
+    return cast card
+}

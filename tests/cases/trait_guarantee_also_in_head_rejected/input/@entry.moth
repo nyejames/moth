@@ -15,6 +15,8 @@ read {
     return this.left // this.right
 }
 
-Pair must READS
+select_pair type Item is READS {item Item -> I32: return 42}
+
+result = select_pair(Pair(1, 2))
 
 io.line("unused")

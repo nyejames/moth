@@ -1,4 +1,4 @@
-[$code "moth":value = [42]]
+[$code "moth":value = [42].length() + [1 -> 2].length()]
 [$code "html":<em data-value="[literal]">café&amp;tea</em>]
 [$code "markdown":
 ## Guest heading

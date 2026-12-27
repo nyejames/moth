@@ -76,9 +76,14 @@ impl ModuleMaterialisationContext {
                     }),
                 },
                 generic_parameters: Box::new([]),
+                conversion_probes: Box::new([]),
                 visibility: StableFileVisibility::default(),
                 declarations: Box::new([]),
+                unnamed_receiver_roots: Box::new([]),
+                receiver_summary_origins: Box::new([]),
                 local_declarations: Box::new([]),
+                private_trait_rows: Box::new([]),
+                evidence_rows: Box::new([]),
                 const_callable_rows: Box::new([]),
                 callables: Box::new([]),
                 nominals: Box::new([]),
@@ -87,7 +92,7 @@ impl ModuleMaterialisationContext {
             .collect::<Box<[_]>>();
         Self {
             declaration_closure: Box::new([]),
-            evidence: Box::new([]),
+
             concrete_call_summaries: Box::new([]),
             ordered_call_descriptors: FxHashMap::default(),
             semantic_closure: StableSemanticClosure::default(),

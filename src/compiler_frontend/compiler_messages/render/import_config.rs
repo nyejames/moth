@@ -50,12 +50,6 @@ pub(crate) fn invalid_config_message(
         InvalidConfigReason::TraitDeclarationUnsupported => {
             "`@config.moth` does not support trait declarations. Use ordinary source files for trait contracts.".to_owned()
         }
-        InvalidConfigReason::TraitConformanceUnsupported => {
-            "`@config.moth` does not support trait conformance declarations. Use ordinary source files for reusable trait evidence.".to_owned()
-        }
-        InvalidConfigReason::TraitIncompatibilityUnsupported => {
-            "`@config.moth` does not support trait incompatibility declarations. Use ordinary source files for trait metadata.".to_owned()
-        }
         InvalidConfigReason::NamedTypeUnsupported => {
             "`@config.moth` cannot project named Custom Types or type aliases as folded values. Declare anonymous constant helpers first, then reference them by name.".to_owned()
         }

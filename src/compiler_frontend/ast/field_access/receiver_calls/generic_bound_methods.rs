@@ -1,188 +1,201 @@
-//! Static generic-bound receiver method dispatch.
+//! Selects a symbolic receiver method's declared contract and replays it during materialisation.
 //!
-//! WHAT: discovers generic parameter IDs that could carry trait bounds, looks up
-//!       matching requirement candidates, resolves bound evidence, and reports
-//!       ambiguity.
-//! WHY: generic-bound dispatch is a separate semantic path from concrete source
-//!      methods; isolating it keeps the bound-lookup complexity in one place.
+//! Only the template selects a requirement. Replay uses its declaration-relative slots, since
+//! different generic parameters may become the same concrete type and implementation names may
+//! differ from the requirement's names.
 
 use super::shared::{
-    TraitSurfaceReceiverMethod, method_path_from_evidence, requirement_receiver_is_mutable,
-    signature_from_trait_requirement,
+    TraitSurfaceMethodOrigin, TraitSurfaceReceiverMethod, method_path_from_evidence,
+    requirement_receiver_is_mutable, signature_from_trait_requirement,
 };
 use crate::compiler_frontend::ast::ScopeContext;
-use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
-use crate::compiler_frontend::ast::expressions::expression_store::{
-    AstExpressionBuilder, ExpressionOperationView,
-};
 use crate::compiler_frontend::ast::generic_bounds::{BoundEvidenceSelection, evidence_for_type};
+use crate::compiler_frontend::ast::generic_functions::construction_facts::BoundMethodSlot;
+use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::InvalidReceiverCallReason;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::{
+    calls_data, token_lexical,
+};
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidReceiverCallReason};
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
+use crate::compiler_frontend::datatypes::environment::{GenericParameterList, TypeEnvironment};
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
 };
-use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
+use crate::compiler_frontend::traits::environment::CoreTraitKind;
 use crate::compiler_frontend::traits::ids::TraitId;
-use rustc_hash::FxHashSet;
 
-struct GenericBoundRequirementCandidate<'a> {
+fn replayed_bound_method_slot(
+    scope_context: &ScopeContext,
+    member_span: Option<SourceSpan>,
+) -> Option<BoundMethodSlot> {
+    scope_context
+        .generic_construction
+        .as_ref()?
+        .retained_bound_method(member_span)
+}
+
+pub(in crate::compiler_frontend::ast::field_access) fn replays_bound_method(
+    scope_context: &ScopeContext,
+    member_span: Option<SourceSpan>,
+) -> bool {
+    replayed_bound_method_slot(scope_context, member_span).is_some()
+}
+
+fn lost_bound_method(message: &'static str) -> InfrastructureFailure {
+    InfrastructureFailure::internal(CompilerStage::GenericMaterialisation, message)
+}
+
+struct BoundMethodRequirement<'a> {
     trait_definition: &'a ResolvedTraitDefinition,
     requirement: &'a ResolvedTraitRequirement,
+    method: &'a TraitMethodRequirement,
 }
 
-pub(super) fn generic_parameter_id_for_receiver_type(
-    receiver_type_id: TypeId,
-    type_environment: &TypeEnvironment,
-) -> Option<GenericParameterId> {
-    match type_environment.get(receiver_type_id) {
-        Some(TypeDefinition::GenericParameter(parameter)) => Some(parameter.id),
-        _ => None,
-    }
-}
-
-fn generic_parameter_ids_for_concrete_receiver(
-    receiver_type_id: TypeId,
-    scope_context: &ScopeContext,
-) -> Vec<GenericParameterId> {
-    let Some(active_context) = scope_context.active_generic_type_context() else {
-        return Vec::new();
-    };
-    let Some(substitutions) = active_context.substitutions.as_ref() else {
-        return Vec::new();
-    };
-
-    substitutions
+fn requirement_for_name(
+    trait_definition: &ResolvedTraitDefinition,
+    name: StringId,
+) -> Option<BoundMethodRequirement<'_>> {
+    let requirement = trait_definition
+        .requirements
         .iter()
-        .filter_map(|(parameter_id, concrete_type_id)| {
-            (*concrete_type_id == receiver_type_id).then_some(*parameter_id)
-        })
-        .collect()
+        .find(|requirement| requirement.name == name)?;
+    Some(BoundMethodRequirement {
+        trait_definition,
+        requirement,
+        method: requirement.method()?,
+    })
 }
 
-pub(super) fn generic_parameter_id_for_receiver_reference(
-    receiver_node: &AstNode,
-    expression_builder: &AstExpressionBuilder,
-    scope_context: &ScopeContext,
-) -> Result<Option<GenericParameterId>, ExpressionParseError> {
-    let Some(active_context) = scope_context.active_generic_type_context() else {
-        return Ok(None);
-    };
-
-    let NodeKind::ExpressionStatement(expression) = &receiver_node.kind else {
-        return Ok(None);
-    };
-
-    let ExpressionOperationView::Reference(reference_path) =
-        expression_builder.view(*expression)?.operation()
-    else {
-        return Ok(None);
-    };
-
-    Ok(active_context
-        .source_parameter_by_rebased_path
-        .get(&reference_path)
-        .copied())
-}
-
-fn generic_bound_requirement_candidates<'a>(
-    parameter_ids: &[GenericParameterId],
+fn replayed_requirement<'a>(
+    scope_context: &'a ScopeContext,
+    parameters: &GenericParameterList,
+    slot: BoundMethodSlot,
     member_name: StringId,
+) -> Result<BoundMethodRequirement<'a>, InfrastructureFailure> {
+    parameters
+        .parameters
+        .get(slot.parameter)
+        .and_then(|parameter| parameter.trait_bounds.get(slot.bound))
+        .and_then(|trait_id| scope_context.trait_environment().get(*trait_id))
+        .and_then(|definition| requirement_for_name(definition, member_name))
+        .ok_or_else(|| lost_bound_method("Checked bound method lost its declared requirement"))
+}
+
+/// A concrete builtin replays the template's requirement names, not a builtin naming convention.
+pub(in crate::compiler_frontend::ast::field_access) fn replayed_bound_method_parameters<'a>(
     scope_context: &'a ScopeContext,
     type_environment: &TypeEnvironment,
-) -> Vec<GenericBoundRequirementCandidate<'a>> {
-    let mut candidates = Vec::new();
-    let mut seen_traits = FxHashSet::default();
-    let Some(active_context) = scope_context.active_generic_type_context() else {
-        return candidates;
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+) -> Result<Option<&'a [FunctionParameter]>, InfrastructureFailure> {
+    let Some(slot) = replayed_bound_method_slot(scope_context, member_span) else {
+        return Ok(None);
     };
+    let parameters = scope_context
+        .active_generic_type_context()
+        .and_then(|active| type_environment.generic_parameters(active.parameter_list_id))
+        .ok_or_else(|| lost_bound_method("Checked bound method lost its parameter list"))?;
+    let bound = replayed_requirement(scope_context, parameters, slot, member_name)?;
+    Ok(Some(&bound.method.parameters))
+}
 
-    for parameter_id in parameter_ids {
-        let Some(bounds) = active_context.declared_bounds(*parameter_id, type_environment) else {
+fn select_symbolic_requirement<'a>(
+    context: &'a ScopeContext,
+    bounds: &[TraitId],
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+) -> Result<Option<(BoundMethodRequirement<'a>, usize)>, ExpressionParseError> {
+    let invalid_call = |reason| {
+        calls_data::invalid_receiver_call(reason, None, Some(member_name), None, None, member_span)
+    };
+    let traits = context.trait_environment();
+    let mut selected = None;
+    let mut cast_only = false;
+    for (bound_slot, trait_id) in bounds.iter().copied().enumerate() {
+        if !context.trait_id_is_visible(trait_id) {
+            continue;
+        }
+        let Some(requirement) = traits
+            .get(trait_id)
+            .and_then(|definition| requirement_for_name(definition, member_name))
+        else {
             continue;
         };
-
-        for trait_id in bounds {
-            if !seen_traits.insert(*trait_id) || !scope_context.trait_id_is_visible(*trait_id) {
-                continue;
-            }
-
-            let Some(trait_definition) = scope_context.trait_environment().get(*trait_id) else {
-                continue;
-            };
-
-            for requirement in &trait_definition.requirements {
-                if requirement.name == member_name {
-                    candidates.push(GenericBoundRequirementCandidate {
-                        trait_definition,
-                        requirement,
-                    });
-                }
-            }
+        if matches!(
+            traits.core_trait_kind(trait_id),
+            Some(CoreTraitKind::Castable { .. })
+        ) {
+            cast_only = true;
+            continue;
         }
+        if selected.is_some() {
+            return Err(
+                invalid_call(InvalidReceiverCallReason::AmbiguousGenericBoundMethod).into(),
+            );
+        }
+        selected = Some((requirement, bound_slot));
     }
-
-    candidates
+    if selected.is_none() && cast_only {
+        return Err(invalid_call(InvalidReceiverCallReason::CoreCastBoundIsNotCallable).into());
+    }
+    Ok(selected)
 }
 
-/// Whether two requirements that one method satisfies also bind a call's arguments identically.
-///
-/// Conformance already fixes the access and types. Input names are free, and so is what a callback
-/// input asks of its closure.
-fn reads_calls_alike(
-    left: &ResolvedTraitRequirement,
-    right: &ResolvedTraitRequirement,
-    path_fork: &PathInternerFork,
-) -> bool {
-    left.parameters.len() == right.parameters.len()
-        && left
-            .parameters
-            .iter()
-            .zip(&right.parameters)
-            .all(|(left, right)| {
-                left.callback.is_none()
-                    && right.callback.is_none()
-                    && path_fork.component(left.id) == path_fork.component(right.id)
-            })
-}
-
-fn evidence_for_bound_method<'a>(
-    trait_id: TraitId,
-    receiver_type_id: TypeId,
-    scope_context: &'a ScopeContext,
+/// A retained postfix can know the exact substituted receiver before it has a value for it.
+pub(in crate::compiler_frontend::ast::field_access) fn replayed_bound_receiver_type(
+    scope_context: &ScopeContext,
+    member_span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
-) -> Option<&'a TraitEvidenceDefinition> {
+) -> Result<Option<TypeId>, InfrastructureFailure> {
+    let Some(slot) = replayed_bound_method_slot(scope_context, member_span) else {
+        return Ok(None);
+    };
+    let receiver = scope_context
+        .active_generic_type_context()
+        .and_then(|active| {
+            let parameter = type_environment
+                .generic_parameters(active.parameter_list_id)?
+                .parameters
+                .get(slot.parameter)?;
+            active.substitutions.as_ref()?.get(&parameter.id).copied()
+        })
+        .ok_or_else(|| lost_bound_method("Checked bound method lost its receiver substitution"))?;
+    Ok(Some(receiver))
+}
+
+fn selected_method_path(
+    scope_context: &ScopeContext,
+    type_environment: &TypeEnvironment,
+    receiver_type_id: TypeId,
+    trait_id: TraitId,
+    requirement: &ResolvedTraitRequirement,
+) -> Option<PathId> {
     let evidence_environment = scope_context.trait_evidence_environment();
-    match evidence_for_type(
+    let BoundEvidenceSelection::Registered(evidence_id) = evidence_for_type(
         receiver_type_id,
         trait_id,
         type_environment,
         scope_context.trait_environment(),
         evidence_environment,
-    ) {
-        Some(BoundEvidenceSelection::Registered(evidence_id)) => {
-            evidence_environment.get(evidence_id)
-        }
-        Some(BoundEvidenceSelection::BuiltinCastProof { .. }) | None => None,
-    }
+    )?
+    else {
+        return None;
+    };
+    method_path_from_evidence(evidence_environment.get(evidence_id)?, requirement)
 }
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "bound method lookup keeps the scope, receiver node and type, member identity and span, type environment, and mutable string/path state as separate borrows"
+    reason = "bound method lookup keeps the call site and mutable type, string and path owners separate"
 )]
 pub(super) fn lookup_generic_bound_receiver_method(
     scope_context: &ScopeContext,
-    receiver_node: &AstNode,
-    expression_builder: &AstExpressionBuilder,
     receiver_type_id: TypeId,
     member_name: StringId,
     member_span: Option<SourceSpan>,
@@ -190,117 +203,87 @@ pub(super) fn lookup_generic_bound_receiver_method(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> Result<Option<TraitSurfaceReceiverMethod>, ExpressionParseError> {
-    let mut parameter_ids = Vec::new();
-    let receiver_is_unresolved_generic = if let Some(parameter_id) =
-        generic_parameter_id_for_receiver_type(receiver_type_id, type_environment)
-    {
-        parameter_ids.push(parameter_id);
-        true
-    } else if let Some(parameter_id) = generic_parameter_id_for_receiver_reference(
-        receiver_node,
-        expression_builder,
-        scope_context,
-    )? {
-        parameter_ids.push(parameter_id);
-        false
-    } else {
-        parameter_ids.extend(generic_parameter_ids_for_concrete_receiver(
-            receiver_type_id,
-            scope_context,
-        ));
-        false
-    };
-
-    if parameter_ids.is_empty() {
+    let Some(active) = scope_context.active_generic_type_context() else {
         return Ok(None);
-    }
-
-    let candidates = generic_bound_requirement_candidates(
-        &parameter_ids,
-        member_name,
-        scope_context,
-        type_environment,
-    );
-    let ambiguous = || {
-        calls_data::invalid_receiver_call(
-            InvalidReceiverCallReason::AmbiguousGenericBoundMethod,
-            None,
-            Some(member_name),
-            None,
-            None,
-            member_span,
-        )
     };
-    let (candidate, method_path) = if receiver_is_unresolved_generic {
-        let candidate = match candidates.as_slice() {
-            [] => return Ok(None),
-            [candidate] => candidate,
-            _ => return Err(ambiguous().into()),
-        };
-        // Validation-only generic bodies have no concrete evidence method yet. The synthetic path
-        // is discarded with the validation AST nodes; concrete instances reparse the same call and
-        // select the evidence method below.
-        let method_path = path_fork
-            .try_intern_child(
-                candidate.trait_definition.canonical_path,
-                candidate.requirement.name,
-            )
-            .ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "path table exhausted while interning synthetic trait method",
-                )
-            })?;
-        (candidate, method_path)
+    let Some(parameters) = type_environment.generic_parameters(active.parameter_list_id) else {
+        return Ok(None);
+    };
+    let retained = replayed_bound_method_slot(scope_context, member_span);
+    let (bound, method_path, origin) = if let Some(slot) = retained {
+        let bound = replayed_requirement(scope_context, parameters, slot, member_name)?;
+        let method_path = selected_method_path(
+            scope_context,
+            type_environment,
+            receiver_type_id,
+            bound.trait_definition.id,
+            bound.requirement,
+        )
+        .ok_or_else(|| lost_bound_method("Checked bound method lost its selected callable"))?;
+        (
+            bound,
+            method_path,
+            TraitSurfaceMethodOrigin::ConcreteEvidence,
+        )
     } else {
-        // Two parameters can share one concrete type, whose single method of this name satisfies
-        // both bounds. The call follows the requirement's own contract, though, so either bound
-        // serves only when both read the call the same way.
-        let mut selected: Option<(&GenericBoundRequirementCandidate, PathId)> = None;
-        for candidate in &candidates {
-            let Some(method_path) = evidence_for_bound_method(
-                candidate.trait_definition.id,
-                receiver_type_id,
-                scope_context,
-                type_environment,
-            )
-            .and_then(|evidence| method_path_from_evidence(evidence, candidate.requirement)) else {
-                continue;
-            };
-            match &selected {
-                None => selected = Some((candidate, method_path)),
-                Some((first, _))
-                    if !reads_calls_alike(first.requirement, candidate.requirement, path_fork) =>
-                {
-                    return Err(ambiguous().into());
-                }
-                Some(_) => {}
-            }
-        }
-        let Some(selected) = selected else {
+        let Some(TypeDefinition::GenericParameter(parameter)) =
+            type_environment.get(receiver_type_id)
+        else {
             return Ok(None);
         };
-        selected
+        let Some((parameter_slot, parameter)) = parameters
+            .parameters
+            .iter()
+            .enumerate()
+            .find(|(_, candidate)| candidate.id == parameter.id)
+        else {
+            return Ok(None);
+        };
+        let Some((bound, bound_slot)) = select_symbolic_requirement(
+            scope_context,
+            &parameter.trait_bounds,
+            member_name,
+            member_span,
+        )?
+        else {
+            return Ok(None);
+        };
+        BoundMethodSlot {
+            parameter: parameter_slot,
+            bound: bound_slot,
+        }
+        .record(
+            scope_context,
+            member_span,
+            bound.trait_definition.id,
+            bound.requirement.id,
+        );
+        // Only a validation AST uses a symbolic path. Replay names the concrete callable.
+        let method_path = path_fork
+            .try_intern_child(
+                bound.trait_definition.canonical_path,
+                bound.requirement.name,
+            )
+            .ok_or_else(token_lexical::logical_path_capacity)?;
+        (
+            bound,
+            method_path,
+            TraitSurfaceMethodOrigin::DeclaredRequirement,
+        )
     };
-
     let signature = signature_from_trait_requirement(
         &method_path,
-        candidate.trait_definition,
-        candidate.requirement,
+        bound.trait_definition,
+        (bound.method, bound.requirement.span),
         receiver_type_id,
         type_environment,
         string_table,
         path_fork,
     )?;
-
     Ok(Some(TraitSurfaceReceiverMethod {
         method_path,
         signature,
-        receiver_mutable: requirement_receiver_is_mutable(candidate.requirement),
-        origin: if receiver_is_unresolved_generic {
-            super::shared::TraitSurfaceMethodOrigin::DeclaredRequirement
-        } else {
-            super::shared::TraitSurfaceMethodOrigin::ConcreteEvidence
-        },
+        receiver_mutable: requirement_receiver_is_mutable(bound.method),
+        origin,
     }))
 }

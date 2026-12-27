@@ -1,0 +1,2 @@
+$export
+@contract read_value as read_label

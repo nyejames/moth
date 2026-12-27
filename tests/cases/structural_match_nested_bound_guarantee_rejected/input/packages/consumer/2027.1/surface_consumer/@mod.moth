@@ -1,0 +1,9 @@
+$export
+DESCRIBES = {
+    describe {This -> String},
+}
+
+$export
+consume type T is DESCRIBES {item T -> String:
+    return item.describe()
+}

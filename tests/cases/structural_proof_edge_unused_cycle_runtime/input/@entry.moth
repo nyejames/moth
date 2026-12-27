@@ -1,0 +1,22 @@
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+Box type T = (item T)
+
+inspect type T is READS {
+    candidate T -> I32
+:
+    return 42
+}
+
+-- The call back to inspect repeats a proof demand, not an executable call cycle.
+read type T {
+    this Box of T -> I32
+:
+    return inspect(this)
+}
+
+boxed Box of I32 = Box(7)
+$runtime
+[:inspection=[inspect(boxed)]]

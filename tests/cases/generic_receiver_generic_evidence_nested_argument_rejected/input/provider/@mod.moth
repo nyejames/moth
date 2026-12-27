@@ -11,5 +11,3 @@ Box type T is DISPLAY_TEXT = (
 display type T is DISPLAY_TEXT {this Box of T  -> String:
     return "generic receiver evidence"
 }
-
-Box must DISPLAY_TEXT

@@ -1,17 +1,21 @@
-Widget must LOCAL_RENDER
+show type Item is LOCAL_RENDER {
+    item Item -> String
+:
+    return item.render()
+}
 
-render {this Widget  -> String:
+render {
+    this Widget -> String
+:
     return this.name
 }
 
 LOCAL_RENDER = {
-    render {This -> String}
+    render {This -> String},
 }
 
-Widget = (
-    name String,
-)
+Widget = (name String)
 
 widget = Widget("ordered")
 $runtime
-[:trait_conformance_order_independent_success [widget.render()]]
+[:trait_conformance_order_independent_success [show(widget)]]

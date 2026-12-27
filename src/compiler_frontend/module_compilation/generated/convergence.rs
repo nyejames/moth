@@ -15,6 +15,7 @@ mod allocation;
 
 use super::failure_validation::{FailureValidationInput, ModuleFailureValidation, capture_failure};
 use super::materialisation::SelectedGeneratedFailureFacts;
+use super::never_proofs::GeneratedNeverProofs;
 use crate::compiler_frontend::CompilerFrontend;
 use crate::compiler_frontend::analysis::borrow_checker::BorrowCheckReport;
 #[cfg(feature = "detailed_timers")]
@@ -36,13 +37,16 @@ use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticD
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     custom_catch_mixed_failure, invalid_fallible_handling,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_trait_conformance;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::infallible_conversion_failure;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, InvalidFallibleHandlingReason,
-    InvalidTraitConformanceReason, PreparedFailure,
+    PreparedFailure,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::execution_constraints::{
+    SelectedMethod, SelectedMethodConstraint, SelectedMethodConsumer,
+};
 use crate::compiler_frontend::external_packages::CallTarget;
 use crate::compiler_frontend::hir::constraint_verification::{
     ConstraintFailure, ConstraintModuleSite, ConstraintUniverse,
@@ -52,12 +56,13 @@ use crate::compiler_frontend::hir::failure_facts::{
     HirBuiltinFailureBoundary, HirBuiltinFailureContributor, HirBuiltinFailureSource,
     HirDeferredCustomCatchCheck, HirFunctionFailureFacts,
 };
+use crate::compiler_frontend::hir::functions::HirFunctionOrigin;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::private_failure_lane::{
     PrivateFailureLaneReceipt, install_private_failure_lanes,
 };
 use crate::compiler_frontend::hir::reachability::{
-    HirModuleLinkFacts, collect_module_function_link_facts,
+    HirModuleLinkFacts, PendingCatchEdges, collect_module_function_link_facts,
     collect_reachability_from_function_link_facts,
 };
 use crate::compiler_frontend::hir::statements::HirStatementKind;
@@ -93,9 +98,11 @@ use crate::compiler_frontend::module_compilation::stages::{
 };
 use crate::timed_stage_attributed;
 
-/// Authored obligations use the same convergence barrier as selected failure checks.
-pub(in crate::compiler_frontend::module_compilation) struct DeferredAuthoredFailureValidation<'a> {
-    pub(in crate::compiler_frontend::module_compilation) validation: ModuleFailureValidation,
+/// Validation roots retained until executable failure and closure reachability settle.
+pub(in crate::compiler_frontend::module_compilation) struct GeneratedValidation<'a> {
+    pub(in crate::compiler_frontend::module_compilation) validation:
+        Option<ModuleFailureValidation>,
+    pub(in crate::compiler_frontend::module_compilation) never_proofs: GeneratedNeverProofs,
     pub(in crate::compiler_frontend::module_compilation) selected: SelectedGeneratedFailureFacts,
     pub(in crate::compiler_frontend::module_compilation) requester:
         &'a ModuleMaterialisationPreparation,
@@ -159,28 +166,6 @@ impl ConvergenceModel {
             base_public_origins,
             Some(base_private_identities),
         )
-    }
-
-    fn for_active_transaction(
-        base: &HirModule,
-        base_link_facts: &HirModuleLinkFacts,
-        transaction: &GeneratedFunctionTransaction<'_>,
-        base_public_origins: &FxHashSet<OriginFunctionId>,
-        base_private_identities: &FxHashSet<ModulePrivateExecutableIdentity>,
-    ) -> Self {
-        let mut model = Self::from_link_facts_for_base_callees(
-            base_link_facts,
-            transaction.completed_link_facts(),
-            base_public_origins,
-            base_private_identities,
-        );
-        model.include_failure_dependencies(
-            base,
-            transaction,
-            base_public_origins,
-            base_private_identities,
-        );
-        model
     }
 
     fn build<'a>(
@@ -365,14 +350,21 @@ impl ConvergenceModel {
 
     /// Include failure dependencies not yet linked in the runtime CFG. In particular, the
     /// installer follows a newly routed catch immediately and needs current lane decisions for
-    /// any statement calls it encounters there.
+    /// any statement calls it encounters there. Return whether any non-executable edges were
+    /// added, so the next phase can discard them.
     fn include_failure_dependencies(
         &mut self,
         base: &HirModule,
         transaction: &GeneratedFunctionTransaction<'_>,
         base_public_origins: &FxHashSet<OriginFunctionId>,
         base_private_identities: &FxHashSet<ModulePrivateExecutableIdentity>,
-    ) {
+    ) -> bool {
+        let callee_count = |record: &ConvergenceNodeRecord| {
+            record.generated_callees.len()
+                + record.active_public_callees.len()
+                + record.module_private_callees.len()
+        };
+        let mut added = false;
         for index in 0..self.nodes.len() {
             let hir = match &self.nodes[index].node {
                 ConvergenceNode::BaseModule => base,
@@ -400,28 +392,33 @@ impl ConvergenceModel {
                 }
                 false
             });
+            if targets.is_empty() {
+                continue;
+            }
+            let record = &mut self.nodes[index];
+            let executable_callees = callee_count(record);
             add_model_edges(
                 &mut self.callers,
                 &self.ids_by_generated,
-                &mut self.nodes[index],
+                record,
                 ConvergenceNodeId(index),
                 base_public_origins,
                 Some(base_private_identities),
                 targets.into_iter().map(|target| target.target),
             );
-        }
-        for record in &mut self.nodes {
             record.generated_callees.sort_unstable();
             record.generated_callees.dedup();
             record.active_public_callees.sort_unstable();
             record.active_public_callees.dedup();
             record.module_private_callees.sort_unstable();
             record.module_private_callees.dedup();
+            added |= callee_count(record) != executable_callees;
         }
         for callers in &mut self.callers {
             callers.sort_unstable();
             callers.dedup();
         }
+        added
     }
 }
 
@@ -629,7 +626,8 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
     type_environment: &mut TypeEnvironment,
     warnings: &mut DiagnosticBag,
     base_projection: &crate::compiler_frontend::canonical_type_identity::CanonicalTypeProjectionContext<'_>,
-    mut authored_failure_validation: Option<DeferredAuthoredFailureValidation<'_>>,
+    deferred_validation: GeneratedValidation<'_>,
+    selected_method_constraints: &mut Vec<SelectedMethodConstraint>,
     #[cfg(feature = "timers")] timing_context: Option<crate::timing::TimingContext>,
 ) -> Result<BorrowCheckReport, PreparedFailure> {
     #[cfg(feature = "detailed_timers")]
@@ -649,13 +647,29 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         .keys()
         .cloned()
         .collect::<FxHashSet<_>>();
-    let mut convergence_model = ConvergenceModel::for_active_transaction(
-        hir_module,
-        function_link_facts,
-        generated_transaction,
-        &base_public_origins,
-        &base_private_identities,
-    );
+    let failure_graph =
+        |function_link_facts: &HirModuleLinkFacts,
+         hir_module: &HirModule,
+         generated_transaction: &GeneratedFunctionTransaction<'_>| {
+            let mut convergence_model = ConvergenceModel::from_link_facts_for_base_callees(
+                function_link_facts,
+                generated_transaction.completed_link_facts(),
+                &base_public_origins,
+                &base_private_identities,
+            );
+            let has_failure_only_dependencies = convergence_model.include_failure_dependencies(
+                hir_module,
+                generated_transaction,
+                &base_public_origins,
+                &base_private_identities,
+            );
+            (convergence_model, has_failure_only_dependencies)
+        };
+    let (mut convergence_model, mut has_failure_only_dependencies) =
+        failure_graph(function_link_facts, hir_module, generated_transaction);
+    let mut checking = None;
+    let mut pending_validation = Some(deferred_validation);
+    let mut generated_method_constraints = FxHashMap::default();
     let mut convergence_queue = VecDeque::new();
     let mut queued_nodes = vec![false; convergence_model.node_count()];
     for node_id in convergence_model.all_node_ids() {
@@ -671,18 +685,89 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
             if matches!(phase, ConvergencePhase::Diagnostics) {
                 break;
             }
+            // Unwind the executable DFS first. The settled lanes identify which
+            // consumers are active, including closures formed in live handlers.
+            let mut deferred = pending_validation
+                .take()
+                .expect("one pre-install proof barrier");
+            let base_lanes = PendingFailureLanes {
+                links: function_link_facts,
+                hir: hir_module,
+                report: &borrow_analysis,
+            };
+            retain_active_selections(selected_method_constraints, base_lanes);
+            for (identity, checks) in &mut deferred.selected.method_constraints {
+                let module = &generated_transaction.sidecar(identity).module;
+                retain_active_selections(
+                    checks,
+                    PendingFailureLanes {
+                        links: &module.link_facts.functions,
+                        hir: &module.executable.hir,
+                        report: &module.executable.borrow_analysis,
+                    },
+                );
+            }
+            if !deferred.selected.method_constraints.is_empty()
+                || selected_method_constraints
+                    .iter()
+                    .any(|check| matches!(check.method, SelectedMethod::Generic(_)))
+            {
+                let checks_for = |owner: Option<&GeneratedFunctionIdentity>| match owner {
+                    None => selected_method_constraints.as_slice(),
+                    Some(owner) => deferred
+                        .selected
+                        .method_constraints
+                        .get(owner)
+                        .map_or(&[][..], Vec::as_slice),
+                };
+                let active = reachable_generated_sidecars(
+                    function_link_facts,
+                    generated_transaction,
+                    Some(base_lanes),
+                    checks_for,
+                );
+                if deferred.selected.materialise_method_proofs(
+                    &active.all,
+                    selected_method_constraints,
+                    deferred.requester,
+                    context,
+                    generated_transaction,
+                    &mut deferred.never_proofs,
+                    compiler,
+                    #[cfg(feature = "timers")]
+                    timing_context,
+                )? {
+                    pending_validation = Some(deferred);
+                    (convergence_model, has_failure_only_dependencies) =
+                        failure_graph(function_link_facts, hir_module, generated_transaction);
+                    first_visits = convergence_model.node_count();
+                    queued_nodes.resize(first_visits, true);
+                    queued_nodes.fill(true);
+                    convergence_queue.extend(convergence_model.all_node_ids());
+                    continue;
+                }
+                checking = Some(active);
+            }
+            if let Some((first_cyclic, diagnostic)) = deferred.never_proofs.cycle() {
+                if first_cyclic >= deferred.never_proofs.requester_count() {
+                    return Err(InfrastructureFailure::internal(CompilerStage::ProjectBuildAssembly,
+                        "generated Never proof cycle has no requester declaration; recursive instantiation should have rejected it during materialisation").into());
+                }
+                return Err(capture_failure(diagnostic, warnings, None, None, compiler));
+            }
+            generated_method_constraints = deferred.selected.take_method_constraints();
             validate_convergence_failure_boundaries(
                 compiler,
-                hir_module,
+                base_lanes,
                 generated_transaction,
-                &borrow_analysis,
                 type_environment,
                 warnings,
                 &convergence_model,
+                &mut checking,
             )?;
-            if let Some(authored) = authored_failure_validation.take() {
-                authored.validation.validate(
-                    authored.selected,
+            if let Some(validation) = deferred.validation {
+                validation.validate(
+                    deferred.selected,
                     generated_transaction,
                     hir_module,
                     type_environment,
@@ -690,7 +775,7 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                     FailureValidationInput {
                         context,
                         compiler,
-                        base_requester: Some(authored.requester),
+                        base_requester: Some(deferred.requester),
                     },
                 )?;
             }
@@ -728,14 +813,17 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                             .map_err(PreparedFailure::from)?;
                 }
             }
-            if receipts
-                .iter()
-                .any(|receipt| !receipt.newly_executable_handlers.is_empty())
+            // Failure inference can read a dormant call's escape bit without installing an
+            // error ABI at that site. After lane installation, deliver allocation facts only
+            // along the final executable edges, whose result contracts were rewritten with HIR.
+            if has_failure_only_dependencies
+                || receipts
+                    .iter()
+                    .any(|receipt| !receipt.newly_executable_handlers.is_empty())
             {
-                convergence_model = ConvergenceModel::for_active_transaction(
-                    hir_module,
+                convergence_model = ConvergenceModel::from_link_facts_for_base_callees(
                     function_link_facts,
-                    generated_transaction,
+                    generated_transaction.completed_link_facts(),
                     &base_public_origins,
                     &base_private_identities,
                 );
@@ -1012,21 +1100,46 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         )
         .map_err(PreparedFailure::from)?;
 
-    // Verification runs immediately after phase B, base module first and then each completed
-    // sidecar in sorted identity order. It reads the final summaries and final HIR, never the
-    // backend proof table. One module owns the prepared failure: the first with a failed trait
-    // conformance, else the first with diagnostics. A module set with no source-constraint
-    // boundary skips the snapshot entirely: phase B has already published the bits, so
-    // verification would have nothing to check.
+    // Proof-only bodies discharge contracts but never become executable dependencies.
+    let reachable_sidecars = if generated_transaction
+        .completed_link_facts()
+        .next()
+        .is_some()
+    {
+        reachable_generated_sidecars(function_link_facts, generated_transaction, None, |_| &[]).all
+    } else {
+        FxHashSet::default()
+    };
+    let active = |identity: &GeneratedFunctionIdentity| {
+        checking
+            .as_ref()
+            .is_some_and(|set| set.all.contains(identity))
+    };
+    let method_constraints_for = |site: &ConstraintModuleSite| match site {
+        ConstraintModuleSite::Base => selected_method_constraints.as_slice(),
+        ConstraintModuleSite::Sidecar(identity) if active(identity) => generated_method_constraints
+            .get(identity)
+            .map_or(&[][..], Vec::as_slice),
+        ConstraintModuleSite::Sidecar(_) => &[][..],
+    };
+    let has_method_constraints =
+        !selected_method_constraints.is_empty() || generated_method_constraints.keys().any(active);
+
+    // Both boundary types read final HIR and settled summaries, never the backend proof table.
+    // Report a failed selection before its caller's own boundary so the violation identifies
+    // the method and the requirement.
     let verification = ConstraintUniverse::build(
         hir_module,
         &borrow_analysis,
         generated_transaction,
         compiler.external_package_registry.as_ref(),
+        has_method_constraints,
     )
     .map_err(PreparedFailure::from)?
     .and_then(|universe| {
         universe.verify(
+            method_constraints_for,
+            generated_transaction,
             compiler.source_files.as_ref(),
             &mut compiler.string_table,
             &compiler.path_fork,
@@ -1059,8 +1172,10 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
                 "generated convergence node has no generated identity"
             );
         };
-        let identity = identity.clone();
-        let sidecar = generated_transaction.sidecar_mut(&identity);
+        if !reachable_sidecars.contains(identity.as_ref()) {
+            continue;
+        }
+        let sidecar = generated_transaction.sidecar_mut(identity);
         retain_live_call_summaries(
             &mut sidecar.module.executable.hir,
             &sidecar.module.link_facts.functions,
@@ -1076,8 +1191,6 @@ pub(in crate::compiler_frontend::module_compilation) fn run_generated_summary_co
         sidecar.module.executable.hir.expressions.freeze();
     }
     retain_live_call_summaries(hir_module, function_link_facts);
-    let reachable_sidecars =
-        reachable_generated_sidecars(function_link_facts, generated_transaction);
     generated_transaction.retain_reachable_sidecars(&reachable_sidecars);
     // Only executable sidecars survive this transaction. Rebuild their availability facts from
     // the final selected root, after failure-lane rewrites and validation-only demand removal.
@@ -1185,66 +1298,213 @@ fn retain_live_call_summaries(hir: &mut HirModule, link_facts: &HirModuleLinkFac
     });
 }
 
-fn reachable_generated_sidecars(
+#[derive(Clone, Copy)]
+struct PendingFailureLanes<'a> {
+    links: &'a HirModuleLinkFacts,
+    hir: &'a HirModule,
+    report: &'a BorrowCheckReport,
+}
+
+impl PendingFailureLanes<'_> {
+    fn opens_handler(self, target: &CallTarget) -> bool {
+        if require_call_failure(target, retained_call_failure(self.hir, self.report, target)) {
+            return true;
+        }
+        let CallTarget::Local(function) = target else {
+            return false;
+        };
+        // Local closures retain their declared callback lane even without inferred failure.
+        matches!(
+            self.hir.function_origins.get(function),
+            Some(HirFunctionOrigin::Closure { .. })
+        ) && matches!(
+            function_failure_facts(self.hir, *function).boundary,
+            HirBuiltinFailureBoundary::InferPrivate
+        )
+    }
+}
+
+/// Late failure convergence may close recovery containing a call, a nominal application or
+/// their enclosing closure. Unconditional declaration obligations have no executable owner.
+fn retain_active_selections(
+    checks: &mut Vec<SelectedMethodConstraint>,
+    lanes: PendingFailureLanes<'_>,
+) {
+    if !checks.iter().any(|check| check.consumer.is_some()) {
+        return;
+    }
+    let mut generated = FxHashMap::default();
+    let mut handlers = FxHashSet::default();
+    let opens_handler = |target: &CallTarget| lanes.opens_handler(target);
+    let pending = PendingCatchEdges {
+        hir: lanes.hir,
+        opens_handler: &opens_handler,
+    };
+    lanes
+        .links
+        .for_each_executable_method_consumer(pending, |consumer| match consumer {
+            SelectedMethodConsumer::Generated((identity, span)) => {
+                if !generated.contains_key(identity) {
+                    generated.insert(identity.clone(), span);
+                }
+            }
+            SelectedMethodConsumer::CatchHandler(scope) => {
+                handlers.insert(scope);
+            }
+        });
+    checks.retain_mut(|check| match &check.consumer {
+        Some(SelectedMethodConsumer::Generated(identity)) => {
+            // A single materialisation can be requested at several sites. The first AST
+            // spelling may be a closed handler or a call erased by constant folding.
+            let Some(span) = generated.get(identity) else {
+                return false;
+            };
+            if let Some(span) = span {
+                check.site.span = *span;
+            }
+            true
+        }
+        Some(SelectedMethodConsumer::CatchHandler(scope)) => handlers.contains(scope),
+        None => true,
+    });
+}
+
+#[derive(Default)]
+struct ActiveSidecars {
+    all: FxHashSet<GeneratedFunctionIdentity>,
+    // A guarantee on an uncalled method named `to_string` does not promise a cast.
+    // An executable edge or an infallible core bound supersedes that weaker demand.
+    guarantee_only: FxHashSet<GeneratedFunctionIdentity>,
+}
+
+fn reachable_generated_sidecars<'checks>(
     base_link_facts: &HirModuleLinkFacts,
     transaction: &GeneratedFunctionTransaction<'_>,
-) -> FxHashSet<GeneratedFunctionIdentity> {
-    let generated_callees = transaction
-        .completed_link_facts()
-        .map(|(identity, link_facts)| {
-            let callees = link_facts
-                .direct_call_targets()
-                .filter_map(|target| match target {
-                    CallTarget::Generated(identity) => Some(*identity),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            (identity.clone(), callees)
+    base_lanes: Option<PendingFailureLanes<'_>>,
+    checks_for: impl Fn(Option<&GeneratedFunctionIdentity>) -> &'checks [SelectedMethodConstraint],
+) -> ActiveSidecars {
+    let proofs = |checks: &'checks [SelectedMethodConstraint]| {
+        checks.iter().filter_map(|check| match &check.method {
+            SelectedMethod::Generic(identity) => {
+                Some((identity.clone(), check.constraint.is_some()))
+            }
+            SelectedMethod::Source(_) | SelectedMethod::FallibleBuiltin(_) => None,
         })
-        .collect::<FxHashMap<_, _>>();
-    let mut pending = base_link_facts
-        .direct_call_targets()
-        .filter_map(|target| match target {
-            CallTarget::Generated(identity) => Some(*identity),
-            _ => None,
-        })
-        .collect::<VecDeque<_>>();
-    let mut reachable = FxHashSet::default();
-    while let Some(identity) = pending.pop_front() {
-        if !reachable.insert(identity.clone()) {
+    };
+    let mut pending = VecDeque::new();
+    pending.extend(proofs(checks_for(None)));
+    append_reachable_generated_calls(base_link_facts, base_lanes, &mut pending);
+
+    let mut reachable = ActiveSidecars::default();
+    while let Some((identity, guarantee_only)) = pending.pop_front() {
+        if reachable.all.contains(&identity) {
+            if !guarantee_only {
+                reachable.guarantee_only.remove(&identity);
+            }
             continue;
         }
-        if let Some(callees) = generated_callees.get(&identity) {
-            pending.extend(callees.iter().cloned());
+        if guarantee_only {
+            reachable.guarantee_only.insert(identity.clone());
         }
+        // Published dependencies are already retained by their immutable owner.
+        if transaction.request_id(&identity).is_some()
+            && let Some(record) = transaction.summary_record(&identity)
+        {
+            let module = &record.sidecar.module;
+            let lanes = base_lanes.map(|_| PendingFailureLanes {
+                links: &module.link_facts.functions,
+                hir: &module.executable.hir,
+                report: &module.executable.borrow_analysis,
+            });
+            pending.extend(proofs(checks_for(Some(&identity))));
+            append_reachable_generated_calls(&module.link_facts.functions, lanes, &mut pending);
+        }
+        reachable.all.insert(identity);
     }
     reachable
 }
 
+fn append_reachable_generated_calls(
+    link_facts: &HirModuleLinkFacts,
+    pending_lanes: Option<PendingFailureLanes<'_>>,
+    pending: &mut VecDeque<(GeneratedFunctionIdentity, bool)>,
+) {
+    let append =
+        |identity: &GeneratedFunctionIdentity| pending.push_back((identity.clone(), false));
+    if let Some(lanes) = pending_lanes.filter(|lanes| !lanes.hir.catch_protected_calls.is_empty()) {
+        // Project latent catch edges without rewriting invalid closed boundaries before diagnostics.
+        let opens_handler = |target: &CallTarget| lanes.opens_handler(target);
+        let catch_edges = PendingCatchEdges {
+            hir: lanes.hir,
+            opens_handler: &opens_handler,
+        };
+        link_facts.for_each_executable_generated_call(Some(catch_edges), append);
+    } else {
+        link_facts.for_each_executable_generated_call(None, append);
+    }
+}
+
 fn validate_convergence_failure_boundaries(
     compiler: &mut CompilerFrontend<'_>,
-    hir: &HirModule,
+    base_lanes: PendingFailureLanes<'_>,
     transaction: &mut GeneratedFunctionTransaction<'_>,
-    report: &BorrowCheckReport,
     type_environment: &TypeEnvironment,
     warnings: &mut DiagnosticBag,
     model: &ConvergenceModel,
+    reachable_sidecars: &mut Option<ActiveSidecars>,
 ) -> Result<(), PreparedFailure> {
-    validate_builtin_failure_boundaries(compiler, hir, report, type_environment, warnings, None)?;
-    for (_, identity) in model.generated_nodes() {
-        let source_owner = FrozenIdentityHandle::for_domain(
-            identity.declaration().module_origin().package().clone(),
-        );
-        let (sidecar, sidecar_warnings) = transaction.sidecar_and_warnings_mut(identity);
-        let executable = &sidecar.module.executable;
+    // First report an invalid conversion at its method, not a downstream consequence at a
+    // different closed boundary. This order also applies when its caller is in the base HIR.
+    for check in [
+        FailureBoundaryDiagnostic::Conversion,
+        FailureBoundaryDiagnostic::Ordinary,
+    ] {
         validate_builtin_failure_boundaries(
             compiler,
-            &executable.hir,
-            &executable.borrow_analysis,
-            &executable.type_environment,
-            sidecar_warnings,
-            Some(&source_owner),
+            base_lanes.hir,
+            base_lanes.report,
+            type_environment,
+            warnings,
+            None,
+            check,
         )?;
+        for (_, identity) in model.generated_nodes() {
+            // A conversion is demanded by an executable call or an infallible core bound.
+            // Ordinary source obligations still apply to validation-only sidecars.
+            if matches!(check, FailureBoundaryDiagnostic::Conversion) {
+                let hir = &transaction.sidecar(identity).module.executable.hir;
+                let has_conversion = hir
+                    .function_failure_facts
+                    .values()
+                    .any(|facts| facts.infallible_cast_evidence.is_some());
+                if !has_conversion {
+                    continue;
+                }
+                let reachable = reachable_sidecars.get_or_insert_with(|| {
+                    reachable_generated_sidecars(
+                        base_lanes.links,
+                        transaction,
+                        Some(base_lanes),
+                        |_| &[],
+                    )
+                });
+                if !reachable.all.contains(identity) || reachable.guarantee_only.contains(identity)
+                {
+                    continue;
+                }
+            }
+            let (sidecar, sidecar_warnings) = transaction.sidecar_and_warnings_mut(identity);
+            let executable = &sidecar.module.executable;
+            validate_builtin_failure_boundaries(
+                compiler,
+                &executable.hir,
+                &executable.borrow_analysis,
+                &executable.type_environment,
+                sidecar_warnings,
+                Some(sidecar.source_owner()),
+                check,
+            )?;
+        }
     }
     Ok(())
 }
@@ -2129,7 +2389,38 @@ fn deferred_builtin_failure_diagnostic(
     None
 }
 
+#[cfg(test)]
 pub(crate) fn builtin_failure_diagnostic(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    function: FunctionId,
+) -> Option<DiagnosticDraft> {
+    infallible_conversion_diagnostic(hir, report, function)
+        .or_else(|| ordinary_builtin_failure_diagnostic(hir, report, function))
+}
+
+fn infallible_conversion_diagnostic(
+    hir: &HirModule,
+    report: &BorrowCheckReport,
+    function: FunctionId,
+) -> Option<DiagnosticDraft> {
+    let contract = function_failure_facts(hir, function).infallible_cast_evidence?;
+    let contributor = active_builtin_failure_contributor(hir, report, function)?;
+    let witness = builtin_failure_witness(hir, report, function, contributor);
+    let draft = infallible_conversion_failure(
+        contract.receiver_type,
+        contract.target,
+        contract.signature_span,
+    );
+    Some(append_builtin_failure_witness_labels(
+        draft,
+        &witness.call_spans,
+        witness.origin_span,
+        witness.origin,
+    ))
+}
+
+fn ordinary_builtin_failure_diagnostic(
     hir: &HirModule,
     report: &BorrowCheckReport,
     function: FunctionId,
@@ -2160,33 +2451,13 @@ pub(crate) fn builtin_failure_diagnostic(
     ) {
         return Some(diagnostic);
     }
-    let contributor = active_builtin_failure_contributor(hir, report, function)?;
-    // Evidence was selected before lowering. Discharge its promise only against the closed
-    // summaries, before private-lane installation can erase an apparently infallible catch.
-    if let Some(contract) = &facts.infallible_cast_evidence {
-        let witness = builtin_failure_witness(hir, report, function, contributor);
-        let draft = invalid_trait_conformance(
-            contract.target_name,
-            Some(contract.trait_name),
-            InvalidTraitConformanceReason::InferredFailureInInfallibleCast {
-                requirement_name: contract.requirement_name,
-            },
-            contract.span,
-        );
-        let draft = append_builtin_failure_witness_labels(
-            draft,
-            &witness.call_spans,
-            witness.origin_span,
-            witness.origin,
-        );
-        return Some(draft);
-    }
     if matches!(
         facts.boundary,
         HirBuiltinFailureBoundary::InferPrivate | HirBuiltinFailureBoundary::BuiltinErrorSlot
     ) {
         return None;
     }
+    let contributor = active_builtin_failure_contributor(hir, report, function)?;
     let witness = builtin_failure_witness(hir, report, function, contributor);
     let reason_witness = builtin_failure_reason_witness(&witness);
     let reason = match facts.boundary {
@@ -2223,6 +2494,12 @@ pub(crate) fn builtin_failure_diagnostic(
     Some(draft)
 }
 
+#[derive(Clone, Copy)]
+enum FailureBoundaryDiagnostic {
+    Conversion,
+    Ordinary,
+}
+
 fn validate_builtin_failure_boundaries(
     compiler: &mut CompilerFrontend<'_>,
     hir: &HirModule,
@@ -2230,9 +2507,18 @@ fn validate_builtin_failure_boundaries(
     type_environment: &TypeEnvironment,
     warnings: &mut DiagnosticBag,
     source_owner: Option<&FrozenIdentityHandle>,
+    check: FailureBoundaryDiagnostic,
 ) -> Result<(), PreparedFailure> {
     for function in &hir.functions {
-        let Some(diagnostic) = builtin_failure_diagnostic(hir, report, function.id) else {
+        let diagnostic = match check {
+            FailureBoundaryDiagnostic::Conversion => {
+                infallible_conversion_diagnostic(hir, report, function.id)
+            }
+            FailureBoundaryDiagnostic::Ordinary => {
+                ordinary_builtin_failure_diagnostic(hir, report, function.id)
+            }
+        };
+        let Some(diagnostic) = diagnostic else {
             continue;
         };
         return Err(capture_failure(

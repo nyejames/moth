@@ -1,0 +1,11 @@
+$export
+HALTABLE = {
+    stop {This -> !},
+}
+
+$export
+settle type T is HALTABLE {
+    value T -> !
+:
+    value.stop()
+}

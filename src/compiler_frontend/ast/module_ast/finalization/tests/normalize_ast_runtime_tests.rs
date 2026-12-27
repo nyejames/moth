@@ -1350,7 +1350,7 @@ fn folded_field_selection_skips_unsupported_siblings_and_reports_nested_path() {
         .field_access(
             aggregate,
             good_name,
-            0,
+            Some(0),
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableOwned,
@@ -1578,6 +1578,7 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
                 ValueBlock::Match(ValueMatchBlock {
                     scrutinee,
                     arms: vec![MatchArm {
+                        request_body_scope: None,
                         pattern: MatchPattern::Literal(PatternValue {
                             kind: PatternValueKind::Constant(pattern_value),
                             type_id: string_type,

@@ -891,7 +891,7 @@ pub(crate) fn function_call_targets(hir: &HirModule, function_id: FunctionId) ->
     targets
 }
 
-fn visit_call_targets(
+pub(in crate::compiler_frontend::hir) fn visit_call_targets(
     hir: &HirModule,
     block: &HirBlock,
     mut visit: impl FnMut(&CallTarget, Option<SourceSpan>),

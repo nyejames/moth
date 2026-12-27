@@ -186,6 +186,7 @@ fn mixed_statement_tree_visits_rows_in_source_order() {
         NodeKind::Match {
             scrutinee,
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Literal(pattern_value),
                 guard: Some(guard),
                 body: vec![expression_statement(arm_value)],

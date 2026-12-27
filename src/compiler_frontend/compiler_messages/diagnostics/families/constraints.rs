@@ -8,7 +8,7 @@
 use super::super::schema::DiagnosticCategory;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::facts::{
-    OptStringFact, UnitFact, unit_code,
+    OptStringFact, StringFact, UnitFact, unit_code,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
     LabelDraftMessage, LabelMessageCode,
@@ -18,13 +18,24 @@ use crate::compiler_frontend::compiler_messages::diagnostics::schema::{
 };
 use crate::compiler_frontend::compiler_messages::render::{
     render_invalid_constraint_use, render_invalid_source_constraint,
+    render_missing_bound_method_guarantee,
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, InvalidConstraintUseReason, InvalidSourceConstraintReason,
 };
-use crate::compiler_frontend::execution_constraints::{ConstraintOrigin, ConstraintSite};
+use crate::compiler_frontend::execution_constraints::{
+    ConstraintOrigin, ConstraintSite, ExecutionConstraint,
+};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+
+unit_code! {
+    impl ExecutionConstraint {
+        NotUseFastMath = 1,
+        NotFail = 2,
+        NotSuspend = 3,
+    }
+}
 
 unit_code! {
     impl InvalidSourceConstraintReason {
@@ -77,6 +88,7 @@ unit_code! {
         NameUsedAsTrait = 13,
         AfterRequirement = 14,
         TraitWithoutRequirement = 15,
+        TraitField = 16,
     }
 }
 
@@ -116,6 +128,8 @@ diagnostic_family! {
             LabelMessageCode::REQUIRED_CONSTRAINT,
             LabelMessageCode::CONFORMANCE_CONSTRAINT,
             LabelMessageCode::TRAIT_CONSTRAINT,
+            LabelMessageCode::CONSTRAINT_DEMAND,
+            LabelMessageCode::RECEIVER_METHOD_SITE,
             LabelMessageCode::CLOSURE_CONSTRAINT,
             LabelMessageCode::CALLBACK_CONSTRAINT,
             LabelMessageCode::CONSTRAINT_EVIDENCE,
@@ -162,10 +176,10 @@ pub(crate) fn invalid_source_constraint(
     hop_spans: &[Option<SourceSpan>],
 ) -> DiagnosticDraft {
     let (primary_label, conforming_method) = match site.origin {
-        ConstraintOrigin::Authored { required_by_trait } => (
-            LabelDraftMessage::RequiredConstraint,
-            function.filter(|_| required_by_trait),
-        ),
+        ConstraintOrigin::Authored => (LabelDraftMessage::RequiredConstraint, None),
+        ConstraintOrigin::AuthoredAndRequired { .. } => {
+            (LabelDraftMessage::RequiredConstraint, function)
+        }
         ConstraintOrigin::Conformance { .. } => {
             (LabelDraftMessage::ConformanceConstraint, function)
         }
@@ -191,5 +205,47 @@ pub(crate) fn invalid_source_constraint(
     }
 }
 
-pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] =
-    &[INVALID_CONSTRAINT_USE, INVALID_SOURCE_CONSTRAINT];
+diagnostic_family! {
+    MISSING_BOUND_METHOD_GUARANTEE {
+        internal: 3096,
+        stable: "MOTH-RULE-0096",
+        category: DiagnosticCategory::Rule,
+        severity: DiagnosticSeverity::Error,
+        title: "Missing generic method guarantee",
+        facts: [
+            constraint: UnitFact<ExecutionConstraint>,
+            trait_name: StringFact,
+            method_name: StringFact,
+        ],
+        labels: [LabelMessageCode::REQUIRED_CONSTRAINT, LabelMessageCode::TRAIT_REQUIREMENT_SITE],
+        extra: None,
+        ctor: manual,
+        view: MissingBoundMethodGuaranteeView,
+        render: render_missing_bound_method_guarantee,
+    }
+}
+
+pub(crate) fn missing_bound_method_guarantee(
+    constraint: ExecutionConstraint,
+    trait_name: StringId,
+    method_name: StringId,
+    call_span: Option<SourceSpan>,
+    constraint_span: SourceSpan,
+) -> DiagnosticDraft {
+    DiagnosticDraft::with_facts(&MISSING_BOUND_METHOD_GUARANTEE, call_span, |cursor| {
+        cursor.push::<UnitFact<ExecutionConstraint>>(&constraint)?;
+        cursor.push::<StringFact>(&trait_name)?;
+        cursor.push::<StringFact>(&method_name)?;
+        Ok(())
+    })
+    .with_label(
+        Some(constraint_span),
+        Some(LabelDraftMessage::RequiredConstraint),
+    )
+}
+
+pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES: &[FamilyRow] = &[
+    INVALID_CONSTRAINT_USE,
+    INVALID_SOURCE_CONSTRAINT,
+    MISSING_BOUND_METHOD_GUARANTEE,
+];

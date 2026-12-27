@@ -1,7 +1,11 @@
 @provider BOX_SOURCE, Maker, make_maker
 
+boxed_text type T is BOX_SOURCE {value T -> String:
+    held = value.boxed()
+    return held.value.text
+}
+
 maker = make_maker()
-held = maker.boxed()
-label_text = held.value.text
+label_text = boxed_text(maker)
 $runtime
 [:[label_text]]

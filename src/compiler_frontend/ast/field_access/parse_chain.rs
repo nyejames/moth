@@ -47,7 +47,9 @@ use crate::compiler_frontend::value_mode::ValueMode;
 use super::collection_builtin::parse_collection_builtin_member_typed;
 use super::field_member::{parse_field_member_access_typed, parse_member_name_typed};
 use super::map_builtin::parse_map_builtin_member_typed;
-use super::receiver_calls::{ParsedReceiverMethodCall, parse_receiver_method_call_typed};
+use super::receiver_calls::{
+    ParsedReceiverMethodCall, parse_receiver_method_call_typed, replays_bound_method,
+};
 use super::{
     MemberStepContext, ParsedBuiltinMemberCall, PostfixChainAccess, ReceiverAccessMode,
     resume_retained_operand_member_access,
@@ -867,15 +869,18 @@ fn parse_postfix_chain_typed(
             scope_context: context,
         };
 
-        if let Some(field_access) = parse_field_member_access_typed(
-            token_stream,
-            member_context.to_owned(),
-            StoredTemplateUse::at_reference(token_stream, stored_template_use),
-            type_interner,
-            expression_builder,
-            const_values,
-            path_fork,
-        )? {
+        let replayed_bound = replays_bound_method(context, member_span);
+        if !replayed_bound
+            && let Some(field_access) = parse_field_member_access_typed(
+                token_stream,
+                member_context.to_owned(),
+                StoredTemplateUse::at_reference(token_stream, stored_template_use),
+                type_interner,
+                expression_builder,
+                const_values,
+                path_fork,
+            )?
+        {
             receiver_node = field_access;
             continue;
         }

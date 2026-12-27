@@ -1,0 +1,17 @@
+@storage read_stored, reset
+
+key ~= "north"
+entries ~[String -> String] = [key -> "ready"]
+view = read_stored(entries, "north")!
+before = [:before=[view]]
+
+~entries.set("north", "updated")!
+updated = entries.get("north")!
+after = [:after=[updated]]
+reset(~entries)
+~key.push('!')
+
+missing = read_stored(entries, "north") catch then "missing"
+
+$runtime
+[:[before] [after] key=[key] lookup=[missing] entries=[entries.length()]]

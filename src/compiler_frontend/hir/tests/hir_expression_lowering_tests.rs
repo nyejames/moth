@@ -94,7 +94,6 @@ use crate::compiler_frontend::tests::type_id_fixture_support::{
     choice_construct_expr, const_record_reference_expr, option_none_expr, runtime_expr,
     runtime_operand_item, runtime_operator_item,
 };
-use crate::compiler_frontend::traits::ids::TraitEvidenceId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -1452,6 +1451,7 @@ fn expression_handled_fallible_call_fallback_uses_success_shape() {
         &mut expressions,
         handled_call,
         FallibleHandling::Handler {
+            scope: None,
             error: None,
             body: vec![AstNode {
                 kind: NodeKind::ThenValue(ProducedValues {
@@ -1506,10 +1506,7 @@ fn optional_user_defined_cast_recovery_merges_the_inner_target_type() {
                 target_type_id: builtin_type_ids::STRING,
                 requires_optional_wrap_after_cast: true,
                 fallibility: BuiltinCastFallibility::Fallible,
-                evidence: ResolvedCastEvidence::UserDefined {
-                    evidence_id: TraitEvidenceId(0),
-                    method_path,
-                },
+                evidence: ResolvedCastEvidence::UserDefined { method_path },
                 handling: CastHandling::Recover,
                 span,
             },
@@ -1538,6 +1535,7 @@ fn optional_user_defined_cast_recovery_merges_the_inner_target_type() {
         &mut expressions,
         cast,
         FallibleHandling::Handler {
+            scope: None,
             error: None,
             body: vec![AstNode {
                 kind: NodeKind::ThenValue(ProducedValues {
@@ -1668,6 +1666,7 @@ fn expression_handled_result_preserves_success_shape() {
         &mut expressions,
         handled,
         FallibleHandling::Handler {
+            scope: None,
             error: None,
             body: vec![AstNode {
                 kind: NodeKind::ThenValue(ProducedValues {
@@ -3927,7 +3926,7 @@ fn field_access_uses_base_struct_identity_not_global_leaf_lookup() {
         .append_place_projections(
             vec![PlaceProjection::Field {
                 field: field_leaf,
-                common_index: 0,
+                common_index: Some(0),
                 result_type: int_type,
             }],
             span,
@@ -4132,7 +4131,7 @@ fn field_access_from_module_constant_base_materializes_temp_place() {
         .field_access(
             expressions.own(format_reference),
             center_leaf,
-            0,
+            Some(0),
             builtin_type_ids::STRING,
             span,
             ValueMode::ImmutableReference,
@@ -4230,7 +4229,7 @@ fn folded_record_field_access_materialises_its_nominal_owner() {
         .field_access(
             expressions.own(palette_reference),
             red_leaf,
-            0,
+            Some(0),
             builtin_type_ids::STRING,
             span,
             ValueMode::ImmutableOwned,
@@ -5305,6 +5304,7 @@ fn external_fallible_float_call_catch_validates_success() {
         &mut expressions,
         handled_call_expr,
         FallibleHandling::Handler {
+            scope: None,
             error: None,
             body: vec![AstNode {
                 kind: NodeKind::ThenValue(ProducedValues {

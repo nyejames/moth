@@ -1,0 +1,9 @@
+Label type Item = (text Item)
+
+to_string type Item {
+    this ~Label of Item -> String
+:
+    return "mutable"
+}
+
+caption String = cast Label("mutable only")

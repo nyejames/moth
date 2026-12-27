@@ -34,7 +34,7 @@
       "include": "#numbers"
     },
     {
-      "include": "#trait-roles"
+      "include": "#execution-constraints"
     },
     {
       "include": "#keywords"
@@ -473,7 +473,7 @@
           "include": "#numbers"
         },
         {
-          "include": "#trait-roles"
+          "include": "#execution-constraints"
         },
         {
           "include": "#keywords"
@@ -1309,7 +1309,7 @@
           "include": "#numbers"
         },
         {
-          "include": "#trait-roles"
+          "include": "#execution-constraints"
         },
         {
           "include": "#keywords"
@@ -2104,7 +2104,7 @@
         }
       ]
     },
-    "trait-roles": {
+    "execution-constraints": {
       "patterns": [
         {
           "match": "\\b(must)([ \\t]+)(NOT_FAIL|NOT_USE_FAST_MATH|NOT_SUSPEND)\\b",
@@ -2114,17 +2114,6 @@
             },
             "3": {
               "name": "constant.language.constraint.moth"
-            }
-          }
-        },
-        {
-          "match": "\\b(must)([ \\t]+)([A-Z][A-Z0-9_]*)\\b",
-          "captures": {
-            "1": {
-              "name": "keyword.other.moth"
-            },
-            "3": {
-              "name": "constant.other.caps.moth"
             }
           }
         }

@@ -1,0 +1,5 @@
+$export
+Done type Value = (value Value)
+step type Value {this Done of Value -> I32:
+    return 0
+}

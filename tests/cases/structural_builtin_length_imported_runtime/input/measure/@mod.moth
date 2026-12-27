@@ -1,0 +1,23 @@
+$export
+SIZED = {
+    length {This -> I32},
+}
+
+$export
+LENGTH_FIELD = {
+    length I32,
+}
+
+$export
+count_items type Items is SIZED {
+    items Items -> I32
+:
+    return items.length()
+}
+
+$export
+read_count type Item is LENGTH_FIELD {
+    item Item -> I32
+:
+    return item.length
+}

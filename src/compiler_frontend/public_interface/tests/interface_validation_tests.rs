@@ -2,16 +2,13 @@
 //!
 //! WHAT: verifies that malformed successful surfaces fail before provider publication when a
 //! binding lacks its declaration, declaration categories disagree, concrete free or receiver
-//! summaries are missing, or a generic declaration carries an impossible concrete summary. Local
-//! reusable evidence is judged before closure; evidence that joins a provider trait waits for it.
+//! summaries are missing, or a generic declaration carries an impossible concrete summary.
 //! WHY: consumers treat a successful provider interface as trusted compiler-owned input, so
 //! these failures belong at the publication boundary rather than in source dependency diagnostics.
 
 use super::super::model::{
     ConcreteCallSummaryRecord, PublicBindingExport, PublicCallableReturnContract,
-    PublicEvidenceOwnership, PublicEvidenceRecord, PublicEvidenceRequirementMapping,
     PublicFieldTypeSlot, PublicFunctionSemantics, PublicParameterTypeSlot, PublicReturnTypeSlot,
-    PublicTraitReceiverAccess, PublicTraitRequirementSurface, PublicTraitReturnContract,
 };
 use super::super::{
     LocalPublicInterface, PublicCustomSemantics, PublicDeclarationRecord,
@@ -22,10 +19,8 @@ use super::super::{
 };
 use super::test_support::{module_origin, struct_origin};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
+    CanonicalBuiltinType, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
     ExternalOpaqueTypeIdentity, GenericDeclarationOrigin, ModulePrivateNominalIdentity,
-    StableTraitRequirementIdentity,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::{
@@ -44,9 +39,8 @@ use crate::compiler_frontend::public_call_summary::{
     PublicCallParameterAccess, PublicCallParameterSummary, PublicCallSummary,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId,
-    OriginTypeCategory, OriginTypeId, PublicExportRoute, StableModuleOriginIdentity,
-    StablePackageIdentity,
+    ExportBinding, ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeCategory,
+    OriginTypeId, PublicExportRoute, StableModuleOriginIdentity, StablePackageIdentity,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::identity::DependencyShellId;
@@ -107,103 +101,62 @@ fn shared_summary(parameter_count: usize) -> PublicCallSummary {
     }
 }
 
-fn source_trait_origin(name: &str) -> OriginTraitId {
-    OriginTraitId::new(module_origin(), name.to_owned())
-}
-
-fn evidence_interface(requirement_names: &[&str]) -> PublicSemanticInterface {
-    let target_origin = struct_origin("Widget");
-    let trait_origin = source_trait_origin("DISPLAY_TEXT");
-    let trait_identity = CanonicalTraitIdentity::Source(trait_origin.clone());
-
-    let mut methods = Vec::new();
-    let mut mappings = Vec::new();
-    let mut summaries = Vec::new();
-    for requirement_name in requirement_names {
-        let method_origin = OriginFunctionId::new_receiver(
-            module_origin(),
-            (*requirement_name).to_owned(),
-            target_origin.clone(),
-        );
-        methods.push(PublicReceiverMethodSemantics {
-            constraints: Default::default(),
-            evaluation: CallableEvaluation::Runtime,
-            method_origin: method_origin.clone(),
-            category: PublicReceiverMethodCategory::ConcreteLocal,
-            parameters: vec![PublicParameterTypeSlot {
-                default_sites: Default::default(),
-                name: Some("this".to_owned()),
-                type_identity: CanonicalTypeIdentity::SourceNominal(target_origin.clone()),
-                access: PublicCallParameterAccess::Shared,
-                folded_default: None,
-                callback: None,
-            }],
-            return_contract: PublicCallableReturnContract::Returns {
-                success: Vec::new(),
-                error: None,
-            },
-        });
-        mappings.push(PublicEvidenceRequirementMapping {
-            requirement_identity: StableTraitRequirementIdentity::new(
-                trait_identity.clone(),
-                (*requirement_name).to_owned(),
-            ),
-            method_origin: method_origin.clone(),
-        });
-        summaries.push(ConcreteCallSummaryRecord {
-            origin: method_origin,
-            summary: shared_summary(1),
-        });
-    }
-
+fn interface_with_declarations(
+    declarations: Vec<PublicDeclarationRecord>,
+) -> PublicSemanticInterface {
     PublicSemanticInterface {
         module_origin: module_origin(),
         export_bindings: Vec::new(),
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
-        declarations: vec![
-            PublicDeclarationRecord {
-                origin: OriginDeclarationId::Type(target_origin.clone()),
-                synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
-                    generic_parameters: Vec::new(),
-                    fields: Vec::new(),
-                    variants: Vec::new(),
-                    receiver_methods: methods,
-                }),
-            },
-            PublicDeclarationRecord {
-                origin: OriginDeclarationId::Trait(trait_origin),
-                synthetic_interface_provenance: Default::default(),
-                semantics: PublicDeclarationSemantics::Trait(PublicTraitSemantics {
-                    requirements: requirement_names
-                        .iter()
-                        .map(|name| PublicTraitRequirementSurface {
-                            constraints: Default::default(),
-                            name: (*name).to_owned(),
-                            receiver_access: PublicTraitReceiverAccess::Immutable,
-                            parameters: Vec::new(),
-                            return_contract: PublicTraitReturnContract::Returns {
-                                success: Vec::new(),
-                                error: None,
-                            },
-                        })
-                        .collect(),
-                    incompatibilities: Vec::new(),
-                }),
-            },
-        ],
-        reusable_evidence: vec![PublicEvidenceRecord {
-            identity: CanonicalEvidenceIdentity::new(
-                CanonicalTypeIdentity::SourceNominal(target_origin),
-                trait_identity,
-            ),
-            ownership: PublicEvidenceOwnership::SourceCanonical,
-            requirement_mappings: mappings,
-        }],
-        concrete_call_summaries: summaries,
+        declarations,
+        concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
+}
+
+fn receiver_interface() -> PublicSemanticInterface {
+    let receiver_origin = struct_origin("Widget");
+    let method_origin = OriginFunctionId::new_receiver(
+        module_origin(),
+        "value".to_owned(),
+        receiver_origin.clone(),
+    );
+    let mut interface = interface_with_declarations(vec![PublicDeclarationRecord {
+        origin: OriginDeclarationId::Type(receiver_origin.clone()),
+        synthetic_interface_provenance: Default::default(),
+        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+            generic_parameters: Vec::new(),
+            fields: Vec::new(),
+            variants: Vec::new(),
+            receiver_methods: vec![PublicReceiverMethodSemantics {
+                declaration_span: None,
+                constraints: Default::default(),
+                evaluation: CallableEvaluation::Runtime,
+                method_origin: method_origin.clone(),
+                category: PublicReceiverMethodCategory::ConcreteLocal,
+                parameters: vec![PublicParameterTypeSlot {
+                    default_sites: Default::default(),
+                    name: Some("this".to_owned()),
+                    type_identity: CanonicalTypeIdentity::SourceNominal(receiver_origin),
+                    access: PublicCallParameterAccess::Shared,
+                    folded_default: None,
+                    callback: None,
+                }],
+                return_contract: PublicCallableReturnContract::Returns {
+                    success: Vec::new(),
+                    error: None,
+                },
+            }],
+        }),
+    }]);
+    interface
+        .concrete_call_summaries
+        .push(ConcreteCallSummaryRecord {
+            origin: method_origin,
+            summary: shared_summary(1),
+        });
+    interface
 }
 
 fn function_record(
@@ -238,7 +191,6 @@ fn local_interface(
             export_diagnostic_provenance: Vec::new(),
             binding_exports: Vec::new(),
             declarations,
-            reusable_evidence: Vec::new(),
         },
         concrete_call_summaries,
         ordered_call_descriptors: Vec::new(),
@@ -265,7 +217,6 @@ fn binding_interface(target: CanonicalBindingSymbolIdentity) -> PublicSemanticIn
             target,
         }],
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -409,7 +360,6 @@ fn rejects_binding_export_owned_by_another_module() {
             },
         }],
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -520,7 +470,6 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
                 receiver_methods: Vec::new(),
             }),
         }],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -576,6 +525,7 @@ fn accepts_external_type_with_same_stable_identity_and_different_local_ids() {
                 category: PublicFunctionCategory::GenericTemplate(
                     PublicGenericTemplateDescriptor {
                         generic_parameters: Vec::new(),
+                        symbolic_guarantee_dependencies: Default::default(),
                     },
                 ),
                 parameters: Vec::new(),
@@ -595,7 +545,6 @@ fn accepts_external_type_with_same_stable_identity_and_different_local_ids() {
                 },
             }),
         }],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -613,7 +562,7 @@ fn rejects_declaration_category_mismatch() {
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Trait(PublicTraitSemantics {
             requirements: Vec::new(),
-            incompatibilities: Vec::new(),
+            requirement_sites: Default::default(),
         }),
     };
 
@@ -638,6 +587,7 @@ fn rejects_direct_private_nominal_before_interface_closure() {
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: Vec::new(),
+                symbolic_guarantee_dependencies: Default::default(),
             }),
             parameters: Vec::new(),
             return_contract: PublicCallableReturnContract::Returns {
@@ -693,6 +643,7 @@ fn rejects_nested_private_generic_instance_before_publication() {
                 category: PublicFunctionCategory::GenericTemplate(
                     PublicGenericTemplateDescriptor {
                         generic_parameters: Vec::new(),
+                        symbolic_guarantee_dependencies: Default::default(),
                     },
                 ),
                 parameters: Vec::new(),
@@ -704,7 +655,6 @@ fn rejects_nested_private_generic_instance_before_publication() {
                 },
             }),
         }],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -738,6 +688,7 @@ fn rejects_concrete_summary_for_generic_template() {
         origin.clone(),
         PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
             generic_parameters: Vec::new(),
+            symbolic_guarantee_dependencies: Default::default(),
         }),
     );
     let summary = ConcreteCallSummaryRecord {
@@ -771,6 +722,7 @@ fn rejects_missing_concrete_receiver_summary() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                declaration_span: None,
                 constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
@@ -796,8 +748,7 @@ fn rejects_missing_concrete_receiver_summary() {
 
 #[test]
 fn validates_const_receiver_contracts_without_runtime_summaries() {
-    let mut interface = evidence_interface(&["value"]);
-    interface.reusable_evidence.clear();
+    let mut interface = receiver_interface();
     interface.concrete_call_summaries.clear();
     let PublicDeclarationSemantics::Custom(target) = &mut interface.declarations[0].semantics
     else {
@@ -857,6 +808,7 @@ fn validates_const_receiver_contracts_without_runtime_summaries() {
             methods[0].category =
                 PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                     generic_parameters: Vec::new(),
+                    symbolic_guarantee_dependencies: Default::default(),
                 })
         },
         "generic const receiver",
@@ -978,7 +930,6 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![declaration, layout],
-        reusable_evidence: Vec::new(),
         ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin,
@@ -1150,7 +1101,6 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![declaration, layout],
-        reusable_evidence: Vec::new(),
         ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: origin.clone(),
@@ -1265,7 +1215,6 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![structure(holder.clone(), boxed_bool.clone()), leaf],
-        reusable_evidence: Vec::new(),
         ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: Vec::new(),
     };
@@ -1357,7 +1306,6 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
                 declaration.clone(),
                 structure(local_holder.clone(), boolean.clone()),
             ],
-            reusable_evidence: Vec::new(),
             ordered_call_descriptors: vec![(origin.clone(), descriptor)],
             concrete_call_summaries: vec![ConcreteCallSummaryRecord {
                 origin: origin.clone(),
@@ -1503,8 +1451,7 @@ fn scalar_result_cannot_publish_an_allocation_source() {
         }],
         error: None,
     };
-    let mut interface = evidence_interface(&[]);
-    interface.declarations.push(declaration);
+    let mut interface = interface_with_declarations(vec![declaration]);
     let string = CanonicalTypeIdentity::string();
     let allocation = result_object();
     interface
@@ -1560,8 +1507,7 @@ fn unpublished_error_channel_requires_the_private_builtin_failure_reservation() 
         folded_default: None,
         callback: None,
     });
-    let mut interface = evidence_interface(&[]);
-    interface.declarations.push(declaration);
+    let mut interface = interface_with_declarations(vec![declaration]);
     let error_facts = |field| {
         let error = result_object();
         FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
@@ -1712,7 +1658,6 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![hidden_record, card_record, make_record],
-        reusable_evidence: Vec::new(),
         ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: make_origin.clone(),
@@ -1772,293 +1717,25 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
 }
 
 #[test]
-fn accepts_marker_and_multi_requirement_reusable_evidence() {
-    evidence_interface(&[])
-        .validate_for_publication()
-        .expect("marker evidence has exact empty requirement coverage");
-    evidence_interface(&["display", "identifier"])
-        .validate_for_publication()
-        .expect("each authored requirement maps once to an exact target method");
-}
-
-#[test]
-fn accepts_source_owned_evidence_for_canonical_core_trait() {
-    let mut interface = evidence_interface(&["display"]);
+fn rejects_runtime_method_attached_to_another_receiver() {
+    let mut interface = receiver_interface();
     interface
-        .declarations
-        .retain(|declaration| !matches!(declaration.origin, OriginDeclarationId::Trait(_)));
-
-    let core_trait = CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable);
-    interface.reusable_evidence[0].identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::SourceNominal(struct_origin("Widget")),
-        core_trait.clone(),
-    );
-    interface.reusable_evidence[0].requirement_mappings[0].requirement_identity =
-        StableTraitRequirementIdentity::new(core_trait, "display".to_owned());
-
-    let target_declaration = interface
-        .declarations
-        .iter_mut()
-        .find(|declaration| {
-            declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
-        })
-        .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
-        unreachable!("target fixture is a struct");
+        .validate_for_publication()
+        .expect("an authorized receiver method needs no trait match to publish");
+    let PublicDeclarationSemantics::Custom(receiver) = &mut interface.declarations[0].semantics
+    else {
+        unreachable!("receiver fixture");
     };
-    target.receiver_methods[0].return_contract = PublicCallableReturnContract::Returns {
-        success: vec![PublicReturnTypeSlot {
-            type_identity: CanonicalTypeIdentity::string(),
-        }],
-        error: None,
-    };
-    let result = result_object();
-    interface.concrete_call_summaries[0].summary.return_alias =
-        FunctionReturnAliasSummary::Known(Box::new(TypedCallAllocationFacts {
-            success: returning_post(Post {
-                results: vec![(0, value(ValueSource::Allocation(result.clone())))],
-                retained: vec![(result, Some(CanonicalTypeIdentity::string()))],
-                ..Default::default()
-            }),
-            support_count: 1,
-            ..Default::default()
-        }));
-
-    interface
-        .validate_for_publication()
-        .expect("source-owned core-trait evidence should validate against core metadata");
-}
-
-#[test]
-fn rejects_reusable_evidence_with_unknown_target() {
-    let mut interface = evidence_interface(&[]);
-    let trait_identity = interface.reusable_evidence[0]
-        .identity
-        .trait_identity()
-        .clone();
-    interface.reusable_evidence[0].identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::SourceNominal(struct_origin("MissingWidget")),
-        trait_identity,
-    );
-
-    let error = interface
-        .validate_for_publication()
-        .expect_err("evidence cannot name a target absent from the interface closure");
-
-    assert!(error.message.contains("missing target declaration"));
-}
-
-#[test]
-fn rejects_reusable_evidence_with_unknown_source_trait() {
-    let mut interface = evidence_interface(&[]);
-    interface.reusable_evidence[0].identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::SourceNominal(struct_origin("Widget")),
-        CanonicalTraitIdentity::Source(source_trait_origin("MISSING_TRAIT")),
-    );
-
-    let error = interface
-        .validate_for_publication()
-        .expect_err("source evidence cannot name a trait absent from the closure");
-
-    assert!(error.message.contains("missing source trait declaration"));
-}
-
-#[test]
-fn rejects_reusable_evidence_mapping_owned_by_another_trait() {
-    let mut interface = evidence_interface(&["display"]);
-    interface.reusable_evidence[0].requirement_mappings[0].requirement_identity =
-        StableTraitRequirementIdentity::new(
-            CanonicalTraitIdentity::Source(source_trait_origin("OTHER_TRAIT")),
-            "display".to_owned(),
-        );
-
-    let error = interface
-        .validate_for_publication()
-        .expect_err("a requirement mapping must belong to the evidence trait");
-
-    assert!(error.message.contains("owned by another trait"));
-}
-
-#[test]
-fn rejects_duplicate_and_missing_reusable_evidence_requirements() {
-    let mut duplicate = evidence_interface(&["display", "identifier"]);
-    duplicate.reusable_evidence[0].requirement_mappings[1].requirement_identity =
-        duplicate.reusable_evidence[0].requirement_mappings[0]
-            .requirement_identity
-            .clone();
-    let error = duplicate
-        .validate_for_publication()
-        .expect_err("one requirement cannot be mapped twice");
-    assert!(error.message.contains("more than once"));
-
-    let mut missing = evidence_interface(&["display", "identifier"]);
-    missing.reusable_evidence[0].requirement_mappings.pop();
-    let error = missing
-        .validate_for_publication()
-        .expect_err("each authored requirement needs one mapping");
-    assert!(error.message.contains("maps 1 requirement"));
-}
-
-#[test]
-fn rejects_malformed_local_evidence_before_closure() {
-    evidence_interface(&["display", "identifier"])
-        .validate_closure_input()
-        .expect("well-formed local evidence passes before closure");
-
-    let mut interface = evidence_interface(&["display", "identifier"]);
-    interface.reusable_evidence[0].requirement_mappings.pop();
-    let error = interface
-        .validate_closure_input()
-        .expect_err("local evidence joins only local declarations, so it is judged now");
-    assert!(error.message.contains("maps 1 requirement"));
-}
-
-#[test]
-fn rejects_malformed_core_trait_evidence_before_closure() {
-    let mut interface = evidence_interface(&["display"]);
-    interface
-        .declarations
-        .retain(|declaration| !matches!(declaration.origin, OriginDeclarationId::Trait(_)));
-    interface.reusable_evidence[0].identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::SourceNominal(struct_origin("Widget")),
-        CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-    );
-    interface.reusable_evidence[0].requirement_mappings.clear();
-
-    let error = interface
-        .validate_closure_input()
-        .expect_err("core-trait evidence has no provider declaration to wait for");
-    assert!(error.message.contains("maps 0 requirement"));
-}
-
-#[test]
-fn defers_evidence_joining_provider_trait_until_closure_supplies_it() {
-    let mut interface = evidence_interface(&["display"]);
-    let trait_position = interface
-        .declarations
-        .iter()
-        .position(|declaration| matches!(declaration.origin, OriginDeclarationId::Trait(_)))
-        .expect("trait declaration should exist");
-    let provider_trait = interface.declarations.remove(trait_position);
-    interface.reusable_evidence[0].requirement_mappings.clear();
-
-    interface
-        .validate_closure_input()
-        .expect("evidence whose trait closure has not supplied waits for the closed pass");
-
-    interface.declarations.push(provider_trait);
-    let error = interface
-        .validate_for_publication()
-        .expect_err("closure supplies the trait, so the empty mapping is judged then");
-    assert!(error.message.contains("maps 0 requirement"));
-}
-
-#[test]
-fn rejects_reusable_evidence_method_on_another_receiver() {
-    let mut interface = evidence_interface(&["display"]);
-    let target_declaration = interface
-        .declarations
-        .iter_mut()
-        .find(|declaration| {
-            declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
-        })
-        .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
-        unreachable!("target fixture is a struct");
-    };
-    target.receiver_methods.clear();
-
-    let other_origin = struct_origin("OtherWidget");
-    let other_method_origin =
-        OriginFunctionId::new_receiver(module_origin(), "display".to_owned(), other_origin.clone());
-    interface.declarations.push(PublicDeclarationRecord {
-        origin: OriginDeclarationId::Type(other_origin.clone()),
-        synthetic_interface_provenance: Default::default(),
-        semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
-            generic_parameters: Vec::new(),
-            fields: Vec::new(),
-            variants: Vec::new(),
-            receiver_methods: vec![PublicReceiverMethodSemantics {
-                constraints: Default::default(),
-                evaluation: CallableEvaluation::Runtime,
-                method_origin: other_method_origin.clone(),
-                category: PublicReceiverMethodCategory::ConcreteLocal,
-                parameters: vec![PublicParameterTypeSlot {
-                    default_sites: Default::default(),
-                    name: Some("this".to_owned()),
-                    type_identity: CanonicalTypeIdentity::SourceNominal(other_origin),
-                    access: PublicCallParameterAccess::Shared,
-                    folded_default: None,
-                    callback: None,
-                }],
-                return_contract: PublicCallableReturnContract::Returns {
-                    success: Vec::new(),
-                    error: None,
-                },
-            }],
-        }),
-    });
-    interface.reusable_evidence[0].requirement_mappings[0].method_origin =
-        other_method_origin.clone();
-    interface.concrete_call_summaries[0].origin = other_method_origin;
-
-    let error = interface
-        .validate_for_publication()
-        .expect_err("a method attached to another receiver cannot satisfy evidence");
-
-    assert!(error.message.contains("not attached to target"));
-}
-
-#[test]
-fn rejects_reusable_evidence_mapped_to_differently_named_method() {
-    let mut interface = evidence_interface(&["display"]);
-    let wrong_method_origin = OriginFunctionId::new_receiver(
+    let other_origin = OriginFunctionId::new_receiver(
         module_origin(),
-        "identifier".to_owned(),
-        struct_origin("Widget"),
+        "value".to_owned(),
+        struct_origin("OtherWidget"),
     );
-
-    let target_declaration = interface
-        .declarations
-        .iter_mut()
-        .find(|declaration| {
-            declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
-        })
-        .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
-        unreachable!("target fixture is a struct");
-    };
-    target.receiver_methods[0].method_origin = wrong_method_origin.clone();
-    interface.reusable_evidence[0].requirement_mappings[0].method_origin =
-        wrong_method_origin.clone();
-    interface.concrete_call_summaries[0].origin = wrong_method_origin;
+    receiver.receiver_methods[0].method_origin = other_origin.clone();
+    interface.concrete_call_summaries[0].origin = other_origin;
 
     let error = interface
         .validate_for_publication()
-        .expect_err("a differently named method cannot satisfy a requirement by shape alone");
-
-    assert!(error.message.contains("differently named method"));
-}
-
-#[test]
-fn rejects_reusable_evidence_with_incompatible_method_shape() {
-    let mut interface = evidence_interface(&["display"]);
-    let target_declaration = interface
-        .declarations
-        .iter_mut()
-        .find(|declaration| {
-            declaration.origin == OriginDeclarationId::Type(struct_origin("Widget"))
-        })
-        .expect("target declaration should exist");
-    let PublicDeclarationSemantics::Custom(target) = &mut target_declaration.semantics else {
-        unreachable!("target fixture is a struct");
-    };
-    target.receiver_methods[0].parameters[0].type_identity =
-        CanonicalTypeIdentity::Builtin(CanonicalBuiltinType::FixedScalar(FixedScalar::I32));
-
-    let error = interface
-        .validate_for_publication()
-        .expect_err("the mapped method receiver shape must match the evidence target");
-
-    assert!(error.message.contains("incompatible receiver method"));
+        .expect_err("a matching summary cannot authorize a method owned by another receiver");
+    assert!(error.message.contains("attached to incompatible receiver"));
 }

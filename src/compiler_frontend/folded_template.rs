@@ -25,6 +25,7 @@ use crate::compiler_frontend::folded_value::{
 };
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
 /// The leaf identities one pattern domain uses.
@@ -33,6 +34,7 @@ pub(crate) trait TemplateLeaves: Clone + Debug + PartialEq + Eq + Hash {
     type Value: Clone + Debug + PartialEq + Eq + Hash;
     type Text: Clone + Debug + PartialEq + Eq + Hash;
     type Key: Clone + Debug + PartialEq + Eq + Hash;
+    type Field: Clone + Debug + PartialEq + Eq + Hash;
 }
 
 /// Leaves owned by the module whose constant store holds the pattern.
@@ -44,6 +46,7 @@ impl TemplateLeaves for LocalLeaves {
     type Value = ConstValueId;
     type Text = ConstStringValue;
     type Key = SlotKey;
+    type Field = LocalBindingField;
 }
 
 /// Owned leaves that cross a module boundary.
@@ -55,6 +58,7 @@ impl TemplateLeaves for PublicLeaves {
     type Value = PublicFoldedValue;
     type Text = OwnedFoldedString;
     type Key = PublicTemplateSlotKey;
+    type Field = u32;
 }
 
 /// What one construction produces: text, bounded characters or an ordered collection.
@@ -208,27 +212,32 @@ pub(crate) struct TemplateLoopBindings {
     pub(crate) index: bool,
 }
 
-/// A read of the lexical slot binding at `level`, counted from the outermost.
-///
-/// `fields` are common-field indices in each owner's type, outermost owner first. An empty
-/// chain reads the binding itself. The canonical nominal surface travels with the pattern, so
-/// the rebuilding side derives each field's name and type from its own type environment.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct BindingRead<T> {
-    pub(crate) level: u32,
-    pub(crate) fields: Box<[u32]>,
-    /// The type the read is coerced to, when it isn't the value's own.
-    pub(crate) coerced: Option<T>,
+/// An open slot loop can be validated before a generic receiver has storage. Only
+/// concrete slots can leave the owner's local template store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LocalBindingField {
+    Common(u32),
+    Promised { name: StringId, type_id: TypeId },
 }
 
-impl<T> BindingRead<T> {
-    pub(crate) fn try_map<U, E>(
+/// A read of the lexical slot binding at `level`, counted from the outermost.
+/// The field chain runs from the outermost owner to the final value.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BindingRead<L: TemplateLeaves> {
+    pub(crate) level: u32,
+    pub(crate) fields: Box<[L::Field]>,
+    pub(crate) coerced: Option<L::Type>,
+}
+
+impl<L: TemplateLeaves> BindingRead<L> {
+    pub(crate) fn try_map<U: TemplateLeaves, E>(
         &self,
-        map: impl FnOnce(&T) -> Result<U, E>,
+        map: impl FnOnce(&L::Type) -> Result<U::Type, E>,
+        field: impl FnMut(&L::Field) -> Result<U::Field, E>,
     ) -> Result<BindingRead<U>, E> {
         Ok(BindingRead {
             level: self.level,
-            fields: self.fields.clone(),
+            fields: self.fields.iter().map(field).collect::<Result<_, _>>()?,
             coerced: self.coerced.as_ref().map(map).transpose()?,
         })
     }
@@ -311,14 +320,14 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
     /// A selection on a read of a lexical binding. A present capture binds the payload one
     /// level deeper than every enclosing binding.
     BindingTest {
-        read: BindingRead<L::Type>,
+        read: BindingRead<L>,
         test: BindingTest<L::Type, SlotValue<L>>,
         body: Vec<TemplatePiece<L>>,
     },
     /// Item read of an enclosing slot loop, whole or through its common fields.
     LoopItem {
         role: Option<OrderedContributionRole>,
-        read: BindingRead<L::Type>,
+        read: BindingRead<L>,
     },
     /// Index read of the enclosing slot loop at `level`, counted from the outermost loop.
     LoopIndex {
@@ -393,7 +402,7 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
         | TemplatePiece::Member { body, .. }
         | TemplatePiece::Group { body, .. } => cloned_slice_bytes(body, local_piece_bytes),
         TemplatePiece::BindingTest { read, body, .. } => {
-            std::mem::size_of_val::<[u32]>(&read.fields)
+            std::mem::size_of_val::<[LocalBindingField]>(&read.fields)
                 .saturating_add(cloned_slice_bytes(body, local_piece_bytes))
         }
         TemplatePiece::SlotLoop {
@@ -407,7 +416,9 @@ fn local_piece_bytes(piece: &TemplatePiece<LocalLeaves>) -> usize {
             ..
         } => cloned_slice_bytes(first, local_piece_bytes)
             .saturating_add(cloned_slice_bytes(second, local_piece_bytes)),
-        TemplatePiece::LoopItem { read, .. } => std::mem::size_of_val::<[u32]>(&read.fields),
+        TemplatePiece::LoopItem { read, .. } => {
+            std::mem::size_of_val::<[LocalBindingField]>(&read.fields)
+        }
         TemplatePiece::LoopIndex { .. } | TemplatePiece::LoopAggregate => 0,
         TemplatePiece::Slot(slot) => slot
             .default

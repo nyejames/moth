@@ -1,28 +1,46 @@
-//! Trait requirement signature compatibility and method lookup.
+//! Exact member matching for trait evidence and symbolic forwarding.
 //!
-//! WHAT: Matches trait requirement signatures against actual same-file receiver methods,
-//!       performing parameter and return count/mode/type validation, mutability checks,
-//!       and direct `This` type substitution. Records the guarantees each selected method owes.
-//! WHY: Assures that a type conformant to a trait actually implements all trait requirements
-//!      correctly at the binary/type level.
+//! Compare resolved signatures without changing the type environment. Concrete selection
+//! uses the receiver's value-carried surface; symbolic forwarding uses only the supplied
+//! limit. Executable guarantees of selected methods are verified separately.
 
-use super::diagnostics::{invalid_conformance, requirement_and_method_labels, requirement_label};
-use super::environment::TraitRequirementEvidence;
-use super::target_resolution::ConformanceTarget;
-use super::validation::ConformanceConstraints;
-use crate::compiler_frontend::ast::statements::functions::CallbackMismatchKind;
+use super::diagnostics::{MethodLabelSite, with_field_label, with_method_label};
+use super::environment::{
+    SelectedMember, TraitEvidenceDefinition, TraitEvidenceKind, TraitRequirementEvidence,
+};
+use crate::compiler_frontend::ast::statements::functions::{
+    CallbackContract, CallbackMismatchKind, FunctionParameter, FunctionSignature,
+};
 use crate::compiler_frontend::ast::{ReceiverMethodCatalog, ReceiverMethodEntry};
+use crate::compiler_frontend::builtins::CollectionBuiltinOp;
+use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
+use crate::compiler_frontend::builtins::member_rules::BuiltinMemberRule;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalBuiltinType, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_messages::InvalidTraitConformanceReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_trait_conformance;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    GenericSubstitutionDiagnostic, LabelDraftMessage,
+};
+use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringId;
+use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::TraitRequirementKind;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
+    TraitReceiverRequirement,
 };
+use crate::compiler_frontend::traits::environment::TraitEnvironment;
+use crate::compiler_frontend::traits::ids::TraitEvidenceId;
+use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 /// Result for the connected trait-requirement matching family.
 ///
@@ -30,422 +48,756 @@ use crate::compiler_frontend::traits::definitions::{
 /// through the evidence-validation boundary.
 type RequirementValidationResult<T = ()> = Result<T, DiagnosticDraft>;
 
-pub(super) struct ImplementationMethod<'a> {
-    pub(super) entry: &'a ReceiverMethodEntry,
-    pub(super) receiver_type_id: TypeId,
+pub(crate) enum MemberSelection<'a> {
+    Matched(TraitEvidenceDefinition),
+    Missing(&'a ResolvedTraitRequirement),
+    BuiltinMismatch(&'a ResolvedTraitRequirement, InvalidTraitConformanceReason),
 }
 
-pub(super) struct RequirementValidationContext<'a> {
-    pub(super) receiver_methods: &'a ReceiverMethodCatalog,
-    pub(super) type_environment: &'a TypeEnvironment,
-    pub(super) target_name: StringId,
-    pub(super) trait_name: StringId,
-    pub(super) conformance_span: Option<SourceSpan>,
-    /// The trait's name in the conformance, where a guarantee it adds is reported.
-    pub(super) trait_span: SourceSpan,
-    pub(super) conformance_constraints: &'a mut ConformanceConstraints,
+/// A field is identified by the applied owner and the requirement name. Re-resolve it
+/// in the receiving domain: neither declaration offsets nor payload slots cross modules.
+pub(crate) fn matches_common_field(
+    receiver: TypeId,
+    requirement: &ResolvedTraitRequirement,
+    types: &TypeEnvironment,
+    paths: &PathInternerFork,
+) -> bool {
+    matches!(requirement.kind, TraitRequirementKind::Field(expected)
+        if types.field_for(receiver, requirement.name, paths).is_some_and(|field| field.type_id == expected))
 }
 
-pub(super) fn validate_requirements(
-    trait_definition: &ResolvedTraitDefinition,
-    target: &ConformanceTarget,
-    conformance_source_file: &PathId,
-    context: &mut RequirementValidationContext<'_>,
-) -> RequirementValidationResult<Vec<TraitRequirementEvidence>> {
-    let mut requirement_methods = Vec::with_capacity(trait_definition.requirements.len());
-
-    for requirement in &trait_definition.requirements {
-        let method = find_same_file_method(
-            context.receiver_methods,
-            target,
-            requirement.name,
-            conformance_source_file,
-            context.type_environment,
-        )
-        .ok_or_else(|| {
-            invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::MissingMethod {
-                    requirement_name: requirement.name,
-                },
-                context.conformance_span,
-                requirement_label(requirement),
-            )
-        })?;
-
-        validate_requirement_signature(requirement, trait_definition.this_type, &method, context)?;
-
-        // Conformances run in source order, so the first to add a guarantee keeps its site.
-        for constraint in requirement.constraints.iter() {
-            context
-                .conformance_constraints
-                .entry(method.entry.function_path)
-                .or_default()
-                .require_from_conformance(
-                    constraint,
-                    context.trait_span,
-                    requirement.constraint_sites.span(constraint),
-                );
-        }
-
-        requirement_methods.push(TraitRequirementEvidence {
+/// Select only from the completed value-carried surface. A provider-private method captured
+/// for a different body is callable by path but is not a capability of this value. Check a
+/// matching source method's receiver limits before advancing to a later requirement.
+pub(crate) fn select_members<'a>(
+    receiver: TypeId,
+    definition: &'a ResolvedTraitDefinition,
+    traits: &TraitEnvironment,
+    receivers: &ReceiverMethodCatalog,
+    (types, paths, strings): (&TypeEnvironment, &PathInternerFork, &StringTable),
+    span: Option<SourceSpan>,
+    mut check_receiver_limits: impl FnMut(PathId) -> RequirementValidationResult<bool>,
+) -> RequirementValidationResult<MemberSelection<'a>> {
+    let key = types.receiver_key_for_type_id(receiver);
+    let diagnostics = SignatureDiagnostics {
+        traits,
+        receivers,
+        target_name: types
+            .nominal_path(receiver)
+            .and_then(|path| paths.component(*path))
+            .unwrap_or(definition.name),
+        trait_name: definition.name,
+        span,
+    };
+    let mut requirements = Vec::with_capacity(definition.requirements.len());
+    for requirement in &definition.requirements {
+        let member = match &requirement.kind {
+            TraitRequirementKind::Field(expected_type) => {
+                let Some(field) = types.field_for(receiver, requirement.name, paths) else {
+                    let reason = InvalidTraitConformanceReason::MethodInsteadOfField {
+                        requirement_name: requirement.name,
+                        receiver_type: receiver,
+                    };
+                    // Only probe the other kind after the required kind has no candidate.
+                    // In particular, a method retained for dispatch by path is not visible here.
+                    let method = key
+                        .as_ref()
+                        .and_then(|key| receivers.value_carried(key, requirement.name));
+                    if let Some(method) = method {
+                        let diagnostic = diagnostics.requirement_mismatch(requirement, reason);
+                        return Err(with_method_label(
+                            diagnostic,
+                            method,
+                            receivers,
+                            MethodLabelSite::Declaration,
+                        ));
+                    }
+                    if key.is_none()
+                        && public_builtin_method(receiver, requirement.name, types, strings)
+                            .is_some()
+                    {
+                        // Public builtin operations have no authored declaration site.
+                        return Err(diagnostics.requirement_mismatch(requirement, reason));
+                    }
+                    return Ok(MemberSelection::Missing(requirement));
+                };
+                if field.type_id != *expected_type {
+                    let reason = InvalidTraitConformanceReason::FieldTypeMismatch {
+                        requirement_name: requirement.name,
+                        receiver_type: receiver,
+                        expected_type: *expected_type,
+                        found_type: field.type_id,
+                    };
+                    let diagnostic = diagnostics.requirement_mismatch(requirement, reason);
+                    return Err(with_field_label(diagnostic, field, types));
+                }
+                SelectedMember::CommonField
+            }
+            TraitRequirementKind::Method(_) => {
+                if let Some(key) = &key {
+                    let Some(entry) = receivers.value_carried(key, requirement.name) else {
+                        if let Some(field) = types.field_for(receiver, requirement.name, paths) {
+                            let reason = InvalidTraitConformanceReason::FieldInsteadOfMethod {
+                                requirement_name: requirement.name,
+                                receiver_type: receiver,
+                            };
+                            let diagnostic = diagnostics.requirement_mismatch(requirement, reason);
+                            return Err(with_field_label(diagnostic, field, types));
+                        }
+                        return Ok(MemberSelection::Missing(requirement));
+                    };
+                    if !entry.evaluation.has_runtime_body() {
+                        return Err(diagnostics.missing_method(requirement, entry));
+                    }
+                    let Some(comparison) =
+                        compare_source_signature(types, receiver, requirement, &entry.signature)
+                    else {
+                        return Err(diagnostics.missing_method(requirement, entry));
+                    };
+                    if let Some(reason) = comparison.mismatch {
+                        let diagnostic = diagnostics.mismatch(requirement, entry, reason);
+                        let actual_types = comparison.actual_types;
+                        if actual_types.parameters.is_empty() {
+                            return Err(diagnostic);
+                        }
+                        // Capture the same applied receiver as the failing signature, even for
+                        // access and arity mismatches that have no type-valued reason facts.
+                        let substitutions = actual_types
+                            .parameters
+                            .iter()
+                            .map(|&parameter| {
+                                let Some(TypeDefinition::GenericParameter(declared)) =
+                                    types.get(parameter)
+                                else {
+                                    unreachable!(
+                                        "receiver substitution is aligned with nominal parameters"
+                                    )
+                                };
+                                GenericSubstitutionDiagnostic {
+                                    parameter_name: declared.name,
+                                    concrete_type_id: parameter,
+                                }
+                            })
+                            .collect();
+                        return Err(diagnostic
+                            .with_primary_label(
+                                LabelDraftMessage::GenericInstantiationSubstitutions {
+                                    substitutions,
+                                },
+                            )
+                            .with_display_substitutions(
+                                std::iter::once((definition.this_type, receiver))
+                                    .chain(actual_types.bindings()),
+                            ));
+                    }
+                    match check_receiver_limits(entry.function_path) {
+                        Ok(true) => SelectedMember::Source(entry.function_path),
+                        Ok(false) => return Ok(MemberSelection::Missing(requirement)),
+                        Err(cause) => {
+                            let diagnostic = traits.with_receiver_limit_requirement_label(
+                                cause,
+                                requirement,
+                                definition.name,
+                            );
+                            return Err(with_method_label(
+                                diagnostic,
+                                entry,
+                                receivers,
+                                MethodLabelSite::Receiver,
+                            ));
+                        }
+                    }
+                } else {
+                    match builtin_member(receiver, requirement, types, strings) {
+                        None => return Ok(MemberSelection::Missing(requirement)),
+                        Some(Err(reason)) => {
+                            return Ok(MemberSelection::BuiltinMismatch(requirement, reason));
+                        }
+                        Some(Ok(member)) => member,
+                    }
+                }
+            }
+        };
+        requirements.push(TraitRequirementEvidence {
             requirement_id: requirement.id,
-            method_path: method.entry.function_path,
+            member,
+        });
+    }
+    Ok(MemberSelection::Matched(TraitEvidenceDefinition {
+        id: TraitEvidenceId(0),
+        kind: TraitEvidenceKind::Selected,
+        target_type_id: receiver,
+        trait_id: definition.id,
+
+        requirements,
+    }))
+}
+
+/// An ordinary supplied limit can forward a demand without knowing the eventual concrete type.
+/// Each declared method is checked in the same symbolic `This` context; extra members are inert.
+pub(crate) fn implies(
+    supplied: &ResolvedTraitDefinition,
+    demanded: &ResolvedTraitDefinition,
+    types: &TypeEnvironment,
+) -> bool {
+    first_unmet(supplied, demanded, types).is_none()
+}
+
+pub(crate) fn first_unmet<'a>(
+    supplied: &ResolvedTraitDefinition,
+    demanded: &'a ResolvedTraitDefinition,
+    types: &TypeEnvironment,
+) -> Option<&'a ResolvedTraitRequirement> {
+    let signature_types = SignatureTypes {
+        types,
+        expected: TypeSubstitution::one(&demanded.this_type, &supplied.this_type),
+        actual: TypeSubstitution::default(),
+    };
+    demanded.requirements.iter().find(|needed| {
+        let Some(given) = supplied
+            .requirements
+            .iter()
+            .find(|given| given.name == needed.name)
+        else {
+            return true;
+        };
+
+        !match (&given.kind, &needed.kind) {
+            (TraitRequirementKind::Field(actual), TraitRequirementKind::Field(expected)) => {
+                actual == expected
+            }
+            (TraitRequirementKind::Method(actual), TraitRequirementKind::Method(expected)) => {
+                expected
+                    .constraints
+                    .iter()
+                    .all(|constraint| actual.constraints.contains(constraint))
+                    && signature_mismatch(
+                        needed.name,
+                        MethodSignature::from(expected),
+                        MethodSignature::from(actual),
+                        &signature_types,
+                    )
+                    .is_none()
+            }
+            _ => false,
+        }
+    })
+}
+
+struct BuiltinMethod {
+    member: SelectedMember,
+    mutable: bool,
+    rule: BuiltinMemberRule<TypeId>,
+}
+
+fn public_builtin_method(
+    receiver: TypeId,
+    name: StringId,
+    types: &TypeEnvironment,
+    strings: &StringTable,
+) -> Option<BuiltinMethod> {
+    let name = strings.resolve(name);
+    let index = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+    if let Some(shape) = types.collection_shape(receiver) {
+        let op = CollectionBuiltinOp::from_source_name(name, shape.fixed_capacity)?;
+        return Some(BuiltinMethod {
+            member: SelectedMember::Collection(op),
+            mutable: op.requires_mutable_receiver(),
+            rule: op.rule(shape.element_type, index),
+        });
+    }
+    let shape = types.map_shape(receiver)?;
+    let op = MapBuiltinOp::from_source_name(name)?;
+    Some(BuiltinMethod {
+        member: SelectedMember::Map(op),
+        mutable: op.requires_mutable_receiver(),
+        rule: op.rule(
+            shape.key_type,
+            shape.value_type,
+            types.builtins().bool,
+            index,
+        ),
+    })
+}
+
+/// Reuse the public operation, not a synthetic receiver signature. The same exact
+/// rule guards rebasing of the selected operation onto the generated receiver.
+pub(crate) fn builtin_member(
+    receiver: TypeId,
+    requirement: &ResolvedTraitRequirement,
+    types: &TypeEnvironment,
+    strings: &StringTable,
+) -> Option<Result<SelectedMember, InvalidTraitConformanceReason>> {
+    let required = requirement.method()?;
+    let BuiltinMethod {
+        member,
+        mutable,
+        rule,
+    } = public_builtin_method(receiver, requirement.name, types, strings)?;
+    let error = if rule.fallible {
+        Some(
+            types
+                .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
+                    CanonicalBuiltinType::Error,
+                ))
+                .expect("public builtin operations require the registered Error type"),
+        )
+    } else {
+        None
+    };
+    let returns = FunctionReturnContract::from_slots(rule.success, error);
+    let (TraitReceiverRequirement::Mutable { this_type }
+    | TraitReceiverRequirement::Immutable { this_type }) = required.receiver;
+    let slots = (0..rule.arguments.len()).map(|index| {
+        (
+            rule.arguments
+                .get(index)
+                .expect("index within public operation arity"),
+            false,
+            None,
+        )
+    });
+    let mismatch = compare_method(
+        requirement.name,
+        MethodSignature::from(required),
+        mutable,
+        slots,
+        &returns,
+        &SignatureTypes {
+            types,
+            expected: TypeSubstitution::one(&this_type, &receiver),
+            actual: TypeSubstitution::default(),
+        },
+    );
+    Some(mismatch.map_or(Ok(member), Err))
+}
+
+struct SignatureDiagnostics<'a> {
+    traits: &'a TraitEnvironment,
+    receivers: &'a ReceiverMethodCatalog,
+    target_name: StringId,
+    trait_name: StringId,
+    span: Option<SourceSpan>,
+}
+
+impl SignatureDiagnostics<'_> {
+    fn requirement_mismatch(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+        reason: InvalidTraitConformanceReason,
+    ) -> DiagnosticDraft {
+        let diagnostic =
+            invalid_trait_conformance(self.target_name, Some(self.trait_name), reason, self.span);
+        self.traits.with_requirement_label(diagnostic, requirement)
+    }
+
+    fn mismatch(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+        method: &ReceiverMethodEntry,
+        reason: InvalidTraitConformanceReason,
+    ) -> DiagnosticDraft {
+        let diagnostic = self.requirement_mismatch(requirement, reason);
+        with_method_label(
+            diagnostic,
+            method,
+            self.receivers,
+            MethodLabelSite::Receiver,
+        )
+    }
+
+    fn missing_method(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+        method: &ReceiverMethodEntry,
+    ) -> DiagnosticDraft {
+        self.mismatch(
+            requirement,
+            method,
+            InvalidTraitConformanceReason::MissingMethod {
+                requirement_name: requirement.name,
+            },
+        )
+    }
+}
+
+struct MethodSignature<'a> {
+    receiver_mutable: bool,
+    parameters: &'a [FunctionParameter],
+    return_contract: &'a FunctionReturnContract,
+}
+
+impl<'a> From<&'a TraitMethodRequirement> for MethodSignature<'a> {
+    fn from(method: &'a TraitMethodRequirement) -> Self {
+        Self {
+            receiver_mutable: matches!(method.receiver, TraitReceiverRequirement::Mutable { .. }),
+            parameters: &method.parameters,
+            return_contract: &method.return_contract,
+        }
+    }
+}
+
+pub(crate) struct SourceMethodComparison<'a> {
+    pub(crate) mismatch: Option<InvalidTraitConformanceReason>,
+    actual_types: TypeSubstitution<'a>,
+}
+
+impl SourceMethodComparison<'_> {
+    pub(crate) fn display_substitutions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (TypeId, TypeId)> + '_ {
+        self.actual_types.bindings()
+    }
+
+    pub(crate) fn matches_concrete_type(
+        &self,
+        types: &TypeEnvironment,
+        expected: TypeId,
+        actual: TypeId,
+    ) -> bool {
+        SignatureTypes {
+            types,
+            expected: TypeSubstitution::default(),
+            actual: self.actual_types,
+        }
+        .equal(expected, actual)
+    }
+}
+
+/// Compare an already identified method with an ordinary or compiler-owned requirement.
+/// This does not select candidates, record evidence or request a generic body.
+pub(crate) fn compare_source_signature<'a>(
+    types: &'a TypeEnvironment,
+    receiver: TypeId,
+    requirement: &ResolvedTraitRequirement,
+    signature: &FunctionSignature,
+) -> Option<SourceMethodComparison<'a>> {
+    let required = requirement.method()?;
+    let (TraitReceiverRequirement::Mutable { this_type }
+    | TraitReceiverRequirement::Immutable { this_type }) = required.receiver;
+    let (declared_receiver, parameters) = signature.parameters.split_first()?;
+    let actual_types = receiver_substitution(types, declared_receiver.type_id, receiver)?;
+    let actual = MethodSignature {
+        receiver_mutable: declared_receiver.value_mode.is_mutable(),
+        parameters,
+        return_contract: &signature.return_contract,
+    };
+    let mismatch = signature_mismatch(
+        requirement.name,
+        MethodSignature::from(required),
+        actual,
+        &SignatureTypes {
+            types,
+            expected: TypeSubstitution::one(&this_type, &receiver),
+            actual: actual_types,
+        },
+    );
+    Some(SourceMethodComparison {
+        mismatch,
+        actual_types,
+    })
+}
+
+/// Only the declaration's own receiver parameters are substituted. The checked application's
+/// arguments may themselves contain parameters from an enclosing template; they are not inferred.
+fn receiver_substitution(
+    types: &TypeEnvironment,
+    declared_receiver: TypeId,
+    checked_receiver: TypeId,
+) -> Option<TypeSubstitution<'_>> {
+    if declared_receiver == checked_receiver {
+        return Some(TypeSubstitution::default());
+    }
+    let (
+        Some(TypeDefinition::GenericInstance(declared)),
+        Some(TypeDefinition::GenericInstance(checked)),
+    ) = (types.get(declared_receiver), types.get(checked_receiver))
+    else {
+        return None;
+    };
+    // Receiver declaration checking already aligns these parameters in nominal slot order.
+    if declared.base != checked.base
+        || declared.arguments.len() != checked.arguments.len()
+        || !declared.arguments.iter().all(|argument| {
+            matches!(
+                types.get(*argument),
+                Some(TypeDefinition::GenericParameter(_))
+            )
+        })
+    {
+        return None;
+    }
+
+    Some(TypeSubstitution {
+        parameters: &declared.arguments,
+        arguments: &checked.arguments,
+    })
+}
+
+fn signature_mismatch(
+    requirement_name: StringId,
+    expected: MethodSignature<'_>,
+    actual: MethodSignature<'_>,
+    types: &SignatureTypes<'_>,
+) -> Option<InvalidTraitConformanceReason> {
+    compare_method(
+        requirement_name,
+        expected,
+        actual.receiver_mutable,
+        actual
+            .parameters
+            .iter()
+            .map(|p| (p.type_id, p.value_mode.is_mutable(), p.callback.as_deref())),
+        actual.return_contract,
+        types,
+    )
+}
+
+/// Compare a public operation or source method without constructing a callable for a builtin.
+fn compare_method<'a>(
+    requirement_name: StringId,
+    expected: MethodSignature<'_>,
+    mutable: bool,
+    parameters: impl ExactSizeIterator<Item = (TypeId, bool, Option<&'a CallbackContract>)>,
+    returns: &FunctionReturnContract,
+    types: &SignatureTypes<'_>,
+) -> Option<InvalidTraitConformanceReason> {
+    use InvalidTraitConformanceReason::*;
+
+    if expected.receiver_mutable != mutable {
+        return Some(ReceiverMutabilityMismatch { requirement_name });
+    }
+    if expected.parameters.len() != parameters.len() {
+        return Some(ParameterCountMismatch {
+            requirement_name,
+            expected: expected.parameters.len(),
+            found: parameters.len(),
         });
     }
 
-    Ok(requirement_methods)
-}
-
-fn find_same_file_method<'a>(
-    receiver_methods: &'a ReceiverMethodCatalog,
-    target: &ConformanceTarget,
-    method_name: StringId,
-    conformance_source_file: &PathId,
-    type_environment: &TypeEnvironment,
-) -> Option<ImplementationMethod<'a>> {
-    let entries = receiver_methods
-        .by_receiver_and_name
-        .get(&(target.receiver_key.clone(), method_name))?;
-
-    for entry in entries {
-        if entry.source_file != *conformance_source_file || !entry.evaluation.has_runtime_body() {
-            continue;
+    // Argument names and defaults belong to the requirement's call routing, not to selection.
+    for (index, (expected, (actual, mutable, callback))) in
+        expected.parameters.iter().zip(parameters).enumerate()
+    {
+        let parameter_index = index + 1;
+        // Imported signatures retain access, not the local binding's storage classification.
+        if expected.value_mode.is_mutable() != mutable {
+            return Some(ParameterModeMismatch {
+                requirement_name,
+                parameter_index,
+            });
+        }
+        if !types.equal(expected.type_id, actual) {
+            return Some(ParameterTypeMismatch {
+                requirement_name,
+                parameter_index,
+                expected_type: types.requirement_display(expected.type_id),
+                found_type: actual,
+            });
         }
 
-        let Some(receiver_parameter) = entry.signature.parameters.first() else {
-            continue;
-        };
-        let receiver_type_id = receiver_parameter.type_id;
-        if receiver_type_matches_target(receiver_type_id, target, type_environment) {
-            return Some(ImplementationMethod {
-                entry,
-                receiver_type_id,
+        // The requirement promises the callback to the method, reversing the outer comparison.
+        // `mismatch_with` checks access and recursively reverses guarantees for callback inputs.
+        // Retained callbacks are rejected before a signature is resolved.
+        if let (Some(promised), Some(needed)) = (&expected.callback, callback)
+            && let Some(mismatch) = promised.mismatch_with(needed)
+        {
+            return Some(match mismatch.kind {
+                CallbackMismatchKind::Access => CallbackAccessMismatch {
+                    requirement_name,
+                    parameter_index,
+                },
+                CallbackMismatchKind::Guarantee(_) => CallbackGuaranteeMismatch {
+                    requirement_name,
+                    parameter_index,
+                },
             });
         }
     }
 
-    None
+    return_mismatch(requirement_name, expected.return_contract, returns, types)
 }
 
-fn receiver_type_matches_target(
-    receiver_type_id: TypeId,
-    target: &ConformanceTarget,
-    type_environment: &TypeEnvironment,
-) -> bool {
-    if receiver_type_id == target.type_id {
-        return true;
-    }
+fn return_mismatch(
+    requirement_name: StringId,
+    expected: &FunctionReturnContract,
+    actual: &FunctionReturnContract,
+    types: &SignatureTypes<'_>,
+) -> Option<InvalidTraitConformanceReason> {
+    use InvalidTraitConformanceReason::*;
 
-    if !target.is_generic_constructor {
-        return false;
-    }
-
-    let Some(TypeDefinition::GenericInstance(instance)) = type_environment.get(receiver_type_id)
-    else {
-        return false;
+    let (expected, actual) = match (expected.ordinary(), actual.ordinary()) {
+        (Some(expected), Some(actual)) => (expected, actual),
+        (None, None) => return None,
+        _ => return Some(ReturnContractMismatch { requirement_name }),
     };
-    type_environment
-        .nominal_path_by_id(instance.base)
-        .is_some_and(|base_path| target.path.as_ref().is_some_and(|path| base_path == path))
-}
+    let expected_count = expected.success().len() + usize::from(expected.is_fallible());
+    let actual_count = actual.success().len() + usize::from(actual.is_fallible());
+    if expected_count != actual_count {
+        return Some(ReturnCountMismatch {
+            requirement_name,
+            expected: expected_count,
+            found: actual_count,
+        });
+    }
 
-fn validate_requirement_signature(
-    requirement: &ResolvedTraitRequirement,
-    trait_this_type: TypeId,
-    method: &ImplementationMethod<'_>,
-    context: &mut RequirementValidationContext<'_>,
-) -> RequirementValidationResult {
-    let required_receiver_mutable = match requirement.receiver {
-        TraitReceiverRequirement::Immutable { .. } => false,
-        TraitReceiverRequirement::Mutable { .. } => true,
+    let type_mismatch = |return_index, expected, actual| {
+        (!types.equal(expected, actual)).then(|| ReturnTypeMismatch {
+            requirement_name,
+            return_index,
+            expected_type: types.requirement_display(expected),
+            found_type: actual,
+        })
     };
 
-    if required_receiver_mutable != method.entry.receiver_mutable {
-        return Err(invalid_conformance(
-            context.target_name,
-            Some(context.trait_name),
-            InvalidTraitConformanceReason::ReceiverMutabilityMismatch {
-                requirement_name: requirement.name,
-            },
-            context.conformance_span,
-            requirement_and_method_labels(requirement, method.entry),
-        ));
-    }
-
-    validate_parameters(requirement, trait_this_type, method, context)?;
-
-    validate_returns(requirement, trait_this_type, method, context)
-}
-
-fn validate_parameters(
-    requirement: &ResolvedTraitRequirement,
-    trait_this_type: TypeId,
-    method: &ImplementationMethod<'_>,
-    context: &mut RequirementValidationContext<'_>,
-) -> RequirementValidationResult {
-    let method_parameters = method
-        .entry
-        .signature
-        .parameters
-        .iter()
-        .skip(1)
-        .collect::<Vec<_>>();
-    if requirement.parameters.len() != method_parameters.len() {
-        return Err(invalid_conformance(
-            context.target_name,
-            Some(context.trait_name),
-            InvalidTraitConformanceReason::ParameterCountMismatch {
-                requirement_name: requirement.name,
-                expected: requirement.parameters.len(),
-                found: method_parameters.len(),
-            },
-            context.conformance_span,
-            requirement_and_method_labels(requirement, method.entry),
-        ));
-    }
-
-    for (index, (required, actual)) in requirement
-        .parameters
-        .iter()
-        .zip(method_parameters.iter())
-        .enumerate()
+    for (index, (&expected, &actual)) in expected.success().iter().zip(actual.success()).enumerate()
     {
-        if required.value_mode != actual.value_mode {
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::ParameterModeMismatch {
-                    requirement_name: requirement.name,
-                    parameter_index: index + 1,
-                },
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
-        }
-
-        if !type_satisfies_requirement(
-            required.type_id,
-            trait_this_type,
-            method.receiver_type_id,
-            actual.type_id,
-            context.type_environment,
-        ) {
-            let expected_type =
-                replace_trait_this(required.type_id, trait_this_type, method.receiver_type_id);
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::ParameterTypeMismatch {
-                    requirement_name: requirement.name,
-                    parameter_index: index + 1,
-                    expected_type,
-                    found_type: actual.type_id,
-                },
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
-        }
-
-        // A caller builds its callback against the requirement, so the method must accept it.
-        if let (Some(promised), Some(needed)) = (&required.callback, &actual.callback)
-            && let Some(mismatch) = promised.mismatch_with(needed)
-        {
-            let requirement_name = requirement.name;
-            let parameter_index = index + 1;
-            let reason = match mismatch.kind {
-                CallbackMismatchKind::Access => {
-                    InvalidTraitConformanceReason::CallbackAccessMismatch {
-                        requirement_name,
-                        parameter_index,
-                    }
-                }
-                CallbackMismatchKind::Guarantee(_) => {
-                    InvalidTraitConformanceReason::CallbackGuaranteeMismatch {
-                        requirement_name,
-                        parameter_index,
-                    }
-                }
-            };
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                reason,
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
+        if let Some(mismatch) = type_mismatch(index + 1, expected, actual) {
+            return Some(mismatch);
         }
     }
 
-    Ok(())
+    match (expected.error(), actual.error()) {
+        (Some(expected_error), Some(actual_error)) => {
+            type_mismatch(expected_count, expected_error, actual_error)
+        }
+        (None, None) => None,
+        // Equal total counts with different channels means one side has an extra success slot.
+        _ => Some(ReturnChannelMismatch {
+            requirement_name,
+            return_index: expected.success().len().min(actual.success().len()) + 1,
+        }),
+    }
 }
 
-fn validate_returns(
-    requirement: &ResolvedTraitRequirement,
-    trait_this_type: TypeId,
-    method: &ImplementationMethod<'_>,
-    context: &mut RequirementValidationContext<'_>,
-) -> RequirementValidationResult {
-    let requirement_contract = &requirement.return_contract;
-    let method_contract = &method.entry.signature.return_contract;
-    let (requirement_returns, method_returns) =
-        match (requirement_contract.ordinary(), method_contract.ordinary()) {
-            (Some(requirement_returns), Some(method_returns)) => {
-                (requirement_returns, method_returns)
-            }
-            (None, None) => return Ok(()),
-            _ => {
-                return Err(invalid_conformance(
-                    context.target_name,
-                    Some(context.trait_name),
-                    InvalidTraitConformanceReason::ReturnContractMismatch {
-                        requirement_name: requirement.name,
-                    },
-                    context.conformance_span,
-                    requirement_and_method_labels(requirement, method.entry),
-                ));
-            }
-        };
-    let requirement_success = requirement_returns.success();
-    let method_success = method_returns.success();
-    let requirement_slot_count =
-        requirement_success.len() + usize::from(requirement_returns.is_fallible());
-    let method_slot_count = method_success.len() + usize::from(method_returns.is_fallible());
-    if requirement_slot_count != method_slot_count {
-        return Err(invalid_conformance(
-            context.target_name,
-            Some(context.trait_name),
-            InvalidTraitConformanceReason::ReturnCountMismatch {
-                requirement_name: requirement.name,
-                expected: requirement_slot_count,
-                found: method_slot_count,
-            },
-            context.conformance_span,
-            requirement_and_method_labels(requirement, method.entry),
-        ));
-    }
-
-    for (index, (required, actual)) in requirement_success.iter().zip(method_success).enumerate() {
-        let expected_type = replace_trait_this(*required, trait_this_type, method.receiver_type_id);
-        if expected_type != *actual {
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::ReturnTypeMismatch {
-                    requirement_name: requirement.name,
-                    return_index: index + 1,
-                    expected_type,
-                    found_type: *actual,
-                },
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
-        }
-    }
-
-    // Counts are equal, so differing fallibility means one side has an extra success slot; report
-    // the channel at the first position past the shorter success prefix.
-    if requirement_returns.is_fallible() != method_returns.is_fallible() {
-        return Err(invalid_conformance(
-            context.target_name,
-            Some(context.trait_name),
-            InvalidTraitConformanceReason::ReturnChannelMismatch {
-                requirement_name: requirement.name,
-                return_index: requirement_success.len().min(method_success.len()) + 1,
-            },
-            context.conformance_span,
-            requirement_and_method_labels(requirement, method.entry),
-        ));
-    }
-
-    if let (Some(required), Some(actual)) = (requirement_returns.error(), method_returns.error()) {
-        let expected_type = replace_trait_this(required, trait_this_type, method.receiver_type_id);
-        if expected_type != actual {
-            return Err(invalid_conformance(
-                context.target_name,
-                Some(context.trait_name),
-                InvalidTraitConformanceReason::ReturnTypeMismatch {
-                    requirement_name: requirement.name,
-                    return_index: requirement_success.len() + 1,
-                    expected_type,
-                    found_type: actual,
-                },
-                context.conformance_span,
-                requirement_and_method_labels(requirement, method.entry),
-            ));
-        }
-    }
-
-    Ok(())
+/// A borrowed simultaneous substitution. Once a parameter is replaced its argument is already
+/// in the checked context, so we do not apply the substitution inside that argument.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct TypeSubstitution<'a> {
+    parameters: &'a [TypeId],
+    arguments: &'a [TypeId],
 }
 
-/// Compare types with `This` standing for the receiver, including inside a callback.
-///
-/// WHY: the environment is read-only here, so a callback's type can't be rebuilt with the receiver
-///      in place of `This`. Callbacks are the only compound types a requirement can put it in.
-fn type_satisfies_requirement(
-    required: TypeId,
-    trait_this_type: TypeId,
-    receiver_type_id: TypeId,
-    actual: TypeId,
-    type_environment: &TypeEnvironment,
-) -> bool {
-    if replace_trait_this(required, trait_this_type, receiver_type_id) == actual {
-        return true;
+impl<'a> TypeSubstitution<'a> {
+    fn one(parameter: &'a TypeId, argument: &'a TypeId) -> Self {
+        if parameter == argument {
+            return Self::default();
+        }
+        Self {
+            parameters: std::slice::from_ref(parameter),
+            arguments: std::slice::from_ref(argument),
+        }
     }
-    let (Some(TypeDefinition::Function(required)), Some(TypeDefinition::Function(actual))) =
-        (type_environment.get(required), type_environment.get(actual))
-    else {
-        return false;
-    };
-    let satisfies = |required: TypeId, actual: TypeId| {
-        type_satisfies_requirement(
-            required,
-            trait_this_type,
-            receiver_type_id,
-            actual,
-            type_environment,
-        )
-    };
-    let all_satisfy = |required: &[TypeId], actual: &[TypeId]| {
-        required.len() == actual.len()
-            && required
-                .iter()
-                .zip(actual)
-                .all(|(required, actual)| satisfies(*required, *actual))
-    };
-    required.parameters.len() == actual.parameters.len()
-        && required
+
+    fn bindings(&self) -> impl ExactSizeIterator<Item = (TypeId, TypeId)> + '_ {
+        self.parameters
+            .iter()
+            .copied()
+            .zip(self.arguments.iter().copied())
+    }
+
+    fn resolve(self, type_id: TypeId) -> (TypeId, Self) {
+        if let Some(index) = self
             .parameters
             .iter()
-            .zip(&actual.parameters)
-            .all(|(required, actual)| satisfies(required.type_id, actual.type_id))
-        && match (
-            required.return_contract.ordinary(),
-            actual.return_contract.ordinary(),
-        ) {
-            (Some(required), Some(actual)) => {
-                all_satisfy(required.success(), actual.success())
-                    && match (required.error(), actual.error()) {
+            .position(|parameter| *parameter == type_id)
+        {
+            (self.arguments[index], Self::default())
+        } else {
+            (type_id, self)
+        }
+    }
+}
+
+struct SignatureTypes<'a> {
+    types: &'a TypeEnvironment,
+    expected: TypeSubstitution<'a>,
+    actual: TypeSubstitution<'a>,
+}
+
+impl SignatureTypes<'_> {
+    /// For an applied method, capture `This` and the method parameters simultaneously.
+    /// Substituting into an already applied `This` would specialise it a second time.
+    fn requirement_display(&self, id: TypeId) -> TypeId {
+        if self.actual.parameters.is_empty() {
+            self.expected.resolve(id).0
+        } else {
+            id
+        }
+    }
+
+    /// Compare canonical structure without interning specialisations solely to check a demand.
+    fn equal(&self, expected: TypeId, actual: TypeId) -> bool {
+        // A requirement has no free types other than its own unique `This`.
+        // Identical authored subtrees cannot contain the implementation's parameters.
+        // Skip shared closed DAGs before descending into their arguments.
+        if expected == actual
+            && (!self.expected.parameters.is_empty() || self.actual.parameters.is_empty())
+        {
+            return true;
+        }
+        let (expected, expected_substitution) = self.expected.resolve(expected);
+        let (actual, actual_substitution) = self.actual.resolve(actual);
+        if expected == actual && expected_substitution == actual_substitution {
+            return true;
+        }
+        let nested = SignatureTypes {
+            types: self.types,
+            expected: expected_substitution,
+            actual: actual_substitution,
+        };
+        match (self.types.get(expected), self.types.get(actual)) {
+            (
+                Some(TypeDefinition::Constructed(expected)),
+                Some(TypeDefinition::Constructed(actual)),
+            ) => {
+                expected.constructor == actual.constructor
+                    && nested.equal_slots(&expected.arguments, &actual.arguments)
+            }
+            (
+                Some(TypeDefinition::GenericInstance(expected)),
+                Some(TypeDefinition::GenericInstance(actual)),
+            ) => {
+                expected.base == actual.base
+                    && nested.equal_slots(&expected.arguments, &actual.arguments)
+            }
+            (Some(TypeDefinition::Function(expected)), Some(TypeDefinition::Function(actual))) => {
+                expected.parameters.len() == actual.parameters.len()
+                    && expected
+                        .parameters
+                        .iter()
+                        .zip(&actual.parameters)
+                        .all(|(expected, actual)| nested.equal(expected.type_id, actual.type_id))
+                    && nested.equal_returns(&expected.return_contract, &actual.return_contract)
+            }
+            _ => expected == actual,
+        }
+    }
+
+    fn equal_slots(&self, expected: &[TypeId], actual: &[TypeId]) -> bool {
+        expected.len() == actual.len()
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|(&expected, &actual)| self.equal(expected, actual))
+    }
+
+    fn equal_returns(
+        &self,
+        expected: &FunctionReturnContract,
+        actual: &FunctionReturnContract,
+    ) -> bool {
+        match (expected.ordinary(), actual.ordinary()) {
+            (Some(expected), Some(actual)) => {
+                self.equal_slots(expected.success(), actual.success())
+                    && match (expected.error(), actual.error()) {
+                        (Some(expected), Some(actual)) => self.equal(expected, actual),
                         (None, None) => true,
-                        (Some(required), Some(actual)) => satisfies(required, actual),
                         _ => false,
                     }
             }
             (None, None) => true,
             _ => false,
         }
-}
-
-fn replace_trait_this(
-    type_id: TypeId,
-    trait_this_type: TypeId,
-    receiver_type_id: TypeId,
-) -> TypeId {
-    if type_id == trait_this_type {
-        receiver_type_id
-    } else {
-        type_id
     }
 }

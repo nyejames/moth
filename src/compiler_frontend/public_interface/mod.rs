@@ -19,25 +19,22 @@
 //!   receiver-method signatures),
 //! - the direct trait projection ([`DirectTraitProjection`]) producing final
 //!   [`PublicTraitSemantics`] per trait binding,
-//! - the per-binding declaration-record projection that consumes each resolved root directly,
-//! - the direct reusable-evidence projection ([`project_reusable_evidence`]).
+//! - the per-binding declaration-record projection that consumes each resolved root directly.
 //!
 //! These intermediates are consumed before the draft boundary: the draft stores only `Public*`
 //! semantic leaf types, stable export bindings and exact exported-name diagnostic spans.
 //! The transient projection indexes and the seed are destructured and dropped before the draft.
 //!
 //! WHY: the compiler design overview requires one declaration-centric producer boundary,
-//! so later phases do not have to rejoin parallel aggregates. Reusable evidence is the final step: it consumes the already-finalized
-//! receiver-method surface attached to each Custom Type declaration record, so the
-//! evidence projection never iterates [`crate::compiler_frontend::ast::ReceiverMethodCatalog`] and never reconstructs a
-//! receiver-method origin. Stable receiver origins have one construction owner in
-//! `receiver_projection`; the per-binding projection carries those exact values into the draft
-//! records consumed here.
+//! so later phases do not have to rejoin parallel aggregates. Stable receiver origins have one
+//! construction owner in `receiver_projection`; the per-binding projection carries those origins
+//! into the draft records. Trait requirements and receiver surfaces are published independently.
+//! A match between them belongs to the requesting AST, not to the provider interface.
 //!
 //! ## Module structure
 //!
-//! - [`model`] owns every `Public*` semantic value type, the declaration-centric record model,
-//!   the reusable-evidence record model, the pre-HIR draft aggregate and the completed phase.
+//! - [`model`] owns the declaration-centric record model, the pre-HIR draft aggregate and the
+//!   completed public semantics.
 //! - [`export_projection`] owns the pre-AST direct-export seed and the public source-nominal
 //!   and source-trait origin indexes built from header shells.
 //! - [`type_projection`] owns the transient nominal and generic-parameter origin resolvers,
@@ -49,7 +46,6 @@
 //!   the per-binding declaration-record projection.
 //! - [`trait_projection`] owns the direct trait-requirement projection producing final
 //!   [`PublicTraitSemantics`] per binding.
-//! - [`evidence_projection`] owns the reusable evidence projection.
 //! - [`local_finalization`] joins borrow results into the completed local interface.
 //! - [`dependency_bindings`] owns provider registration and resolved dependency inputs.
 //! - [`interface_view`] indexes provider facts for binding.
@@ -61,7 +57,6 @@
 
 mod dependency_bindings;
 mod direct_projection;
-mod evidence_projection;
 mod export_projection;
 mod interface_closure;
 mod interface_validation;
@@ -89,6 +84,7 @@ pub(in crate::compiler_frontend) use export_projection::{
     build_direct_export_seed, build_public_source_nominal_origin_index,
     build_public_source_trait_origin_index,
 };
+pub(in crate::compiler_frontend) use interface_closure::reachable_receiver_summary_origins;
 #[cfg(test)]
 pub(crate) use model::LocalPublicInterface;
 #[cfg(test)]
@@ -96,23 +92,22 @@ pub(crate) use model::PublicExportDiagnosticProvenance;
 pub(crate) use model::{
     ConcreteCallSummaryRecord, PublicCallableReturnContract, PublicChoiceVariantSurface,
     PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationRecord,
-    PublicDeclarationSemantics, PublicEvidenceRecord, PublicFieldTypeSlot, PublicFunctionCategory,
+    PublicDeclarationSemantics, PublicFieldTypeSlot, PublicFunctionCategory,
     PublicFunctionSemantics, PublicGenericParameterSurface, PublicInterfaceDraft,
     PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
-    PublicTraitRequirementSurface, PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    PublicSemanticInterface, PublicSymbolicGuaranteeDependency, PublicSymbolicGuaranteeSite,
+    PublicSymbolicGuaranteeWitness, PublicTraitReceiverAccess, PublicTraitRequirementKind,
+    PublicTraitRequirementParameter, PublicTraitRequirementSurface, PublicTraitReturnContract,
+    TraitSurfaceTypeIdentity,
 };
 pub(crate) use receiver_projection::CallableSeed;
 
 // Re-export items needed by focused child test modules. They remain confined to this module
 // family; the `#[cfg(test)]` gate avoids unused-import warnings in production builds.
 #[cfg(test)]
-use evidence_projection::{EvidenceProjectionContext, project_reusable_evidence};
-#[cfg(test)]
 pub(crate) use model::{
-    PublicAliasSemantics, PublicBindingExport, PublicEvidenceOwnership,
-    PublicEvidenceRequirementMapping, PublicGenericTemplateDescriptor, PublicReturnTypeSlot,
-    PublicTraitSemantics,
+    PublicAliasSemantics, PublicBindingExport, PublicGenericTemplateDescriptor,
+    PublicReturnTypeSlot, PublicTraitSemantics,
 };
 #[cfg(test)]
 pub(crate) use receiver_projection::CallableSeedKind;
@@ -122,8 +117,6 @@ use receiver_projection::receiver_method_semantics_from_seed;
 use trait_projection::DirectTraitProjection;
 #[cfg(test)]
 pub(crate) use trait_projection::DirectTraitProjectionInput;
-#[cfg(test)]
-use type_projection::TransientNominalOriginResolver;
 
 #[cfg(test)]
 mod tests;

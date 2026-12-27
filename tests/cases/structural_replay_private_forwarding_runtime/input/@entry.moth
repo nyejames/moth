@@ -1,0 +1,14 @@
+@publication format_copy as print_draft, copies_at as find_copy
+@stock make_draft as load_draft
+@revised render_revision
+
+draft = load_draft("First", "ink")
+first = print_draft(draft)
+second = render_revision("Second", "typeset")
+
+catalogue [String -> String] = ["first" -> "ink", "second" -> "typeset"]
+found = find_copy(catalogue, "second")!
+missing = find_copy(catalogue, "lost") catch then "missing"
+
+$runtime
+[:[first] | [second] | index=[found],[missing]]

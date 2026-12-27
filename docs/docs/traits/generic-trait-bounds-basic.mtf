@@ -18,5 +18,5 @@ Use a trait as the limit when a generic function needs a particular method.
 Writing `Textual = {}` would accept more argument types but leave that
 call invalid.
 
-Each generic has one limit. If a function needs two methods, name both
-requirements in one trait.
+Each reusable generic has one limit. If a function needs two methods,
+name both requirements in one trait.

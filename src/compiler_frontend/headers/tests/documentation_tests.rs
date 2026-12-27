@@ -191,7 +191,6 @@ fn documentation_of_an_unsuitable_item_is_rejected() {
         "--[:x]\n[:body]\n",
         "--[:x]\n$runtime\n[: [1]]\n",
         "--[:x]\n@core/math\n",
-        "--[:x]\nI32 must SHOW\n",
         "value ~= 1\n--[:x]\n~value = 2\n",
         // Declaration shells.
         "Box = (\n    --[:x]\n    value I32\n)\n",
@@ -201,7 +200,6 @@ fn documentation_of_an_unsuitable_item_is_rejected() {
         "run {value I32 =\n    --[:x]\n    1:\n    return\n}\n",
         "run {->\n    --[:x]\n    I32: return 1}\n",
         "SHOW = {\n    --[:x]\n    show {This}\n}\n",
-        "Box must SHOW,\n--[:x]\nHIDE\n",
         // Decision arms.
         "value = 1\nif value {\n    --[:x]\n    case 1: other = 2\n    else: other = 3\n}\n",
         "value = 1\nif value {\n    case 1: other = 2\n    --[:x]\n    else: other = 3\n}\n",

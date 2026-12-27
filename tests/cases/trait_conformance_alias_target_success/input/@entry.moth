@@ -1,0 +1,21 @@
+Label = (text String)
+LabelAlias as Label
+Letters as [Char]
+
+to_string {
+    this Label -> Letters
+:
+    return this.text
+}
+
+stringify type Item is CASTABLE_TO_STRING {
+    item Item -> String
+:
+    return cast item
+}
+
+label LabelAlias = Label("aliased label")
+direct Letters = cast label
+
+$runtime
+[:[direct] | [stringify(label)]]

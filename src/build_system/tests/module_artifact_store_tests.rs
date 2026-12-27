@@ -96,7 +96,6 @@ fn interface_for(origin: StableModuleOriginIdentity) -> PublicSemanticInterface 
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }

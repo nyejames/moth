@@ -31,7 +31,7 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidFieldAccessReason, InvalidTemplateStructureReason,
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::source::SourceSpan;
 use moth_lexical::numeric::grammar::NumericLiteralKind;
@@ -44,6 +44,7 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::traits::definitions::TraitRequirementKind;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
 
@@ -56,7 +57,7 @@ mod tests;
 
 pub(super) struct ResolvedFieldMember {
     pub(super) field_name: StringId,
-    pub(super) common_index: u32,
+    pub(super) common_index: Option<u32>,
     pub(super) type_id: TypeId,
     pub(super) value_mode: ValueMode,
     pub(super) const_inline_value: Option<ExprId>,
@@ -462,7 +463,7 @@ pub(crate) fn project_explicit_const_record_field(
 
 fn resolved_projected_field(
     field_name: StringId,
-    common_index: u32,
+    common_index: Option<u32>,
     field_type_id: TypeId,
     const_inline_value: Option<ExprId>,
 ) -> ResolvedFieldMember {
@@ -473,6 +474,62 @@ fn resolved_projected_field(
         value_mode: ValueMode::ImmutableOwned,
         const_inline_value,
     }
+}
+
+/// Resolve a field from exactly one declared bound without assuming a concrete storage slot.
+/// Materialisation checks the concrete bounds before replay, so ordinary field lookup can then
+/// select that receiver's storage by name without a retained donor-local slot.
+fn resolve_bound_field(
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    parameter_id: GenericParameterId,
+    receiver: TypeId,
+    name: StringId,
+    span: Option<SourceSpan>,
+) -> Result<Option<ResolvedFieldMember>, ExpressionParseError> {
+    let Some(parameter) = context
+        .active_generic_type_context()
+        .and_then(|active| environment.generic_parameters(active.parameter_list_id))
+        .and_then(|list| {
+            list.parameters
+                .iter()
+                .find(|parameter| parameter.id == parameter_id)
+        })
+    else {
+        return Ok(None);
+    };
+
+    let traits = context.trait_environment();
+    let mut selected = None;
+    for &bound in &parameter.trait_bounds {
+        if !context.trait_id_is_visible(bound) {
+            continue;
+        }
+        let Some(field_type) = traits.get(bound).and_then(|definition| {
+            definition
+                .requirements
+                .iter()
+                .find_map(|requirement| match &requirement.kind {
+                    TraitRequirementKind::Field(type_id) if requirement.name == name => {
+                        Some(*type_id)
+                    }
+                    _ => None,
+                })
+        }) else {
+            continue;
+        };
+        if selected.replace(field_type).is_some() {
+            return Err(calls_data::invalid_field_access(
+                InvalidFieldAccessReason::AmbiguousGenericBoundField,
+                Some(name),
+                Some(receiver),
+                Vec::new(),
+                span,
+            )
+            .into());
+        }
+    }
+    Ok(selected.map(|type_id| resolved_projected_field(name, None, type_id, None)))
 }
 
 fn resolve_field_member(
@@ -493,6 +550,20 @@ fn resolve_field_member(
         member_span,
         stored_template_use,
     } = input;
+
+    if let Some(context) = scope_context
+        && context.generic_template_validation
+        && let Some(parameter_id) = type_environment.bare_generic_parameter(receiver_type_id)
+    {
+        return resolve_bound_field(
+            context,
+            type_environment,
+            parameter_id,
+            receiver_type_id,
+            field_name,
+            member_span,
+        );
+    }
 
     // Resolve the declaration slot before consulting a folded value: its selected payload
     // is stored alongside common fields but does not become accessible through a dot.
@@ -615,7 +686,7 @@ fn resolve_field_member(
             let expression = field.materialise(expression_builder, const_values, member_span)?;
             return Ok(Some(resolved_projected_field(
                 field_name,
-                common_index.unwrap_or(0),
+                common_index,
                 facts.type_id,
                 Some(expression.id()),
             )));
@@ -662,7 +733,7 @@ fn resolve_field_member(
     if let Some(inlined_expression) = const_inline_value {
         return Ok(Some(resolved_projected_field(
             field_name,
-            common_index.unwrap_or(0),
+            common_index,
             expression_builder
                 .view(inlined_expression)?
                 .value_type_id()?,
@@ -673,7 +744,7 @@ fn resolve_field_member(
     if let (Some(field_facts), Some(common_index)) = (projected_facts, common_index) {
         return Ok(Some(resolved_projected_field(
             field_name,
-            common_index,
+            Some(common_index),
             field_facts.type_id,
             None,
         )));
@@ -684,33 +755,27 @@ fn resolve_field_member(
     };
     Ok(Some(resolved_projected_field(
         field_name,
-        common_index,
+        Some(common_index),
         field_type_id,
         None,
     )))
 }
-/// Resolve one field member for a pending receiver whose concrete type is already known.
-///
-/// WHAT: runs the same canonical field lookup as the completed chain without a receiver value: no
-///       const-record projection is possible, while a declaration-level const field still inlines
-///       its compile-time value.
-/// WHY: member steps on a retained operand resolve against known receiver structure at the authored
-///      site, so their field facts must come from the one field-resolution owner instead of a
-///      second lookup beside it.
+/// Replay the normal field lookup for a retained operand whose receiver type is already known.
+/// Without a receiver value, there is no const-record projection to inline.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "field lookup shares the ordinary field-resolution inputs"
+)]
 pub(super) fn resolve_field_member_for_known_receiver(
     receiver_type_id: TypeId,
     field_name: StringId,
+    member_span: Option<SourceSpan>,
     scope_context: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
     expression_builder: &mut AstExpressionBuilder,
     const_values: &ConstValueStore,
     path_fork: &PathInternerFork,
 ) -> Result<Option<ResolvedFieldMember>, ExpressionParseError> {
-    let template_ir_store = if scope_context.kind.is_constant_context() {
-        Some(scope_context.template_ir_store.clone())
-    } else {
-        None
-    };
     resolve_field_member(FieldMemberResolution {
         receiver_value: None,
         preserve_place: false,
@@ -718,13 +783,12 @@ pub(super) fn resolve_field_member_for_known_receiver(
         field_name,
         type_environment: type_interner.environment(),
         resolved_struct_fields_by_path: scope_context.resolved_struct_fields_by_path.as_deref(),
-        template_ir_store: template_ir_store.as_ref(),
+        template_ir_store: None,
         scope_context: Some(scope_context),
         path_fork,
         expression_builder,
         const_values,
-        // A known receiver has no authored value to project.
-        member_span: None,
+        member_span,
         stored_template_use: StoredTemplateUse::ORDINARY,
     })
 }
@@ -785,9 +849,37 @@ pub(super) fn parse_member_name_typed(
     }
 }
 
-// --------------------------
-//  Main parsers
-// --------------------------
+/// Consume a resolved field's name, checking for a pending colliding method before diagnosing `()`.
+pub(super) fn consume_field_member(
+    token_stream: &mut AstCursor<'_>,
+    scope_context: &ScopeContext,
+    receiver_type_id: TypeId,
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+    type_environment: &TypeEnvironment,
+    path_fork: &PathInternerFork,
+) -> Result<(), ExpressionParseError> {
+    token_stream.advance();
+    if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
+        let _ = super::receiver_calls::lookup_receiver_method(
+            scope_context,
+            receiver_type_id,
+            member_name,
+            member_span,
+            type_environment,
+            path_fork,
+        )?;
+        return Err(calls_data::invalid_field_access(
+            InvalidFieldAccessReason::FieldNotMethod,
+            Some(member_name),
+            Some(receiver_type_id),
+            Vec::new(),
+            member_span,
+        )
+        .into());
+    }
+    Ok(())
+}
 
 pub(super) fn parse_field_member_access_typed(
     token_stream: &mut AstCursor<'_>,
@@ -808,11 +900,10 @@ pub(super) fn parse_field_member_access_typed(
     } = context;
     let receiver_value = receiver_value_expression(receiver_node);
     let field = {
-        let template_ir_store = if scope_context.kind.is_constant_context() {
-            Some(scope_context.template_ir_store.clone())
-        } else {
-            None
-        };
+        let template_ir_store = scope_context
+            .kind
+            .is_constant_context()
+            .then_some(&scope_context.template_ir_store);
         resolve_field_member(FieldMemberResolution {
             receiver_value,
             preserve_place: context.preserve_place,
@@ -820,7 +911,7 @@ pub(super) fn parse_field_member_access_typed(
             field_name: member_name,
             type_environment: type_interner.environment(),
             resolved_struct_fields_by_path: scope_context.resolved_struct_fields_by_path.as_deref(),
-            template_ir_store: template_ir_store.as_ref(),
+            template_ir_store,
             scope_context: Some(scope_context),
             path_fork,
             expression_builder,
@@ -834,32 +925,20 @@ pub(super) fn parse_field_member_access_typed(
         return Ok(None);
     };
 
-    token_stream.advance();
-
-    if token_stream.current_tag() == TokenTag::OPEN_PARENTHESIS {
-        // Validate any colliding ready or pending method before reporting FieldNotMethod.
-        let _ = super::receiver_calls::lookup_receiver_method(
-            scope_context,
-            receiver_type_id,
-            member_name,
-            member_span,
-            type_interner.environment(),
-            path_fork,
-        )?;
-        return Err(calls_data::invalid_field_access(
-            InvalidFieldAccessReason::FieldNotMethod,
-            Some(member_name),
-            Some(receiver_type_id),
-            Vec::new(),
-            member_span,
-        )
-        .into());
-    }
+    consume_field_member(
+        token_stream,
+        scope_context,
+        receiver_type_id,
+        member_name,
+        member_span,
+        type_interner.environment(),
+        path_fork,
+    )?;
 
     let result_expression = if let Some(inlined_expression) = field.const_inline_value {
         expression_builder.own(inlined_expression)
     } else {
-        let Some(base_expression) = receiver_value_expression(receiver_node) else {
+        let Some(base_expression) = receiver_value else {
             crate::compiler_bug!(
                 CompilerStage::AstConstruction,
                 "field receiver had no expression initializer",

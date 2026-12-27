@@ -1,10 +1,8 @@
 //! Imported concrete callable signature and carrier projection.
 //!
-//! WHAT: projects imported concrete free functions and receiver methods into consumer-local
-//!       signatures, carriers and dispatch contracts, including receiver methods that only
-//!       imported reusable evidence names.
-//! WHY: reused evidence carries stable method origins, not consumer paths, so this owner keeps
-//!      the one join from those origins to the callable an environment really dispatches through.
+//! Rebase imported free functions and receiver methods into consumer-local signatures and
+//! dispatch contracts. Receiver methods keep their defining origins even when the nominal type
+//! travels through a value without a local name binding.
 
 use super::*;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -114,7 +112,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 },
             );
 
-            if let PublicFunctionCategory::GenericTemplate(_) = &function.category {
+            if let PublicFunctionCategory::GenericTemplate(descriptor) = &function.category {
                 let OriginDeclarationId::Function(origin) = origin else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -146,6 +144,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         // artefact carries the mode and constraints its materialised body needs.
                         fast_math: false,
                         required_constraints: ConstraintObligations::default(),
+                        symbolic_guarantee_dependencies: descriptor
+                            .symbolic_guarantee_dependencies
+                            .clone(),
                         body_tokens: None,
                         declaration_span: None,
                     },
@@ -342,9 +343,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             {
                 continue;
             }
-            // Evidence-only nominal targets have no authored local alias in the generated
-            // visibility table. Project their receiver catalog under the deterministic imported
-            // nominal path so stable evidence method origins still resolve to a callable path.
+            // A value can carry a receiver surface without introducing a type name. Use the
+            // canonical nominal's synthetic path to project those methods without a binding.
             imported.push((
                 imported_nominal_path(type_origin, string_table, self.path_fork)?,
                 origin.clone(),
@@ -483,16 +483,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         owner_list_id,
                         parameter_names,
                         surfaces: descriptor.generic_parameters.clone(),
+                        symbolic_guarantee_dependencies: descriptor
+                            .symbolic_guarantee_dependencies
+                            .clone(),
                     };
                     self.pending_imported_generic_methods.push(pending_method);
                     continue;
                 }
 
-                // The header stage binds the projection path directly when this environment
-                // imported the method through its authored import surface. A materialised
-                // environment instead retains the provider's published summary for the exact
-                // method origin, because reusable evidence names receiver methods by stable
-                // origin rather than by a consumer path.
+                // An explicit type import binds a receiver method path in headers. A value-carried
+                // method without that binding dispatches through the published summary for its origin.
                 let header_bound = self
                     .binding_environment
                     .imported_functions_by_local_path
@@ -502,10 +502,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .imported_call_summaries_by_origin
                     .contains_key(&method.method_origin);
                 if !header_bound && !summary_published {
-                    // A transparent alias or an evidence-only nominal target may carry the
-                    // receiver declaration without re-exporting a concrete executable method.
-                    // Such a method is not callable through this local path and must not turn a
-                    // missing optional projection into an internal publication failure.
+                    // A retained nominal surface can describe a method without retaining its
+                    // executable. Do not expose it as callable in this environment.
                     continue;
                 }
 

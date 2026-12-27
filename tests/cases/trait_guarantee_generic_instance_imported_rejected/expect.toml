@@ -7,8 +7,8 @@ message_contains = ["`measure` must prove it, even when nothing calls it"]
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.unavailable_callee_trap_evidence"
-path = "input/boxes/@mod.moth"
-line = 18
+path = "input/@entry.moth"
+line = 7
 
 [[backends.html.diagnostic_assertions.secondary_labels]]
 occurrence = 1

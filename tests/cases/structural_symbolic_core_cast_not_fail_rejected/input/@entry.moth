@@ -1,0 +1,6 @@
+receipt type Item is CASTABLE_TO_STRING {
+    must NOT_FAIL,
+    item Item -> String
+:
+    return cast item
+}

@@ -260,8 +260,7 @@ pub(crate) struct AstConstraintBoundary {
     pub(crate) scope: PathId,
     /// The annotated statement's authored token range; `None` means the whole callable body.
     pub(crate) statement: Option<AstConstraintStatementSpan>,
-    /// Constraints this boundary must prove: those it states, and for a whole method those its
-    /// conformances add.
+    /// Constraints this boundary must prove, including callback obligations.
     ///
     /// WHY: an enclosing boundary keeps its own constraints and labels their violations there, so
     ///      a guarantee inherited from one never appears here.
@@ -483,6 +482,14 @@ pub struct AstBuildResult {
     pub(crate) authored_failure_validation:
         Option<authored_failure_validation::AuthoredFailureValidation>,
 
+    /// Execution guarantees demanded by exact member selections in active source.
+    pub(crate) selected_method_constraints: Vec<
+        crate::compiler_frontend::execution_constraints::SelectedMethodConstraint<
+            crate::compiler_frontend::execution_constraints::AstGenericMethodSelection,
+            PathId,
+        >,
+    >,
+
     /// Direct public-interface projection input consumed by the public-interface draft builder.
     pub public_interface_projection_input: AstPublicInterfaceProjectionInput,
     /// The paired support surface projection input, when this module owns a support root.
@@ -681,7 +688,6 @@ struct AstHeaderCounterSnapshot {
     choice_count: usize,
     constant_count: usize,
     trait_declaration_count: usize,
-    trait_conformance_count: usize,
 }
 
 impl AstHeaderCounterSnapshot {
@@ -691,7 +697,6 @@ impl AstHeaderCounterSnapshot {
         let mut choice_count = 0usize;
         let mut constant_count = 0usize;
         let mut trait_declaration_count = 0usize;
-        let mut trait_conformance_count = 0usize;
 
         for header in headers {
             match &header.kind {
@@ -706,12 +711,9 @@ impl AstHeaderCounterSnapshot {
 
                 HeaderKind::Trait { .. } => trait_declaration_count += 1,
 
-                HeaderKind::TraitConformance { .. } => trait_conformance_count += 1,
-
                 HeaderKind::TypeAlias { .. }
                 | HeaderKind::ConstTemplate { .. }
-                | HeaderKind::StartFunction { .. }
-                | HeaderKind::TraitIncompatibility { .. } => {}
+                | HeaderKind::StartFunction { .. } => {}
             }
         }
 
@@ -722,7 +724,6 @@ impl AstHeaderCounterSnapshot {
             choice_count,
             constant_count,
             trait_declaration_count,
-            trait_conformance_count,
         }
     }
 
@@ -735,10 +736,6 @@ impl AstHeaderCounterSnapshot {
         add_frontend_counter(
             FrontendCounter::AstTraitDeclarationCount,
             self.trait_declaration_count,
-        );
-        add_frontend_counter(
-            FrontendCounter::AstTraitConformanceCount,
-            self.trait_conformance_count,
         );
     }
 }

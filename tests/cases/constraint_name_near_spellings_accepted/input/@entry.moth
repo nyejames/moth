@@ -4,7 +4,9 @@ _NOT_FAIL = {
     describe {This -> String},
 }
 
-NotFail must _NOT_FAIL
+show type Item is _NOT_FAIL {item Item -> String:
+    return item.describe()
+}
 
 describe {this NotFail -> String:
     return "described"
@@ -14,4 +16,4 @@ not_fail = NotFail(1)
 not_suspend #= "constant"
 
 $runtime
-[:[not_fail.describe()] [not_suspend]]
+[:[show(not_fail)] [not_suspend]]

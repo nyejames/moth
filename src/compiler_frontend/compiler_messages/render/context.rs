@@ -326,6 +326,25 @@ pub(crate) fn compact_label_message_text(
         }
         DurableLabelMessage::TraitRequirementSite => "trait requirement".to_owned(),
         DurableLabelMessage::ReceiverMethodSite => "receiver method".to_owned(),
+        DurableLabelMessage::CommonFieldSite => "common field declared here".to_owned(),
+        DurableLabelMessage::ReceiverLimitRequirement {
+            trait_name,
+            requirement_name,
+        } => format!(
+            "method '{}' required by trait '{}'",
+            string_table.resolve(requirement_name),
+            string_table.resolve(trait_name),
+        ),
+        DurableLabelMessage::ConversionMethod {
+            method,
+            receiver_type,
+        } => calls::render_conversion_method_label(
+            method,
+            &type_text(receiver_type.expect("exact conversion labels have a receiver type")),
+        ),
+        DurableLabelMessage::ConversionCandidate(candidate) => {
+            calls::render_conversion_candidate_label(candidate, type_text)
+        }
         DurableLabelMessage::EarlierDirective => "earlier directive here".to_owned(),
         DurableLabelMessage::EarlierSectionMarker => {
             "first marker for this Markdown block here".to_owned()
@@ -402,6 +421,9 @@ pub(crate) fn compact_label_message_text(
             "this trait's guarantee is not satisfied".to_owned()
         }
         DurableLabelMessage::TraitConstraint => "the trait requires the guarantee here".to_owned(),
+        DurableLabelMessage::ConstraintDemand => {
+            "this use requires the method to keep the guarantee".to_owned()
+        }
         DurableLabelMessage::ClosureConstraint => {
             "this closure's guarantee is not satisfied".to_owned()
         }

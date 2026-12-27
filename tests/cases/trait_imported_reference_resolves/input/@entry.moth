@@ -8,6 +8,8 @@ render {this Card  -> String:
     return this.title
 }
 
-Card must RENDERABLE
+show type T is RENDERABLE {value T -> String:
+    return value.render()
+}
 
-io.line("imported trait reference resolved")
+io.line(show(Card("imported trait reference resolved")))

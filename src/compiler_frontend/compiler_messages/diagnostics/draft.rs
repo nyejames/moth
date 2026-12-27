@@ -207,6 +207,16 @@ impl DiagnosticDraft {
         self.core.span
     }
 
+    pub(crate) fn with_display_substitutions(
+        mut self,
+        bindings: impl Iterator<Item = (TypeId, TypeId)>,
+    ) -> Self {
+        self.extra
+            .get_or_insert_with(Box::default)
+            .display_substitutions = bindings.collect();
+        self
+    }
+
     pub(crate) fn set_primary_span(&mut self, span: Option<SourceSpan>) {
         self.core.span = span;
     }
@@ -226,7 +236,7 @@ impl DiagnosticDraft {
     pub(crate) fn with_local_label_cover(
         self,
         cover: SourceSpanCover,
-        message: LabelDraftMessage,
+        message: LabelDraftMessage<'_>,
     ) -> Self {
         let index = self.label_count();
         let mut draft = self.with_label(cover.anchor, Some(message));
@@ -362,7 +372,7 @@ impl DiagnosticDraft {
     pub(crate) fn with_label(
         self,
         span: Option<SourceSpan>,
-        message: Option<LabelDraftMessage>,
+        message: Option<LabelDraftMessage<'_>>,
     ) -> Self {
         let index = self.label_count();
         self.with_label_at(index, span, message)
@@ -372,7 +382,7 @@ impl DiagnosticDraft {
     ///
     /// The message reuses the family's label roles and data encoding. A primary label has no span
     /// of its own: renderers place it on the caret line of the record's primary span.
-    pub(crate) fn with_primary_label(mut self, message: LabelDraftMessage) -> Self {
+    pub(crate) fn with_primary_label(mut self, message: LabelDraftMessage<'_>) -> Self {
         if self.core.faulted {
             return self;
         }
@@ -404,7 +414,7 @@ impl DiagnosticDraft {
         mut self,
         index: usize,
         span: Option<SourceSpan>,
-        message: Option<LabelDraftMessage>,
+        message: Option<LabelDraftMessage<'_>>,
     ) -> Self {
         if self.core.faulted {
             return self;
@@ -666,7 +676,7 @@ impl DiagnosticDraft {
                 label_updates.push((index, data));
             }
             for (index, entry) in extra.substitutions.iter().enumerate() {
-                if let DraftType::Pending(word) = entry.concrete {
+                if let DraftType::Pending(word) = entry.type_word {
                     substitution_updates.push((index, captured_word(rewrite, word)?));
                 }
             }
@@ -685,7 +695,7 @@ impl DiagnosticDraft {
                 }
             }
             for (index, word) in substitution_updates {
-                extra.substitutions[index].concrete = DraftType::Captured(word);
+                extra.substitutions[index].type_word = DraftType::Captured(word);
             }
         }
         Ok(())
@@ -711,7 +721,7 @@ impl DiagnosticDraft {
                 extra
                     .substitutions
                     .iter()
-                    .all(|entry| matches!(&entry.concrete, DraftType::Captured(_))),
+                    .all(|entry| matches!(&entry.type_word, DraftType::Captured(_))),
                 "type-display rebasing needs `capture_types` to run first"
             );
         }
@@ -731,7 +741,7 @@ impl DiagnosticDraft {
                 }
             }
             for entry in &extra.substitutions {
-                let DraftType::Captured(word) = entry.concrete else {
+                let DraftType::Captured(word) = entry.type_word else {
                     crate::compiler_bug!(
                         CompilerStage::DiagnosticReporting,
                         "the rebase preflight rejects pending substitution types"
@@ -758,15 +768,15 @@ impl DiagnosticDraft {
                 }
             }
             for entry in &mut extra.substitutions {
-                let DraftType::Captured(word) = entry.concrete else {
+                let DraftType::Captured(word) = entry.type_word else {
                     crate::compiler_bug!(
                         CompilerStage::DiagnosticReporting,
                         "the rebase preflight rejects pending substitution types"
                     )
                 };
-                entry.concrete = DraftType::Captured(
+                entry.type_word = DraftType::Captured(
                     rebased_type_word(word, base)
-                        .expect("type-display rebase preflight checked every substitution"),
+                        .expect("type-display rebase preflight checked every label list entry"),
                 );
             }
         }

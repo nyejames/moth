@@ -141,6 +141,7 @@ fn literal_arm(fx: &mut TestExpressions, body: Vec<AstNode>) -> MatchArm {
         .expect("fixture literal pattern"),
     );
     MatchArm {
+        request_body_scope: None,
         pattern,
         guard: None,
         body,
@@ -416,11 +417,9 @@ fn value_match_rejects_an_arm_whose_nested_loop_consumes_its_break() {
         literal_arm(&mut fx, vec![producing]),
     ];
 
-    let error = validate_value_match_completeness(&arms, None, None, &fx.builder, &fx.constants)
-        .expect_err("the nested loop consumes its break and then falls through the arm");
-    let ExpressionParseError::Diagnostic(diagnostic) = error else {
-        panic!("expected user diagnostic, found infrastructure error: {error:?}")
-    };
+    let diagnostic =
+        validate_value_match_completeness(&arms, None, None, &fx.builder, &fx.constants)
+            .expect_err("the nested loop consumes its break and then falls through the arm");
 
     let compact = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
     let diagnostic = compact

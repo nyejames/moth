@@ -1,0 +1,11 @@
+@provider wrap
+
+Label = (text String)
+
+shout {
+    this Label -> String
+:
+    return this.text
+}
+
+result = wrap(Label("local"))

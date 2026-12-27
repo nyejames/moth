@@ -14,5 +14,3 @@ show type T is DISPLAY_TEXT {value T  -> String:
 display {this Box  -> String:
     return this.value
 }
-
-Box must DISPLAY_TEXT

@@ -11,6 +11,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::{AstExpressionBuilder, ExprId};
+use crate::compiler_frontend::ast::generic_functions::GenericRequestBody;
 use crate::compiler_frontend::ast::statements::branching::{
     ParsedBinaryDecision, ParsedMatchBlock, build_predicate_match, parse_binary_decision,
     parse_match_block, parse_ordered_decision,
@@ -142,14 +143,25 @@ pub(super) fn parse_value_match_at_receiver(
                         const_values,
                     );
                 }
-                ParsedPredicateHeader::Pattern(predicate) => build_predicate_match(
-                    predicate.scrutinee,
-                    predicate.pattern,
-                    predicate.guard,
-                    then_body,
-                    Some(else_body),
-                    context.scope,
-                )?,
+                ParsedPredicateHeader::Pattern(predicate) => {
+                    if predicate.guard.is_some() {
+                        GenericRequestBody::Conditional(then_body.scope).record_range(
+                            &mut context
+                                .shared
+                                .generic_function_instantiation_requests
+                                .borrow_mut(),
+                            requests.ranges().then_branch,
+                        );
+                    }
+                    build_predicate_match(
+                        predicate.scrutinee,
+                        predicate.pattern,
+                        predicate.guard,
+                        then_body,
+                        Some(else_body),
+                        context.scope,
+                    )?
+                }
             }
         }
     };

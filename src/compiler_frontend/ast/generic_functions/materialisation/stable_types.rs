@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::module_ast::environment::builder::import_proj
 use crate::compiler_frontend::ast::module_ast::scope_context::{
     FileValueResolutionServices, Stage0ResolutionFacts,
 };
+use crate::compiler_frontend::ast::receiver_methods::ConversionProbeResolution;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
     GenericDeclarationOrigin, NominalOriginResolver,
@@ -72,15 +73,31 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) body: StableBodySyntax,
     pub(super) signature: StableFunctionSignature,
     pub(super) generic_parameters: Box<[StableGenericParameter]>,
+    /// Conditional conversion limits, independent of executable trait evidence.
+    pub(super) conversion_probes: Box<[StableConversionProbe]>,
     pub(super) visibility: StableFileVisibility,
     pub(super) declarations: Box<[StableDeclarationBinding]>,
+    /// Selected provider receivers that the declaring file did not bind by name.
+    pub(super) unnamed_receiver_roots: Box<[OriginTypeId]>,
+    /// Concrete public receiver contracts reachable from this artefact's declaration roots.
+    pub(super) receiver_summary_origins: Box<[OriginFunctionId]>,
     pub(super) local_declarations: Box<[PathId]>,
+    /// Dense rows of the declaring semantic closure reached by this template.
+    pub(super) private_trait_rows: Box<[usize]>,
+    pub(super) evidence_rows: Box<[usize]>,
     /// Template-local call paths paired with dense const rows in the same declaring context.
     pub(super) const_callable_rows: Box<[(PathId, usize)]>,
     pub(super) callables: Box<[StableCallableBinding]>,
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
+}
+
+#[derive(Clone)]
+pub(super) struct StableConversionProbe {
+    pub(super) target: MaterialisationTypeBlueprint,
+    pub(super) bound: CanonicalTraitIdentity,
+    pub(super) resolution: ConversionProbeResolution,
 }
 
 /// One retained const function body published for cross-module execution.
@@ -250,7 +267,7 @@ pub(super) struct StableDeclarationBinding {
 pub(crate) struct StableCallableBinding {
     pub(crate) local_path: PathId,
     pub(crate) target: StableFunctionTarget,
-    pub(super) signature: StableFunctionSignature,
+    pub(super) signature: Arc<StableFunctionSignature>,
     pub(crate) summary: PublicCallSummary,
 }
 

@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["trait_conformance_choice_success ready"]
+rendered_output_exact = "trait_conformance_choice_success ready/busy"

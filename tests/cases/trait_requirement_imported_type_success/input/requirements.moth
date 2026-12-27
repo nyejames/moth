@@ -12,4 +12,6 @@ describe {this Badge, tag Label  -> String:
     return tag.text
 }
 
-Badge must DESCRIBE
+describe_with type T is DESCRIBE {value T, tag Label -> String:
+    return value.describe(tag)
+}

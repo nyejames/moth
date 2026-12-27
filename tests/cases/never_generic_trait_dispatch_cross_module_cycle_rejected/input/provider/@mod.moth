@@ -1,11 +1,16 @@
+@dispatch settle as settle_value
+
 $export
 STOPPABLE = {
-    stop {This -> !}
+    code I32,
+    stop {This -> !},
 }
 
 $export
-abort type T is STOPPABLE {value T  -> !:
-    settle(value)
+abort type T is STOPPABLE {
+    value T -> !
+:
+    settle_value(value)
 }
 
 $export
@@ -13,12 +18,6 @@ Other = (
     code I32,
 )
 
-settle type T is STOPPABLE {value T  -> !:
-    value.stop()
-}
-
 stop {this Other  -> !:
     assert(false, "other stops")
 }
-
-Other must STOPPABLE

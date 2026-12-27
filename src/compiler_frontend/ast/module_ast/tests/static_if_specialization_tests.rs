@@ -539,6 +539,7 @@ fn authored_static_choices_keep_a_catchs_exact_ancestry() {
         ValueBlock::Catch(ValueCatchBlock {
             handled_value: protected,
             handler: FallibleHandling::Handler {
+                scope: None,
                 error: None,
                 body: vec![take(no)],
             },

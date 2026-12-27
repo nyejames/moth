@@ -127,12 +127,14 @@ fn receiver_draft_record_with_template(
             fields: vec![],
             variants: vec![],
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                declaration_span: None,
                 constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin,
                 category: if is_generic {
                     PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                         generic_parameters: vec![],
+                        symbolic_guarantee_dependencies: Default::default(),
                     })
                 } else {
                     PublicReceiverMethodCategory::ConcreteLocal
@@ -156,6 +158,7 @@ fn generic_function_draft_record(origin: OriginFunctionId) -> PublicDeclarationR
             evaluation: CallableEvaluation::Runtime,
             category: PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
                 generic_parameters: vec![],
+                symbolic_guarantee_dependencies: Default::default(),
             }),
             parameters: vec![],
             return_contract: PublicCallableReturnContract::Returns {
@@ -173,7 +176,6 @@ fn draft_with_records(records: Vec<PublicDeclarationRecord>) -> PublicInterfaceD
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: records,
-        reusable_evidence: vec![],
     }
 }
 #[test]

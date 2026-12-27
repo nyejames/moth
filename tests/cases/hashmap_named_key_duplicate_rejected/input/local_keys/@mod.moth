@@ -7,20 +7,20 @@ greet #{-> String:
 $export
 quoted {-> I32:
     table = ["Priya" -> 1, label -> 2]
-    return table.length
+    return table.length()
 }
 
 listed {-> I32:
     table = [['P', 'r', 'i', 'y', 'a'] -> 1, label -> 2]
-    return table.length
+    return table.length()
 }
 
 templated {-> I32:
     table = [label -> 1, [:Priya] -> 2]
-    return table.length
+    return table.length()
 }
 
 called {-> I32:
     table = [greet() -> 1, label -> 2]
-    return table.length
+    return table.length()
 }

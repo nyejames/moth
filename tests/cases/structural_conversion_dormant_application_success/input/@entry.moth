@@ -1,0 +1,20 @@
+LabelBox type Item = (raw U16, value Item)
+
+to_string type Item {
+    this LabelBox of Item -> String
+:
+    narrowed U8 = cast this.raw
+    return [:label-[narrowed]]
+}
+
+try_to_string type Item {
+    this LabelBox of Item -> Item, Error!
+:
+    return this.value
+}
+
+-- Only to_string matches here. Its failing body must not be materialised just
+-- because the application exists.
+box LabelBox of I32 = LabelBox(256, 42)
+$runtime
+[:dormant conversion: [box.raw]|[box.value]]

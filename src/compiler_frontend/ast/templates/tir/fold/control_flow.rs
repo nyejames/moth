@@ -41,8 +41,8 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::InvalidTemplateStructureReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
-use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::folded_template::BindingRead;
+
+use crate::compiler_frontend::folded_template::{BindingRead, LocalLeaves};
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -397,7 +397,7 @@ fn collect_source_constant_paths(
     reason = "the retained test and the fold owners are independent inputs at this TIR boundary."
 )]
 fn project_binding_test(
-    read: BindingRead<TypeId>,
+    read: BindingRead<LocalLeaves>,
     test: AuthoredBindingTest,
     body_id: TemplateIrNodeId,
     node_span: Option<SourceSpan>,

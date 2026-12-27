@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0043"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0043"
+reason = "invalid_declaration.removed_trait_claim"
+path = "input/@config.moth"
+line = 3
+column = 7

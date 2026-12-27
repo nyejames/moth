@@ -1,0 +1,11 @@
+@provider Meter, READABLE_METER
+
+Pulse = (amount U8)
+
+-- Only this consumer's selected implementation can expose the escaping failure.
+read_meter {this Pulse -> U8:
+    return this.amount + this.amount
+}
+
+meter Meter of Pulse = Meter(Pulse(200))
+value U8 = cast meter catch then 0

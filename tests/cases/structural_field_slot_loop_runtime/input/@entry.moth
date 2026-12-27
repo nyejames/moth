@@ -1,0 +1,16 @@
+VISIBLE = {
+    shown Bool,
+    title String,
+}
+
+Card = (title String, rank I32, shown Bool)
+
+listing type Item is VISIBLE {items [Item] -> String:
+    names #String = [loop from [Item] |item|:[if item.shown:[item.title];]]
+    return [names:[items]]
+}
+
+cards [Card] = [Card("alpha", 1, true), Card("hidden", 2, false), Card("beta", 3, true)]
+
+$runtime
+[:[listing(cards)]]

@@ -1,6 +1,6 @@
-@boxes Box
+@boxes Box, measure_box
 @light Light
 
 light = Box(Light(3))
 $runtime
-[:[light.measure()]]
+[:[measure_box(light)]]

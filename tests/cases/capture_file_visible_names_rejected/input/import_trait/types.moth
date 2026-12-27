@@ -1,4 +1,5 @@
 帳 as I32
 
 活 = {
+    active Bool,
 }

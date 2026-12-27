@@ -1,0 +1,4 @@
+Box type Item = (value Item)
+
+box Box of I32 = Box(42)
+caption String = cast box

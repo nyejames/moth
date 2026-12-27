@@ -1,0 +1,7 @@
+$export
+PRESENTS = { render {This, title String -> String}, }
+
+$export
+brief type Item is PRESENTS {item Item -> String:
+    return item.render(title = "brief")
+}

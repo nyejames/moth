@@ -1,0 +1,22 @@
+$export
+Draft type Payload = (body Payload, title String)
+
+$export
+make_draft {
+    title String, body String -> Draft of String
+:
+    return Draft(body, title)
+}
+
+$export
+make_numbered {
+    title String, body I32 -> Draft of I32
+:
+    return Draft(body, title)
+}
+
+stamp type Payload {
+    this Draft of Payload, prefix String, suffix String -> String
+:
+    return [:[prefix]stock:[this.title][suffix]]
+}

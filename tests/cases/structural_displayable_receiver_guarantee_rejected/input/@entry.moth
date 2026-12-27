@@ -1,0 +1,15 @@
+@provider Box
+
+Number = (value I32)
+
+read {this Number -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+Inspection type T is DISPLAYABLE = (subject T)
+NumberBox as Box of Number
+examined Inspection of NumberBox = Inspection(Box(Number(0)))
+
+$runtime
+[:[examined.subject.item.value]]

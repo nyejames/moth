@@ -1,0 +1,2 @@
+$export
+Note = (title String, body String)

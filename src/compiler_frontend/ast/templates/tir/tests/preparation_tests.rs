@@ -963,7 +963,7 @@ fn projected_pattern_subject_uses_enclosing_loop_binding() {
         .field_access(
             reference,
             field,
-            0,
+            Some(0),
             builtin_type_ids::BOOL,
             None,
             ValueMode::ImmutableOwned,

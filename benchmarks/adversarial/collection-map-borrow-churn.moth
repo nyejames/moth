@@ -52,7 +52,7 @@ run_collection_churn {  -> I32:
 
 -- Map churn helper: reads and removes on a borrowed mutable map.
 map_read_remove {scores ~[String -> I32]  -> I32:
-    initial_size = scores.length
+    initial_size = scores.length()
     removed_beta = ~scores.remove("beta") catch {
         then 0
     }
@@ -65,7 +65,7 @@ map_read_remove {scores ~[String -> I32]  -> I32:
 -- Map churn helper: clears and reports final size.
 map_clear {scores ~[String -> I32]  -> I32:
     ~scores.clear()
-    return scores.length
+    return scores.length()
 }
 
 -- Map churn: build a mutable map and exercise read/remove/clear.

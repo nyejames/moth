@@ -1,0 +1,20 @@
+SET_ENTRY = {
+    set {~This, position I32, amount I32 -> Error!},
+}
+
+Rack = (slots [I32])
+
+set {
+    this ~Rack, bin I32, count I32 = 90 -> Error!
+:
+    ~this.slots.set(bin, count)!
+}
+
+update type Store is SET_ENTRY {
+    target ~Store -> Error!
+:
+    ~target.set(position = 0)!
+}
+
+rack ~= Rack([10])
+update(~rack)!

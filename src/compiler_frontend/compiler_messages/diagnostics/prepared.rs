@@ -91,7 +91,15 @@ pub(crate) fn prepare_draft(
         );
     }
     let mut builder = TypeDisplaySnapshotBuilder::new(environment);
-    let types = match draft.capture_types(&mut |type_id| builder.display_top_level(type_id)) {
+    let bindings = draft
+        .extra
+        .as_deref_mut()
+        .map(|extra| std::mem::take(&mut extra.display_substitutions))
+        .unwrap_or_default();
+    let types = match builder
+        .bind_parameters(&bindings)
+        .and_then(|()| draft.capture_types(&mut |type_id| builder.display_top_level(type_id)))
+    {
         Ok(()) => builder.finish(),
         Err(TypeDisplayCapacityError) => {
             draft = draft.faulted_by(DiagnosticCapacityResource::TypeDisplays);

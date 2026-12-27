@@ -1,0 +1,19 @@
+Box type Item = (value Item)
+
+to_string type Item {
+    this Box of Item -> Item
+:
+    return this.value
+}
+
+try_to_string type Item {
+    this Box of Item -> String, Error!
+:
+    return "fallback"
+}
+
+make_box type Item {
+    value Item -> Box of Item
+:
+    return Box(value)
+}

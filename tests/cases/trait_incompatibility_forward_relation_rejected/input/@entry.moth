@@ -1,9 +1,0 @@
-A must not B
-
-A = {
-    req {This}
-}
-
-B = {
-    req {This}
-}

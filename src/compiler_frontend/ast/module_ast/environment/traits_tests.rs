@@ -22,6 +22,7 @@ use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
     FunctionReturnContractSyntax, SignatureMemberKind,
 };
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::headers::SourceTokenOwner;
 use crate::compiler_frontend::headers::parse_file_headers::{
     HeaderKind, HeaderParseOptions, parse_file_headers_with_table,
@@ -33,11 +34,11 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tests::parse_support::{
     assert_ast_diagnostic, ast_error_label_spans, ast_error_primary_span,
-    parse_single_file_ast_diagnostic,
+    parse_single_file_ast_build_result_with_path, parse_single_file_ast_diagnostic,
 };
 use crate::compiler_frontend::tokenizer::lexer::tokenize;
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
-use crate::compiler_frontend::traits::definitions::TraitVisibility;
+use crate::compiler_frontend::traits::definitions::{TraitRequirementKind, TraitVisibility};
 use crate::compiler_frontend::traits::environment::{
     CoreTraitKind, DISPLAYABLE_TRAIT_NAME, TraitEnvironment,
 };
@@ -121,8 +122,7 @@ fn builtin_cast_evidence_registration_uses_exact_targets() {
     )
     .expect("builtin evidence registration should succeed");
 
-    let has_evidence =
-        |source, trait_id| evidence_environment.builtin_for(source, trait_id).is_some();
+    let has_evidence = |source, trait_id| evidence_environment.lookup(source, trait_id).is_some();
 
     for scalar in FixedScalar::ALL
         .into_iter()
@@ -370,7 +370,8 @@ fn fallible_core_trait_appends_error_return_channel() {
     let requirement = definition
         .requirements
         .first()
-        .expect("fallible core trait must have a requirement");
+        .and_then(|requirement| requirement.method())
+        .expect("fallible core trait must require a method");
     assert_eq!(
         requirement
             .return_contract
@@ -474,69 +475,6 @@ fn register_core_cast_traits_exposes_exact_target_contracts() {
             );
         }
     }
-}
-
-#[test]
-fn register_core_cast_traits_records_incompatibility_pairs_symmetrically() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut type_environment = TypeEnvironment::new();
-    let mut trait_environment = TraitEnvironment::new();
-    trait_environment.register_core_displayable(&mut type_environment, &mut string_table);
-    register_error_nominal_type(&mut type_environment, &mut path_fork, &mut string_table);
-    AstModuleEnvironmentBuilder::register_core_cast_traits(
-        &mut trait_environment,
-        &mut type_environment,
-        &mut string_table,
-        &mut path_fork,
-    )
-    .expect("core cast traits should register");
-
-    let target_names = FixedScalar::ALL
-        .into_iter()
-        .filter(|scalar| *scalar != FixedScalar::Byte)
-        .map(|scalar| scalar.name().to_owned())
-        .chain(
-            ["BOOL", "STRING", "CHAR", "ERROR"]
-                .into_iter()
-                .map(|name| name.to_owned()),
-        );
-
-    for target_name in target_names {
-        let left_name = format!("CASTABLE_TO_{target_name}");
-        let right_name = format!("TRY_CASTABLE_TO_{target_name}");
-        let left_id =
-            registered_core_cast_trait_id(&trait_environment, &mut string_table, &left_name);
-        let right_id =
-            registered_core_cast_trait_id(&trait_environment, &mut string_table, &right_name);
-
-        assert!(
-            trait_environment.traits_are_incompatible(left_id, right_id),
-            "{left_name} must be incompatible with {right_name}"
-        );
-        assert!(
-            trait_environment.traits_are_incompatible(right_id, left_id),
-            "incompatibility must be symmetric for {right_name} and {left_name}"
-        );
-    }
-
-    let displayable_id = trait_environment
-        .core_trait_id_for_name(string_table.intern(DISPLAYABLE_TRAIT_NAME), &string_table)
-        .expect("DISPLAYABLE must be registered");
-    let string_trait_id =
-        registered_core_cast_trait_id(&trait_environment, &mut string_table, "CASTABLE_TO_STRING");
-    assert!(
-        !trait_environment.traits_are_incompatible(displayable_id, string_trait_id),
-        "DISPLAYABLE must not be marked incompatible with an unrelated core cast trait"
-    );
-    let i8_trait_id =
-        registered_core_cast_trait_id(&trait_environment, &mut string_table, "CASTABLE_TO_I8");
-    let try_i16_trait_id =
-        registered_core_cast_trait_id(&trait_environment, &mut string_table, "TRY_CASTABLE_TO_I16");
-    assert!(
-        !trait_environment.traits_are_incompatible(i8_trait_id, try_i16_trait_id),
-        "different target families must not be marked incompatible"
-    );
 }
 
 #[test]
@@ -646,6 +584,7 @@ fn assert_registered_core_cast_trait(
         .first()
         .expect("core cast trait must have one requirement");
     assert_eq!(string_table.resolve(requirement.name), requirement_name);
+    let requirement = requirement.method().expect("a core cast requires a method");
     assert!(requirement.parameters.is_empty());
 
     let expected_return_count = match fallibility {
@@ -737,7 +676,9 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
             _ => None,
         })
         .expect("authored trait declaration");
-    let signature = &declaration.requirements[0].signature;
+    let signature = declaration.requirements[0]
+        .method()
+        .expect("clone_value method");
     assert_eq!(signature.parameters.len(), 2);
     let FunctionReturnContractSyntax::Returns(signature_returns) = &signature.return_contract
     else {
@@ -850,9 +791,85 @@ fn trait_this_substitution_preserves_authored_signature_spans() {
 }
 
 #[test]
+fn trait_requirements_preserve_concrete_fields_and_method_guarantees() {
+    let source = "\
+        capacity #= 4\n\
+        Text as String\n\
+        $export\n\
+        READABLE = {\n\
+            must NOT_FAIL,\n\
+            buffer [capacity Byte],\n\
+            display {must NOT_FAIL, This -> String},\n\
+            text Text,\n\
+            clear {~This},\n\
+        }\n";
+    let (result, _, strings) = parse_single_file_ast_build_result_with_path(source, "@mod.moth")
+        .expect("a mixed trait resolves ordinary field types and method guarantees");
+    let [root] = result
+        .public_interface_projection_input
+        .trait_roots
+        .as_slice()
+    else {
+        panic!("expected the exported READABLE trait");
+    };
+    let [buffer, display, text, clear] = root.requirements.as_slice() else {
+        panic!("expected all four requirements");
+    };
+    let TraitRequirementKind::Field(buffer_type) = buffer.kind else {
+        panic!("buffer is a field requirement");
+    };
+    assert_eq!(strings.resolve(buffer.name), "buffer");
+    assert_eq!(
+        result
+            .ast
+            .type_environment
+            .collection_fixed_capacity(buffer_type),
+        Some(4)
+    );
+    let display_method = display.method().expect("display is a method requirement");
+    let TraitRequirementKind::Field(text_type) = text.kind else {
+        panic!("text is a field requirement");
+    };
+    assert_eq!(
+        display_method
+            .return_contract
+            .ordinary()
+            .expect("String result")
+            .success(),
+        [text_type]
+    );
+
+    let clear_method = clear.method().expect("clear is a method requirement");
+    let guarantee_site = |member: &super::TraitMethodRequirement| {
+        let span = member
+            .constraint_sites
+            .span(ExecutionConstraint::NotFail)
+            .expect("NOT_FAIL guarantee");
+        span.resolve_with(ExtendedSpanBuilder::new().resolver_for(span.source()))
+            .start() as usize
+    };
+    let mut authored_sites = source
+        .match_indices("must NOT_FAIL")
+        .map(|(offset, _)| offset);
+    assert_eq!(Some(guarantee_site(clear_method)), authored_sites.next());
+    assert_eq!(Some(guarantee_site(display_method)), authored_sites.next());
+}
+
+#[test]
+fn unused_trait_fields_validate_nested_nominal_limits() {
+    let failure = parse_single_file_ast_diagnostic(
+        "READABLE = { read {This -> String} }\nBox type Item is READABLE = (value Item)\nOUTER = { nested [Box of I32] }\n",
+    );
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0057",
+        Some("invalid_generic_instantiation.missing_nominal_trait_evidence"),
+    );
+}
+
+#[test]
 fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
-    let source =
-        "-- é🦋\nRENDERABLE = {\n    render {This -> String},\n    render {This -> String}\n}\n";
+    let source = "-- é🦋\nRENDERABLE = {\n    render {This -> String},\n    render String\n}\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0070", None);
     let primary_span = ast_error_primary_span(diagnostic)
@@ -862,6 +879,11 @@ fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
     let empty_span_builder = ExtendedSpanBuilder::new();
     let resolver = empty_span_builder.resolver_for(SourceId::COMPILATION_ROOT);
     let primary_range = primary_span.resolve_with(resolver);
+    let expected_sites: Vec<_> = source
+        .match_indices("render")
+        .map(|(offset, _)| offset)
+        .collect();
+    assert_eq!(primary_range.start() as usize, expected_sites[1]);
     assert_eq!(
         &source[primary_range.start() as usize..primary_range.end() as usize],
         "render"
@@ -874,6 +896,7 @@ fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
     let first_span_builder = ExtendedSpanBuilder::new();
     let first_range =
         first_span.resolve_with(first_span_builder.resolver_for(SourceId::COMPILATION_ROOT));
+    assert_eq!(first_range.start() as usize, expected_sites[0]);
     assert_eq!(
         &source[first_range.start() as usize..first_range.end() as usize],
         "render"
@@ -881,91 +904,8 @@ fn duplicate_trait_requirement_diagnostic_retains_exact_requirement_spans() {
 }
 
 #[test]
-fn builtin_numeric_conformance_targets_report_exact_target_spans() {
-    for target in FixedScalar::ALL.into_iter().map(|scalar| scalar.name()) {
-        let source = format!("DISPLAYABLE = {{}}\n{target} must DISPLAYABLE\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-RULE-0073",
-            Some("invalid_trait_conformance.builtin_target"),
-        );
-        let target_span = ast_error_primary_span(diagnostic)
-            .expect("builtin-target diagnostics should retain their target span");
-        assert_eq!(target_span.source(), SourceId::COMPILATION_ROOT);
-
-        let span_builder = ExtendedSpanBuilder::new();
-        let range = target_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-        assert_eq!(
-            &source[range.start() as usize..range.end() as usize],
-            target
-        );
-    }
-}
-
-#[test]
-fn incompatible_fixed_cast_conformances_report_both_source_spans() {
-    let source = "Thing = ( value I8 )\nThing must CASTABLE_TO_I8\nThing must TRY_CASTABLE_TO_I8\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(
-        &failure,
-        "MOTH-RULE-0073",
-        Some("invalid_trait_conformance.incompatible_trait_evidence"),
-    );
-
-    let conflicting_trait_span = ast_error_primary_span(diagnostic)
-        .expect("incompatible conformance diagnostics should retain the second trait span");
-    assert_eq!(conflicting_trait_span.source(), SourceId::COMPILATION_ROOT);
-    let span_builder = ExtendedSpanBuilder::new();
-    let conflicting_range =
-        conflicting_trait_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(
-        &source[conflicting_range.start() as usize..conflicting_range.end() as usize],
-        "TRY_CASTABLE_TO_I8"
-    );
-
-    let labels = ast_error_label_spans(diagnostic);
-    let previous_span = labels
-        .first()
-        .copied()
-        .flatten()
-        .expect("incompatible conformance diagnostics should label the first target");
-    assert_eq!(previous_span.source(), SourceId::COMPILATION_ROOT);
-    let label_builder = ExtendedSpanBuilder::new();
-    let previous_range =
-        previous_span.resolve_with(label_builder.resolver_for(SourceId::COMPILATION_ROOT));
-    assert_eq!(
-        &source[previous_range.start() as usize..previous_range.end() as usize],
-        "Thing"
-    );
-}
-
-#[test]
-fn dec_conformance_targets_report_builtin_target_with_exact_spans() {
-    for target in ["Dec", "Dec2", "_Dec", "__dEc01"] {
-        let source = format!("DISPLAYABLE = {{}}\n{target} must DISPLAYABLE\n");
-        let failure = parse_single_file_ast_diagnostic(&source);
-        let diagnostic = assert_ast_diagnostic(
-            &failure,
-            "MOTH-RULE-0073",
-            Some("invalid_trait_conformance.builtin_target"),
-        );
-        let target_span = ast_error_primary_span(diagnostic)
-            .expect("builtin-target diagnostics should retain their target span");
-        assert_eq!(target_span.source(), SourceId::COMPILATION_ROOT);
-
-        let span_builder = ExtendedSpanBuilder::new();
-        let range = target_span.resolve_with(span_builder.resolver_for(SourceId::COMPILATION_ROOT));
-        assert_eq!(
-            &source[range.start() as usize..range.end() as usize],
-            target
-        );
-    }
-}
-
-#[test]
-fn unknown_trait_reference_diagnostic_retains_exact_reference_span() {
-    let source = "Thing = ( value I32 )\nThing must UNKNOWN\n";
+fn unknown_trait_bound_diagnostic_retains_exact_reference_span() {
+    let source = "Box type Item is UNKNOWN = (value Item)\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0069", None);
     let trait_span = ast_error_primary_span(diagnostic)

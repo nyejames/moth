@@ -1,0 +1,23 @@
+$export
+LOOKUP = {
+    get {This, label String -> String, Error!},
+}
+
+$export
+RESET = {
+    clear {~This},
+}
+
+$export
+read_stored type Store is LOOKUP {
+    target Store, label String -> String, Error!
+:
+    return target.get(label)!
+}
+
+$export
+reset type Store is RESET {
+    target ~Store
+:
+    ~target.clear()
+}

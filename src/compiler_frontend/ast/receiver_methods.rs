@@ -9,8 +9,10 @@
 //! free functions or builder-owned external metadata instead of source-authored receiver methods.
 
 use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
+use crate::compiler_frontend::ast::generic_bounds::NominalDemand;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::ResolvedFunctionSignature;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastTarget;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -22,13 +24,17 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginFunctionId;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
-use rustc_hash::FxHashMap;
+use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
+use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::{OnceCell, RefCell};
 
 pub(crate) enum ReceiverMethodCatalogError {
     Diagnostic(DiagnosticDraft),
@@ -73,23 +79,86 @@ pub(crate) struct ReceiverMethodEntry {
     pub(crate) signature: FunctionSignature,
 }
 
+/// Template-only argument correspondence. The selected AST walk determines which
+/// sites execute; validation of a dead region must not itself create an effect.
+#[derive(Clone)]
+pub(crate) enum TemplateCall {
+    BoundMethod {
+        parameter: usize,
+        trait_id: TraitId,
+        requirement: TraitRequirementId,
+    },
+    Forward {
+        callee: PathId,
+        slots: Box<[(usize, usize)]>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ConversionProbeResolution {
+    DeclaringMatch,
+    AfterSubstitution,
+}
+
+type ConversionProbe = (TypeId, TraitId, ConversionProbeResolution);
+
 /// Receiver-method lookup tables used by parser and diagnostics.
 #[derive(Clone, Default)]
 pub(crate) struct ReceiverMethodCatalog {
+    /// Successful proofs are local to this completed receiver surface. Freezing a requester
+    /// copies only the selected members, never these lookup indexes.
+    pub(crate) demanded: RefCell<TraitEvidenceEnvironment>,
+    /// Methods a template directly selects, including on open receiver types.
+    pub(crate) template_methods: RefCell<FxHashMap<GenericParameterListId, FxHashSet<PathId>>>,
+    /// Closed selections that replay in this template, not every proof cached in the module.
+    pub(crate) template_evidence:
+        RefCell<FxHashMap<GenericParameterListId, FxHashSet<(TypeId, TraitId)>>>,
+    pub(crate) active_nominal_demands: RefCell<Vec<NominalDemand>>,
+    pub(crate) template_calls: RefCell<FxHashMap<SourceSpan, TemplateCall>>,
+    /// Only receivers with both conventional names for a target can conflict after substitution.
+    pub(crate) conversion_pairs: OnceCell<FxHashMap<PathId, Vec<BuiltinCastTarget>>>,
+    pub(crate) checked_conversions: RefCell<FxHashSet<(TypeId, Option<GenericParameterListId>)>>,
+    /// Optional receiver limits reached by conversion pairs in an open application.
+    pub(crate) template_conversion_probes:
+        RefCell<FxHashMap<GenericParameterListId, FxHashSet<ConversionProbe>>>,
+    /// Positive checks for those limits. Used only by speculative conversion probes.
+    pub(crate) conversion_probe_matches: FxHashSet<(TypeId, TraitId)>,
     pub(crate) by_receiver_and_name: FxHashMap<(ReceiverKey, StringId), Vec<ReceiverMethodEntry>>,
     /// Index by bare method name for "called as free function" diagnostics.
     ///
     /// WHAT: maps a method name to all receiver methods with that name, regardless of receiver
     /// type, so that `method(value)` can produce a targeted diagnostic.
-    /// WHY: this is diagnostic-only quality; it does not drive semantic dispatch.
+    /// The conversion check uses this index to seed possible pairs, never to select a method.
     pub(crate) by_method_name: FxHashMap<StringId, Vec<ReceiverMethodEntry>>,
     /// Maps canonical function path to its receiver-method entry.
     /// WHY: file visibility resolves source receiver methods by function path, so a path-keyed
     /// index lets lookups avoid scanning the whole catalog.
     pub(crate) by_function_path: FxHashMap<PathId, ReceiverMethodEntry>,
+    /// Provider sites never enter the locally resolved receiver signatures.
+    pub(crate) imported_method_sites: FxHashMap<PathId, (SourceSpan, FrozenIdentityHandle)>,
 }
 
 impl ReceiverMethodCatalog {
+    pub(crate) fn imported_method_site(
+        &self,
+        path: PathId,
+    ) -> Option<(SourceSpan, FrozenIdentityHandle)> {
+        self.imported_method_sites.get(&path).cloned()
+    }
+
+    /// A value carries only methods from its defining surface, never a path-only
+    /// binding installed to execute a provider-private body.
+    pub(crate) fn value_carried(
+        &self,
+        receiver: &ReceiverKey,
+        name: StringId,
+    ) -> Option<&ReceiverMethodEntry> {
+        self.by_receiver_and_name
+            .get(&(receiver.clone(), name))?
+            .iter()
+            .find(|entry| entry.value_carried)
+    }
+
     /// Installs all three indexes together. A duplicate function path leaves the catalog intact.
     pub(crate) fn insert_unique(
         &mut self,
@@ -110,6 +179,8 @@ impl ReceiverMethodCatalog {
             .or_default()
             .push(entry.clone());
         slot.insert(entry);
+        let _ = self.conversion_pairs.take();
+        self.checked_conversions.get_mut().clear();
         true
     }
 

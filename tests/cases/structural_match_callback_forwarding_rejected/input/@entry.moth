@@ -1,0 +1,15 @@
+DECORATABLE = {
+    decorate {This, transform {value String -> String} -> String},
+}
+
+SAFE_CALLBACK_ONLY = {
+    decorate {This, render {must NOT_FAIL, input String -> String} -> String},
+}
+
+show type Item is DECORATABLE {item Item -> String:
+    return item.decorate({text: return text})
+}
+
+unused type Item is SAFE_CALLBACK_ONLY {item Item -> String:
+    return show(item)
+}

@@ -118,7 +118,7 @@ impl<'a> HirBuilder<'a> {
             ExpressionOperationView::Cast { source, facts } => match &facts.evidence {
                 crate::compiler_frontend::ast::expressions::expression_types::ResolvedCastEvidence::Builtin { policy } =>
                     self.emit_builtin_cast_results(source, facts, *policy, &span),
-                crate::compiler_frontend::ast::expressions::expression_types::ResolvedCastEvidence::UserDefined { method_path, .. } => {
+                crate::compiler_frontend::ast::expressions::expression_types::ResolvedCastEvidence::UserDefined { method_path } => {
                     let target = self.resolve_call_target_or_error(method_path)?;
                     self.emit_user_defined_cast_call_results(target, source, &span)
                 }

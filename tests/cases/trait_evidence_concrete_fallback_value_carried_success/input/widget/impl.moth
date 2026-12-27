@@ -1,5 +1,3 @@
-@traits DISPLAY_TEXT
-
 Label = (
     text String,
 )
@@ -11,5 +9,3 @@ make_label_impl {text String  -> Label:
 display {this Label  -> String:
     return this.text
 }
-
-Label must DISPLAY_TEXT

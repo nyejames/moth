@@ -1,0 +1,21 @@
+@label Label
+Layer type Inner = (value Inner)
+Record type Item = (value Item)
+
+
+display type Inner is DISPLAYABLE {this Layer of Inner -> String:
+    return this.value.display()
+}
+
+to_string type Item is DISPLAYABLE {this Record of Item -> String:
+    return this.value.display()
+}
+
+try_to_string type Item {this Record of Item -> String, Error!:
+    return "fallback"
+}
+
+Single as Layer of Label
+Double as Layer of Single
+Triple as Layer of Double
+Nested as Record of Triple

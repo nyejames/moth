@@ -26,18 +26,11 @@ pub enum NameNamespace {
     ConfigKey,
 }
 
-/// Distinguishes unknown-type diagnostic sites so renderers can apply site-correct extras.
-///
-/// WHAT: type annotations compare builtin spellings; remaining namespace-member and
-/// conformance sites do not.
-/// WHY: `NamespaceMember` covers a missing namespace table, an unknown root, or a
-/// recorded type member whose source declaration is absent. Conformance targets
-/// cannot be builtin types.
+/// Only an unqualified type annotation can suggest builtin spellings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnknownTypeNameSite {
     TypeAnnotation,
     NamespaceMember,
-    ConformanceTarget,
 }
 
 /// Distinguishes a source-file namespace record from an external package namespace.
@@ -395,8 +388,6 @@ pub enum InvalidConfigReason {
     DuplicateKey,
     FunctionUnsupported,
     TraitDeclarationUnsupported,
-    TraitConformanceUnsupported,
-    TraitIncompatibilityUnsupported,
     NamedTypeUnsupported,
     MutableBindingUnsupported,
     PlainBindingUnsupported,
@@ -837,6 +828,7 @@ pub enum TypeAnnotationContext {
     SignatureReturn,
     TypeAliasTarget,
     TraitRequirement,
+    TraitField,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -844,6 +836,7 @@ pub enum InvalidTypeAnnotationReason {
     NoneNotAllowed,
     ReservedTraitKeyword,
     TraitThisMustBeDirect,
+    TraitThisInField,
     AsNotValidHere,
     UnexpectedColon,
     InvalidTokenAfterName { token: DiagnosticToken },
@@ -1343,6 +1336,8 @@ pub enum InvalidSignatureMemberReason {
     TraitMutableThisOnlyFirstParameter,
     TraitBareThisOnlyReceiver,
     TraitRequirementDefaultValue,
+    TraitFieldDefaultValue,
+    TraitFieldAccessMarker,
     /// A default's declared type mentions a generic parameter, which only a call can settle.
     GenericDefaultValue,
     /// An authored `=` was not followed by a default expression before the enclosing boundary.
@@ -1515,10 +1510,9 @@ pub enum InvalidDeclarationReason {
     GenericParameterNameCollision { parameter_name: StringId },
     ReservedGenericParameterName { parameter_name: StringId },
     GenericTraitsUnsupported,
-    TraitConformanceMissingTrait,
-    TraitConformanceSemicolon,
-    TraitIncompatibilityMissingTrait,
-    TraitIncompatibilitySemicolon,
+    EmptyTraitDeclaration,
+    RemovedTraitClaim,
+    RemovedTraitExclusion,
     MissingInitializerExpression,
     DeclarationRequiresModuleTopLevel,
     ConstFunctionCannotBeGeneric,
@@ -1527,28 +1521,24 @@ pub enum InvalidDeclarationReason {
     ConstFunctionCannotReturnNever,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InvalidTraitIncompatibilityReason {
-    SelfIncompatible,
-    UnknownTrait,
-    DuplicateRelation,
-    PrivateTraitSurfaceLeak,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidTraitConformanceReason {
-    AliasTarget,
-    NonCanonicalTarget,
-    NonlocalSourceTarget,
-    BuiltinTarget,
-    ExternalOpaqueTarget,
-    DuplicateCanonicalEvidence,
-    BuiltinEvidenceOverride,
-    IncompatibleTraitEvidence {
-        incompatible_trait_name: StringId,
-    },
     MissingMethod {
         requirement_name: StringId,
+    },
+    MethodInsteadOfField {
+        requirement_name: StringId,
+        receiver_type: TypeId,
+    },
+    FieldInsteadOfMethod {
+        requirement_name: StringId,
+        receiver_type: TypeId,
+    },
+    FieldTypeMismatch {
+        requirement_name: StringId,
+        receiver_type: TypeId,
+        expected_type: TypeId,
+        found_type: TypeId,
     },
     ReceiverMutabilityMismatch {
         requirement_name: StringId,
@@ -1594,9 +1584,6 @@ pub enum InvalidTraitConformanceReason {
     ReturnContractMismatch {
         requirement_name: StringId,
     },
-    InferredFailureInInfallibleCast {
-        requirement_name: StringId,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1607,7 +1594,7 @@ pub enum InvalidAssignmentTargetReason {
     UnavailableInCatchRecovery,
     CollectionGetTargetNotWritable,
     MapGetTargetNotWritable,
-    ReadOnlyMapProperty,
+
     ExpectedAssignmentOperator,
     MissingWritePrefix {
         operator: Option<DiagnosticCompoundAssignmentOperator>,
@@ -1650,7 +1637,7 @@ pub enum InvalidBuiltinCallReason {
     MissingArgument,
     TooManyArguments,
     ExpressionPositionNotAllowed,
-    MapLengthIsProperty,
+
     ScalarTypeCalledAsFunction,
 }
 
@@ -1665,6 +1652,7 @@ pub enum InvalidCastReason {
     TargetArityMismatch,
     CastPropagationRemoved,
     NoEvidence,
+    BuiltinOnlyTarget,
     BuiltinEvidenceNotConstFoldable,
     UserDefinedEvidenceNotConstFoldable,
     GenericBoundEvidenceNotConstFoldable,
@@ -1710,6 +1698,7 @@ pub enum InvalidReceiverCallReason {
     /// `~` authored with no receiver call following it.
     MutableMarkerOnNonReceiverCall,
     AmbiguousGenericBoundMethod,
+    CoreCastBoundIsNotCallable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1730,6 +1719,7 @@ pub enum InvalidFieldAccessReason {
     ChoicePayloadProjection,
     UnknownExternalMember,
     UnknownMember,
+    AmbiguousGenericBoundField,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2605,11 +2595,13 @@ pub enum InvalidGenericInstantiationReason {
         parameter_name: StringId,
         trait_name: StringId,
         concrete_type_id: TypeId,
+        member_name: Option<StringId>,
     },
     MissingNominalTraitEvidence {
         parameter_name: StringId,
         trait_name: StringId,
         concrete_type_id: TypeId,
+        member_name: Option<StringId>,
     },
     RecursiveFunctionInstantiation,
     ExplicitCallTypeArgumentsUnsupported,
@@ -2651,10 +2643,12 @@ pub enum InvalidConstraintUseReason {
     NameUsedAsValue,
     /// A bare constraint name stands where a generic limit or conformance needs a trait.
     NameUsedAsTrait,
-    /// A trait's own constraint follows one of its method requirements.
+    /// A trait's own constraint follows one of its requirements.
     AfterRequirement,
     /// A trait states constraints and declares no method for them to apply to.
     TraitWithoutRequirement,
+    /// A field requirement cannot carry an execution constraint.
+    TraitField,
 }
 
 /// Why one `--[...]` documentation comment is rejected.

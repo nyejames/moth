@@ -24,9 +24,11 @@ receiver methods share this routing policy. A forwarded callback uses the
 receiving slot's parameter names and defaults.
 
 For a call through a trait, use the requirement's parameter names. Moth
-routes the arguments by position to the selected method. Its own names
-can differ and its defaults cannot make a required argument optional.
-A direct builtin receiver call takes positional arguments only.
+keeps the requirement selected in the body, even when forwarding. It
+routes the arguments by slot to the selected method or public builtin
+operation. The method's own names and defaults don't apply.
+Host functions and direct builtin receiver calls accept only positional
+arguments.
 
 ### Evaluation order
 
@@ -87,8 +89,6 @@ Even different field cells can conflict if both refer to the same child and
 the accesses overlap there. A lookup also depends on the receiver's entry:
 editing that receiver can conflict while the lookup remains live, even if the
 lookup result reaches storage separate from the receiver.
-
-Host functions and compiler-owned builtin member calls are positional-only.
 
 ### Implicit failure at calls
 

@@ -1,0 +1,9 @@
+$export
+STAMPED = {
+    stamp {This, left String, right String -> String},
+}
+
+$export
+print_card type Item is STAMPED {item Item -> String:
+    return item.stamp(right = "west", left = "east")
+}

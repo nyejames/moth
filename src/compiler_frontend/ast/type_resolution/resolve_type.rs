@@ -348,6 +348,7 @@ fn resolve_applied_type(
         *name,
         span,
         context,
+        string_table,
     )
     .map(Some)
 }

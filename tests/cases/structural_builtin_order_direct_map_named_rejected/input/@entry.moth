@@ -1,0 +1,14 @@
+make_scores {
+    round U64 -> [String -> I32]
+:
+    if round is 1 {
+        return ["north" -> 7]
+    }
+    return [->]
+}
+
+round = 1
+score = make_scores(round).get(key = "north")!
+
+$runtime
+[:[score]]

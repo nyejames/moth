@@ -12,7 +12,7 @@ accumulate {keys [String]  -> [String -> I32], Error!:
 }
 
 result = accumulate(["a", "b", "a"]) catch then [->]
-distinct_keys = result.length
+distinct_keys = result.length()
 count_for_a = result.get("a") catch then 0
 
 $runtime

@@ -1,0 +1,10 @@
+REVIEWABLE = {
+    reviewer String,
+}
+
+-- No call specialises this declaration.
+assign_reviewer type T is REVIEWABLE {
+    roster T, reviewer String
+:
+    ~roster.reviewer = reviewer
+}

@@ -182,7 +182,6 @@ impl ProjectGlobalsInterface {
             export_diagnostic_provenance: Vec::new(),
             binding_exports: Vec::new(),
             declarations,
-            reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
             ordered_call_descriptors: Vec::new(),
         };

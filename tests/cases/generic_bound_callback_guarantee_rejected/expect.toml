@@ -7,4 +7,4 @@ diagnostic_codes = ["MOTH-RULE-0091"]
 code = "MOTH-RULE-0091"
 reason = "invalid_source_constraint.escaping_error"
 path = "input/@entry.moth"
-line = 15
+line = 13

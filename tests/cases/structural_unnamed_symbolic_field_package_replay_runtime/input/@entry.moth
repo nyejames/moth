@@ -1,0 +1,12 @@
+@freight make_delivery
+@desk route_delivery
+
+quantity I32 = 17
+count_delivery = make_delivery(quantity, "old-count")
+material_delivery = make_delivery("copper", "old-material")
+
+count, express = route_delivery(count_delivery, "express")
+material, hold = route_delivery(material_delivery, "hold")
+
+$runtime
+[:[count] [express] | [material] [hold]]

@@ -1,14 +1,8 @@
 @models Label
 
-LABEL_TEXT = {
-    text {This -> String}
-}
-
 text {this Label  -> String:
     return this.value
 }
-
-Label must LABEL_TEXT
 
 label = Label("imported")
 $runtime

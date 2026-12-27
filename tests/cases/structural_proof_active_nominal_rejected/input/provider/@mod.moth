@@ -1,0 +1,33 @@
+$export
+HAS_OBSERVED = {
+    observed I32,
+}
+
+$export
+Snapshot = (observed I32)
+
+$export
+Gauge type Sample is HAS_OBSERVED = (sample Sample, station String)
+
+read type Sample is HAS_OBSERVED {
+    this Gauge of Sample -> String
+:
+    return read_sample(this.sample)
+}
+
+read_sample type Sample is HAS_OBSERVED {
+    sample Sample -> String
+:
+    assert(sample.observed >= 0)
+    if sample.observed >= 0 {
+        return "display-only-observation"
+    }
+    return "negative observation"
+}
+
+$export
+make_gauge {
+    station String, observed I32 -> Gauge of Snapshot
+:
+    return Gauge(Snapshot(observed), station)
+}

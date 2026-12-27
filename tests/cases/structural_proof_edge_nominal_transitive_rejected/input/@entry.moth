@@ -1,0 +1,30 @@
+SAFE = {
+    safe_value {must NOT_FAIL, This -> I32},
+}
+
+READS = {
+    read {This -> I32},
+}
+
+Bad = (value I32)
+Box type Item = (item Item)
+Inspection type T is READS = (subject T)
+
+safe_value {
+    this Bad -> I32
+:
+    assert(this.value > 0)
+    return this.value
+}
+
+read type Item is SAFE {
+    this Box of Item -> I32
+:
+    return this.item.safe_value()
+}
+
+BadBox as Box of Bad
+boxed BadBox = Box(Bad(0))
+inspection Inspection of BadBox = Inspection(boxed)
+$runtime
+[:inspection=[inspection.subject.item.value]]

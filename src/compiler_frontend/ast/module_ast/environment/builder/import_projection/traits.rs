@@ -1,10 +1,8 @@
-//! Imported provider trait, generic-bound and reusable-evidence projection.
+//! Imported trait requirements and generic bounds.
 //!
-//! WHAT: reconstructs consumer-local `TraitId`, generic-bound and `TraitEvidenceId` handles from
-//! stable completed provider-interface records.
-//! WHY: AST trait checks operate on dense local environments. This join lets them consume
-//! immutable provider semantics without donor headers, donor type IDs or structural conformance
-//! reconstruction.
+//! Project canonical provider trait surfaces into the consumer's local environment. A generic
+//! signature can carry its bound's requirements without making the trait's name visible. The
+//! requesting AST selects members when it checks a concrete argument against those requirements.
 
 use super::*;
 use crate::compiler_frontend::ast::statements::functions::{CallbackContract, FunctionParameter};
@@ -17,17 +15,17 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::execution_constraints::{ConstraintObligations, RequiredConstraints};
 use crate::compiler_frontend::public_interface::{
-    PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitRequirementParameter,
-    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    PublicGenericParameterSurface, PublicTraitReceiverAccess, PublicTraitRequirementKind,
+    PublicTraitRequirementParameter, PublicTraitRequirementSurface, PublicTraitReturnContract,
+    TraitSurfaceTypeIdentity,
 };
-use crate::compiler_frontend::semantic_identity::{OriginFunctionId, OriginTraitId};
+use crate::compiler_frontend::semantic_identity::OriginTraitId;
+use crate::compiler_frontend::source::FrozenIdentityHandle;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
+    TraitReceiverRequirement, TraitRequirementKind, TraitVisibility,
 };
-use crate::compiler_frontend::traits::evidence::environment::{
-    TraitEvidenceDefinition, TraitEvidenceKind, TraitRequirementEvidence,
-};
-use crate::compiler_frontend::traits::ids::{TraitEvidenceId, TraitRequirementId};
+use crate::compiler_frontend::traits::ids::TraitRequirementId;
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     /// Projects every stable source trait in the retained provider closure before local trait
@@ -54,8 +52,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .collect::<Vec<_>>();
         imported_traits.sort_by(|left, right| left.0.cmp(&right.0));
 
-        for (trait_origin, semantics) in &imported_traits {
-            let trait_path = imported_trait_path(trait_origin, string_table, self.path_fork)?;
+        for (trait_origin, semantics) in imported_traits {
+            let trait_path = imported_trait_path(&trait_origin, string_table, self.path_fork)?;
             let trait_name = string_table.intern(trait_origin.defining_name());
             let this_name = string_table.intern("This");
             let this_type = self
@@ -64,7 +62,23 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let mut next_requirement_id = trait_environment.next_requirement_id();
             let mut requirements = Vec::with_capacity(semantics.requirements.len());
 
-            for requirement in &semantics.requirements {
+            let mut source_owner = None;
+            for (index, requirement) in semantics.requirements.iter().enumerate() {
+                if let Some(sites) = semantics.requirement_sites.get(index)
+                    && (sites.span.is_some() || !sites.constraints.is_empty())
+                {
+                    let owner = source_owner.get_or_insert_with(|| {
+                        FrozenIdentityHandle::for_domain(
+                            trait_origin.module_origin().package().clone(),
+                        )
+                    });
+                    trait_environment.register_imported_requirement_sites(
+                        next_requirement_id,
+                        sites.span,
+                        sites.constraints,
+                        owner.clone(),
+                    );
+                }
                 requirements.push(self.project_imported_trait_requirement(
                     &trait_path,
                     this_type,
@@ -94,33 +108,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .into());
             }
             trait_environment.register_canonical_identity(
-                CanonicalTraitIdentity::Source(trait_origin.clone()),
+                CanonicalTraitIdentity::Source(trait_origin),
                 trait_id,
             )?;
-        }
-
-        // All traits have dense IDs before incompatibility edges are joined.
-        for (trait_origin, semantics) in &imported_traits {
-            let trait_identity = CanonicalTraitIdentity::Source(trait_origin.clone());
-            let trait_id = trait_environment
-                .id_for_canonical_identity(&trait_identity)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported trait projection omitted its canonical local identity.",
-                    )
-                })?;
-
-            for incompatible_identity in &semantics.incompatibilities {
-                let incompatible_id = trait_environment
-                    .id_for_canonical_identity(incompatible_identity)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "Imported trait incompatibility names a trait absent from the provider closure.",
-                        )
-                    })?;
-                trait_environment.record_incompatible_traits(trait_id, incompatible_id);
-            }
         }
 
         // Direct dependency bindings and aliases are alternate paths to the same imported trait.
@@ -161,40 +151,51 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         trait_path: &PathId,
         this_type: TypeId,
         requirement_id: TraitRequirementId,
-        requirement: &crate::compiler_frontend::public_interface::PublicTraitRequirementSurface,
+        requirement: &PublicTraitRequirementSurface,
         string_table: &mut StringTable,
     ) -> Result<ResolvedTraitRequirement, ExpressionParseError> {
         let requirement_name = string_table.intern(&requirement.name);
-        let requirement_path = self
-            .path_fork
-            .try_intern_child(*trait_path, requirement_name)
-            .ok_or_else(token_lexical::logical_path_capacity)?;
-        let receiver = match requirement.receiver_access {
-            PublicTraitReceiverAccess::Immutable => {
-                TraitReceiverRequirement::Immutable { this_type }
+        let kind = match &requirement.kind {
+            PublicTraitRequirementKind::Field(identity) => {
+                TraitRequirementKind::Field(self.intern_imported_canonical_type(identity)?)
             }
-            PublicTraitReceiverAccess::Mutable => TraitReceiverRequirement::Mutable { this_type },
+            PublicTraitRequirementKind::Method(method) => {
+                let requirement_path = self
+                    .path_fork
+                    .try_intern_child(*trait_path, requirement_name)
+                    .ok_or_else(token_lexical::logical_path_capacity)?;
+                let receiver = match method.receiver_access {
+                    PublicTraitReceiverAccess::Immutable => {
+                        TraitReceiverRequirement::Immutable { this_type }
+                    }
+                    PublicTraitReceiverAccess::Mutable => {
+                        TraitReceiverRequirement::Mutable { this_type }
+                    }
+                };
+                let FunctionSignature {
+                    parameters,
+                    return_contract,
+                } = self.project_imported_trait_signature(
+                    &requirement_path,
+                    this_type,
+                    &method.parameters,
+                    &method.return_contract,
+                    string_table,
+                )?;
+                TraitRequirementKind::Method(TraitMethodRequirement {
+                    receiver,
+                    parameters,
+                    return_contract,
+                    constraints: method.constraints,
+                    constraint_sites: RequiredConstraints::default(),
+                })
+            }
         };
-        let FunctionSignature {
-            parameters,
-            return_contract,
-        } = self.project_imported_trait_signature(
-            &requirement_path,
-            this_type,
-            &requirement.parameters,
-            &requirement.return_contract,
-            string_table,
-        )?;
-
         Ok(ResolvedTraitRequirement {
             id: requirement_id,
             name: requirement_name,
-            receiver,
-            parameters,
-            return_contract,
-            constraints: requirement.constraints,
-            constraint_sites: RequiredConstraints::default(),
             span: None,
+            kind,
         })
     }
 
@@ -373,6 +374,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     // artefact carries the mode and constraints its materialised body needs.
                     fast_math: false,
                     required_constraints: ConstraintObligations::default(),
+                    symbolic_guarantee_dependencies: method.symbolic_guarantee_dependencies,
                     body_tokens: None,
                     declaration_span: None,
                 },
@@ -380,103 +382,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
 
         Ok(())
-    }
-
-    /// Projects provider reusable evidence after receiver methods have their local call paths.
-    pub(in crate::compiler_frontend::ast) fn project_imported_trait_evidence(
-        &mut self,
-        trait_environment: &TraitEnvironment,
-        evidence_environment: &mut TraitEvidenceEnvironment,
-        string_table: &StringTable,
-    ) -> Result<(), InfrastructureFailure> {
-        // Evidence is already keyed by canonical identity and agreement-checked when provider
-        // semantics are imported; project it in deterministic identity order.
-        let mut unique_evidence = self
-            .binding_environment
-            .imported_evidence_by_identity
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        unique_evidence.sort_by(|left, right| left.identity.cmp(&right.identity));
-
-        for evidence in unique_evidence {
-            let target_type_id =
-                self.intern_imported_canonical_type(evidence.identity.target_type_identity())?;
-            let trait_id = trait_environment
-                .id_for_canonical_identity(evidence.identity.trait_identity())
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                        "Imported reusable evidence names a trait absent from the provider closure.",
-                    )
-                })?;
-            let trait_definition = trait_environment.get(trait_id).ok_or_else(|| {
-                InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Imported reusable evidence resolved to a missing local trait definition.",
-                )
-            })?;
-            let mut requirements = Vec::with_capacity(evidence.requirement_mappings.len());
-
-            for mapping in &evidence.requirement_mappings {
-                if mapping.requirement_identity.trait_identity()
-                    != evidence.identity.trait_identity()
-                {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        "Imported reusable evidence maps a requirement owned by another trait.",
-                    ));
-                }
-                let requirement = trait_definition
-                    .requirements
-                    .iter()
-                    .find(|requirement| {
-                        string_table.resolve(requirement.name)
-                            == mapping.requirement_identity.requirement_name()
-                    })
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(
-                            CompilerStage::AstConstruction,
-                            "Imported reusable evidence names a missing trait requirement.",
-                        )
-                    })?;
-                let method_path = self
-                    .imported_method_path(&mapping.method_origin)
-                    .ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "Imported reusable evidence has no visible projected receiver method target.",
-                        )
-                    })?;
-                requirements.push(TraitRequirementEvidence {
-                    requirement_id: requirement.id,
-                    method_path,
-                });
-            }
-
-            if requirements.len() != trait_definition.requirements.len() {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "Imported reusable evidence does not map every trait requirement.",
-                ));
-            }
-
-            evidence_environment.insert_validated(TraitEvidenceDefinition {
-                id: TraitEvidenceId(0),
-                kind: TraitEvidenceKind::Canonical,
-                target_type_id,
-                trait_id,
-                source_file: PathId::ROOT,
-                declaration_span: None,
-                requirements,
-            });
-        }
-
-        Ok(())
-    }
-
-    fn imported_method_path(&self, method_origin: &OriginFunctionId) -> Option<PathId> {
-        self.imported_receiver_method_paths_by_origin
-            .get(method_origin)
-            .cloned()
     }
 }
 

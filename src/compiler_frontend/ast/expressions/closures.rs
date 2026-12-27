@@ -18,6 +18,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, ExpressionOp, OwnedExpr,
 };
 use crate::compiler_frontend::ast::function_body_to_ast;
+use crate::compiler_frontend::ast::generic_functions::GenericRequestBody;
 use crate::compiler_frontend::ast::module_ast::emission::emitter::enclosing_callable_contract;
 use crate::compiler_frontend::ast::module_ast::scope_context::EnclosingCallableOwner;
 use crate::compiler_frontend::ast::statements::functions::{
@@ -233,6 +234,7 @@ impl UnparsedClosure {
                 format!("closure body is outside its source: {error:?}"),
             )
         })?;
+        let request_start = forming_body.generic_request_checkpoint();
         let body = function_body_to_ast(
             &mut body_cursor,
             scope,
@@ -245,6 +247,13 @@ impl UnparsedClosure {
             path_fork,
         )?
         .expect_complete_nodes("a closure body")?;
+        GenericRequestBody::Closure(path).record(
+            &mut forming_body
+                .shared
+                .generic_function_instantiation_requests
+                .borrow_mut(),
+            request_start,
+        );
         forming_body.closures.borrow_mut().push(AstNode {
             kind: NodeKind::Function(path, signature, body),
             span: Some(self.opening),

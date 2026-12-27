@@ -15,7 +15,11 @@ pub(crate) mod numeric_origins;
 mod receiver_method_instantiation;
 mod templates;
 
-pub(crate) use body_rules::{GenericFunctionBodyValidationInput, validate_generic_function_body};
+pub(crate) use body_rules::{
+    GenericFunctionBodyValidationInput, TemplateGuaranteeValidationInput,
+    generic_template_closures, symbolic_call_is_infallible, validate_generic_function_body,
+    validate_template_call_guarantees,
+};
 pub(crate) use calls::{
     GenericCallExpectedContext, GenericFunctionCallParseInput, GenericFunctionInferenceInput,
     choose_retained_argument_destination, complete_deferred_generic_call,
@@ -30,7 +34,8 @@ pub(crate) use diagnostics::{
 };
 pub(crate) use instances::{
     GenericFunctionInstance, GenericFunctionInstanceKey, GenericFunctionInstantiationRequest,
-    GenericRequestRange, GenericRequestSlot, GenericRequestTicket, IfGenericRequestRanges,
+    GenericRequestBody, GenericRequestRange, GenericRequestSlot, GenericRequestTicket,
+    IfGenericRequestRanges,
 };
 #[cfg(test)]
 pub(crate) use materialisation::reuse_probe;

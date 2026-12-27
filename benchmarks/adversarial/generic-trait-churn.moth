@@ -33,20 +33,16 @@ measure {this Point  -> F64:
     return this.x + this.y
 }
 
-Point must DESCRIBED
-Point must MEASURED
 
 item_name {this Size  -> String:
     return [: [this.width]x[this.height]]
 }
 
-Size must NAMED
 
 render_text {this Label  -> String:
     return this.text
 }
 
-Label must RENDERED
 
 -- Generic structs
 Cell type T = (

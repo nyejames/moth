@@ -7,13 +7,20 @@ or registration at the call site is needed.
 ### Exact matching
 
 - Match each common field by name and canonical type.
-- Match each required runtime method by name, receiver access, ordered
-  argument types and access, ordered successes and final error channel.
-  Substitute the checked type for `This`. A Never result matches only Never.
+- Match each required runtime method by name, receiver access, argument
+  count and each argument's type and access in order. Substitute the checked
+  type for `This`. Argument names and defaults don't decide the match.
+- Match the whole return contract. Ordinary returns match by success count,
+  success types in order and the presence and type of the final error slot.
+  A Never contract matches only Never.
 - Respect nested callback contracts and prove the required execution
   guarantees. A const method cannot supply a runtime requirement.
 - Extra members are allowed. A method cannot replace a field or vice versa.
   See @#trait-requirements (Trait requirements).
+
+Exact types are resolved types. For example, a field of type `String`
+matches a requirement written with `["[Char]"]`, its equivalent spelling.
+That doesn't make a distinct Custom Type with the same fields interchangeable.
 
 A method belongs to its named Custom Type in the defining file. A value
 carries its available receiver surface across imports and re-exports.
@@ -48,18 +55,21 @@ for the contract.
     }
 ]
 
-`Box of String` meets both requirements. `Box of I32` meets neither.
-The declaration of `Box` is valid in both cases. A generic body with
-unrestricted `Item` cannot assume that `Box of Item` meets `TEXT_BOX`.
-Methods still align with their whole constructor. You cannot add an
-implementation just for `Box of String`.
+`Box of String` and a transparent alias for it meet both requirements.
+`Box of I32` meets neither. The declaration of `Box` is valid in both cases.
+Moth checks a limit on a type argument even if no method is called.
+A generic body with unrestricted `Item` cannot assume that `Box of Item`
+meets `TEXT_BOX`. Methods still align with their whole constructor.
+You cannot add an implementation just for `Box of String`.
 
 ### Builtin receivers
 
 A public builtin method can meet an ordinary requirement. For example,
-`length {This -> I32}` accepts maps, strings, growable and fixed collections
-and matching user methods. A field called `length` does not qualify.
-Growable `push` has no error slot. Fixed-capacity `push` has `Error!`.
+`length {This -> I32}` matches maps, strings, growable and fixed collections
+and user methods with that signature. Call `length()` on each of these
+receivers. A field called `length` does not qualify.
+Growable `push {~This, value I32}` on `["[I32]"]` has no error slot.
+Fixed-capacity `push {~This, value I32 -> Error!}` on `["[8 I32]"]` does.
 These signatures cannot substitute for each other.
 
 Each selected operation keeps its own access, failure and retention rules.

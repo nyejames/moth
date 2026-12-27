@@ -8,8 +8,9 @@ use super::nominal_blueprints::{
 use super::preparation_freeze::ModuleMaterialisationCapture;
 use super::stable_types::{
     GeneratedValueMaterialisationServices, GenericTemplateArtefact, MaterialisationNominalSource,
-    StableCallableBinding, StableDeclarationBinding, StableFunctionSignature, StableFunctionTarget,
-    StableNominalBinding, StableParameterType, const_store_error_into_prepared_failure,
+    StableCallableBinding, StableConversionProbe, StableDeclarationBinding,
+    StableFunctionSignature, StableFunctionTarget, StableNominalBinding, StableParameterType,
+    const_store_error_into_prepared_failure,
 };
 use super::visibility::collect_namespace_source_paths;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -20,14 +21,14 @@ use crate::compiler_frontend::ast::statements::functions::{
 };
 use crate::compiler_frontend::ast::type_resolution::intern_resolved_function_signature;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalEvidenceIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, PreparedFailure};
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::ids::{GenericParameterListId, TypeId};
 use crate::compiler_frontend::execution_constraints::{ConstraintSet, RequiredConstraints};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
@@ -43,14 +44,15 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap, Path
 use crate::compiler_frontend::symbols::string_interning::{FrozenStringTable, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
+    TraitReceiverRequirement, TraitRequirementKind, TraitVisibility,
 };
-use crate::compiler_frontend::traits::environment::trait_this_name;
+use crate::compiler_frontend::traits::environment::{TraitRequirementSites, trait_this_name};
 use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
 use crate::compiler_frontend::traits::evidence::environment::{
-    TraitEvidenceKind, TraitRequirementEvidence,
+    SelectedMember, TraitEvidenceKind, TraitRequirementEvidence,
 };
-use crate::compiler_frontend::traits::ids::TraitEvidenceId;
+use crate::compiler_frontend::traits::ids::{TraitEvidenceId, TraitId};
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -68,41 +70,6 @@ pub(super) struct StableSemanticClosure {
     evidence: Box<[StablePrivateEvidence]>,
 }
 impl StableSemanticClosure {
-    /// A generated environment is only a projection of the declaring module. Never replace its
-    /// original facts with recaptures from that projection, but retain genuinely new local facts.
-    pub(super) fn inherit_original(&mut self, original: &Self) {
-        let mut constants = original.constants.to_vec();
-        constants.extend(std::mem::take(&mut self.constants));
-        constants.sort_by_key(|row| row.local_path);
-        constants.dedup_by_key(|row| row.local_path);
-        self.constants = constants.into_boxed_slice();
-
-        let mut aliases = original.aliases.to_vec();
-        aliases.extend(std::mem::take(&mut self.aliases));
-        aliases.sort_by_key(|row| row.local_path);
-        aliases.dedup_by_key(|row| row.local_path);
-        self.aliases = aliases.into_boxed_slice();
-
-        let mut traits = original.traits.to_vec();
-        traits.extend(std::mem::take(&mut self.traits));
-        traits.sort_by(|left, right| left.identity.cmp(&right.identity));
-        traits.dedup_by(|left, right| left.identity == right.identity);
-        self.traits = traits.into_boxed_slice();
-
-        let mut evidence = original.evidence.to_vec();
-        evidence.extend(std::mem::take(&mut self.evidence));
-        evidence.sort_by(|left, right| {
-            left.target_type_identity
-                .cmp(&right.target_type_identity)
-                .then_with(|| left.trait_identity.cmp(&right.trait_identity))
-        });
-        evidence.dedup_by(|left, right| {
-            left.target_type_identity == right.target_type_identity
-                && left.trait_identity == right.trait_identity
-        });
-        self.evidence = evidence.into_boxed_slice();
-    }
-
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         for constant in &mut self.constants {
             constant.local_path = remap.get(constant.local_path);
@@ -135,6 +102,18 @@ impl StableSemanticClosure {
     }
 }
 
+pub(super) struct StableNominalClosure {
+    pub(super) blueprints: FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
+    pub(super) private_trait_rows: Box<[usize]>,
+}
+
+pub(super) struct TemplateNominalRoots<'a> {
+    pub(super) semantic_closure: &'a StableSemanticClosure,
+    pub(super) evidence_rows: &'a [usize],
+    pub(super) conversion_probes: &'a [StableConversionProbe],
+    pub(super) private_traits: FxHashSet<CanonicalTraitIdentity>,
+}
+
 #[derive(Clone)]
 pub(super) struct StableLocalConstant {
     pub(super) sites: crate::compiler_frontend::folded_value::FoldedSites,
@@ -164,20 +143,29 @@ struct StablePrivateTrait {
 #[derive(Clone)]
 struct StablePrivateTraitRequirement {
     name: String,
-    receiver_mutable: bool,
-    signature: StableTraitSignature,
-    constraints: ConstraintSet,
+    kind: StablePrivateTraitRequirementKind,
     span: Option<crate::compiler_frontend::source::SourceSpan>,
+    sites: Option<TraitRequirementSites>,
 }
 
-/// Frozen parameters and return contract of one private trait requirement, or of a callback in it.
+#[derive(Clone)]
+enum StablePrivateTraitRequirementKind {
+    Field(CanonicalTypeIdentity),
+    Method {
+        receiver_mutable: bool,
+        signature: StableTraitSignature,
+        constraints: ConstraintSet,
+    },
+}
+
+/// Frozen parameters and return contract of a private trait method or one of its callback inputs.
 #[derive(Clone)]
 struct StableTraitSignature {
     parameters: Box<[StablePrivateTraitParameter]>,
     return_contract: StableTraitReturnContract,
 }
 
-/// Frozen whole return contract of one private trait requirement.
+/// Frozen whole return contract of a private trait method.
 ///
 /// WHAT: either the ordinary success/error blueprints or a declared Never contract.
 /// WHY: trait requirements are matched exactly against implementing methods, so the frozen
@@ -232,18 +220,19 @@ enum StableTraitTypeBlueprint {
 
 #[derive(Clone)]
 struct StablePrivateEvidence {
-    target_type_identity: CanonicalTypeIdentity,
-    trait_identity: CanonicalTraitIdentity,
-    source_file: PathId,
-    declaration_span: Option<crate::compiler_frontend::source::SourceSpan>,
+    identity: CanonicalEvidenceIdentity,
     requirements: Box<[StablePrivateEvidenceRequirement]>,
 }
 
 #[derive(Clone)]
 struct StablePrivateEvidenceRequirement {
     requirement_name: String,
-    method_path: PathId,
-    /// Concrete binding of `method_path`, so each environment that installs this row can call it.
+    member: SelectedMember,
+    method_site: Option<(
+        crate::compiler_frontend::source::SourceSpan,
+        crate::compiler_frontend::source::FrozenIdentityHandle,
+    )>,
+    /// Concrete source binding, so each environment that installs this row can call it.
     /// `None` for generic templates, which keep their own lane.
     callable: Option<StableCallableBinding>,
 }
@@ -252,7 +241,11 @@ impl StablePrivateTrait {
         self.canonical_path = remap.get(self.canonical_path);
         self.source_file = remap.get(self.source_file);
         for requirement in &mut self.requirements {
-            requirement.signature.remap_path_ids(remap);
+            if let StablePrivateTraitRequirementKind::Method { signature, .. } =
+                &mut requirement.kind
+            {
+                signature.remap_path_ids(remap);
+            }
         }
     }
 }
@@ -298,9 +291,10 @@ impl StableTraitTypeBlueprint {
 
 impl StablePrivateEvidence {
     fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        self.source_file = remap.get(self.source_file);
         for requirement in &mut self.requirements {
-            requirement.method_path = remap.get(requirement.method_path);
+            if let SelectedMember::Source(path) = &mut requirement.member {
+                *path = remap.get(*path);
+            }
             if let Some(callable) = &mut requirement.callable {
                 callable.remap_path_ids(remap);
             }
@@ -454,7 +448,8 @@ pub(super) fn install_private_semantic_closure(
     path_fork: &mut crate::compiler_frontend::symbols::path_interner::PathInternerFork,
 ) -> Result<(), PreparedFailure> {
     let external_package_registry = services.external_registry;
-    for stable_trait in &context.semantic_closure.traits {
+    for &row in &nominal_source.private_trait_rows {
+        let stable_trait = &context.semantic_closure.traits[row];
         if environment
             .lookups
             .trait_environment
@@ -470,32 +465,61 @@ pub(super) fn install_private_semantic_closure(
         let mut next_requirement_id = environment.lookups.trait_environment.next_requirement_id();
         let mut requirements = Vec::with_capacity(stable_trait.requirements.len());
         for stable_requirement in &stable_trait.requirements {
-            let receiver = if stable_requirement.receiver_mutable {
-                TraitReceiverRequirement::Mutable { this_type }
-            } else {
-                TraitReceiverRequirement::Immutable { this_type }
+            let kind = match &stable_requirement.kind {
+                StablePrivateTraitRequirementKind::Field(identity) => {
+                    let type_id = intern_generated_canonical_type(
+                        identity,
+                        &mut environment.type_environment,
+                        external_package_registry,
+                        nominal_source,
+                        string_table,
+                        path_fork,
+                    )
+                    .map_err(|error| {
+                        const_store_error_into_prepared_failure(
+                            error,
+                            string_table,
+                            Some(&environment.type_environment),
+                        )
+                    })?;
+                    TraitRequirementKind::Field(type_id)
+                }
+                StablePrivateTraitRequirementKind::Method {
+                    receiver_mutable,
+                    signature,
+                    constraints,
+                } => {
+                    let receiver = if *receiver_mutable {
+                        TraitReceiverRequirement::Mutable { this_type }
+                    } else {
+                        TraitReceiverRequirement::Immutable { this_type }
+                    };
+                    let FunctionSignature {
+                        parameters,
+                        return_contract,
+                    } = intern_stable_trait_signature(
+                        signature,
+                        this_type,
+                        nominal_source,
+                        &mut environment.type_environment,
+                        external_package_registry,
+                        string_table,
+                        path_fork,
+                    )?;
+                    TraitRequirementKind::Method(TraitMethodRequirement {
+                        receiver,
+                        parameters,
+                        return_contract,
+                        constraints: *constraints,
+                        constraint_sites: RequiredConstraints::default(),
+                    })
+                }
             };
-            let FunctionSignature {
-                parameters,
-                return_contract,
-            } = intern_stable_trait_signature(
-                &stable_requirement.signature,
-                this_type,
-                nominal_source,
-                &mut environment.type_environment,
-                external_package_registry,
-                string_table,
-                path_fork,
-            )?;
             requirements.push(ResolvedTraitRequirement {
                 id: next_requirement_id,
                 name: string_table.intern(&stable_requirement.name),
-                receiver,
-                parameters,
-                return_contract,
-                constraints: stable_requirement.constraints,
-                constraint_sites: RequiredConstraints::default(),
                 span: stable_requirement.span,
+                kind,
             });
             next_requirement_id.0 += 1;
         }
@@ -514,6 +538,15 @@ pub(super) fn install_private_semantic_closure(
         let lookups = Rc::get_mut(&mut environment.lookups)
             .expect("AST environment lookups are uniquely owned before materialisation");
         let trait_environment = Rc::make_mut(&mut lookups.trait_environment);
+        for (stable, generated) in stable_trait
+            .requirements
+            .iter()
+            .zip(&definition.requirements)
+        {
+            if let Some(sites) = &stable.sites {
+                trait_environment.install_requirement_sites(generated.id, sites.clone());
+            }
+        }
         if trait_environment.insert(definition).is_some() {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::GenericMaterialisation,
@@ -525,9 +558,10 @@ pub(super) fn install_private_semantic_closure(
         trait_environment.register_canonical_identity(stable_trait.identity.clone(), trait_id)?;
     }
 
-    for stable_evidence in &context.semantic_closure.evidence {
+    for &row in &nominal_source.evidence_rows {
+        let stable_evidence = &context.semantic_closure.evidence[row];
         let target_type_id = intern_generated_canonical_type(
-            &stable_evidence.target_type_identity,
+            stable_evidence.identity.target_type_identity(),
             &mut environment.type_environment,
             external_package_registry,
             nominal_source,
@@ -544,7 +578,7 @@ pub(super) fn install_private_semantic_closure(
         let trait_id = environment
             .lookups
             .trait_environment
-            .id_for_canonical_identity(&stable_evidence.trait_identity)
+            .id_for_canonical_identity(stable_evidence.identity.trait_identity())
             .ok_or_else(|| {
                 InfrastructureFailure::internal(
                     CompilerStage::GenericMaterialisation,
@@ -554,7 +588,7 @@ pub(super) fn install_private_semantic_closure(
         if environment
             .lookups
             .trait_evidence_environment
-            .canonical_for(target_type_id, trait_id)
+            .lookup(target_type_id, trait_id)
             .is_some()
         {
             continue;
@@ -587,7 +621,7 @@ pub(super) fn install_private_semantic_closure(
                     })?;
                 Ok(TraitRequirementEvidence {
                     requirement_id: trait_requirement.id,
-                    method_path: requirement.method_path,
+                    member: requirement.member,
                 })
             })
             .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
@@ -595,6 +629,15 @@ pub(super) fn install_private_semantic_closure(
         // to call through the row. Several rows can name one method, so a path already present
         // is skipped.
         for requirement in &stable_evidence.requirements {
+            if let Some((span, owner)) = &requirement.method_site
+                && let Some(path) = requirement.member.source_path()
+            {
+                let lookups = Rc::get_mut(&mut environment.lookups)
+                    .expect("AST lookups are unique during materialisation");
+                Rc::make_mut(&mut lookups.receiver_methods)
+                    .imported_method_sites
+                    .insert(path, (*span, owner.clone()));
+            }
             let Some(callable) = &requirement.callable else {
                 continue;
             };
@@ -616,16 +659,15 @@ pub(super) fn install_private_semantic_closure(
         }
         let definition = TraitEvidenceDefinition {
             id: TraitEvidenceId(0),
-            kind: TraitEvidenceKind::Canonical,
+            kind: TraitEvidenceKind::Selected,
             target_type_id,
             trait_id,
-            source_file: stable_evidence.source_file,
-            declaration_span: stable_evidence.declaration_span,
+
             requirements,
         };
         let lookups = Rc::get_mut(&mut environment.lookups)
             .expect("AST environment lookups are uniquely owned before materialisation");
-        Rc::make_mut(&mut lookups.trait_evidence_environment).insert_validated(definition);
+        Rc::make_mut(&mut lookups.trait_evidence_environment).insert(definition);
     }
     Ok(())
 }
@@ -745,12 +787,13 @@ impl ModuleMaterialisationCapture {
     /// Capture the union of local declarations that retained artefacts actually install.
     ///
     /// Folded values inline sibling constant values rather than retaining constant-path edges.
-    /// Nominal dependencies still use the existing blueprint closure, while private traits and
-    /// evidence retain their whole-module authority.
+    /// Nominal dependencies still use the existing blueprint closure. Evidence is shared only
+    /// among the templates that demanded it, never seeded from the whole-module proof cache.
     pub(super) fn stable_semantic_closure(
         &self,
         const_values: &ConstValueStore,
         retained_local_paths: &FxHashSet<PathId>,
+        retained_evidence: &FxHashSet<(TypeId, TraitId)>,
         callable_contracts: &[StableCallableBinding],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
@@ -802,7 +845,7 @@ impl ModuleMaterialisationCapture {
         aliases.sort_by_key(|row| row.local_path);
 
         let traits = self.stable_private_traits()?;
-        let evidence = self.stable_private_evidence(callable_contracts)?;
+        let evidence = self.stable_private_evidence(retained_evidence, callable_contracts)?;
 
         Ok(StableSemanticClosure {
             constants: constants.into_boxed_slice(),
@@ -828,21 +871,34 @@ impl ModuleMaterialisationCapture {
                 .requirements
                 .iter()
                 .map(|requirement| {
-                    let signature = self.stable_trait_signature(
-                        &requirement.parameters,
-                        &requirement.return_contract,
-                        definition.this_type,
-                    )?;
-                    let receiver_mutable = matches!(
-                        requirement.receiver,
-                        crate::compiler_frontend::traits::definitions::TraitReceiverRequirement::Mutable { .. }
-                    );
+                    let kind = match &requirement.kind {
+                        TraitRequirementKind::Field(type_id) => {
+                            let identity = self.stable_type_identity(*type_id)?;
+                            StablePrivateTraitRequirementKind::Field(identity)
+                        }
+                        TraitRequirementKind::Method(method) => {
+                            let signature = self.stable_trait_signature(
+                                &method.parameters,
+                                &method.return_contract,
+                                definition.this_type,
+                            )?;
+                            StablePrivateTraitRequirementKind::Method {
+                                receiver_mutable: matches!(
+                                    method.receiver,
+                                    TraitReceiverRequirement::Mutable { .. }
+                                ),
+                                signature,
+                                constraints: method.constraints,
+                            }
+                        }
+                    };
                     Ok(StablePrivateTraitRequirement {
                         name: self.string_table.resolve(requirement.name).to_owned(),
-                        receiver_mutable,
-                        signature,
-                        constraints: requirement.constraints,
+                        kind,
                         span: requirement.span,
+                        sites: self
+                            .trait_environment
+                            .capture_requirement_sites(requirement, &self.frozen_identity_handle),
                     })
                 })
                 .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
@@ -861,37 +917,22 @@ impl ModuleMaterialisationCapture {
 
     fn stable_private_evidence(
         &self,
+        retained_evidence: &FxHashSet<(TypeId, TraitId)>,
         callable_contracts: &[StableCallableBinding],
     ) -> Result<Box<[StablePrivateEvidence]>, InfrastructureFailure> {
-        let mut evidence = Vec::new();
-        for definition in self.trait_evidence_environment.canonical_evidence() {
-            let target_type_identity = self.stable_type_identity(definition.target_type_id)?;
-            let trait_identity = self
-                .trait_environment
-                .canonical_identity_for_id(definition.trait_id)
-                .cloned()
+        let mut evidence = Vec::with_capacity(retained_evidence.len());
+        for &(target, trait_id) in retained_evidence {
+            let definition = self
+                .trait_evidence_environment
+                .lookup(target, trait_id)
+                .and_then(|id| self.trait_evidence_environment.get(id))
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::GenericMaterialisation,
-                        "Private materialisation evidence has no canonical trait identity",
+                        "Retained template evidence selection was not captured",
                     )
                 })?;
-            let target_is_private = {
-                let mut private = false;
-                target_type_identity.visit(&mut |identity| {
-                    private |= matches!(
-                        identity,
-                        CanonicalTypeIdentity::ModulePrivateNominal(_)
-                            | CanonicalTypeIdentity::ModulePrivateGenericInstance { .. }
-                    );
-                });
-                private
-            };
-            if !target_is_private
-                && !matches!(trait_identity, CanonicalTraitIdentity::ModulePrivate(_))
-            {
-                continue;
-            }
+            let identity = self.stable_evidence_identity(target, trait_id)?;
             let trait_definition =
                 self.trait_environment
                     .get(definition.trait_id)
@@ -920,32 +961,73 @@ impl ModuleMaterialisationCapture {
                             .string_table
                             .resolve(trait_requirement.name)
                             .to_owned(),
-                        method_path: requirement.method_path,
-                        // A miss means a generic template, or a method with no contract, so the
-                        // row has no callable; `callable_contracts` is sorted by `local_path`.
-                        callable: callable_contracts
-                            .binary_search_by_key(&requirement.method_path, |binding| {
-                                binding.local_path
-                            })
-                            .ok()
-                            .map(|index| callable_contracts[index].clone()),
+                        member: requirement.member,
+                        method_site: requirement
+                            .member
+                            .source_path()
+                            .and_then(|path| self.frozen_method_site(path)),
+                        // Generic templates travel separately from concrete bindings.
+                        callable: requirement.member.source_path().and_then(|path| {
+                            callable_contracts
+                                .binary_search_by_key(&path, |binding| binding.local_path)
+                                .ok()
+                                .map(|index| callable_contracts[index].clone())
+                        }),
                     })
                 })
                 .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
             evidence.push(StablePrivateEvidence {
-                target_type_identity,
-                trait_identity,
-                source_file: definition.source_file,
-                declaration_span: definition.declaration_span,
+                identity,
                 requirements,
             });
         }
-        evidence.sort_by(|left, right| {
-            left.target_type_identity
-                .cmp(&right.target_type_identity)
-                .then_with(|| left.trait_identity.cmp(&right.trait_identity))
-        });
+        evidence.sort_unstable_by(|left, right| left.identity.cmp(&right.identity));
         Ok(evidence.into_boxed_slice())
+    }
+
+    fn stable_evidence_identity(
+        &self,
+        target: TypeId,
+        trait_id: TraitId,
+    ) -> Result<CanonicalEvidenceIdentity, InfrastructureFailure> {
+        let trait_identity = self
+            .trait_environment
+            .canonical_identity_for_id(trait_id)
+            .cloned()
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Retained template evidence has no canonical trait identity",
+                )
+            })?;
+        Ok(CanonicalEvidenceIdentity::new(
+            self.stable_type_identity(target)?,
+            trait_identity,
+        ))
+    }
+
+    pub(super) fn template_evidence_rows(
+        &self,
+        owner: GenericParameterListId,
+        closure: &StableSemanticClosure,
+    ) -> Result<Box<[usize]>, InfrastructureFailure> {
+        let selections = self.receiver_methods.template_evidence.borrow();
+        let mut rows = Vec::new();
+        for &(target, trait_id) in selections.get(&owner).into_iter().flatten() {
+            let identity = self.stable_evidence_identity(target, trait_id)?;
+            let row = closure
+                .evidence
+                .binary_search_by(|row| row.identity.cmp(&identity))
+                .map_err(|_| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Retained template evidence has no declaring closure row",
+                    )
+                })?;
+            rows.push(row);
+        }
+        rows.sort_unstable();
+        Ok(rows.into_boxed_slice())
     }
 
     fn stable_trait_signature(
@@ -1184,7 +1266,7 @@ impl ModuleMaterialisationCapture {
     pub(super) fn stable_declaration_bindings(
         &self,
         selected_paths: &FxHashSet<PathId>,
-        declarations: &[PublicDeclarationRecord],
+        declarations: &FxHashMap<&OriginDeclarationId, &PublicDeclarationRecord>,
     ) -> Box<[StableDeclarationBinding]> {
         let mut bindings = Vec::new();
         for path in selected_paths {
@@ -1205,7 +1287,7 @@ impl ModuleMaterialisationCapture {
             }
             let origin = self.public_origin_for_path(path);
             if let Some(origin) = origin
-                && declarations.iter().any(|record| record.origin == origin)
+                && declarations.contains_key(&origin)
             {
                 bindings.push(StableDeclarationBinding {
                     local_path: *path,
@@ -1269,13 +1351,13 @@ impl ModuleMaterialisationCapture {
             callables.push(StableCallableBinding {
                 local_path: *path,
                 target,
-                signature: self.stable_function_signature(
+                signature: std::sync::Arc::new(self.stable_function_signature(
                     const_values,
                     &resolved.signature,
                     &FxHashMap::default(),
                     resources,
                     path_fork,
-                )?,
+                )?),
                 summary: contract.summary.clone(),
             });
         }
@@ -1296,10 +1378,10 @@ impl ModuleMaterialisationCapture {
         const_values: &ConstValueStore,
         selected_paths: &FxHashSet<PathId>,
         signatures: impl IntoIterator<Item = &'a StableFunctionSignature>,
-        semantic_closure: &StableSemanticClosure,
+        template_roots: Option<TemplateNominalRoots<'_>>,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
-    ) -> FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint> {
+    ) -> Result<StableNominalClosure, InfrastructureFailure> {
         let mut identities = FxHashSet::default();
         for signature in signatures {
             signature.collect_nominal_identities(&mut identities);
@@ -1326,52 +1408,115 @@ impl ModuleMaterialisationCapture {
                     });
                 }
             }
-            self.collect_selected_alias_identities(path, semantic_closure, &mut identities);
-            // Const-only providers carry their selected aliases on the const artefact rather
-            // than in a generic semantic closure, so collect those alias targets here too.
-            if let Some(alias) = self.resolved_type_aliases_by_path.get(path)
-                && let Ok(identity) = self.stable_alias_target_identity(path, alias)
-            {
-                collect_reachable_nominal_identities(&identity, &mut identities);
+            if let Some(alias) = self.resolved_type_aliases_by_path.get(path) {
+                // Local generic alias rows already have their canonical targets. Const rows and
+                // imported aliases do not use that shared alias closure.
+                let retained = template_roots.as_ref().and_then(|roots| {
+                    let aliases = &roots.semantic_closure.aliases;
+                    let row = aliases
+                        .binary_search_by_key(path, |row| row.local_path)
+                        .ok()?;
+                    Some(&aliases[row].target_type_identity)
+                });
+                if let Some(identity) = retained {
+                    collect_reachable_nominal_identities(identity, &mut identities);
+                } else if let Ok(identity) = self.stable_alias_target_identity(path, alias) {
+                    collect_reachable_nominal_identities(&identity, &mut identities);
+                }
             }
         }
-        for trait_definition in &semantic_closure.traits {
-            for requirement in &trait_definition.requirements {
-                requirement
-                    .signature
-                    .collect_nominal_identities(&mut identities);
+
+        let semantic_closure = template_roots.as_ref().map(|roots| roots.semantic_closure);
+        let mut private_traits = FxHashSet::default();
+        if let Some(roots) = template_roots {
+            private_traits = roots.private_traits;
+            for probe in roots.conversion_probes {
+                probe.target.collect_nominal_identities(&mut identities);
+                if let identity @ CanonicalTraitIdentity::ModulePrivate(_) = &probe.bound {
+                    private_traits.insert(identity.clone());
+                }
             }
-        }
-        for evidence in &semantic_closure.evidence {
-            collect_reachable_nominal_identities(&evidence.target_type_identity, &mut identities);
-            // Evidence methods can name nominals that no retained body mentions, so their
-            // signatures contribute blueprints the same way the trait requirements do.
-            for requirement in &evidence.requirements {
-                if let Some(callable) = &requirement.callable {
+            for &row in roots.evidence_rows {
+                let evidence = &roots.semantic_closure.evidence[row];
+                if let identity @ CanonicalTraitIdentity::ModulePrivate(_) =
+                    evidence.identity.trait_identity()
+                {
+                    private_traits.insert(identity.clone());
+                }
+                collect_reachable_nominal_identities(
+                    evidence.identity.target_type_identity(),
+                    &mut identities,
+                );
+                for callable in evidence
+                    .requirements
+                    .iter()
+                    .filter_map(|row| row.callable.as_ref())
+                {
                     callable
                         .signature
                         .collect_nominal_identities(&mut identities);
                 }
             }
         }
-        let mut blueprints = FxHashMap::default();
-        let mut initial_identities = identities.into_iter().collect::<Vec<_>>();
-        initial_identities.sort();
-        for identity in initial_identities {
-            if let Some(blueprint) = self.nominal_blueprints.get(&identity) {
-                blueprints.insert(identity, blueprint.clone());
-            }
-        }
+        self.close_nominal_dependencies(identities, private_traits, semantic_closure)
+    }
 
-        // A retained nominal can mention another nominal only in its member blueprint. Keep
-        // following those member shapes against the module-wide source map until the closure is
-        // stable. Sort each frontier so retention does not depend on FxHashMap/FxHashSet order.
-        loop {
-            let mut discovered = FxHashSet::default();
-            let mut retained_identities = blueprints.keys().cloned().collect::<Vec<_>>();
-            retained_identities.sort();
-            for identity in retained_identities {
-                let blueprint = &blueprints[&identity];
+    /// Follow nominal members, defaults and bounds together: a private trait field can refer to
+    /// a nominal that introduces further bounds, and neither edge implies body-wide reachability.
+    fn close_nominal_dependencies(
+        &self,
+        mut identities: FxHashSet<CanonicalTypeIdentity>,
+        mut private_traits: FxHashSet<CanonicalTraitIdentity>,
+        semantic_closure: Option<&StableSemanticClosure>,
+    ) -> Result<StableNominalClosure, InfrastructureFailure> {
+        let mut blueprints = FxHashMap::default();
+        let mut discovered = FxHashSet::default();
+        let mut private_trait_rows = FxHashSet::default();
+        let trait_definitions = semantic_closure.map_or(&[][..], |closure| closure.traits.as_ref());
+        while !identities.is_empty() || !private_traits.is_empty() {
+            for identity in private_traits.drain() {
+                let row = trait_definitions
+                    .binary_search_by(|row| row.identity.cmp(&identity))
+                    .map_err(|_| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            "Retained template trait has no declaring closure row",
+                        )
+                    })?;
+                if !private_trait_rows.insert(row) {
+                    continue;
+                }
+                for requirement in &trait_definitions[row].requirements {
+                    match &requirement.kind {
+                        StablePrivateTraitRequirementKind::Field(identity) => {
+                            collect_reachable_nominal_identities(identity, &mut identities);
+                        }
+                        StablePrivateTraitRequirementKind::Method { signature, .. } => {
+                            signature.collect_nominal_identities(&mut identities);
+                        }
+                    }
+                }
+            }
+
+            for identity in identities.drain() {
+                if blueprints.contains_key(&identity) {
+                    continue;
+                }
+                let Some(blueprint) = self.nominal_blueprints.get(&identity) else {
+                    continue;
+                };
+                if semantic_closure.is_some() {
+                    private_traits.extend(
+                        blueprint
+                            .generic_parameters
+                            .iter()
+                            .flat_map(|parameter| &parameter.bounds)
+                            .filter(|bound| {
+                                matches!(bound, CanonicalTraitIdentity::ModulePrivate(_))
+                            })
+                            .cloned(),
+                    );
+                }
                 for field in blueprint.definition.fields.iter().chain(
                     blueprint
                         .definition
@@ -1386,56 +1531,17 @@ impl ModuleMaterialisationCapture {
                         });
                     }
                 }
+                blueprints.insert(identity, blueprint.clone());
             }
-            let mut frontier = discovered
-                .into_iter()
-                .filter(|identity| !blueprints.contains_key(identity))
-                .collect::<Vec<_>>();
-            frontier.sort();
-            if frontier.is_empty() {
-                break;
-            }
-            let mut retained = false;
-            for identity in frontier {
-                if let Some(blueprint) = self.nominal_blueprints.get(&identity) {
-                    blueprints.insert(identity, blueprint.clone());
-                    retained = true;
-                }
-            }
-            if !retained {
-                break;
-            }
-        }
-        blueprints
-    }
-
-    /// Add the nominal identities one selected alias target reaches.
-    ///
-    /// WHY: alias rows are installed per artefact from the module-wide closure, so a template
-    /// only needs blueprints for the aliases its own local-declaration list installs. Scanning
-    /// every module alias for every template retained unrelated blueprints in each sidecar. The
-    /// closure projected each target once and is sorted by local path, so the row is looked up
-    /// rather than re-projected.
-    fn collect_selected_alias_identities(
-        &self,
-        path: &PathId,
-        semantic_closure: &StableSemanticClosure,
-        identities: &mut FxHashSet<CanonicalTypeIdentity>,
-    ) {
-        if !self.resolved_type_aliases_by_path.contains_key(path) {
-            return;
+            std::mem::swap(&mut identities, &mut discovered);
         }
 
-        let components = *path;
-        if let Ok(index) = semantic_closure
-            .aliases
-            .binary_search_by(|row| row.local_path.cmp(&components))
-        {
-            collect_reachable_nominal_identities(
-                &semantic_closure.aliases[index].target_type_identity,
-                identities,
-            );
-        }
+        let mut private_trait_rows = private_trait_rows.into_iter().collect::<Vec<_>>();
+        private_trait_rows.sort_unstable();
+        Ok(StableNominalClosure {
+            blueprints,
+            private_trait_rows: private_trait_rows.into_boxed_slice(),
+        })
     }
 
     /// Capture all existing lookup aliases for the retained canonical nominal closure.

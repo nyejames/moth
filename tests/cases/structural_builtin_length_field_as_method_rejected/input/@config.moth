@@ -1,0 +1,3 @@
+@stock::2027.1 as counts
+
+[in project_name:test_project]

@@ -22,7 +22,7 @@ read_packet {packet Packet  -> String:
         case none: then 0
     }
     row_count = packet.rows.length()
-    name_count = packet.names.length
+    name_count = packet.names.length()
     return [:row=[row_value] rows=[row_count] name=[name_value] names=[name_count] maybe=[maybe_count]]
 }
 

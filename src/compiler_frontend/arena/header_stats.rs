@@ -25,8 +25,6 @@ pub(crate) struct HeaderStats {
     pub choices: usize,
     pub type_aliases: usize,
     pub traits: usize,
-    pub conformances: usize,
-    pub trait_incompatibilities: usize,
     pub const_templates: usize,
     pub start_functions: usize,
     pub dependency_clauses: usize,
@@ -112,19 +110,13 @@ impl HeaderStats {
             HeaderKind::Trait { declaration } => {
                 self.traits += 1;
                 for requirement in &declaration.requirements {
-                    self.signature_members += function_signature_member_count(
-                        &requirement.signature,
-                        &mut self.choice_variants,
-                    );
+                    self.signature_members += match requirement.method() {
+                        Some(signature) => {
+                            function_signature_member_count(signature, &mut self.choice_variants)
+                        }
+                        None => 1,
+                    };
                 }
-            }
-
-            HeaderKind::TraitConformance { .. } => {
-                self.conformances += 1;
-            }
-
-            HeaderKind::TraitIncompatibility { .. } => {
-                self.trait_incompatibilities += 1;
             }
         }
 

@@ -19,7 +19,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     AstExpressionBuilder, OwnedExpr,
 };
 use crate::compiler_frontend::ast::generic_bounds::{
-    GenericBoundEvidenceContext, validate_nominal_generic_bound_evidence,
+    BoundLookup, GenericBoundEvidenceContext, validate_nominal_generic_bound_evidence,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -37,7 +37,7 @@ use crate::compiler_frontend::datatypes::environment::{
 use crate::compiler_frontend::datatypes::generic_bindings::{BindingConflict, GenericTypeBindings};
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::FxHashMap;
 
@@ -61,6 +61,7 @@ pub(crate) struct GenericNominalConstructorContext<'a> {
 pub(crate) struct GenericNominalConstructorSeed {
     bindings: GenericTypeBindings,
     evidence_locations: NominalBindingEvidenceLocations,
+    pub(super) demand_slot: Option<usize>,
 }
 
 impl GenericNominalConstructorSeed {
@@ -135,6 +136,7 @@ pub(crate) struct GenericNominalConstructorInput<'a> {
     pub context: GenericNominalConstructorContext<'a>,
     pub declared_type_id: TypeId,
     pub variant: Option<usize>,
+    pub expression_span: Option<SourceSpan>,
     pub raw_args: &'a [CallArgument<OwnedExpr>],
     pub expression_builder: &'a AstExpressionBuilder,
 }
@@ -164,6 +166,7 @@ pub(crate) fn seed_generic_nominal_constructor(
     )?;
 
     Ok(GenericNominalConstructorSeed {
+        demand_slot: None,
         bindings,
         evidence_locations,
     })
@@ -183,6 +186,7 @@ pub(crate) fn infer_generic_nominal_constructor(
     context: &ScopeContext,
     type_interner: &mut AstTypeInterner<'_>,
     string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
 ) -> Result<GenericNominalInference, CallValidationError> {
     let mut bindings = seed.bindings;
     let mut evidence_locations = seed.evidence_locations;
@@ -267,19 +271,23 @@ pub(crate) fn infer_generic_nominal_constructor(
         type_interner.intern_generic_instance(nominal_id, concrete_arguments.into_boxed_slice())
     };
 
+    let instance_name = input
+        .context
+        .diagnostic_name
+        .diagnostic_callee_name(string_table);
     let evidence_context = GenericBoundEvidenceContext {
         type_environment: type_interner.environment(),
         trait_environment: Some(context.trait_environment()),
-        trait_evidence_environment: Some(context.trait_evidence_environment()),
+        lookup: Some(
+            BoundLookup::in_scope(context, path_fork)
+                .at_constructor(seed.demand_slot)
+                .at_occurrence(input.expression_span),
+        ),
+        strings: string_table,
     };
     if let Err(mut diagnostic) = validate_nominal_generic_bound_evidence(
         instance_type_id,
-        Some(
-            input
-                .context
-                .diagnostic_name
-                .diagnostic_callee_name(string_table),
-        ),
+        Some(instance_name),
         input.context.span,
         &evidence_context,
     ) {

@@ -1,0 +1,36 @@
+DISPLAY_TEXT = {
+    display {This -> String},
+}
+
+Plain = (text String)
+
+display {this Plain -> String:
+    return [:plain [this.text]]
+}
+
+Box type T is DISPLAY_TEXT = (value T)
+
+show type Item is DISPLAY_TEXT {item Item -> String:
+    return item.display()
+}
+
+Envelope type T = (content T, caption String)
+
+CAPTIONED = { describe {This -> String} }
+
+describe type T {this Envelope of T -> String:
+    return this.caption
+}
+
+caption_of type T is CAPTIONED {input T -> String:
+    return input.describe()
+}
+
+unused type T {input T -> String:
+    return caption_of(Envelope(input, "symbolic"))
+}
+
+boxed Box of Plain = Box(Plain("boxed"))
+
+$runtime
+[:[show(boxed.value)] | [show(Plain("unboxed"))] | [caption_of(Envelope(7, "applied"))]]

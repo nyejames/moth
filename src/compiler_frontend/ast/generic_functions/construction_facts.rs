@@ -1,5 +1,7 @@
-//! Declared bracket semantics retained beside a generic body's source tokens.
+//! Semantic choices retained beside a checked generic body's source tokens.
 
+use crate::compiler_frontend::ast::ScopeContext;
+use crate::compiler_frontend::ast::receiver_methods::TemplateCall;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -8,22 +10,60 @@ use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
 use crate::compiler_frontend::source::{LocalSpan, SourceSpan};
+use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Spans belong to the retained donor token owner; element slots are declaration-relative.
-/// Neither table carries a donor-local semantic type or expression identity.
+/// The declared parameter and bound supplying a symbolic member call or hidden cast call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BoundMethodSlot {
+    pub(crate) parameter: usize,
+    pub(crate) bound: usize,
+}
+
+impl BoundMethodSlot {
+    /// Validation uses this module's exact requirement, including for core traits which
+    /// share a synthetic path. Only the declaration-relative slots survive replay.
+    pub(crate) fn record(
+        self,
+        context: &ScopeContext,
+        span: Option<SourceSpan>,
+        trait_id: TraitId,
+        requirement: TraitRequirementId,
+    ) {
+        let Some(span) = span else { return };
+        if let Some(GenericConstructionContext::Record { facts, .. }) =
+            &context.generic_construction
+        {
+            facts.borrow_mut().bound_methods.insert(span.local(), self);
+        }
+        context.receiver_methods.template_calls.borrow_mut().insert(
+            span,
+            TemplateCall::BoundMethod {
+                parameter: self.parameter,
+                trait_id,
+                requirement,
+            },
+        );
+    }
+}
+
+/// Spans belong to the retained donor token owner. Slots are declaration-relative and carry no
+/// donor-local semantic identity.
 #[derive(Debug, Default)]
 pub(crate) struct GenericConstructionFacts {
     inferred_elements: FxHashMap<LocalSpan, usize>,
     contribution_roles: FxHashMap<LocalSpan, OrderedContributionRole>,
+    bound_methods: FxHashMap<LocalSpan, BoundMethodSlot>,
 }
 
 impl GenericConstructionFacts {
     pub(crate) fn is_empty(&self) -> bool {
-        self.inferred_elements.is_empty() && self.contribution_roles.is_empty()
+        self.inferred_elements.is_empty()
+            && self.contribution_roles.is_empty()
+            && self.bound_methods.is_empty()
     }
 }
 
@@ -96,6 +136,16 @@ impl GenericConstructionContext {
             return None;
         };
         facts.contribution_roles.get(&span?.local()).copied()
+    }
+
+    pub(crate) fn retained_bound_method(
+        &self,
+        span: Option<SourceSpan>,
+    ) -> Option<BoundMethodSlot> {
+        let Self::Replay { facts, .. } = self else {
+            return None;
+        };
+        facts.bound_methods.get(&span?.local()).copied()
     }
 
     pub(crate) fn record_role(&self, span: Option<SourceSpan>, role: OrderedContributionRole) {

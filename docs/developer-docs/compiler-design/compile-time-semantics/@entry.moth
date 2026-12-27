@@ -12,7 +12,7 @@ reference_content #= @compile-time-semantics.mtf::Content
 listed = sync_navigation(sidebar_id)!
 
 [section, $md:
-    Folded constants, concrete generic requests, static trait evidence and explicit casts finish before HIR begins.
+    AST folds constants, prepares concrete generic requests and selects the members and conversions that HIR will lower.
 ]
 
 [section, reference_content:]

@@ -37,7 +37,7 @@ initial_scores {
 read_board {
     scores [String -> I32], bytes [2 Byte] -> String, Error!
 :
-    size = scores.length + bytes.length()
+    size = scores.length() + bytes.length()
     first = bytes.get(0)!
     value U8 = cast first
     return [:[size]=[value]]
@@ -62,7 +62,7 @@ read_optional {values [U64]?  -> I32:
 
 read_optional_map {values [U64 -> U64]?  -> I32:
     return if values {
-        case |present|: then present.length
+        case |present|: then present.length()
         case none: then -1
     }
 }
@@ -118,7 +118,7 @@ render_receivers {  -> String, Error!:
     optional_named = read_optional_i64s([base + 1])!
     optional_named_map = read_optional_i64_map(["a" -> base + 2])!
 
-    return [:aggregate_parameter_projection_receivers inline=[inline] projected=[projected] recovered=[recovered] absent=[absent] optional_array=[optional_array] optional_map=[optional_map] named=[named] optional_named=[optional_named] optional_named_map=[optional_named_map] sizes=[empty_size]/[board.scores.length]/[row.length()]/[direct]/[named_board]/[bound]/[returned]/[populated] present=[empty_array]/[empty_map] missing=[absent_array]/[absent_map] row=[projected_row]/[cell]]
+    return [:aggregate_parameter_projection_receivers inline=[inline] projected=[projected] recovered=[recovered] absent=[absent] optional_array=[optional_array] optional_map=[optional_map] named=[named] optional_named=[optional_named] optional_named_map=[optional_named_map] sizes=[empty_size]/[board.scores.length()]/[row.length()]/[direct]/[named_board]/[bound]/[returned]/[populated] present=[empty_array]/[empty_map] missing=[absent_array]/[absent_map] row=[projected_row]/[cell]]
 }
 
 result = render_receivers() catch then "failed"

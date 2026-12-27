@@ -581,7 +581,6 @@ fn changing_only_the_public_route_keeps_origin_but_changes_interface_identity() 
             export_diagnostic_provenance: parts.export_diagnostic_provenance,
             binding_exports: parts.binding_exports,
             declarations: Vec::new(),
-            reusable_evidence: Vec::new(),
             concrete_call_summaries: Vec::new(),
             ordered_call_descriptors: Vec::new(),
         }
@@ -631,7 +630,6 @@ fn provider_reexport_preserves_alias_and_provider_provenance() {
         }],
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -877,7 +875,6 @@ fn two_publishing_hops_keep_original_origins_and_authored_provenance() {
         ],
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -976,7 +973,6 @@ fn two_publishing_hops_keep_original_origins_and_authored_provenance() {
         export_diagnostic_provenance: first_parts.export_diagnostic_provenance,
         binding_exports: first_parts.binding_exports,
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -1149,7 +1145,6 @@ fn binding_backed_reexport_preserves_canonical_identity_and_route() {
             target: canonical_target.clone(),
         }],
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };

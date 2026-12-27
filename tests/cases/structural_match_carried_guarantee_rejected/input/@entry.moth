@@ -1,0 +1,5 @@
+@provider number
+@consumer consume, consume_again
+
+$runtime
+[:[consume(number(0))] [consume_again(number(7))]]

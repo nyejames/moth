@@ -1,0 +1,13 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0046"]
+message_contains = ["length", "takes no arguments"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0046"
+reason = "invalid_builtin_call.takes_no_arguments"
+path = "input/@entry.moth"
+line = 6

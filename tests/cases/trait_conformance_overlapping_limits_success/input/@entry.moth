@@ -1,0 +1,33 @@
+@contracts/right RIGHT_RENDER as RIGHT_VIEW
+@contracts/extra TAGGED as TAGGED_VIEW
+@contracts/left LEFT_RENDER as LEFT_VIEW
+
+Label = (text String)
+
+display {
+    this Label, prefix String -> String
+:
+    return [:[prefix]:[this.text]]
+}
+
+show_left type Item is LEFT_VIEW {
+    item Item -> String
+:
+    return item.display(prefix = "left")
+}
+
+show_right type Item is RIGHT_VIEW {
+    item Item -> String
+:
+    return item.display(prefix = "right")
+}
+
+show_tagged type Item is TAGGED_VIEW {
+    item Item -> String
+:
+    return item.display(tag = "tagged")
+}
+
+label = Label("Moth")
+$runtime
+[:[show_right(label)] | [show_tagged(label)] | [show_left(label)] | [show_right(label)]]

@@ -7,6 +7,7 @@
 //!      their actual receiver argument; retained chains provide a known concrete receiver TypeId
 //!      without fabricating an expression or place.
 
+use super::calls::GenericReceiverInferenceFacts;
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::expressions::call_argument::{
     CallAccessMode, CallArgument, ParameterSlot,
@@ -53,9 +54,9 @@ pub(crate) enum GenericReceiverMethodReceiver {
 pub(crate) struct GenericReceiverMethodInstantiationInput<'a, 'interner> {
     pub(crate) template: &'a GenericFunctionTemplate,
     pub(crate) receiver: GenericReceiverMethodReceiver,
-    /// Authored arguments retaining their parser-assigned slots; inference accounts for hidden
-    /// receiver slot zero without cloning or shifting these arguments.
-    /// Empty for hidden call shapes such as cast evidence, where the receiver is the only fact.
+    /// Authored arguments that participate in inference, with parser-assigned slots.
+    /// Selected trait methods and cast evidence infer from the receiver alone. Trait arguments
+    /// are checked and coerced against the selected requirement rather than the implementation.
     pub(crate) authored_arguments: &'a [CallArgument<OwnedExpr>],
     pub(crate) call_span: Option<SourceSpan>,
     pub(crate) scope_context: &'a ScopeContext,
@@ -113,8 +114,10 @@ pub(crate) fn instantiate_generic_receiver_method(
         infer_receiver_method_instance(ReceiverMethodInferenceInput {
             template,
             authored_arguments,
-            receiver_type_id,
-            receiver_span,
+            receiver: GenericReceiverInferenceFacts {
+                type_id: receiver_type_id,
+                span: receiver_span,
+            },
             call_span,
             scope_context,
             type_interner,
@@ -140,8 +143,7 @@ pub(crate) fn instantiate_generic_receiver_method(
 struct ReceiverMethodInferenceInput<'a, 'interner> {
     template: &'a GenericFunctionTemplate,
     authored_arguments: &'a [CallArgument<OwnedExpr>],
-    receiver_type_id: TypeId,
-    receiver_span: Option<SourceSpan>,
+    receiver: GenericReceiverInferenceFacts,
     call_span: Option<SourceSpan>,
     scope_context: &'a ScopeContext,
     type_interner: &'a mut AstTypeInterner<'interner>,
@@ -170,8 +172,7 @@ fn infer_receiver_method_instance(
     let ReceiverMethodInferenceInput {
         template,
         authored_arguments,
-        receiver_type_id,
-        receiver_span,
+        receiver,
         call_span,
         scope_context,
         type_interner,
@@ -185,8 +186,7 @@ fn infer_receiver_method_instance(
         context: scope_context,
         raw_arguments: authored_arguments,
         expression_builder,
-        known_receiver_type_id: Some(receiver_type_id),
-        known_receiver_span: receiver_span,
+        receiver: Some(receiver),
         expected_context: GenericCallExpectedContext::None,
         call_span,
         type_environment: type_interner.environment_mut_for_derived_types(),
@@ -199,6 +199,7 @@ fn infer_receiver_method_instance(
         scope_context,
         type_interner.environment(),
         path_fork,
+        string_table,
         call_span,
     )?;
 

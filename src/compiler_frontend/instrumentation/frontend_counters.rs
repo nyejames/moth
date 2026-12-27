@@ -65,7 +65,6 @@ pub(crate) enum FrontendCounter {
     AstChoiceCount,
     AstConstantCount,
     AstTraitDeclarationCount,
-    AstTraitConformanceCount,
     AstReceiverMethodCount,
     AstGenericTemplateCount,
     AstGenericInstanceCount,
@@ -563,7 +562,6 @@ mod detailed {
     static AST_CHOICE_COUNT: AtomicUsize = AtomicUsize::new(0);
     static AST_CONSTANT_COUNT: AtomicUsize = AtomicUsize::new(0);
     static AST_TRAIT_DECLARATION_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static AST_TRAIT_CONFORMANCE_COUNT: AtomicUsize = AtomicUsize::new(0);
     static AST_RECEIVER_METHOD_COUNT: AtomicUsize = AtomicUsize::new(0);
     static AST_GENERIC_TEMPLATE_COUNT: AtomicUsize = AtomicUsize::new(0);
     static AST_GENERIC_INSTANCE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -937,7 +935,6 @@ mod detailed {
             FrontendCounter::AstChoiceCount,
             FrontendCounter::AstConstantCount,
             FrontendCounter::AstTraitDeclarationCount,
-            FrontendCounter::AstTraitConformanceCount,
             FrontendCounter::AstReceiverMethodCount,
             FrontendCounter::AstGenericTemplateCount,
             FrontendCounter::AstGenericInstanceCount,
@@ -1292,8 +1289,6 @@ mod detailed {
             FrontendCounter::AstConstantCount => &AST_CONSTANT_COUNT,
 
             FrontendCounter::AstTraitDeclarationCount => &AST_TRAIT_DECLARATION_COUNT,
-
-            FrontendCounter::AstTraitConformanceCount => &AST_TRAIT_CONFORMANCE_COUNT,
 
             FrontendCounter::AstReceiverMethodCount => &AST_RECEIVER_METHOD_COUNT,
 
@@ -1849,8 +1844,6 @@ mod detailed {
             FrontendCounter::AstConstantCount => "ast_constant_count",
 
             FrontendCounter::AstTraitDeclarationCount => "ast_trait_declaration_count",
-
-            FrontendCounter::AstTraitConformanceCount => "ast_trait_conformance_count",
 
             FrontendCounter::AstReceiverMethodCount => "ast_receiver_method_count",
 

@@ -1,0 +1,22 @@
+Counter = (total I32)
+Pair = (left Counter, right Counter)
+
+HAS_RIGHT = {
+    right Counter,
+}
+
+right_view type T is HAS_RIGHT {
+    pair T -> Counter
+:
+    return pair.right
+}
+
+child = Counter(1)
+shared = Pair(child, child)
+pair ~= copy shared
+view = right_view(pair)
+before = copy view.total
+~pair.left.total = 9
+
+$runtime
+[:[before]/[pair.right.total]/[child.total]]

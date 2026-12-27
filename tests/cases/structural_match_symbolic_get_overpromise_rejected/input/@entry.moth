@@ -1,0 +1,17 @@
+GET_TEXT = {
+    get {This -> String},
+}
+
+Box type Item = (value Item)
+
+get type Item {this Box of Item -> Item:
+    return this.value
+}
+
+read_text type Item is GET_TEXT {item Item -> String:
+    return item.get()
+}
+
+unused type Item {item Item -> String:
+    return read_text(Box(item))
+}

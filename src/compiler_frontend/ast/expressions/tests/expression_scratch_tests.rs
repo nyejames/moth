@@ -93,6 +93,7 @@ pub(crate) fn append_payload_graph<'p>(
         ValueBlock::Catch(ValueCatchBlock {
             handled_value: original.id(),
             handler: FallibleHandling::Handler {
+                scope: None,
                 error: None,
                 body: vec![AstNode {
                     kind: NodeKind::ThenValue(ProducedValues {

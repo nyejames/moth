@@ -382,6 +382,7 @@ impl BodyCompiler<'_> {
             pattern,
             guard,
             body,
+            ..
         } in arms
         {
             prepared_arms.push(ConstMatchArm {

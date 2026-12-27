@@ -771,8 +771,8 @@ allocation, lookup, folding, import, and lowering pressure.
   folding, const records, and folded templates.
 - `adversarial/expression-rpn-churn.moth`: expression parsing and RPN lowering pressure through
   choice matching, mutable stacks, checked operators, and value recovery.
-- `adversarial/generic-trait-churn.moth`: generic structs/functions, trait declarations, explicit
-  conformances, bound-provided receiver calls, and concrete instantiations.
+- `adversarial/generic-trait-churn.moth`: generic structs and functions, structural trait
+  matching, calls through bounds and concrete instantiations.
 - `adversarial/collection-map-borrow-churn.moth`: valid collection/map mutation, fallible
   operations, mutable receiver calls, and borrow-checker side-table pressure.
 - `adversarial/import-external-churn/`: HTML project fixture with import fanout, cross-file

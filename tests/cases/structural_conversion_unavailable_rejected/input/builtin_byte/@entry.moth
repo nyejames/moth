@@ -1,0 +1,9 @@
+Token = (raw U8)
+
+to_byte {
+    this Token -> Byte
+:
+    return cast this.raw
+}
+
+value Byte = cast Token(7)

@@ -1,7 +1,7 @@
 @traits TALL
 @traits WIDE
 
--- Both parameters can be `Frame`, and then nothing tells which trait names these inputs.
+-- Only the first limit accepts width; the second requires breadth.
 $export
 size_second type A is WIDE, B is TALL {first A, second B -> String:
     held = second

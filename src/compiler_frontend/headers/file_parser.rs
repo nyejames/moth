@@ -45,8 +45,7 @@ use crate::compiler_frontend::headers::qualified_references::{
 use crate::compiler_frontend::headers::start_capture::capture_entry_bracket_range;
 use crate::compiler_frontend::headers::symbol_collection::is_receiver_method_candidate;
 use crate::compiler_frontend::headers::top_level_classifier::{
-    HeaderFileItem, SymbolStatementStart, classify_current_item_ref,
-    classify_symbol_statement_start_at_source,
+    HeaderFileItem, classify_current_item_ref, classify_symbol_statement_start_at_source,
 };
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, Header,
@@ -532,8 +531,6 @@ fn parse_headers_in_file_inner(
                 "header token follower index overflowed its source range",
             ))
         })?;
-        let follower = TokenIndex::try_from_index(follower_index)
-            .and_then(|index| canonical.token(index).ok());
         let current_span = current.source_span();
         let item = if current_tag == TokenTag::STYLE_DIRECTIVE
             && pending_source_directive.is_some()
@@ -546,7 +543,7 @@ fn parse_headers_in_file_inner(
             // A constraint sharing a directive's line reports the line rule, not the target.
             HeaderFileItem::ConstraintPrefix
         } else {
-            classify_current_item_ref(canonical, current, follower)
+            classify_current_item_ref(*cursor, current)?
         };
 
         // A blank physical line ends the run. Comment-only lines keep it because comments produce
@@ -616,9 +613,6 @@ fn parse_headers_in_file_inner(
                         continue;
                     }
                 }
-                // Declaration kinds that cannot accept a directive are still real targets, so
-                // attachment reports a wrong target rather than a missing one.
-                HeaderFileItem::BuiltinTypeConformanceTarget(_) => {}
                 // The bracket owner below selects the role and validates its companion directives.
                 HeaderFileItem::DirectBracketFragment => {}
                 HeaderFileItem::StartBodyToken | HeaderFileItem::ReservedTraitSyntax => {
@@ -647,26 +641,6 @@ fn parse_headers_in_file_inner(
         cursor.advance();
         match item {
             HeaderFileItem::Symbol(name_id) => {
-                handle_symbol_item(
-                    cursor,
-                    file_id,
-                    source_file,
-                    state,
-                    context,
-                    SymbolItemRequest {
-                        name_id,
-                        current_span,
-                        current_index,
-                        source_directives: pending_source_directive
-                            .take()
-                            .map(|run| run.annotations)
-                            .unwrap_or_default(),
-                    },
-                )?;
-            }
-
-            HeaderFileItem::BuiltinTypeConformanceTarget(type_name) => {
-                let name_id = context.string_table.intern(type_name);
                 handle_symbol_item(
                     cursor,
                     file_id,
@@ -889,28 +863,16 @@ fn handle_symbol_item(
         .tag();
 
     if let Some(first_span) = state.encountered_symbols.get(&name_id) {
-        let start = classify_symbol_statement_start_at_source(canonical, follower_index.index());
-        let is_conformance_declaration = matches!(
-            start,
-            SymbolStatementStart::TraitRelation
-                | SymbolStatementStart::SpecializedGenericConformance
-        );
-
-        if !is_conformance_declaration && start.starts_header_declaration() {
+        if classify_symbol_statement_start_at_source(canonical, follower_index.index())
+            .starts_header_declaration()
+        {
             return Err(diagnostic_failure(
                 names_declarations::duplicate_declaration(name_id, Some(current_span)).with_label(Some(*first_span), Some(crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage::PreviousDeclaration)),
             ));
         }
 
-        if !is_conformance_declaration {
-            record_start_body_token_from_source(
-                state,
-                cursor.source_tokens(),
-                file_id,
-                current_index,
-            )?;
-            return Ok(());
-        }
+        record_start_body_token_from_source(state, canonical, file_id, current_index)?;
+        return Ok(());
     } else if state.start_body_symbols.contains(&name_id)
         && !classify_symbol_statement_start_at_source(canonical, follower_index.index())
             .starts_header_declaration()
@@ -944,7 +906,6 @@ fn handle_symbol_item(
         file_id,
         HeaderDeclarationMetadata {
             declaration_span: current_span,
-            declaration_order: current_index.index(),
             export_mode,
             config_input_span: source_directives
                 .iter()
@@ -1006,10 +967,6 @@ fn handle_symbol_item(
                 state.register_start_body_binding(name_id, current_span);
             }
         }
-        HeaderKind::TraitConformance { .. } | HeaderKind::TraitIncompatibility { .. } => {
-            state.register_header(header);
-        }
-
         _ => {
             let name_span = header
                 .name_span

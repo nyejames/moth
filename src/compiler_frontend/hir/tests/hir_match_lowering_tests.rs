@@ -119,6 +119,7 @@ fn non_unit_function_with_terminal_match_default_does_not_report_fallthrough() {
                     ValueMode::ImmutableReference,
                 ),
                 arms: vec![MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Literal(int_pattern(
                         &mut builder,
                         &mut constants,
@@ -227,6 +228,7 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                 ),
                 arms: vec![
                     MatchArm {
+                        request_body_scope: None,
                         pattern: MatchPattern::Custom {
                             tag: Some(0),
                             captures: vec![],
@@ -239,6 +241,7 @@ fn non_unit_function_with_exhaustive_choice_match_returns_on_all_arms() {
                         )],
                     },
                     MatchArm {
+                        request_body_scope: None,
                         pattern: MatchPattern::Custom {
                             tag: Some(1),
                             captures: vec![],
@@ -329,6 +332,7 @@ fn lowers_match_with_literal_arms_and_explicit_default_wildcard() {
             ),
             arms: vec![
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Literal(int_pattern(
                         &mut builder,
                         &mut constants,
@@ -347,6 +351,7 @@ fn lowers_match_with_literal_arms_and_explicit_default_wildcard() {
                     )],
                 },
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Literal(int_pattern(
                         &mut builder,
                         &mut constants,
@@ -439,6 +444,7 @@ fn lowers_and_validates_fixed_scalar_match_pattern() {
             ),
             arms: vec![
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Literal(fixed_scalar_pattern(
                         &mut builder,
                         &mut constants,
@@ -449,6 +455,7 @@ fn lowers_and_validates_fixed_scalar_match_pattern() {
                     body: vec![node(NodeKind::Return(vec![]), None)],
                 },
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Relational {
                         op: RelationalPatternOp::LessThan,
                         value: fixed_scalar_pattern(
@@ -554,6 +561,7 @@ fn lowers_and_validates_fixed_scalar_option_literal_pattern() {
                 ValueMode::ImmutableReference,
             ),
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::OptionValue {
                     value: fixed_scalar_pattern(&mut builder, &mut constants, pattern_value, None),
                     span: None,
@@ -637,6 +645,7 @@ fn lowers_match_with_guarded_arm_into_cfg() {
                 ValueMode::ImmutableReference,
             ),
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Literal(int_pattern(&mut builder, &mut constants, 1, None)),
                 guard: Some(
                     builder
@@ -872,6 +881,7 @@ fn match_rejects_non_literal_pattern_expressions() {
                     ValueMode::ImmutableReference,
                 ),
                 arms: vec![MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Literal(
                         PatternValue::from_expression(
                             builder
@@ -1136,6 +1146,7 @@ fn lowers_relational_pattern_to_hir_relational() {
                 ValueMode::ImmutableReference,
             ),
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Relational {
                     op: RelationalPatternOp::LessThan,
                     value: int_pattern(&mut builder, &mut constants, 10, None),
@@ -1236,6 +1247,7 @@ fn lowers_guarded_relational_pattern_preserving_guard_separation() {
                 ValueMode::ImmutableReference,
             ),
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Relational {
                     op: RelationalPatternOp::LessThan,
                     value: int_pattern(&mut builder, &mut constants, 10, None),
@@ -1340,6 +1352,7 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
             ),
             arms: vec![
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Custom {
                         tag: Some(0),
                         captures: vec![],
@@ -1349,6 +1362,7 @@ fn lowers_choice_match_arms_to_hir_choice_variant_patterns() {
                     body: vec![node(NodeKind::ExpressionStatement(one), None)],
                 },
                 MatchArm {
+                    request_body_scope: None,
                     pattern: MatchPattern::Custom {
                         tag: Some(1),
                         captures: vec![],
@@ -1469,6 +1483,7 @@ fn lowers_guarded_mutable_option_capture_to_projected_aliases() {
                 ValueMode::ImmutableReference,
             ),
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::OptionPresentCapture {
                     binding_path: capture_path,
                     inner_type_id: builtin_type_ids::fixed_scalar(FixedScalar::I32),

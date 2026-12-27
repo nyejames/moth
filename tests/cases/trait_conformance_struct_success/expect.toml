@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["trait_conformance_struct_success ok"]
+rendered_output_exact = "Moth | Notes: field guide (5, field guide) | 5:direct"

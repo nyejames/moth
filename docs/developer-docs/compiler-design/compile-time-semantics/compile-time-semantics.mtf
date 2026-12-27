@@ -30,7 +30,7 @@ Stage 4 owns the boundary:
 fully checked authored AST
 -> constant evaluation
 -> known Bool branch selection
--> commit active generated requests and summaries
+-> commit active generated requests
 -> terminality validation over the active control flow
 -> active executable AST
 -> HIR
@@ -104,7 +104,7 @@ A generic template lives in the declaring module as an immutable validated templ
 2. resolves required trait evidence for each concrete argument type
 3. emits a **module-local request** keyed by stable generic identity, canonical concrete types and evidence identities
 
-The build system aggregates requests across a compilation boundary and lends the published set as an immutable view. The compiler deduplicates each request against that set, then materialises each accepted request as a **generated sidecar** beside the base module.
+The build system lends the compiler an immutable view of published instances. The compiler deduplicates requests against that view and its own transaction, then materialises missing instances as **generated sidecars** beside the base module.
 
 Base artefacts stay immutable. Generated functions carry their own HIR, borrow facts and link facts. New concrete code grows beside the original template. The template itself does not mutate.
 
@@ -119,9 +119,11 @@ HIR.
 
 ## Static trait evidence
 
-AST checks structural requirements against the applied type. It records the selected common fields, receiver methods and public builtin operations by stable identity. The builtin cast catalogue owns mutually exclusive conversion pairs.
+AST first determines the type, then checks the requested trait against that full application. For example, a type with a `value String` field and a method `get` returning `String` can meet a trait that asks for both. A same-named method returning `I32` cannot meet it. A provider publishes common fields and value-carried runtime methods, not a list of matching traits. The compiler derives public collection and map operations from the concrete receiver and the builtin catalogue. The builtin cast catalogue separately owns mutually exclusive conversion pairs.
 
-Static bound calls resolve to **concrete executable targets** before HIR. HIR carries no trait objects, erased dispatch or runtime trait evidence.
+An evidence identity in the request key pairs the applied type and trait. The requester's materialisation context carries the selected members. The generated body uses those selections with its original declaring context. If it forwards to a weaker private trait, it uses the corresponding subset without exposing the private name or treating captured methods as public operations.
+
+Static bound calls and field access become concrete calls, operations and projections before HIR. A matching signature does not prove a required execution guarantee. The compiler checks the selected method against settled call summaries before publication. It can check a concrete generic body just for that proof without linking it. HIR carries no trait objects, erased dispatch or runtime trait evidence.
 
 Custom Type variants express closed runtime alternatives. Generics use static trait evidence for reuse. Traits such as `SHOW` introduce neither boxed trait objects nor runtime method discovery.
 
@@ -217,4 +219,4 @@ Do not re-teach diagnostic transport here. The semantic rejection is the point.
 
 ## Exit state
 
-You leave with folded constants, concrete requests, static evidence and finalised cast operations. Next: why the HTML template needs a temporary structural IR before HIR runtime work.
+You leave with folded constants, concrete requests, selected members and finalised cast operations. Next: why the HTML template needs a temporary structural IR before HIR runtime work.

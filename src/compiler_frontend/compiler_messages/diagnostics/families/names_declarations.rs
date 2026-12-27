@@ -50,7 +50,7 @@ unit_code! {
     impl UnknownTypeNameSite {
         TypeAnnotation = 1,
         NamespaceMember = 2,
-        ConformanceTarget = 3,
+
     }
 }
 unit_code! {
@@ -103,7 +103,7 @@ impl FactCodec for AssignmentTargetReasonFact {
             Reason::UnavailableInCatchRecovery => 4,
             Reason::CollectionGetTargetNotWritable => 5,
             Reason::MapGetTargetNotWritable => 6,
-            Reason::ReadOnlyMapProperty => 7,
+
             Reason::ExpectedAssignmentOperator => 8,
             Reason::MissingWritePrefix { operator } => match operator {
                 None => 10,
@@ -130,7 +130,7 @@ impl FactCodec for AssignmentTargetReasonFact {
             4 => Reason::UnavailableInCatchRecovery,
             5 => Reason::CollectionGetTargetNotWritable,
             6 => Reason::MapGetTargetNotWritable,
-            7 => Reason::ReadOnlyMapProperty,
+
             8 => Reason::ExpectedAssignmentOperator,
             10 => Reason::MissingWritePrefix { operator: None },
             11 => Reason::MissingWritePrefix {
@@ -178,15 +178,15 @@ unit_code! {
         GenericParameterNameCollision = 12,
         ReservedGenericParameterName = 13,
         GenericTraitsUnsupported = 14,
-        TraitConformanceMissingTrait = 16,
-        TraitConformanceSemicolon = 17,
-        TraitIncompatibilityMissingTrait = 18,
-        TraitIncompatibilitySemicolon = 19,
+        // Codes 16–19 belonged to the retired trait relationship grammar.
         MissingInitializerExpression = 20,
         ConstFunctionCannotBeGeneric = 21,
         ConstFunctionUnsupportedParameter = 23,
         ConstFunctionCannotReturnError = 24,
         ConstFunctionCannotReturnNever = 25,
+        EmptyTraitDeclaration = 26,
+        RemovedTraitClaim = 27,
+        RemovedTraitExclusion = 28,
     }
 }
 
@@ -232,18 +232,9 @@ impl InvalidDeclarationCode {
             InvalidDeclarationReason::GenericTraitsUnsupported => {
                 (Self::GenericTraitsUnsupported, None)
             }
-            InvalidDeclarationReason::TraitConformanceMissingTrait => {
-                (Self::TraitConformanceMissingTrait, None)
-            }
-            InvalidDeclarationReason::TraitConformanceSemicolon => {
-                (Self::TraitConformanceSemicolon, None)
-            }
-            InvalidDeclarationReason::TraitIncompatibilityMissingTrait => {
-                (Self::TraitIncompatibilityMissingTrait, None)
-            }
-            InvalidDeclarationReason::TraitIncompatibilitySemicolon => {
-                (Self::TraitIncompatibilitySemicolon, None)
-            }
+            InvalidDeclarationReason::EmptyTraitDeclaration => (Self::EmptyTraitDeclaration, None),
+            InvalidDeclarationReason::RemovedTraitClaim => (Self::RemovedTraitClaim, None),
+            InvalidDeclarationReason::RemovedTraitExclusion => (Self::RemovedTraitExclusion, None),
             InvalidDeclarationReason::MissingInitializerExpression => {
                 (Self::MissingInitializerExpression, None)
             }
@@ -303,16 +294,9 @@ impl InvalidDeclarationCode {
                 }
             }
             Self::GenericTraitsUnsupported => InvalidDeclarationReason::GenericTraitsUnsupported,
-            Self::TraitConformanceMissingTrait => {
-                InvalidDeclarationReason::TraitConformanceMissingTrait
-            }
-            Self::TraitConformanceSemicolon => InvalidDeclarationReason::TraitConformanceSemicolon,
-            Self::TraitIncompatibilityMissingTrait => {
-                InvalidDeclarationReason::TraitIncompatibilityMissingTrait
-            }
-            Self::TraitIncompatibilitySemicolon => {
-                InvalidDeclarationReason::TraitIncompatibilitySemicolon
-            }
+            Self::EmptyTraitDeclaration => InvalidDeclarationReason::EmptyTraitDeclaration,
+            Self::RemovedTraitClaim => InvalidDeclarationReason::RemovedTraitClaim,
+            Self::RemovedTraitExclusion => InvalidDeclarationReason::RemovedTraitExclusion,
             Self::MissingInitializerExpression => {
                 InvalidDeclarationReason::MissingInitializerExpression
             }
@@ -413,6 +397,8 @@ unit_code! {
         ForwardedCallbackFastMath = 18,
         CallbackAsValue = 19,
         GenericDefaultValue = 20,
+        TraitFieldDefaultValue = 21,
+        TraitFieldAccessMarker = 22,
     }
 }
 
@@ -423,6 +409,7 @@ unit_code! {
         SignatureReturn = 4,
         TypeAliasTarget = 5,
         TraitRequirement = 6,
+        TraitField = 7,
     }
 }
 
@@ -439,6 +426,7 @@ unit_code! {
         ExpectedTypeAnnotation = 7,
         DuplicateOptional = 8,
         NestedOptional = 9,
+        TraitThisInField = 10,
     }
 }
 
@@ -451,6 +439,7 @@ impl InvalidTypeAnnotationCode {
             InvalidTypeAnnotationReason::TraitThisMustBeDirect => {
                 (Self::TraitThisMustBeDirect, None)
             }
+            InvalidTypeAnnotationReason::TraitThisInField => (Self::TraitThisInField, None),
             InvalidTypeAnnotationReason::AsNotValidHere => (Self::AsNotValidHere, None),
             InvalidTypeAnnotationReason::UnexpectedColon => (Self::UnexpectedColon, None),
             InvalidTypeAnnotationReason::InvalidTokenAfterName { token } => {
@@ -473,6 +462,7 @@ impl InvalidTypeAnnotationCode {
             Self::NoneNotAllowed => InvalidTypeAnnotationReason::NoneNotAllowed,
             Self::ReservedTraitKeyword => InvalidTypeAnnotationReason::ReservedTraitKeyword,
             Self::TraitThisMustBeDirect => InvalidTypeAnnotationReason::TraitThisMustBeDirect,
+            Self::TraitThisInField => InvalidTypeAnnotationReason::TraitThisInField,
             Self::AsNotValidHere => InvalidTypeAnnotationReason::AsNotValidHere,
             Self::UnexpectedColon => InvalidTypeAnnotationReason::UnexpectedColon,
             Self::InvalidTokenAfterName => {

@@ -200,12 +200,32 @@ test("a bracketed slot type leaves the read and its parent template balanced", a
     }
 });
 
-test("traits are declared with = and braces, and retired directives stay unknown", async () => {
-    const [declaration, retired] = await tokenize("source.moth", [
+test("structural trait members and retired claims keep ordinary lexical scopes", async () => {
+    const [declaration, guarantee, field, method, , claim, exclusion, primitive] = await tokenize("source.moth", [
         "DISPLAY_TEXT = {",
-        "$doc $todo $safe_math $infallible $note",
+        "    must NOT_FAIL,",
+        "    caption String,",
+        "    display {must NOT_SUSPEND, This -> String},",
+        "}",
+        "Label must DISPLAY_TEXT",
+        "READABLE must not WRITABLE",
+        "must I32",
     ]);
-    assert.ok(hasScope(declaration, "DISPLAY_TEXT", "constant.other.caps.moth"));
+    assertToken(declaration, 0, "DISPLAY_TEXT", "constant.other.caps.moth");
+    assertToken(guarantee, 9, "NOT_FAIL", "constant.language.constraint.moth");
+    assertToken(field, 4, "caption", "variable.other.moth");
+    assertToken(field, 12, "String", "support.type.primitive.moth");
+    assertToken(method, 4, "display", "variable.other.moth");
+    assertToken(method, 18, "NOT_SUSPEND", "constant.language.constraint.moth");
+    assertToken(claim, 6, "must", "keyword.other.moth");
+    assertToken(claim, 11, "DISPLAY_TEXT", "constant.other.caps.moth");
+    assertToken(exclusion, 14, "not", "keyword.control.logical.moth");
+    assertToken(exclusion, 18, "WRITABLE", "constant.other.caps.moth");
+    assertToken(primitive, 5, "I32", "support.type.primitive.moth");
+});
+
+test("retired directives stay unknown", async () => {
+    const [retired] = await tokenize("source.moth", ["$doc $todo $safe_math $infallible $note"]);
     for (const token of ["$doc", "$todo", "$safe_math", "$infallible", "$note"]) {
         assert.ok(hasScope(retired, token, "invalid.illegal.directive.unknown.moth"), token);
     }

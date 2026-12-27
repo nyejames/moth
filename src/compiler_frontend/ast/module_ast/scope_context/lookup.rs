@@ -583,7 +583,7 @@ impl ScopeContext {
                     }
                 }
             }
-            return self.value_carried_receiver_method(receiver, method_name);
+            return self.receiver_methods.value_carried(receiver, method_name);
         }
 
         // Unit-test contexts can omit file visibility. Production calls always use
@@ -614,8 +614,6 @@ impl ScopeContext {
             .get(&(receiver.clone(), method_name))
             .copied()?;
         // Valid same-file pending methods travel with the receiver value across files.
-        // Wrong-file pending declarations stay visible only in their declaring file or when
-        // explicitly imported into file visibility.
         let same_file_owner = matches!(receiver, ReceiverKey::Custom(path)
             if preparation
                 .nominal_source_by_path
@@ -635,24 +633,6 @@ impl ScopeContext {
                     .any(|entry| entry.target.local_path() == &pending.path)
             });
         visible.then_some(pending)
-    }
-
-    /// Returns the value-carried receiver method for `receiver` and `method_name`.
-    ///
-    /// WHY: the catalog also indexes provider-internal methods installed for materialised
-    /// bodies, and only `value_carried` entries form a value's surface. Receiver methods must
-    /// live in their receiver's file and same-file duplicate names are rejected, so at most one
-    /// entry matches.
-    fn value_carried_receiver_method(
-        &self,
-        receiver: &ReceiverKey,
-        method_name: StringId,
-    ) -> Option<&ReceiverMethodEntry> {
-        self.receiver_methods
-            .by_receiver_and_name
-            .get(&(receiver.to_owned(), method_name))?
-            .iter()
-            .find(|entry| entry.value_carried)
     }
 
     pub(crate) fn lookup_visible_receiver_method_by_name(

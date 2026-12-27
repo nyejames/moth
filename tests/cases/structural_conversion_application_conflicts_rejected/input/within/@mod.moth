@@ -1,0 +1,14 @@
+SIZED = {
+    length {This -> I32},
+}
+
+Envelope type Item = (value Item)
+
+to_string type Item is SIZED {this Envelope of Item -> String:
+    other Envelope of Item = this
+    return "sized"
+}
+
+try_to_string type Item {this Envelope of Item -> String, Error!:
+    return "available"
+}

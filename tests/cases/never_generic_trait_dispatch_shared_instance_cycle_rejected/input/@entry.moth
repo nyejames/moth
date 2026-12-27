@@ -23,5 +23,3 @@ crash {  -> !:
 stop {this Thing  -> !:
     settle(this)
 }
-
-Thing must STOPPABLE

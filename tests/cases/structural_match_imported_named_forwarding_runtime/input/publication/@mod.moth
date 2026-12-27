@@ -1,0 +1,22 @@
+@contract print_card
+
+$export
+DETAILED = {
+    caption {This -> String},
+    stamp {This, heading String, tail String -> String},
+}
+
+$export
+BRIEF = {
+    stamp {This, first String, last String -> String},
+}
+
+$export
+print_detailed type Item is DETAILED {item Item -> String:
+    return [:[item.caption()]: [print_card(item)]]
+}
+
+$export
+print_brief type Item is BRIEF {item Item -> String:
+    return [:[print_card(item)]]
+}

@@ -56,7 +56,6 @@ use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork}
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::lexer::{LexedSource, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenizerEntryMode};
-use crate::compiler_frontend::traits::syntax::ConformanceTargetKind;
 
 fn source_span_for(source: &str, needle: &str, occurrence: usize) -> SourceSpan {
     let (start, matched) = source

@@ -19,7 +19,7 @@ qualified type T {value T -> String:
     return @crates labelled(pack(value))
 }
 
--- The method that satisfies `STACKED` declares a bound of its own, which nothing here names.
+-- The method that meets `STACKED` checks its own bound on the load.
 STACKED = {
     stacked {This -> String},
 }
@@ -29,8 +29,6 @@ Pallet type T = (load T)
 stacked type T is LABELLED {this Pallet of T -> String:
     return [:pallet with [this.load.label()]]
 }
-
-Pallet must STACKED
 
 stack type T is STACKED {item T -> String:
     return item.stacked()
@@ -46,8 +44,6 @@ Letter type T = (text T)
 marked type T {this Letter of T -> String:
     return "letter"
 }
-
-Letter must MARKED
 
 send type T {value T -> String:
     return post(Envelope(Letter(value)))

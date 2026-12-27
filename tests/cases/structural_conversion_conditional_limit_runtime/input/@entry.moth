@@ -1,0 +1,35 @@
+@provider wrap
+
+SHOUTS = {
+    shout {This -> String},
+}
+
+Box type Item = (value Item)
+
+to_string type Item {this Box of Item -> Item:
+    return this.value
+}
+
+try_to_string type Item is SHOUTS {this Box of Item -> String, Error!:
+    return this.value.shout()
+}
+
+render type Value is CASTABLE_TO_STRING {value Value -> String:
+    return cast value
+}
+
+
+box Box of String = Box("shared")
+label String = cast box
+
+Label = (text String)
+
+shout {
+    this Label -> String, Error!
+:
+    return this.text
+}
+
+recovered = wrap(Label("near miss"))
+$runtime
+[:[label]|[render(box)]|[recovered]]

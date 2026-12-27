@@ -98,7 +98,8 @@ in source order even when the last argument supplies the first one's type.
 A call such as `values = empty()` has neither an element type nor a numeric
 origin. A later use cannot supply the missing type. Moth doesn't infer a
 parameter from an omitted argument's default, a callee body, available
-methods, trait implementations, possible conversions or target capabilities.
+fields or methods, matching traits, possible conversions or target
+capabilities.
 
 An existing numeric origin can pass through a known collection, map,
 generic instance or optional shape. The shape, capacity, key restrictions,

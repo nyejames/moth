@@ -10,6 +10,10 @@ show {this Kid, decorate {value ~Kid -> String} -> String:
     return "x"
 }
 
-Kid must SHOW
+render type T is SHOW {
+    value T -> String
+:
+    return value.show({item: return "shown"})
+}
 
-io.line("unreachable")
+io.line(render(Kid("Priya")))

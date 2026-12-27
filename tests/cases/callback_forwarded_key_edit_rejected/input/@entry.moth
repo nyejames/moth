@@ -5,4 +5,4 @@ table ~[String -> I32] = [->]
 word ~= [:w]
 ~table.set(word, 1) catch {}
 edit({text: ~text.push('!')}, ~word)
-io.line([:[table.length]])
+io.line([:[table.length()]])

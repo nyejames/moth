@@ -1,12 +1,10 @@
 //! Selected evidence from AST code that HIR lowering intentionally omits.
 //!
-//! WHAT: walks the retained AST of skipped catch handlers and statements after a terminator,
-//!       recording every selected call site and `$fast_math` range guard in the owner's evidence.
+//! WHAT: walks omitted statement bodies, recording selected call sites and `$fast_math` range
+//!       guards in the owner's evidence.
 //! WHY: constraint verification treats fast selection as a property of selected source, not of
-//!      liveness. Lowering omits statically infallible handlers and dead statements after a
-//!      terminator, so the ordinary HIR scan cannot see the calls and range guards they still
-//!      select. Recording at the skip point keeps the lowering optimisations without losing the
-//!      evidence.
+//!      liveness. The ordinary HIR scan cannot see what omitted bodies select. Recording at the
+//!      skip point preserves that evidence without emitting executable work.
 //!
 //! The expression walk owns calls, nested value blocks and owned runtime template handoffs; the
 //! statement walk owns `-> !` calls and statement range guards. Each nested value block is visited
@@ -16,7 +14,9 @@ use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::expressions::expression_store::{
     ExpressionOperationView, ExpressionStore, ResolvedCallableTarget,
 };
-use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandling;
+use crate::compiler_frontend::ast::expressions::expression_types::{
+    FallibleHandling, ResolvedCastEvidence,
+};
 use crate::compiler_frontend::ast::statements::control_flow_exits::range_ordinal_update_is_emitted;
 use crate::compiler_frontend::ast::statements::never_call::{NeverCall, NeverCallTarget};
 use crate::compiler_frontend::ast::statements::value_production::types::ValueBlock;
@@ -50,9 +50,8 @@ impl<'a> HirBuilder<'a> {
 
     /// Records evidence from selected statements that the CFG never receives.
     ///
-    /// WHAT: walks a skipped handler body or the statements remaining after a terminator.
-    /// WHY: both skip paths omit selected source for the same reason, so one walker owns their
-    ///      call sites and fast range-guard witnesses.
+    /// WHAT: walks a skipped handler, a false-guarded match arm, or a tail after a terminator.
+    /// WHY: these bodies still contribute selected call sites and fast range-guard witnesses.
     pub(in crate::compiler_frontend::hir) fn record_skipped_statement_evidence(
         &mut self,
         store: &ExpressionStore,
@@ -80,6 +79,15 @@ impl<'a> HirBuilder<'a> {
                     };
                     let function = self.current_function_id_or_error()?;
                     self.record_skipped_call_site(function, target, metadata.span);
+                }
+                ExpressionOperationView::Cast { facts, .. } => {
+                    // A cast with user-defined evidence selects a call just as an explicit call
+                    // does, even when the CFG never executes the conversion.
+                    if let ResolvedCastEvidence::UserDefined { method_path } = &facts.evidence {
+                        let target = self.resolve_call_target_or_error(method_path)?;
+                        let function = self.current_function_id_or_error()?;
+                        self.record_skipped_call_site(function, target, view.span());
+                    }
                 }
                 ExpressionOperationView::ValueBlock(block) => {
                     self.record_skipped_value_block_nodes(store, block)?;

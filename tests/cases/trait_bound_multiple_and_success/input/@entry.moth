@@ -18,8 +18,6 @@ name {this Label  -> String:
     return this.text
 }
 
-Label must DISPLAY_TEXT, HAS_NAME
-
 identity type T is DISPLAY_TEXT and HAS_NAME {value T  -> T:
     return value
 }

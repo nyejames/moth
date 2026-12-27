@@ -605,6 +605,7 @@ fn folded_result_decoder_meters_the_live_wrapper_union() {
             ValueBlock::Catch(ValueCatchBlock {
                 handled_value: carrier,
                 handler: FallibleHandling::Handler {
+                    scope: None,
                     error: None,
                     body: Vec::new(),
                 },
@@ -675,6 +676,7 @@ fn catch_recovery_requires_and_releases_its_frame_backing() {
             ValueBlock::Catch(ValueCatchBlock {
                 handled_value,
                 handler: FallibleHandling::Handler {
+                    scope: None,
                     error: None,
                     body: Vec::new(),
                 },

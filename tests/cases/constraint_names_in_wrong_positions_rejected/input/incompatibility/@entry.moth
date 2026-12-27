@@ -1,4 +1,4 @@
 SHOW = {
     show {This -> String},
 }
-SHOW must not NOT_FAIL
+Cards type Item is SHOW and NOT_FAIL = (item Item)

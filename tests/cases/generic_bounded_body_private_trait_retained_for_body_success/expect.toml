@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "private evidence retained only for body"
+rendered_output_exact = "(reference provider) | public reference provider | (forwarded consumer) | public badge consumer"

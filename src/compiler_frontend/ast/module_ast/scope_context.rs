@@ -306,9 +306,17 @@ pub(crate) struct PendingReceiverMethod {
     pub(crate) declaration_span: Option<SourceSpan>,
 }
 
+/// An application in a declaration-time expression, checked once the receiver catalog is ready.
+pub(crate) struct DeferredNominalBounds {
+    pub(crate) type_id: TypeId,
+    pub(crate) instance_name: Option<StringId>,
+    pub(crate) span: Option<SourceSpan>,
+}
+
 #[derive(Default)]
 pub(crate) struct ConstSignaturePreparation {
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
+    pub(crate) deferred_nominal_bounds: Vec<DeferredNominalBounds>,
     /// An exact nominal method whose signature still needs a declaration to finish.
     pub(crate) pending_receivers: FxHashMap<PendingReceiverKey, PendingReceiverMethod>,
     /// Local nominal owning-file map published by `register_nominal_identities`, used by early
@@ -656,6 +664,8 @@ pub struct ScopeContext<Tables = Rc<ScopeShared>, Numeric = Rc<RefCell<NumericCo
     // Core scope identity.
     pub kind: ContextKind,
     pub scope: PathId,
+    /// The nearest enclosing recovery body, inherited by a closure formed there.
+    pub(crate) catch_scope: Option<PathId>,
 
     /// True only on a statement-match arm body. Nested children of that arm stay false.
     ///
@@ -923,6 +933,7 @@ impl<Tables, Numeric> ScopeContext<Tables, Numeric> {
         ScopeContext {
             kind: self.kind.clone(),
             scope: self.scope,
+            catch_scope: self.catch_scope,
             in_statement_match_arm: self.in_statement_match_arm,
             defer_typed_error_validation: self.defer_typed_error_validation,
             shared,
@@ -1092,6 +1103,8 @@ impl ScopeContext {
             for slot in retained {
                 *slot = match std::mem::replace(slot, GenericRequestSlot::Dropped) {
                     GenericRequestSlot::Pending => GenericRequestSlot::AssertionValidationPending,
+                    GenericRequestSlot::NominalDemand(_)
+                    | GenericRequestSlot::DeferredNominal { .. } => GenericRequestSlot::Dropped,
                     GenericRequestSlot::Concrete(request) => {
                         GenericRequestSlot::AssertionValidation(request)
                     }
@@ -1116,8 +1129,8 @@ impl ScopeContext {
     ///
     /// WHAT: the reservation fixes the call's source-order position now. Completion publishes into
     ///       the same slot with `publish_pending_generic_request`.
-    /// WHY: publication order follows parse order, not completion order, and checkpoints taken
-    ///      while the call is pending still bracket it.
+    /// WHY: publication order follows parse order, not completion order. The slot retains its
+    ///      authored handler even when completion runs in the body's root scope.
     pub(crate) fn reserve_pending_generic_request(&self) -> GenericRequestTicket {
         let mut slots = self
             .shared
@@ -1157,12 +1170,15 @@ impl ScopeContext {
                 Ok(())
             }
             GenericRequestSlot::Dropped => Ok(()),
-            GenericRequestSlot::Concrete(_) | GenericRequestSlot::AssertionValidation(_) => {
-                Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "generic request ticket was published twice",
-                ))
-            }
+            GenericRequestSlot::Concrete(_)
+            | GenericRequestSlot::AssertionValidation(_)
+            | GenericRequestSlot::NominalDemand(_)
+            | GenericRequestSlot::DeferredNominal { .. }
+            | GenericRequestSlot::Body { .. }
+            | GenericRequestSlot::SourceValidation(_) => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "generic request ticket was published twice",
+            )),
         }
     }
 
@@ -1192,12 +1208,15 @@ impl ScopeContext {
                 Ok(())
             }
             GenericRequestSlot::Dropped => Ok(()),
-            GenericRequestSlot::Concrete(_) | GenericRequestSlot::AssertionValidation(_) => {
-                Err(InfrastructureFailure::internal(
-                    CompilerStage::AstConstruction,
-                    "generic request ticket was abandoned after it was published",
-                ))
-            }
+            GenericRequestSlot::Concrete(_)
+            | GenericRequestSlot::AssertionValidation(_)
+            | GenericRequestSlot::NominalDemand(_)
+            | GenericRequestSlot::DeferredNominal { .. }
+            | GenericRequestSlot::Body { .. }
+            | GenericRequestSlot::SourceValidation(_) => Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "generic request ticket was abandoned after it was published",
+            )),
         }
     }
 
@@ -1418,6 +1437,7 @@ impl ScopeContext {
             in_statement_match_arm: false,
             defer_typed_error_validation: false,
             scope,
+            catch_scope: None,
             shared,
             arena,
             template_ir_store,
@@ -1495,14 +1515,20 @@ impl ScopeContext {
         };
         // Control operands and bodies can be part of the enclosing expression. A catch
         // handler, unlike its protected expression, owns a separate statement boundary.
-        let defer_typed_error_validation =
-            self.defer_typed_error_validation && !matches!(kind, ContextKind::CatchHandler);
+        let is_catch_handler = matches!(kind, ContextKind::CatchHandler);
+        let defer_typed_error_validation = self.defer_typed_error_validation && !is_catch_handler;
+        let catch_scope = if is_catch_handler {
+            Some(scope)
+        } else {
+            self.catch_scope
+        };
 
         Ok(ScopeContext {
             kind,
             in_statement_match_arm: false,
             defer_typed_error_validation,
             scope,
+            catch_scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
             template_ir_store: Rc::clone(&self.template_ir_store),
@@ -1573,6 +1599,7 @@ impl ScopeContext {
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
+            catch_scope: self.catch_scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
             template_ir_store: Rc::clone(&self.template_ir_store),
@@ -1659,6 +1686,7 @@ impl ScopeContext {
             in_statement_match_arm: false,
             defer_typed_error_validation: self.defer_typed_error_validation,
             scope: self.scope,
+            catch_scope: self.catch_scope,
             shared: Rc::clone(&self.shared),
             arena: Rc::clone(&self.arena),
             template_ir_store: Rc::clone(&self.template_ir_store),

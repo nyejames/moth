@@ -1,15 +1,15 @@
-@traits RENDERABLE
+@traits RENDERABLE as IMPORTED_RENDER
 
-Card = (
-    title String,
-)
+Card = (title String)
 
-render {this Card  -> String:
+render {
+    this Card -> String
+:
     return this.title
 }
 
-Card must RENDERABLE
+Holder type Item is IMPORTED_RENDER = (value Item)
 
-card = Card("imported")
+holder Holder of Card = Holder(Card("imported"))
 $runtime
-[:trait_conformance_imported_trait_success [card.render()]]
+[:trait_conformance_imported_trait_success [holder.value.render()]]

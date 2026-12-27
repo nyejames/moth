@@ -4,4 +4,10 @@ entry = "."
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0044"]
-message_contains = ["read-only property"]
+message_contains = ["A temporary value cannot be assigned through."]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0044"
+reason = "invalid_assignment_target.temporary_not_assignable"
+path = "input/@entry.moth"
+line = 2

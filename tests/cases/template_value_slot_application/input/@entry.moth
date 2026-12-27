@@ -186,7 +186,7 @@ mapped {n I32 -> String:
     bound = [mw, [in r, table]]
     inline = [mw, [in r, ["Priya" -> n, "Rob" -> 2]]]
     imported = [maps, [in r, ["Priya" -> n, "Rob" -> 2]]]
-    return [:[loop bound |m|:<[m.length]>][loop inline |m|:<[m.length]>][loop imported |m|:<[m.length]>]]
+    return [:[loop bound |m|:<[m.length()]>][loop inline |m|:<[m.length()]>][loop imported |m|:<[m.length()]>]]
 }
 generic {-> String:
     ones = ga(3)

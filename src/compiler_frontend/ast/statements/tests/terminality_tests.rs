@@ -285,6 +285,7 @@ fn match_requires_all_arms_and_default_to_terminate() {
         NodeKind::Match {
             scrutinee,
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Literal(pattern_value),
                 guard: None,
                 body: vec![int_return(&mut expressions, 3)],
@@ -298,6 +299,7 @@ fn match_requires_all_arms_and_default_to_terminate() {
         NodeKind::Match {
             scrutinee,
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Literal(pattern_value),
                 guard: None,
                 body: vec![int_return(&mut expressions, 7)],
@@ -327,6 +329,7 @@ fn exhaustive_choice_match_does_not_require_default() {
         NodeKind::Match {
             scrutinee,
             arms: vec![MatchArm {
+                request_body_scope: None,
                 pattern: MatchPattern::Literal(pattern_value),
                 guard: None,
                 body: vec![int_return(&mut expressions, 3)],

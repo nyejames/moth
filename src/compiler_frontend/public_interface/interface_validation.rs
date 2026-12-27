@@ -1,31 +1,23 @@
 //! Publication-time validation for completed public semantic interfaces.
 //!
 //! WHAT: closes a post-borrow [`LocalPublicInterface`] into one immutable
-//! [`PublicSemanticInterface`] and validates the declaration, binding, receiver, evidence and
+//! [`PublicSemanticInterface`] and validates the declaration, binding, receiver and
 //! concrete-call-summary joins before the build system publishes the interface to another wave.
 //! WHY: a successful provider slot is compiler-owned trusted input. Missing or contradictory
 //! facts must fail at publication as [`InfrastructureFailure`] rather than becoming consumer source
 //! diagnostics or silently disappearing during dependency projection.
 
 use super::model::{
-    PublicCallableReturnContract, PublicDeclarationSemantics, PublicEvidenceRecord,
-    PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
-    PublicReceiverMethodCategory, PublicReceiverMethodSemantics, PublicSemanticInterface,
-    PublicTraitReceiverAccess, PublicTraitRequirementParameter, PublicTraitRequirementSurface,
-    PublicTraitReturnContract, TraitSurfaceTypeIdentity,
+    PublicCallableReturnContract, PublicDeclarationSemantics, PublicFunctionCategory,
+    PublicGenericParameterSurface, PublicParameterTypeSlot, PublicReceiverMethodCategory,
+    PublicReceiverMethodSemantics, PublicSemanticInterface,
 };
-use crate::compiler_frontend::builtins::casts::targets::{
-    BuiltinCastFallibility, BuiltinCastTarget,
-};
-use crate::compiler_frontend::builtins::casts::traits::BUILTIN_CAST_TRAIT_ROWS;
 use crate::compiler_frontend::builtins::record_types::builtin_record_fields;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity,
-    CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::execution_constraints::ConstraintSet;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::hir::expressions::OPTION_SOME_VARIANT_INDEX;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
@@ -41,16 +33,13 @@ use crate::compiler_frontend::semantic_identity::{
     FunctionOriginKind, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
     StableModuleOriginIdentity,
 };
-use crate::compiler_frontend::traits::environment::DISPLAYABLE_REQUIREMENT_NAME;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::sync::Arc;
 
 impl PublicSemanticInterface {
-    /// Validate locally produced declaration, summary and evidence facts before provider closure.
+    /// Validate locally produced declaration and summary facts before provider closure.
     /// Cross-provider bindings are intentionally validated only after closure supplies them.
-    /// Evidence is judged here only where its join is local. Rows that need a provider-owned
-    /// declaration wait for the closed pass, because closure has not supplied it yet.
     pub(super) fn validate_closure_input(&self) -> Result<(), InfrastructureFailure> {
         self.validate_no_private_type_identities()?;
 
@@ -67,8 +56,7 @@ impl PublicSemanticInterface {
             }
             validate_declaration_category(&declaration.origin, &declaration.semantics)?;
         }
-        self.validate_concrete_call_summaries(&declarations_by_origin, Some(&self.module_origin))?;
-        self.validate_reusable_evidence(&declarations_by_origin, EvidenceJoinScope::LocalOnly)
+        self.validate_concrete_call_summaries(&declarations_by_origin, Some(&self.module_origin))
     }
 
     /// Validate the total closed semantic surface owned by one successful provider interface.
@@ -76,8 +64,7 @@ impl PublicSemanticInterface {
         self.validate_no_private_type_identities()?;
 
         let declarations_by_origin = self.validate_declarations_and_bindings()?;
-        self.validate_concrete_call_summaries(&declarations_by_origin, None)?;
-        self.validate_reusable_evidence(&declarations_by_origin, EvidenceJoinScope::Closed)
+        self.validate_concrete_call_summaries(&declarations_by_origin, None)
     }
 
     /// Validate every stable binding target against the registry for this compilation boundary.
@@ -123,41 +110,11 @@ impl PublicSemanticInterface {
                 )));
             }
         }
-        for evidence in &self.reusable_evidence {
-            let mut invalid_identity = None;
-            evidence
-                .identity
-                .target_type_identity()
-                .visit(&mut |identity| {
-                    if invalid_identity.is_none()
-                        && let CanonicalTypeIdentity::ExternalOpaque(external) = identity
-                        && external_registry
-                            .resolve_canonical_package_type_by_path(
-                                external.package(),
-                                external.symbol_path(),
-                            )
-                            .is_none()
-                    {
-                        invalid_identity = Some(external.clone());
-                    }
-                });
-            if let Some(identity) = invalid_identity {
-                return Err(publication_error(format!(
-                    "reusable evidence references unresolved canonical external type {:?}",
-                    identity
-                )));
-            }
-        }
 
         Ok(())
     }
 
     /// Reject artefact-private nominal identities in the declaration surface.
-    ///
-    /// WHY: reusable evidence is not walked here. Its target is always a public `SourceNominal`:
-    /// projection drops private targets, and `validate_reusable_evidence` requires that shape
-    /// before closure and at publication. A pre-closure walk therefore could never find a
-    /// private identity in evidence.
     fn validate_no_private_type_identities(&self) -> Result<(), InfrastructureFailure> {
         let mut invalid_identity = None;
         let mut inspect = |identity: &CanonicalTypeIdentity| {
@@ -328,429 +285,6 @@ impl PublicSemanticInterface {
 
         Ok(())
     }
-
-    fn validate_reusable_evidence(
-        &self,
-        declarations_by_origin: &FxHashMap<&OriginDeclarationId, &PublicDeclarationSemantics>,
-        scope: EvidenceJoinScope,
-    ) -> Result<(), InfrastructureFailure> {
-        let mut identities = FxHashSet::default();
-
-        for evidence in &self.reusable_evidence {
-            if !identities.insert(&evidence.identity) {
-                return Err(publication_error(format!(
-                    "duplicate reusable evidence identity {:?}",
-                    evidence.identity
-                )));
-            }
-
-            let CanonicalTypeIdentity::SourceNominal(target_origin) =
-                evidence.identity.target_type_identity()
-            else {
-                return Err(publication_error(format!(
-                    "reusable source evidence {:?} has a non-source-nominal target",
-                    evidence.identity
-                )));
-            };
-            let target_declaration = OriginDeclarationId::Type(target_origin.clone());
-            // Rows that join a provider-owned declaration wait for the closed pass.
-            if scope == EvidenceJoinScope::LocalOnly
-                && !evidence_joins_are_local(
-                    &target_declaration,
-                    evidence.identity.trait_identity(),
-                    declarations_by_origin,
-                )
-            {
-                continue;
-            }
-            let target_semantics = declarations_by_origin
-                .get(&target_declaration)
-                .copied()
-                .ok_or_else(|| {
-                    publication_error(format!(
-                        "reusable evidence {:?} names missing target declaration {:?}",
-                        evidence.identity, target_declaration
-                    ))
-                })?;
-            let target_methods = receiver_methods(target_semantics);
-
-            match evidence.identity.trait_identity() {
-                CanonicalTraitIdentity::Source(trait_origin) => {
-                    let trait_declaration = OriginDeclarationId::Trait(trait_origin.clone());
-                    let trait_semantics = declarations_by_origin
-                        .get(&trait_declaration)
-                        .copied()
-                        .and_then(|semantics| match semantics {
-                            PublicDeclarationSemantics::Trait(trait_semantics) => {
-                                Some(trait_semantics)
-                            }
-                            _ => None,
-                        })
-                        .ok_or_else(|| {
-                            publication_error(format!(
-                                "reusable evidence {:?} names missing source trait declaration {:?}",
-                                evidence.identity, trait_declaration
-                            ))
-                        })?;
-
-                    validate_evidence_requirement_mappings(
-                        evidence,
-                        &trait_semantics.requirements,
-                        target_origin,
-                        target_methods,
-                    )?;
-                }
-                CanonicalTraitIdentity::Core(core_identity) => {
-                    let requirement = core_trait_requirement(*core_identity)?;
-                    validate_evidence_requirement_mappings(
-                        evidence,
-                        std::slice::from_ref(&requirement),
-                        target_origin,
-                        target_methods,
-                    )?;
-                }
-                CanonicalTraitIdentity::ModulePrivate(identity) => {
-                    return Err(publication_error(format!(
-                        "reusable evidence exposed module-private trait identity {identity:?}"
-                    )));
-                }
-            }
-        }
-
-        Ok(())
-    }
-}
-
-/// Which reusable-evidence rows a check may judge.
-///
-/// Before closure only the local declarations exist. A row that joins a provider-owned
-/// declaration cannot be judged yet, so the pre-closure pass leaves it to the closed pass.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EvidenceJoinScope {
-    /// Judge only rows that join nothing a provider must supply.
-    LocalOnly,
-    /// Judge every row after closure supplies each declaration it joins.
-    Closed,
-}
-
-/// Whether one evidence row joins nothing that only a provider can supply.
-///
-/// A row needs its target declaration and, for a source trait, the trait declaration. Closure
-/// supplies provider-owned declarations, so a missing one defers the row to the closed pass.
-/// Core and module-private traits carry no declaration closure could supply.
-fn evidence_joins_are_local(
-    target_declaration: &OriginDeclarationId,
-    trait_identity: &CanonicalTraitIdentity,
-    declarations_by_origin: &FxHashMap<&OriginDeclarationId, &PublicDeclarationSemantics>,
-) -> bool {
-    if !declarations_by_origin.contains_key(target_declaration) {
-        return false;
-    }
-    match trait_identity {
-        CanonicalTraitIdentity::Source(trait_origin) => {
-            declarations_by_origin.contains_key(&OriginDeclarationId::Trait(trait_origin.clone()))
-        }
-        CanonicalTraitIdentity::Core(_) | CanonicalTraitIdentity::ModulePrivate(_) => true,
-    }
-}
-
-fn validate_evidence_requirement_mappings(
-    evidence: &PublicEvidenceRecord,
-    requirements: &[PublicTraitRequirementSurface],
-    target_origin: &OriginTypeId,
-    target_methods: &[PublicReceiverMethodSemantics],
-) -> Result<(), InfrastructureFailure> {
-    if evidence.requirement_mappings.len() != requirements.len() {
-        return Err(publication_error(format!(
-            "reusable evidence {:?} maps {} requirement(s), but its trait declares {}",
-            evidence.identity,
-            evidence.requirement_mappings.len(),
-            requirements.len()
-        )));
-    }
-
-    let mut mapped_requirements = FxHashSet::default();
-    for mapping in &evidence.requirement_mappings {
-        if mapping.requirement_identity.trait_identity() != evidence.identity.trait_identity() {
-            return Err(publication_error(format!(
-                "reusable evidence {:?} maps requirement {:?} owned by another trait",
-                evidence.identity, mapping.requirement_identity
-            )));
-        }
-
-        let requirement_name = mapping.requirement_identity.requirement_name();
-        if !mapped_requirements.insert(requirement_name) {
-            return Err(publication_error(format!(
-                "reusable evidence {:?} maps trait requirement '{}' more than once",
-                evidence.identity, requirement_name
-            )));
-        }
-        let requirement = requirements
-            .iter()
-            .find(|requirement| requirement.name == requirement_name)
-            .ok_or_else(|| {
-                publication_error(format!(
-                    "reusable evidence {:?} maps unknown trait requirement '{}'",
-                    evidence.identity, requirement_name
-                ))
-            })?;
-        let method = target_methods
-            .iter()
-            .find(|method| method.method_origin == mapping.method_origin)
-            .ok_or_else(|| {
-                publication_error(format!(
-                    "reusable evidence {:?} maps requirement {:?} to a method not attached to target {:?}",
-                    evidence.identity, mapping.requirement_identity, target_origin
-                ))
-            })?;
-        if method.method_origin.defining_name() != requirement_name {
-            return Err(publication_error(format!(
-                "reusable evidence {:?} maps requirement '{}' to differently named method '{}'",
-                evidence.identity,
-                requirement_name,
-                method.method_origin.defining_name()
-            )));
-        }
-
-        validate_evidence_method_shape(&evidence.identity, requirement, method)?;
-    }
-
-    Ok(())
-}
-
-fn core_trait_requirement(
-    identity: CanonicalCoreTraitIdentity,
-) -> Result<PublicTraitRequirementSurface, InfrastructureFailure> {
-    let (requirement_name, success_type, error_type) = match identity {
-        CanonicalCoreTraitIdentity::Displayable => (
-            DISPLAYABLE_REQUIREMENT_NAME,
-            CanonicalTypeIdentity::string(),
-            None,
-        ),
-        CanonicalCoreTraitIdentity::Castable {
-            target,
-            fallibility,
-        } => {
-            let metadata = BUILTIN_CAST_TRAIT_ROWS
-                .iter()
-                .find(|metadata| metadata.target == target && metadata.fallibility == fallibility)
-                .ok_or_else(|| {
-                    publication_error(format!(
-                        "canonical core cast trait {:?} has no registered metadata row",
-                        identity
-                    ))
-                })?;
-            let error_type = (fallibility == BuiltinCastFallibility::Fallible)
-                .then_some(CanonicalBuiltinType::Error);
-
-            (
-                metadata.requirement_name,
-                canonical_type_for_cast_target(target),
-                error_type,
-            )
-        }
-    };
-
-    let return_contract = PublicTraitReturnContract::Returns {
-        success: vec![TraitSurfaceTypeIdentity::Concrete(Box::new(success_type))],
-        error: error_type.map(|error_type| {
-            TraitSurfaceTypeIdentity::Concrete(Box::new(CanonicalTypeIdentity::Builtin(error_type)))
-        }),
-    };
-
-    Ok(PublicTraitRequirementSurface {
-        name: requirement_name.to_owned(),
-        receiver_access: PublicTraitReceiverAccess::Immutable,
-        parameters: Vec::new(),
-        return_contract,
-        constraints: ConstraintSet::default(),
-    })
-}
-
-fn canonical_type_for_cast_target(target: BuiltinCastTarget) -> CanonicalTypeIdentity {
-    CanonicalTypeIdentity::Builtin(match target {
-        BuiltinCastTarget::String => return CanonicalTypeIdentity::string(),
-        BuiltinCastTarget::Bool => CanonicalBuiltinType::Bool,
-        BuiltinCastTarget::Char => CanonicalBuiltinType::Char,
-        BuiltinCastTarget::Error => CanonicalBuiltinType::Error,
-        BuiltinCastTarget::Fixed(scalar) => CanonicalBuiltinType::FixedScalar(scalar),
-        BuiltinCastTarget::Number(scale) => CanonicalBuiltinType::Number(scale),
-    })
-}
-
-fn validate_evidence_method_shape(
-    evidence_identity: &CanonicalEvidenceIdentity,
-    requirement: &PublicTraitRequirementSurface,
-    method: &PublicReceiverMethodSemantics,
-) -> Result<(), InfrastructureFailure> {
-    let Some(receiver) = method.parameters.first() else {
-        return Err(publication_error(format!(
-            "reusable evidence {:?} maps requirement '{}' to method {:?} without a receiver parameter",
-            evidence_identity, requirement.name, method.method_origin
-        )));
-    };
-    if !method.evaluation.has_runtime_body()
-        || !receiver_type_matches_evidence_target(
-            &receiver.type_identity,
-            evidence_identity.target_type_identity(),
-        )
-    {
-        return Err(evidence_shape_error(evidence_identity, requirement, method));
-    }
-
-    let receiver_access_matches = matches!(
-        (requirement.receiver_access, receiver.access),
-        (
-            PublicTraitReceiverAccess::Immutable,
-            PublicCallParameterAccess::Shared
-        ) | (
-            PublicTraitReceiverAccess::Mutable,
-            PublicCallParameterAccess::Mutable
-        )
-    );
-    if !receiver_access_matches {
-        return Err(evidence_shape_error(evidence_identity, requirement, method));
-    }
-
-    let method_parameters = &method.parameters[1..];
-    if method_parameters.len() != requirement.parameters.len() {
-        return Err(evidence_shape_error(evidence_identity, requirement, method));
-    }
-    for (required, actual) in requirement.parameters.iter().zip(method_parameters) {
-        if !trait_parameter_matches(required, &receiver.type_identity, actual) {
-            return Err(evidence_shape_error(evidence_identity, requirement, method));
-        }
-    }
-
-    let contracts_match = match (&requirement.return_contract, &method.return_contract) {
-        (PublicTraitReturnContract::Never, PublicCallableReturnContract::Never) => true,
-        (
-            PublicTraitReturnContract::Returns {
-                success: required_success,
-                error: required_error,
-            },
-            PublicCallableReturnContract::Returns {
-                success: method_success,
-                error: method_error,
-            },
-        ) => {
-            if required_success.len() != method_success.len() {
-                return Err(evidence_shape_error(evidence_identity, requirement, method));
-            }
-            for (required, actual) in required_success.iter().zip(method_success) {
-                if !trait_surface_type_matches(
-                    required,
-                    &receiver.type_identity,
-                    &actual.type_identity,
-                ) {
-                    return Err(evidence_shape_error(evidence_identity, requirement, method));
-                }
-            }
-
-            match (required_error, method_error) {
-                (None, None) => true,
-                (Some(required), Some(actual)) => {
-                    trait_surface_type_matches(required, &receiver.type_identity, actual)
-                }
-                _ => false,
-            }
-        }
-        (PublicTraitReturnContract::Returns { .. }, PublicCallableReturnContract::Never)
-        | (PublicTraitReturnContract::Never, PublicCallableReturnContract::Returns { .. }) => false,
-    };
-    if !contracts_match {
-        return Err(evidence_shape_error(evidence_identity, requirement, method));
-    }
-
-    Ok(())
-}
-
-fn receiver_type_matches_evidence_target(
-    receiver: &CanonicalTypeIdentity,
-    target: &CanonicalTypeIdentity,
-) -> bool {
-    if receiver == target {
-        return true;
-    }
-
-    matches!(
-        (receiver, target),
-        (
-            CanonicalTypeIdentity::GenericInstance { base, .. },
-            CanonicalTypeIdentity::SourceNominal(target_origin),
-        ) if base == target_origin
-    )
-}
-
-fn trait_parameter_matches(
-    required: &PublicTraitRequirementParameter,
-    receiver: &CanonicalTypeIdentity,
-    actual: &PublicParameterTypeSlot,
-) -> bool {
-    let access_matches =
-        required.value_mode.is_mutable() == (actual.access == PublicCallParameterAccess::Mutable);
-    // Conformance already proved the guarantees, whose direction reverses at each nesting level.
-    let inputs_match =
-        match (&required.type_identity, &actual.callback) {
-            (TraitSurfaceTypeIdentity::Callback(required), Some(actual)) => {
-                required.parameters.len() == actual.parameters.len()
-                    && required.parameters.iter().zip(&actual.parameters).all(
-                        |(required, actual)| trait_parameter_matches(required, receiver, actual),
-                    )
-            }
-            (TraitSurfaceTypeIdentity::Callback(_), None) | (_, Some(_)) => false,
-            (_, None) => true,
-        };
-    access_matches
-        && inputs_match
-        && trait_surface_type_matches(&required.type_identity, receiver, &actual.type_identity)
-}
-
-fn trait_surface_type_matches(
-    required: &TraitSurfaceTypeIdentity,
-    receiver: &CanonicalTypeIdentity,
-    actual: &CanonicalTypeIdentity,
-) -> bool {
-    match required {
-        TraitSurfaceTypeIdentity::SelfType => actual == receiver,
-        TraitSurfaceTypeIdentity::Concrete(required) => actual == required.as_ref(),
-        // `trait_parameter_matches` compares the callback's inputs, which also need access checks.
-        TraitSurfaceTypeIdentity::Callback(required) => {
-            let CanonicalTypeIdentity::Function(actual) = actual else {
-                return false;
-            };
-            match (&required.return_contract, &actual.returns) {
-                (PublicTraitReturnContract::Never, None) => true,
-                (PublicTraitReturnContract::Returns { success, error }, Some(actual)) => {
-                    success.len() == actual.success.len()
-                        && success
-                            .iter()
-                            .zip(&actual.success)
-                            .all(|(required, actual)| {
-                                trait_surface_type_matches(required, receiver, actual)
-                            })
-                        && match (error, &actual.error) {
-                            (None, None) => true,
-                            (Some(required), Some(actual)) => {
-                                trait_surface_type_matches(required, receiver, actual)
-                            }
-                            _ => false,
-                        }
-                }
-                _ => false,
-            }
-        }
-    }
-}
-fn evidence_shape_error(
-    evidence_identity: &CanonicalEvidenceIdentity,
-    requirement: &PublicTraitRequirementSurface,
-    method: &PublicReceiverMethodSemantics,
-) -> InfrastructureFailure {
-    publication_error(format!(
-        "reusable evidence {:?} maps requirement '{}' to incompatible receiver method {:?}",
-        evidence_identity, requirement.name, method.method_origin
-    ))
 }
 
 fn validate_declaration_category(
@@ -1494,15 +1028,6 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
         | CanonicalTypeIdentity::Option(_)
         | CanonicalTypeIdentity::GenericInstance { .. }
         | CanonicalTypeIdentity::ModulePrivateGenericInstance { .. } => true,
-    }
-}
-
-fn receiver_methods(
-    semantics: &PublicDeclarationSemantics,
-) -> &[super::model::PublicReceiverMethodSemantics] {
-    match semantics {
-        PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
-        _ => &[],
     }
 }
 

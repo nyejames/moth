@@ -31,6 +31,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::expressions::expression_types::ConstValueKind;
 use crate::compiler_frontend::ast::expressions::parse_expression_input::ExpressionParseResources;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::numeric_construction::DeferredExpressionServices;
 use crate::compiler_frontend::ast::statements::loop_headers::validate_collection_step;
 use crate::compiler_frontend::ast::statements::match_patterns::{
@@ -124,6 +125,7 @@ pub(crate) fn parse_slot_declaration(
         type_interner,
         const_values,
         string_table,
+        path_fork,
     )?;
 
     let mut retained = None;
@@ -213,6 +215,10 @@ pub(super) fn imply_absent_default(
 /// Parses the type which makes a declaration take one value.
 ///
 /// A default key has no name for the type to follow, so `[from, T]` marks it with a comma.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "slot annotations use the same complete bound lookup as other type annotations"
+)]
 fn parse_slot_parameter(
     directive_name: StringId,
     key: &SlotKey,
@@ -221,6 +227,7 @@ fn parse_slot_parameter(
     type_interner: &mut AstTypeInterner<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
 ) -> CoreDirectiveResult<Option<SlotParameter>> {
     token_stream.skip_newlines();
     let separator = token_stream.current_span();
@@ -250,6 +257,7 @@ fn parse_slot_parameter(
         type_interner,
         const_values,
         string_table,
+        path_fork,
     )?;
     Ok(Some(value_slot_parameter(type_id, type_interner)))
 }
@@ -267,6 +275,7 @@ pub(super) fn parse_slot_type(
     type_interner: &mut AstTypeInterner<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
 ) -> CoreDirectiveResult<(TypeId, Option<SourceSpan>)> {
     let start = token_stream.position();
     let authored_span = token_stream.current_span();
@@ -316,7 +325,7 @@ pub(super) fn parse_slot_type(
                 .as_ref()
                 .map(|fv| &fv.visible_namespace_records),
             trait_environment: Some(context.trait_environment()),
-            trait_evidence_environment: Some(context.trait_evidence_environment()),
+            trait_evidence_environment: Some(BoundLookup::in_scope(context, path_fork)),
             visible_trait_names: context
                 .file_visibility
                 .as_ref()
@@ -403,6 +412,7 @@ pub(super) fn parse_presence_guard_declaration(
     type_interner: &mut AstTypeInterner<'_>,
     const_values: &ConstValueStore,
     string_table: &mut StringTable,
+    path_fork: &PathInternerFork,
 ) -> CoreDirectiveResult<GuardDeclaration> {
     advance_past_slot_keyword(directive_name, token_stream)?;
 
@@ -424,6 +434,7 @@ pub(super) fn parse_presence_guard_declaration(
         type_interner,
         const_values,
         string_table,
+        path_fork,
     )?
     .map(|parameter| parameter.type_id);
     token_stream.skip_newlines();

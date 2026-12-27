@@ -50,6 +50,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulat
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     InvalidFallibleHandlingCode, InvalidFallibleHandlingView,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::MissingBoundMethodGuaranteeView;
 use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
 use crate::compiler_frontend::compiler_messages::diagnostics::freeze::InstallMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
@@ -63,6 +64,7 @@ use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{TypeId, builtin_type_ids};
 use crate::compiler_frontend::datatypes::numeric_operators::NumericOperator;
+use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
     CallTarget, ExternalAbiType, ExternalAccessKind, ExternalFunctionDef,
@@ -1866,6 +1868,440 @@ fn failure_api_project(source: &str) -> FrontendProject {
 }
 
 #[test]
+fn dormant_generic_bound_method_requires_lexically_needed_guarantees() {
+    const TRAIT: &str = "READER = {\n    read {This -> I32},\n}\n";
+
+    for (body, expected_constraint) in [
+        (
+            "probe type T is READER {must NOT_FAIL, item T -> I32:\n    return item.read()\n}\n",
+            ExecutionConstraint::NotFail,
+        ),
+        (
+            "probe type T is READER {item T, ready Bool -> I32:\n\
+                 must NOT_USE_FAST_MATH\n\
+                 if ready {\n        return item.read()\n    }\n\
+                 return 0\n}\n",
+            ExecutionConstraint::NotUseFastMath,
+        ),
+    ] {
+        let failure = failure_api_project(&format!("{TRAIT}{body}"))
+            .ast_result()
+            .expect_ast_failure("a dormant generic can only use the guarantees of its limit");
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0096", None);
+        let facts = diagnostic
+            .family_view::<MissingBoundMethodGuaranteeView>()
+            .expect("a rejected symbolic method must retain the missing guarantee");
+        assert_eq!(facts.constraint, expected_constraint);
+        assert!(diagnostic_primary_span(diagnostic).is_some());
+        let mut labels = diagnostic
+            .durable_labels()
+            .map(|label| (label.message, label.spanned));
+        assert!(matches!(
+            labels.next(),
+            Some((DurableLabelMessage::RequiredConstraint, true))
+        ));
+        assert!(matches!(
+            labels.next(),
+            Some((DurableLabelMessage::TraitRequirementSite, true))
+        ));
+    }
+}
+
+#[test]
+fn dormant_generic_constraints_follow_transitive_selected_helper_calls() {
+    const TRAIT: &str = "READER = {\n    read {This -> I32},\n}\n";
+    const HELPERS: &str = "bridge type T is READER {item T -> I32:\n    return read_item(item)\n}\n\
+         read_item type T is READER {item T -> I32:\n    return item.read()\n}\n";
+    const HEAD: &str =
+        "probe type T is READER {must NOT_FAIL, item T -> I32:\n    return bridge(item)\n}\n";
+    const STATEMENT: &str =
+        "probe type T is READER {item T -> I32:\n    must NOT_FAIL\n    return bridge(item)\n}\n";
+
+    for source in [
+        format!("{TRAIT}{HELPERS}{HEAD}"),
+        format!("{TRAIT}{HEAD}{HELPERS}"),
+        format!("{TRAIT}{STATEMENT}{HELPERS}"),
+    ] {
+        let failure = failure_api_project(&source)
+            .ast_result()
+            .expect_ast_failure("an unused wrapper cannot assume an undeclared guarantee");
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0096", None);
+        let facts = diagnostic
+            .family_view::<MissingBoundMethodGuaranteeView>()
+            .expect("the transitive failure must retain the missing symbolic guarantee");
+        assert_eq!(facts.constraint, ExecutionConstraint::NotFail);
+        let call = diagnostic_primary_span(diagnostic)
+            .and_then(|span| span.local().inline_range())
+            .expect("the transitive witness must identify the method call");
+        assert_eq!(
+            call.start() as usize,
+            source.find("item.read()").expect("fixture method call") + "item.".len()
+        );
+        let labels = diagnostic_label_spans(diagnostic);
+        let required = labels[0]
+            .and_then(|span| span.local().inline_range())
+            .expect("the witness must identify the outer constraint");
+        assert_eq!(
+            required.start() as usize,
+            source.find("must NOT_FAIL").unwrap()
+        );
+    }
+
+    let safe_trait = "READER = {\n    read {must NOT_FAIL, This -> I32},\n}\n";
+    let result = failure_api_project(&format!("{safe_trait}{HEAD}{HELPERS}")).ast_result();
+    assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
+
+    let result = failure_api_project(&format!(
+        "{TRAIT}{HELPERS}safe_value type T {{item T -> I32:\n    return 7\n}}\n\
+         probe type T is READER {{item T -> I32:\n\
+             must NOT_FAIL\n    value = safe_value(item)\n    return bridge(item)\n}}\n",
+    ))
+    .ast_result();
+    assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
+}
+
+#[test]
+fn dormant_generic_constraint_follows_symbolic_receiver_method() {
+    let source = r#"
+READER = { read {This -> I32} }
+Box type T is READER = (value T)
+read_box type T is READER {this Box of T -> I32:
+    return this.value.read()
+}
+probe type T is READER {must NOT_FAIL, box Box of T -> I32:
+    return box.read_box()
+}
+"#;
+    let via_bound = source.replace("return box.read_box()", "return read_indirect(box)")
+        + r#"
+BOX_READER = {read_box {This -> I32}}
+read_indirect type B is BOX_READER {box B -> I32:
+    return box.read_box()
+}
+"#;
+    for body in [source, &via_bound] {
+        let failure = failure_api_project(body)
+            .ast_result()
+            .expect_ast_failure("receiver cannot hide an unconstrained call");
+        assert_ast_diagnostic(&failure, "MOTH-RULE-0096", None);
+    }
+}
+
+#[test]
+fn dormant_generic_constraints_leave_concrete_helper_calls_to_instance_verification() {
+    let source = r#"
+READER = {
+    read {This -> I32},
+}
+
+Item = (value I32)
+
+read {
+    this Item -> I32
+:
+    return this.value
+}
+
+read_item type T is READER, N {
+    item T, count N -> I32
+:
+    return item.read()
+}
+
+concrete_call type Marker {
+    must NOT_FAIL,
+    marker Marker -> I32
+:
+    concrete Item = Item(1)
+    count I32 = 2
+    return read_item(concrete, count)
+}
+
+mixed_arguments type Marker {must NOT_FAIL, marker Marker -> I32:
+    return read_item(Item(1), marker)
+}
+
+mixed_calls type T is READER {
+    item T -> I32
+:
+    concrete Item = Item(1)
+    count = 2
+    must NOT_FAIL
+    value = read_item(concrete, count)
+    narrowed I64 = count
+    return read_item(item, narrowed)
+}
+"#;
+    let _ = failure_api_project(source).ast();
+}
+
+#[test]
+fn generic_assertion_messages_and_handlers_preserve_selected_fast_math_obligations() {
+    const TRAIT: &str = "READER = {\n    name {This, count I32 -> String},\n    measure {This, count I32 -> I32},\n}\n";
+
+    for (body, rejection) in [
+        ("assert(true, item.name(1))\n    return 0", None),
+        (
+            "assert(ready, item.name(1))\n    return 0",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "assert(true, item.name())\n    return 0",
+            Some((
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.missing_argument"),
+            )),
+        ),
+        (
+            "loop false {\n        assert(true, item.name(1))\n    }\n    return 0",
+            None,
+        ),
+        (
+            "loop false {\n        assert(true, item.name(1))\n\
+                     assert(ready, item.name(2))\n    }\n    return 0",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "loop false {\n        assert(true, item.name())\n    }\n    return 0",
+            Some((
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.missing_argument"),
+            )),
+        ),
+        (
+            "return 1 + 2 catch {\n        assert(true, item.name(1))\n        then 0\n    }",
+            None,
+        ),
+        (
+            "return 1 + 2 catch {\n        assert(ready, item.name(1))\n        then 0\n    }",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "return 1 + 2 catch {\n        assert(true, item.name())\n        then 0\n    }",
+            Some((
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.missing_argument"),
+            )),
+        ),
+        // A statically skipped handler still carries selected fast-use evidence.
+        (
+            "return 1 + 2 catch then item.measure(1)",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "return amount + 2 catch then item.measure(1)",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "return item.measure(1) + 2 catch then 0",
+            Some(("MOTH-RULE-0096", None)),
+        ),
+        (
+            "return 1 + 2 catch then item.measure()",
+            Some((
+                "MOTH-RULE-0054",
+                Some("invalid_call_shape.missing_argument"),
+            )),
+        ),
+    ] {
+        let source = format!(
+            "{TRAIT}probe type T is READER {{\n    must NOT_USE_FAST_MATH,\n    \
+             item T, ready Bool, amount I32 -> I32\n:\n    {body}\n}}\n"
+        );
+        let mut project = failure_api_project(&source);
+        if let Some((code, reason)) = rejection {
+            let failure = project.ast_result().expect_ast_failure(body);
+            assert_ast_diagnostic(&failure, code, reason);
+        } else {
+            let _ = project.ast();
+        }
+    }
+}
+
+#[test]
+fn dormant_generic_statement_fast_guarantee_needs_a_live_region() {
+    for (body, expects_violation) in [
+        (
+            "return 1 + 2 catch {\n        must NOT_USE_FAST_MATH\n\
+                     fallback = item.measure(1)\n        then fallback\n    }",
+            false,
+        ),
+        (
+            "return amount + 2 catch {\n        must NOT_USE_FAST_MATH\n\
+                     fallback = item.measure(1)\n        then fallback\n    }",
+            true,
+        ),
+        (
+            "must NOT_USE_FAST_MATH\n    return 1 + 2 catch {\n\
+                     then item.measure(1)\n    }",
+            true,
+        ),
+        (
+            "loop false {\n        must NOT_USE_FAST_MATH\n\
+                     fallback = item.measure(1)\n    }\n    return 0",
+            false,
+        ),
+        (
+            "must NOT_USE_FAST_MATH\n    loop false {\n\
+                     fallback = item.measure(1)\n    }\n    return 0",
+            false,
+        ),
+        (
+            "must NOT_USE_FAST_MATH\n    {\n        loop false {\n\
+                         fallback = item.measure(1)\n        }\n    }\n    return 0",
+            true,
+        ),
+        (
+            "return 0\n    must NOT_USE_FAST_MATH\n    fallback = item.measure(1)",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "READER = {{ measure {{This, count I32 -> I32}} }}\n\
+             probe type T is READER {{item T, amount I32 -> I32:\n    {body}\n}}\n"
+        );
+        let mut project = failure_api_project(&source);
+        if expects_violation {
+            let failure = project.ast_result().expect_ast_failure(body);
+            let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0096", None);
+            let facts = diagnostic
+                .family_view::<MissingBoundMethodGuaranteeView>()
+                .expect("the diagnostic retains the selected method's missing guarantee");
+            assert_eq!(facts.constraint, ExecutionConstraint::NotUseFastMath);
+            let witness = diagnostic_primary_span(diagnostic)
+                .and_then(|span| span.local().inline_range())
+                .expect("the violation points at the selected call");
+            assert_eq!(
+                witness.start() as usize,
+                source.find("item.measure(1)").expect("fixture method call") + "item.".len()
+            );
+        } else {
+            let _ = project.ast();
+        }
+    }
+}
+
+#[test]
+fn dormant_generic_assertion_message_only_checks_selected_closure_guarantees() {
+    for condition in ["true", "ready"] {
+        let source = format!(
+            r#"
+READER = {{
+    read {{This -> String}},
+}}
+
+message_from {{
+    render {{-> String}} -> String
+:
+    return "fallback"
+}}
+
+probe type T is READER {{
+    item T, ready Bool
+:
+    assert({condition}, message_from({{must NOT_USE_FAST_MATH:
+        return item.read()
+    }}))
+}}
+"#
+        );
+        let mut project = failure_api_project(&source);
+        if condition == "true" {
+            let _ = project.ast();
+        } else {
+            let failure = project
+                .ast_result()
+                .expect_ast_failure("a closure formed on the failure edge needs its guarantee");
+            assert_ast_diagnostic(&failure, "MOTH-RULE-0096", None);
+        }
+    }
+}
+
+#[test]
+fn inactive_generic_calls_keep_argument_checks_but_not_execution_obligations() {
+    for guarantee in ["NOT_SUSPEND", "NOT_FAIL"] {
+        let source = format!(
+            "READER = {{ measure {{This -> I32}} }}\n\
+             probe type T is READER {{must {guarantee}, item T -> I32:\n\
+                 return 1 + 2 catch then item.measure()\n}}\n"
+        );
+        // Neither executable obligation can escape a statically skipped handler.
+        let _ = failure_api_project(&source).ast();
+    }
+
+    const TRAIT: &str = "READER = {\n    read {This, count I32 -> I32},\n}\n";
+    const PROBE: &str =
+        "probe type T is READER {must NOT_SUSPEND, item T -> I32:\n    if false {\n";
+    for (call, reason) in [
+        ("return item.read(1)", None),
+        (
+            "return item.read()",
+            Some("invalid_call_shape.missing_argument"),
+        ),
+    ] {
+        let outcome = failure_api_project(&format!(
+            "{TRAIT}{PROBE}        {call}\n    }}\n    return 0\n}}\n"
+        ))
+        .ast_result();
+        if let Some(reason) = reason {
+            let failure = outcome.expect_ast_failure("inactive calls still check their arguments");
+            assert_ast_diagnostic(&failure, "MOTH-RULE-0054", Some(reason));
+        } else {
+            assert!(matches!(outcome, Ok(CompilationOutcome::Success { .. })));
+        }
+    }
+
+    let result = failure_api_project(&format!(
+        "{TRAIT}read_item type T is READER {{item T -> I32:\n\
+             if false {{\n        return item.read(1)\n    }}\n    return 0\n}}\n\
+         probe type T is READER {{must NOT_SUSPEND, item T -> I32:\n    return read_item(item)\n}}\n",
+    ))
+    .ast_result();
+    assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
+}
+
+#[test]
+fn dormant_generic_bound_method_uses_effective_guarantees_without_leaking_statement_prefix() {
+    let result = failure_api_project(
+        "READER = {\n    read {This -> I32},\n}\n\
+         SAFE_READER = {\n    must NOT_USE_FAST_MATH,\n\
+             read {must NOT_FAIL, This -> I32},\n}\n\
+         probe type A is SAFE_READER, B is READER {first A, second B -> I32:\n\
+             must NOT_USE_FAST_MATH\n    must NOT_FAIL\n    tested = first.read()\n\
+             return second.read()\n}\n",
+    )
+    .ast_result();
+    assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
+}
+
+#[test]
+fn dormant_generic_core_cast_bound_is_not_a_callable_method() {
+    let failure = failure_api_project(
+        "probe type T is CASTABLE_TO_STRING {item T -> String:\n    return item.to_string()\n}\n",
+    )
+    .ast_result()
+    .expect_ast_failure("intrinsic cast evidence does not supply an ordinary call");
+    assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0047",
+        Some("invalid_receiver_call.core_cast_bound_is_not_callable"),
+    );
+    let messages =
+        crate::compiler_frontend::compiler_messages::render::terse::format_terse_diagnostic_reports(
+            diagnosed_reports(&failure),
+        );
+    assert!(messages[0].contains("Use `cast` with a concrete receiving type"));
+
+    let result = failure_api_project(
+        "TO_TEXT = {\n    to_string {This -> String},\n}\n\
+         probe type T is CASTABLE_TO_STRING and TO_TEXT {item T -> String:\n\
+             return item.to_string()\n}\n",
+    )
+    .ast_result();
+    assert!(matches!(result, Ok(CompilationOutcome::Success { .. })));
+}
+
+#[test]
 fn synthetic_start_keeps_ast_builtin_error_slot_before_hir_narrowing() {
     for source in [
         "value = \"plain\"\n$runtime\n[:[value]]\n",
@@ -2919,7 +3355,7 @@ fn implicit_failure_custom_contract_requires_explicit_mapping_even_with_other_er
     let ast = project.ast();
     let expression = initializer(&ast, &named_function_body(&project, &ast, "area")[0]);
     let block = assert_catch_contract(expression, true, None, builtin_error_type_id(&ast));
-    let FallibleHandling::Handler { error, body } = &block.handler else {
+    let FallibleHandling::Handler { error, body, .. } = &block.handler else {
         panic!("expected local mapping handler");
     };
     assert!(error.is_some());
@@ -3836,7 +4272,7 @@ fn deferred_collection_catch_preserves_nested_typed_producer() {
              load {{n I32 -> I32, Failure!: return! Failure(n) }}\n\
              recover {{-> I32: n = 3\n\
              values = [{entries}] catch |err| {{ return err.detail }}\n\
-             return values.length\n}}\n"
+             return values.length()\n}}\n"
         ));
         map.ast();
     }
@@ -4003,7 +4439,7 @@ fn implicit_failure_bound_catch_has_error_fields_unbound_catch_has_no_binding() 
     let error_type_id = builtin_error_type_id(&ast);
     let bound = initializer(&ast, &named_function_body(&project, &ast, "bound")[0]);
     let block = assert_catch_contract(bound, true, None, error_type_id);
-    let FallibleHandling::Handler { error, body } = &block.handler else {
+    let FallibleHandling::Handler { error, body, .. } = &block.handler else {
         panic!("bound handler");
     };
     assert!(error.is_some());
@@ -4028,7 +4464,7 @@ fn implicit_failure_bound_catch_has_error_fields_unbound_catch_has_no_binding() 
 
     let unbound = initializer(&ast, &named_function_body(&project, &ast, "unbound")[0]);
     let block = assert_catch_contract(unbound, true, None, error_type_id);
-    let FallibleHandling::Handler { error, body } = &block.handler else {
+    let FallibleHandling::Handler { error, body, .. } = &block.handler else {
         panic!("unbound handler");
     };
     assert!(
@@ -4790,11 +5226,15 @@ fn implicit_failure_assertion_message_rejects_template_range_runtime_step() {
 
 #[test]
 fn implicit_failure_dormant_generic_assertion_message_rejects_private_failure() {
-    for error_slot in ["", " -> Error!"] {
+    for (condition, error_slot) in [
+        ("ready", ""),
+        ("ready", " -> Error!"),
+        ("true", " -> Error!"),
+    ] {
         let mut project = failure_api_project(&format!(
             "message {{left I32, right I32  -> String:\n    value = left * right\n    return [:[value]]\n}}\n\
              $export\nvalidate type T {{marker T, left I32, right I32, ready Bool {error_slot}:\n\
-                 assert(ready, message(left, right))\n}}\n"
+                 assert({condition}, message(left, right))\n}}\n"
         ));
         let failure = project.ast_result().expect_ast_failure(
             "dormant generic assertion messages must be validated before discard",

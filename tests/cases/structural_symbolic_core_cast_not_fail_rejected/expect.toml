@@ -1,0 +1,17 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0096"]
+message_contains = ["`CASTABLE_TO_STRING`", "`must NOT_FAIL`", "`to_string`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0096"
+path = "input/@entry.moth"
+line = 5
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2

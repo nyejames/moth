@@ -1,0 +1,9 @@
+@late Post as Article
+@early Note as Card
+@consumer headline
+
+card = Card("first", "wrong")
+article = Article("wrong", "second")
+
+$runtime
+[:[headline(card)] | [headline(article)]]

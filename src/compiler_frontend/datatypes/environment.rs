@@ -19,6 +19,7 @@ use crate::compiler_frontend::external_packages::ExternalTypeId;
 use crate::compiler_frontend::instrumentation::{
     FrontendCounter, add_frontend_counter, increment_frontend_counter,
 };
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
@@ -154,6 +155,9 @@ pub struct TypeEnvironment {
     trait_bounds_by_generic_parameter_id: FxHashMap<GenericParameterId, Vec<TraitId>>,
 
     nominal_by_path: FxHashMap<PathId, NominalTypeId>,
+
+    /// Provider field sites are separate from local field definitions and their substitutions.
+    imported_field_sites: FxHashMap<PathId, (SourceSpan, FrozenIdentityHandle)>,
 
     // ID counters.
     next_generic_parameter_id: u32,
@@ -304,6 +308,7 @@ impl TypeEnvironment {
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
+            imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: 0,
             next_generic_parameter_list_id: 0,
             builtins: BuiltinTypes {
@@ -380,6 +385,7 @@ impl TypeEnvironment {
             generic_parameter_ids: FxHashMap::default(),
             trait_bounds_by_generic_parameter_id: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
+            imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: self.next_generic_parameter_id,
             next_generic_parameter_list_id: self.next_generic_parameter_list_id,
             builtins: self.builtins,
@@ -1867,6 +1873,26 @@ impl TypeEnvironment {
             .find(|field| path_fork.component(field.name) == Some(field_name))
     }
 
+    pub(crate) fn register_imported_field_site(
+        &mut self,
+        field: PathId,
+        span: SourceSpan,
+        owner: FrozenIdentityHandle,
+    ) {
+        self.imported_field_sites.insert(field, (span, owner));
+    }
+
+    pub(crate) fn imported_field_site(
+        &self,
+        field: PathId,
+    ) -> Option<&(SourceSpan, FrozenIdentityHandle)> {
+        self.imported_field_sites.get(&field).or_else(|| {
+            self.base
+                .as_ref()
+                .and_then(|base| base.imported_field_site(field))
+        })
+    }
+
     /// Returns the borrowed variants of a custom type or generic instance.
     ///
     /// Field-only types return an empty slice. Non-custom types return `None`.
@@ -2268,6 +2294,10 @@ impl TypeEnvironment {
         self.nominal_by_path = previous
             .into_iter()
             .map(|(path, nominal_id)| (remap.get(path), nominal_id))
+            .collect();
+        self.imported_field_sites = std::mem::take(&mut self.imported_field_sites)
+            .into_iter()
+            .map(|(path, site)| (remap.get(path), site))
             .collect();
     }
 

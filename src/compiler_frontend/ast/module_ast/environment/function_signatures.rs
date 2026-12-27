@@ -72,6 +72,7 @@ use crate::compiler_frontend::headers::{
     VisibleNamedTypeResolution, resolve_visible_named_type_path,
 };
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
+use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
@@ -1137,6 +1138,31 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
         }
 
+        if !self.imported_receiver_method_paths_by_origin.is_empty() {
+            for record in self
+                .binding_environment
+                .imported_declarations_by_origin
+                .values()
+            {
+                let PublicDeclarationSemantics::Custom(custom) = &record.semantics else {
+                    continue;
+                };
+                for method in &custom.receiver_methods {
+                    if let Some(span) = method.declaration_span
+                        && let Some(path) = self
+                            .imported_receiver_method_paths_by_origin
+                            .get(&method.method_origin)
+                    {
+                        let owner =
+                            crate::compiler_frontend::source::FrozenIdentityHandle::for_domain(
+                                method.method_origin.module_origin().package().clone(),
+                            );
+                        catalog.imported_method_sites.insert(*path, (span, owner));
+                    }
+                }
+            }
+        }
+
         for entries in catalog.by_method_name.values_mut() {
             entries.sort_by(|left, right| {
                 self.path_fork
@@ -1247,6 +1273,7 @@ fn build_generic_function_template(
         signature: signature.clone(),
         fast_math: header.selects_fast_math(),
         required_constraints: header.required_constraints().into(),
+        symbolic_guarantee_dependencies: Default::default(),
         declaration_span: header.name_span,
         body_tokens: Some(body),
     }

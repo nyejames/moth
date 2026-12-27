@@ -59,11 +59,10 @@ use crate::compiler_frontend::headers::binding_environment::{
 };
 use crate::compiler_frontend::headers::module_symbols::{GenericDeclarationKind, ModuleSymbols};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-#[cfg(test)]
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_interface::{
-    ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicEvidenceRecord,
+    ConcreteCallSummaryRecord, PublicDeclarationRecord,
 };
 #[cfg(test)]
 use crate::compiler_frontend::semantic_identity::ModulePrivateExecutableIdentity;
@@ -93,11 +92,7 @@ mod test_support;
 #[derive(Clone)]
 pub(crate) struct ModuleMaterialisationContext {
     pub(super) declaration_closure: Box<[PublicDeclarationRecord]>,
-    pub(super) evidence: Box<[PublicEvidenceRecord]>,
-    /// Exact published concrete evidence-method summaries, in stable-origin order.
-    ///
-    /// These precede AST evidence projection. Generic templates have no base summary, and
-    /// ordinary file visibility does not determine which evidence contracts must be retained.
+    /// Union of the artefacts' projected concrete receiver summaries, sorted by origin.
     pub(super) concrete_call_summaries: Box<[ConcreteCallSummaryRecord]>,
     pub(super) ordered_call_descriptors: FxHashMap<StableFunctionTarget, Arc<OrderedDescriptor>>,
     pub(super) semantic_closure: StableSemanticClosure,
@@ -218,6 +213,14 @@ impl ModuleMaterialisationContext {
                 function.remap_path_ids(remap);
             }
         }
+    }
+
+    pub(super) fn receiver_summary(&self, origin: &OriginFunctionId) -> Option<&PublicCallSummary> {
+        let index = self
+            .concrete_call_summaries
+            .binary_search_by(|record| record.origin.cmp(origin))
+            .ok()?;
+        Some(&self.concrete_call_summaries[index].summary)
     }
 
     pub(crate) fn frozen_identity_handle(&self) -> FrozenIdentityHandle {
@@ -650,6 +653,7 @@ impl GenericTemplateArtefact {
                 requester_context,
                 declaring_context: context,
                 requester_call_span,
+                conversion_probes: &self.conversion_probes,
             },
             self,
             path_fork_ref,
@@ -687,31 +691,27 @@ impl GenericTemplateArtefact {
                 .imported_declarations_by_local_path
                 .insert(local_path, binding.origin.clone());
         }
+        environment.retained_nominal_projection_roots = self.unnamed_receiver_roots.clone();
         for record in &context.declaration_closure {
             environment
                 .imported_declarations_by_origin
                 .insert(record.origin.clone(), record.clone());
         }
-        for record in &context.evidence {
-            environment
-                .imported_evidence_by_identity
-                .insert(record.identity.clone(), record.clone());
-        }
-        // Reusable evidence names its requirement methods by stable origin, and the environment's
-        // AST builder projects those origins only once the provider's real summary is present. The
-        // context retained exactly the summaries the retained evidence names.
-        for record in &context.concrete_call_summaries {
+        for origin in &self.receiver_summary_origins {
+            let Some(summary) = context.receiver_summary(origin) else {
+                // Same-module preparation can precede publication of the concrete summary.
+                continue;
+            };
             environment
                 .imported_call_summaries_by_origin
-                .insert(record.origin.clone(), record.summary.clone());
-            if !context.ordered_call_descriptors.is_empty()
-                && let Some(descriptor) = context
-                    .ordered_call_descriptors
-                    .get(&StableFunctionTarget::Imported(record.origin.clone()))
+                .insert(origin.clone(), summary.clone());
+            if let Some(descriptor) = context
+                .ordered_call_descriptors
+                .get(&StableFunctionTarget::Imported(origin.clone()))
             {
                 environment
                     .imported_ordered_descriptors
-                    .insert(record.origin.clone(), descriptor.clone());
+                    .insert(origin.clone(), descriptor.clone());
             }
         }
         for callable in &self.callables {
@@ -824,7 +824,7 @@ impl GenericTemplateArtefact {
         // Hidden descendants also need their defaults when constructed through an enclosing field.
         let mut identities = self.nominal_blueprints.keys().collect::<Vec<_>>();
         identities.sort();
-        for identity in identities {
+        for &identity in &identities {
             let type_id = intern_generated_canonical_type(
                 identity,
                 &mut environment.type_environment,
@@ -862,6 +862,26 @@ impl GenericTemplateArtefact {
             string_table,
             path_fork,
         )?;
+        for identity in identities {
+            let blueprint = &self.nominal_blueprints[identity];
+            if !blueprint.has_parameter_bounds() {
+                continue;
+            }
+            let type_id = environment
+                .type_environment
+                .type_id_for_canonical_identity(identity)
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        "Materialised nominal bound owner is missing after shell installation",
+                    )
+                })?;
+            blueprint.restore_parameter_bounds(
+                type_id,
+                &mut environment.type_environment,
+                &environment.lookups.trait_environment,
+            )?;
+        }
 
         for callable in &self.callables {
             if self
@@ -1017,6 +1037,15 @@ impl GenericTemplateArtefact {
         }
 
         for method in &self.visibility.receiver_methods {
+            // A nested generic can expose a conversion conflict for the first time
+            // during replay. Keep both original sites even if the method body is dormant.
+            if let Some((span, owner)) = &method.declaration {
+                let lookups = Rc::get_mut(&mut environment.lookups)
+                    .expect("AST lookups are unique before materialisation");
+                Rc::make_mut(&mut lookups.receiver_methods)
+                    .imported_method_sites
+                    .insert(method.local_path, (*span, owner.clone()));
+            }
             // Const methods have already been restored through retained rows or nominal imports.
             if method.evaluation == CallableEvaluation::Const {
                 continue;
@@ -1430,6 +1459,7 @@ impl GenericTemplateArtefact {
                 signature: signature.clone(),
                 fast_math: nested.fast_math,
                 required_constraints: nested.required_constraints,
+                symbolic_guarantee_dependencies: Default::default(),
                 body_tokens: Some(body),
                 declaration_span: nested.declaration_span,
             };
@@ -1455,15 +1485,27 @@ impl GenericTemplateArtefact {
                     .receiver_methods
                     .iter()
                     .any(|method| method.local_path == nested_path);
-                register_materialised_receiver_method(
-                    lookups,
-                    nested_path,
-                    receiver,
-                    signature.clone(),
-                    path_fork,
-                    value_carried,
-                    CallableEvaluation::Runtime,
-                )?;
+                // The nominal projection can already own the catalog entry. Its canonical
+                // public origin stays intact while the retained body replaces the stub above.
+                let projected = lookups
+                    .receiver_methods
+                    .by_function_path
+                    .get(&nested_path)
+                    .is_some_and(|method| {
+                        matches!(&nested.declaration_identity, GeneratedDeclarationIdentity::Public(origin)
+                            if method.imported_origin.as_ref() == Some(origin))
+                    });
+                if !projected {
+                    register_materialised_receiver_method(
+                        lookups,
+                        nested_path,
+                        receiver,
+                        signature.clone(),
+                        path_fork,
+                        value_carried,
+                        CallableEvaluation::Runtime,
+                    )?;
+                }
             }
             if lookups
                 .declaration_table
@@ -1759,11 +1801,27 @@ pub(super) struct StableFunctionMaterialisationContext<'a, N: MaterialisationNom
     pub(super) budget_owner: Option<FrozenIdentityHandle>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignatureDefaults {
+    Invocation,
+    /// The structural matcher compares types, access and guarantees, not default values.
+    SignatureMatching,
+}
+
 impl StableFunctionSignature {
     pub(super) fn materialise<N: MaterialisationNominalSource>(
         &self,
         function_path: &PathId,
         context: &mut StableFunctionMaterialisationContext<'_, N>,
+    ) -> Result<MaterialisedFunctionSignature, ConstValueStoreError> {
+        self.materialise_with_defaults(function_path, context, SignatureDefaults::Invocation)
+    }
+
+    pub(super) fn materialise_with_defaults<N: MaterialisationNominalSource>(
+        &self,
+        function_path: &PathId,
+        context: &mut StableFunctionMaterialisationContext<'_, N>,
+        defaults: SignatureDefaults,
     ) -> Result<MaterialisedFunctionSignature, ConstValueStoreError> {
         let mut parameters = Vec::with_capacity(self.parameters.len());
         for parameter in &self.parameters {
@@ -1793,7 +1851,8 @@ impl StableFunctionSignature {
                     constraints,
                     constraint_sites,
                 } => {
-                    let materialised = signature.materialise(&parameter_path, context)?;
+                    let materialised =
+                        signature.materialise_with_defaults(&parameter_path, context, defaults)?;
                     callback = Some(Arc::new(CallbackContract {
                         signature: materialised.signature,
                         constraints: *constraints,
@@ -1803,7 +1862,9 @@ impl StableFunctionSignature {
                 }
             };
             let parameter_span = parameter.span;
-            let default = if let Some(default) = parameter.folded_default.as_ref() {
+            let default = if defaults == SignatureDefaults::Invocation
+                && let Some(default) = parameter.folded_default.as_ref()
+            {
                 let mut materialiser = GeneratedFoldedValueMaterialiser {
                     type_environment: &mut *context.type_environment,
                     external_registry: context.external_package_registry,

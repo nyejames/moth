@@ -1,0 +1,34 @@
+SHOUTS = {
+    shout {This -> String},
+}
+
+Label = (text String)
+
+shout {
+    this Label -> String
+:
+    return this.text
+}
+
+Parcel type Item, Flag = (value Item, flag Flag)
+
+to_string type Item, Flag is SHOUTS {
+    this Parcel of Item, Flag -> Item
+:
+    return this.value
+}
+
+try_to_string type Item, Flag {
+    this Parcel of Item, Flag -> String, Error!
+:
+    return! Error("unavailable")
+}
+
+$export
+wrap type Item {
+    value Item -> String
+:
+    parcel Parcel of Item, Label = Parcel(value, Label("provider"))
+    result String = cast parcel catch then "fallible"
+    return result
+}

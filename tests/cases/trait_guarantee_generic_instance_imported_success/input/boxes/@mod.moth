@@ -15,4 +15,7 @@ measure type T is WEIGHS {this Box of T -> I32:
     return this.value.weigh()
 }
 
-Box must MEASURES
+$export
+measure_box type Item is MEASURES {item Item -> I32:
+    return item.measure()
+}

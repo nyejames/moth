@@ -306,7 +306,6 @@ fn empty_interface(module_origin: StableModuleOriginIdentity) -> PublicSemanticI
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -576,7 +575,6 @@ fn source_package_facade_rejects_project_context_reachable_private_helper() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![declaration],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -665,7 +663,6 @@ fn source_package_facade_rejects_project_context_public_declaration() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: vec![declaration],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -1039,7 +1036,6 @@ fn package_union_follows_facade_export_and_excludes_hidden_child_export() {
             "A",
             exported_resource.clone(),
         )],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -1063,7 +1059,6 @@ fn package_union_follows_facade_export_and_excludes_hidden_child_export() {
             const_declaration(&child_origin, "A", exported_resource),
             const_declaration(&child_origin, "B", hidden_resource),
         ],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -1173,6 +1168,7 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: vec![PublicReceiverMethodSemantics {
+                declaration_span: None,
                 constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
@@ -1215,7 +1211,6 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations,
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };

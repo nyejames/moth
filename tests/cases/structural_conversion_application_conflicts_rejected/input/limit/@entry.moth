@@ -1,0 +1,9 @@
+@model/typing make_box
+
+render type Item is CASTABLE_TO_STRING {
+    value Item -> String
+:
+    return cast value
+}
+
+caption = render(make_box("bound"))

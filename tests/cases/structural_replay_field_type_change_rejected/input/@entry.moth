@@ -1,0 +1,10 @@
+@stock make_numbered as load_numbered, make_draft as load_text
+@publication format_copy as publish
+
+ready = load_text("Folio", "ink")
+accepted = publish(ready)
+numbered = load_numbered("Folio", 42)
+rejected = publish(numbered)
+
+$runtime
+[:[accepted] | [rejected]]

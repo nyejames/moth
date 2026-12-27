@@ -1,0 +1,12 @@
+@roster_ops assign_reviewer
+
+Roster = (team String, reviewer String)
+
+queued ~= Roster("Atlas", "Priya")
+control ~= Roster("Beacon", "Emmy")
+
+assign_reviewer(~queued, "Rob")
+~control.reviewer = "Huw"
+
+$runtime
+[:[queued.team]=[queued.reviewer]; [control.team]=[control.reviewer]]

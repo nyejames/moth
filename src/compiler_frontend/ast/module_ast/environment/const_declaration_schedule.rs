@@ -288,13 +288,14 @@ impl<'a> ConstDeclarationSchedule<'a> {
                             self.require_for_typing(prerequisites, &signatures.signatures)?;
                         } else {
                             let prerequisites = self.ordered_dependencies(prerequisites);
-                            let type_alias = matches!(header.kind, HeaderKind::TypeAlias { .. });
+                            let needs_type_identity_only = matches!(
+                                header.kind,
+                                HeaderKind::TypeAlias { .. } | HeaderKind::Trait { .. }
+                            );
                             for dependency in prerequisites.iter().rev() {
-                                // Local nominal identities are registered before aliases resolve.
-                                // An alias target needs capacity constants and target aliases, but
-                                // not a nominal's member shape and field-capacity dependencies.
-                                // Ordinary roots still validate those members at their own turn.
-                                if type_alias
+                                // Alias targets and trait requirements depend on nominal identities,
+                                // not their member shapes or field-capacity dependencies.
+                                if needs_type_identity_only
                                     && let Some(&id) = self.local_ids.get(&dependency.path)
                                     && matches!(
                                         self.lanes.header(id, self.headers)?.kind,

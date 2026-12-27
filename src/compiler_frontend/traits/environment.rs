@@ -14,6 +14,7 @@ use crate::compiler_frontend::canonical_type_identity::{
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidConstraintUseReason};
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -22,11 +23,12 @@ use crate::compiler_frontend::execution_constraints::{
     ConstraintSet, RequiredConstraints, misplaced_constraint_name,
 };
 use crate::compiler_frontend::headers::binding_environment::FileVisibility;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement, TraitVisibility,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
+    TraitReceiverRequirement, TraitRequirementKind, TraitVisibility,
 };
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
 use rustc_hash::FxHashMap;
@@ -52,52 +54,27 @@ pub(crate) enum CoreTraitKind {
     },
 }
 
-/// Trait metadata lookup table for one compiled module.
-///
-/// WHAT: stores resolved trait definitions indexed by canonical path, a
-///      `core_traits_by_name` table that resolves compiler-owned trait
-///      names (such as `DISPLAYABLE`, `CASTABLE_TO_I32`, ...) without
-///      touching the user-visible `visible_trait_names` binding map, a
-///      `core_trait_kinds` side table that classifies core traits so the
-///      AST environment builder can wire builtin cast evidence rows, an
-///      `incompatible_traits` symmetric store for trait-pair metadata, and a
-///      `public_incompatible_traits` symmetric store that retains only the
-///      relations authored by an explicitly public `TRAIT must not TRAIT`
-///      header in an export-capable root.
-/// WHY: AST traits and core cast traits must both be reachable from source
-///      spellings, but core traits must resolve without dependency clauses and must
-///      not share a code path with user declarations. Sharing one registry
-///      also keeps the trait environment from growing a parallel field
-///      for every new core trait. Mutual-incompatibility metadata is owned
-///      by the trait subsystem so conformance validation can reject types
-///      that claim both sides of a `must not` relation. The public-only store
-///      lets the public-interface draft retain explicitly public
-///      incompatibility facts for direct public traits without reparsing
-///      headers or reconstructing visibility later: a private `must not`
-///      relation never enters the draft even when both traits are public.
+/// Resolved traits and their module-local, canonical and visible name lookups.
+/// Core traits resolve without dependency clauses; their classifiers let cast
+/// resolution recognize builtin contracts without relying on source spellings.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TraitEnvironment {
     definitions: Vec<ResolvedTraitDefinition>,
     ids_by_path: FxHashMap<PathId, TraitId>,
     paths_by_id: FxHashMap<TraitId, Vec<PathId>>,
     ids_by_canonical_identity: FxHashMap<CanonicalTraitIdentity, TraitId>,
+    /// Foreign diagnostic provenance is distinct from the local declaration's source sites.
+    imported_requirement_sites: FxHashMap<TraitRequirementId, TraitRequirementSites>,
     core_traits_by_name: FxHashMap<&'static str, TraitId>,
     core_trait_kinds: FxHashMap<TraitId, CoreTraitKind>,
-    incompatible_traits: FxHashMap<TraitId, Vec<TraitId>>,
-    /// Symmetric store of incompatibility relations authored by an explicitly
-    /// public `TRAIT must not TRAIT` header in an export-capable root.
-    ///
-    /// WHAT: only relations whose header has an export-capable file role and a
-    ///      public export mode are recorded here. Private relations and
-    ///      compiler-owned core cast trait pairs stay out, so this store is the
-    ///      single source a direct public trait record consults for the
-    ///      incompatibilities it carries into the public-interface draft.
-    /// WHY: retaining the resolved public visibility once, at the same time
-    ///      the symmetric relation is resolved, avoids reparsing headers or
-    ///      reconstructing public/private visibility later. The order of each
-    ///      vector is the deterministic authored source order in which the
-    ///      relations were registered.
-    public_incompatible_traits: FxHashMap<TraitId, Vec<TraitId>>,
+}
+
+/// A requirement's label spans and the source domain in which they were authored.
+#[derive(Clone, Debug)]
+pub(crate) struct TraitRequirementSites {
+    span: Option<SourceSpan>,
+    constraints: RequiredConstraints,
+    owner: FrozenIdentityHandle,
 }
 
 impl TraitEnvironment {
@@ -153,12 +130,14 @@ impl TraitEnvironment {
         let requirement = ResolvedTraitRequirement {
             id: requirement_id,
             name: requirement_name,
-            receiver,
-            parameters: Vec::new(),
-            return_contract,
-            constraints: ConstraintSet::default(),
-            constraint_sites: RequiredConstraints::default(),
             span: None,
+            kind: TraitRequirementKind::Method(TraitMethodRequirement {
+                receiver,
+                parameters: Vec::new(),
+                return_contract,
+                constraints: ConstraintSet::default(),
+                constraint_sites: RequiredConstraints::default(),
+            }),
         };
 
         let definition = ResolvedTraitDefinition {
@@ -206,102 +185,6 @@ impl TraitEnvironment {
         };
         self.ids_by_canonical_identity
             .insert(CanonicalTraitIdentity::Core(canonical_identity), trait_id);
-    }
-
-    /// Records a symmetric incompatibility relation between two traits.
-    ///
-    /// WHAT: adds `right` to the incompatibility list for `left` and vice
-    ///      versa. Self-pairs are ignored because a trait is never recorded
-    ///      as incompatible with itself.
-    /// WHY: validation must be able to ask "are these two traits mutually
-    ///      incompatible?" in either direction without the caller needing
-    ///      to know which side was registered first. The store is owned by
-    ///      the trait environment so the relation stays with trait metadata.
-    pub(crate) fn record_incompatible_traits(&mut self, left: TraitId, right: TraitId) {
-        if left == right {
-            return;
-        }
-
-        Self::record_incompatible_trait_direction(&mut self.incompatible_traits, left, right);
-        Self::record_incompatible_trait_direction(&mut self.incompatible_traits, right, left);
-    }
-
-    /// Returns `true` when `left` and `right` are recorded as incompatible.
-    pub(crate) fn traits_are_incompatible(&self, left: TraitId, right: TraitId) -> bool {
-        if left == right {
-            return false;
-        }
-
-        self.incompatible_traits
-            .get(&left)
-            .is_some_and(|incompatible| incompatible.contains(&right))
-    }
-
-    fn record_incompatible_trait_direction(
-        incompatible_traits: &mut FxHashMap<TraitId, Vec<TraitId>>,
-        source: TraitId,
-        target: TraitId,
-    ) {
-        let incompatible = incompatible_traits.entry(source).or_default();
-        if !incompatible.contains(&target) {
-            incompatible.push(target);
-        }
-    }
-
-    /// Records a symmetric public incompatibility relation between two traits.
-    ///
-    /// WHAT: adds `right` to the public incompatibility list for `left` and vice
-    ///      versa, preserving the authored source order. Self-pairs are ignored
-    ///      because a trait is never recorded as incompatible with itself. Only
-    ///      call this for relations authored by an explicitly public
-    ///      `TRAIT must not TRAIT` header in an export-capable root.
-    /// WHY: the public-interface draft consults only this store when attaching
-    ///      incompatibilities to a direct public trait record, so a private
-    ///      relation never leaks even when both traits are public. Reusing the
-    ///      shared direction helper keeps one symmetric-insertion owner.
-    pub(crate) fn record_public_incompatible_traits(&mut self, left: TraitId, right: TraitId) {
-        if left == right {
-            return;
-        }
-
-        Self::record_incompatible_trait_direction(
-            &mut self.public_incompatible_traits,
-            left,
-            right,
-        );
-        Self::record_incompatible_trait_direction(
-            &mut self.public_incompatible_traits,
-            right,
-            left,
-        );
-    }
-
-    /// Returns the publicly-authored incompatible trait ids for `trait_id`, in
-    /// authored source order, or an empty slice when no public relation
-    /// involves it.
-    ///
-    /// WHAT: a direct public trait record consults this to carry symmetric
-    ///      incompatibilities into the public-interface draft. The returned
-    ///      order is the deterministic authored source order, independent of
-    ///      hash-map iteration, so the draft never sorts by rendered text.
-    pub(crate) fn public_incompatibilities_for(&self, trait_id: TraitId) -> &[TraitId] {
-        self.public_incompatible_traits
-            .get(&trait_id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-
-    /// Returns every trait id appearing in any public incompatibility relation.
-    ///
-    /// WHAT: iterates both sides of the public store so the resolved
-    ///      trait-source-fact table can retain the source/core classification
-    ///      for every incompatibility trait id before the `TraitEnvironment`
-    ///      is dropped.
-    pub(crate) fn public_incompatible_trait_ids(&self) -> impl Iterator<Item = TraitId> + '_ {
-        self.public_incompatible_traits
-            .keys()
-            .copied()
-            .chain(self.public_incompatible_traits.values().flatten().copied())
     }
 
     /// Registers the compiler-owned `DISPLAYABLE` scaffold.
@@ -423,6 +306,119 @@ impl TraitEnvironment {
             .find_map(|(identity, candidate)| (*candidate == trait_id).then_some(identity))
     }
 
+    pub(crate) fn register_imported_requirement_sites(
+        &mut self,
+        requirement: TraitRequirementId,
+        span: Option<SourceSpan>,
+        constraints: RequiredConstraints,
+        owner: FrozenIdentityHandle,
+    ) {
+        self.install_requirement_sites(
+            requirement,
+            TraitRequirementSites {
+                span,
+                constraints,
+                owner,
+            },
+        );
+    }
+
+    pub(crate) fn install_requirement_sites(
+        &mut self,
+        requirement: TraitRequirementId,
+        sites: TraitRequirementSites,
+    ) {
+        self.imported_requirement_sites.insert(requirement, sites);
+    }
+
+    /// Preserve already-imported ownership rather than interpreting foreign spans as local ones
+    /// when a generated domain issues new requirement IDs.
+    pub(crate) fn capture_requirement_sites(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+        local_owner: &FrozenIdentityHandle,
+    ) -> Option<TraitRequirementSites> {
+        if let Some(sites) = self.imported_requirement_sites.get(&requirement.id) {
+            return Some(sites.clone());
+        }
+        let span = requirement.span;
+        let constraints = requirement
+            .method()
+            .map_or_else(RequiredConstraints::default, |method| {
+                method.constraint_sites
+            });
+        (span.is_some() || !constraints.is_empty()).then(|| TraitRequirementSites {
+            span,
+            constraints,
+            owner: local_owner.clone(),
+        })
+    }
+
+    pub(crate) fn imported_constraint_sites(
+        &self,
+        requirement: TraitRequirementId,
+    ) -> Option<(&RequiredConstraints, &FrozenIdentityHandle)> {
+        let sites = self.imported_requirement_sites.get(&requirement)?;
+        (!sites.constraints.is_empty()).then_some((&sites.constraints, &sites.owner))
+    }
+
+    pub(crate) fn with_requirement_label(
+        &self,
+        diagnostic: DiagnosticDraft,
+        requirement: &ResolvedTraitRequirement,
+    ) -> DiagnosticDraft {
+        self.label_requirement(
+            diagnostic,
+            requirement,
+            LabelDraftMessage::TraitRequirementSite,
+        )
+    }
+
+    pub(crate) fn with_receiver_limit_requirement_label(
+        &self,
+        diagnostic: DiagnosticDraft,
+        requirement: &ResolvedTraitRequirement,
+        trait_name: StringId,
+    ) -> DiagnosticDraft {
+        self.label_requirement(
+            diagnostic,
+            requirement,
+            LabelDraftMessage::ReceiverLimitRequirement {
+                trait_name,
+                requirement_name: requirement.name,
+            },
+        )
+    }
+
+    pub(crate) fn requirement_diagnostic_site(
+        &self,
+        requirement: &ResolvedTraitRequirement,
+    ) -> Option<(SourceSpan, Option<&FrozenIdentityHandle>)> {
+        if let Some(sites) = self.imported_requirement_sites.get(&requirement.id)
+            && let Some(span) = sites.span
+        {
+            return Some((span, Some(&sites.owner)));
+        }
+        requirement.span.map(|span| (span, None))
+    }
+
+    fn label_requirement(
+        &self,
+        diagnostic: DiagnosticDraft,
+        requirement: &ResolvedTraitRequirement,
+        message: LabelDraftMessage<'_>,
+    ) -> DiagnosticDraft {
+        let Some((span, owner)) = self.requirement_diagnostic_site(requirement) else {
+            return diagnostic;
+        };
+        let index = diagnostic.label_count();
+        let diagnostic = diagnostic.with_label(Some(span), Some(message));
+        if let Some(owner) = owner {
+            return diagnostic.with_label_frozen_identity_handle(index, owner.clone());
+        }
+        diagnostic
+    }
+
     pub(crate) fn get(&self, id: TraitId) -> Option<&ResolvedTraitDefinition> {
         self.definitions.get(id.0 as usize)
     }
@@ -435,10 +431,7 @@ impl TraitEnvironment {
         self.ids_by_path.get(path).copied()
     }
 
-    /// Resolves a trait reference authored in a generic bound or conformance.
-    ///
-    /// WHAT: tries the file's visible traits, then the core traits, and diagnoses any other name.
-    /// WHY: bounds, conformances and evidence validation accept exactly the same trait names.
+    /// Resolves a trait bound through the file's visible names, then the core traits.
     pub(crate) fn resolve_visible_trait(
         &self,
         name: StringId,
@@ -468,9 +461,7 @@ impl TraitEnvironment {
     ///      core trait (currently `DISPLAYABLE` and thirty core cast traits).
     ///      Returns `None` for user-authored trait names.
     /// WHY: core trait metadata is not registered through normal file
-    ///      visibility, but user source still refers to it with the ordinary
-    ///      trait name in conformances and static bounds. One lookup serves every core
-    ///      trait, including `DISPLAYABLE` and the core cast traits.
+    ///      visibility, but user source can still refer to it by name in a static bound.
     pub(crate) fn core_trait_id_for_name(
         &self,
         trait_name: StringId,

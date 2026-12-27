@@ -1,0 +1,15 @@
+$export
+Card = (title String)
+
+$export
+make_card {title String -> Card:
+    return Card(title)
+}
+
+stamp {this Card, before String, after String -> String:
+    return [:[before]:[this.title]:[after]]
+}
+
+caption {this Card -> String:
+    return "archive"
+}

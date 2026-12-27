@@ -50,12 +50,17 @@ impl<'a> HirBuilder<'a> {
         }
         self.set_current_block(source_block)?;
 
+        let handler_scope = match handling {
+            FallibleHandling::Handler { scope, .. } => *scope,
+            FallibleHandling::Propagate => None,
+        };
         let lowered = self.with_active_catch_handler(
             CatchHandlerTarget {
                 block: error_block,
                 error_local,
                 error_type: err_type,
             },
+            handler_scope,
             emit_protected,
         )?;
         for statement in lowered.prelude {
@@ -86,7 +91,7 @@ impl<'a> HirBuilder<'a> {
         // The enclosing handler is active again here, never this catch's own handler.
         self.set_current_block(error_block)?;
         match handling {
-            FallibleHandling::Handler { error, body } => {
+            FallibleHandling::Handler { error, body, .. } => {
                 if let Some(error_binding) = error {
                     let handler_error_local = self.allocate_named_local(
                         error_binding.error_binding.to_owned(),

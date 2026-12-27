@@ -1,0 +1,9 @@
+Token = (raw Dec2)
+
+to_dec2 {
+    this Token -> Dec2
+:
+    return this.raw
+}
+
+value Dec2 = cast Token(7.25)

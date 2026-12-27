@@ -1,0 +1,9 @@
+Label = (text String)
+
+to_string {
+    label Label -> String
+:
+    return label.text
+}
+
+caption String = cast Label("free function only")

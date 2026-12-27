@@ -323,7 +323,7 @@ fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
         ("Wrong {:}\n", "Wrong"),
         ("run {Wrong I32:}\n", "Wrong"),
         ("DISPLAY = {Wrong {This}}\n", "Wrong"),
-        ("Display = {}\n", "Display"),
+        ("Display = { text String }\n", "Display"),
         ("run type wrong {:}\n", "wrong"),
         ("wrong as I32\n", "wrong"),
     ] {

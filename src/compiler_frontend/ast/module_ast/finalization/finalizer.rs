@@ -11,7 +11,9 @@ use super::super::build_context::AstPhaseContext;
 use super::super::emission::AstEmission;
 use super::super::environment::{AstModuleEnvironment, AstModuleLookups, ResolvedPublicTraitRoot};
 use super::normalize_ast::{TemplateNormalizationError, discard_nonexecutable_template_artifacts};
-use super::static_if_specialization::{StaticIfCandidate, StaticIfSpecialization};
+use super::static_if_specialization::{
+    CommittedGenericRequests, StaticIfCandidate, StaticIfSpecialization,
+};
 use crate::compiler_frontend::ast::ast_nodes::{AstFunctionIdentity, AstNode, NodeKind};
 use crate::compiler_frontend::ast::authored_failure_validation::{
     AuthoredFailureCallee, AuthoredFailureValidation,
@@ -22,11 +24,15 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     ExprId, ExpressionFreezeRoots, PlaceId,
 };
 use crate::compiler_frontend::ast::expressions::failure_classification::{
-    AstBuiltinFailureSummaries, selected_function_failure_facts,
+    AstBuiltinFailureSummaries, SelectedRequestActivity, TemplateFailureSelection,
+    selected_function_failure_facts,
 };
+use crate::compiler_frontend::ast::generic_bounds::BoundEvidenceSelection;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericRequestSlot, ModuleMaterialisationEnvironmentInput,
-    ModuleMaterialisationPreparationBuilder,
+    ModuleMaterialisationPreparationBuilder, TemplateGuaranteeValidationInput,
+    generic_template_closures, symbolic_call_is_infallible, validate_template_call_guarantees,
 };
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitSummary, analyze_control_flow_exits_with_never_targets,
@@ -40,22 +46,27 @@ use crate::compiler_frontend::ast::{
     Ast, AstBuildResult, AstChoiceDefinition, AstPublicInterfaceProjectionInput,
     normalize_fast_operation_witnesses,
 };
+use crate::compiler_frontend::builtins::casts::conventions::Conversions;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastFallibility;
 use crate::compiler_frontend::canonical_type_identity::{
     CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureErrors, InfrastructureFailure};
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::{
-    choices_control_flow, generics_traits_api,
-};
+use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
     BuiltinFailureOriginKind, BuiltinFailureWitness, DiagnosticBag, DiagnosticDraft,
-    InvalidFallibleHandlingReason, InvalidTraitConformanceReason, PreparedFailure,
+    InvalidFallibleHandlingReason, PreparedFailure,
 };
+use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
+use crate::compiler_frontend::execution_constraints::{
+    AstGenericMethodSelection, ConstraintOrigin, ConstraintSite, ExecutionConstraint,
+    SelectedMethod, SelectedMethodConstraint, SelectedMethodConsumer,
+};
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::headers::parse_file_headers::TopLevelConstFragment;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::source::FrozenIdentityHandle;
@@ -336,9 +347,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             &mut emitted.warnings,
             string_table,
         )?;
-        let infallible_cast_evidence = self
-            .collect_infallible_cast_evidence(&emitted.ast)
-            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+        let infallible_cast_evidence =
+            self.collect_infallible_cast_evidence(&emitted.ast, &emitted.closures, string_table);
         let has_assertion_validation_candidates = emitted
             .deferred_generic_requests
             .iter()
@@ -347,7 +357,22 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         // selected operation, and duplicates or unordered rows are resolved once after every
         // emitter has contributed.
         normalize_fast_operation_witnesses(&mut fast_operation_witnesses);
-        let (function_failure_facts, assertion_validation_paths) = {
+        let has_request_bodies = !emitted.deferred_generic_requests.is_empty();
+        let mut request_activity = SelectedRequestActivity::default();
+        for slot in &emitted.deferred_generic_requests {
+            match slot {
+                GenericRequestSlot::NominalDemand(demand) if demand.constructor => {
+                    request_activity.expect_constructor(demand.span)
+                }
+                GenericRequestSlot::DeferredNominal { demands, .. } => {
+                    for demand in demands {
+                        request_activity.expect_constructor(demand.span);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (function_failure_facts, assertion_validation_paths, symbolic_guarantees) = {
             let templates = self.context.template_ir_store.borrow();
             // Only selected concrete bodies contribute executable failure facts. Dormant generic
             // templates receive source checks separately and never supply HIR contributors.
@@ -356,25 +381,89 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &templates,
                 &self.context.const_values,
                 &self.context.expression_builder,
+                has_request_bodies.then_some(&mut request_activity),
             )
             .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-            if !emitted.validated_generic_template_bodies.is_empty() {
+            let symbolic_guarantees = if emitted.validated_generic_template_bodies.is_empty() {
+                FxHashMap::default()
+            } else {
+                let lookups = &self.environment.lookups;
+                let sites = lookups.receiver_methods.template_calls.take();
+                let typed_call_is_infallible = |span| {
+                    symbolic_call_is_infallible(sites.get(&span), &lookups.trait_environment)
+                };
                 let summaries = AstBuiltinFailureSummaries::compute(
                     &[&emitted.validated_generic_template_bodies, &emitted.ast],
+                    Some(TemplateFailureSelection {
+                        boundaries: &constraint_boundaries,
+                        typed_call_is_infallible: &typed_call_is_infallible,
+                    }),
                     &templates,
                     &self.context.const_values,
                     &self.context.expression_builder,
                 )
                 .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
-                self.validate_generic_builtin_failure_boundaries(
-                    &summaries,
+                let formed_closures = generic_template_closures(
                     &emitted.validated_generic_template_bodies,
                     &emitted.closures,
-                    &infallible_cast_evidence,
+                    &summaries,
+                );
+                let includes_body = |node: &AstNode, closures: &FxHashSet<PathId>| {
+                    !matches!(
+                        node.function_identity(),
+                        Some(AstFunctionIdentity::Authored(path))
+                            if emitted.closures.contains(&path) && !closures.contains(&path)
+                    )
+                };
+                let template_bodies = emitted.validated_generic_template_bodies.iter();
+                let public_paths = std::iter::once(&self.environment.resolved_public_type_roots)
+                    .chain(self.environment.support_public_type_roots.as_ref())
+                    .flat_map(|surface| {
+                        surface.roots.iter().map(|root| root.path).chain(
+                            surface
+                                .receiver_methods
+                                .iter()
+                                .map(|method| method.function_path),
+                        )
+                    })
+                    .filter(|path| {
+                        lookups
+                            .generic_function_templates_by_path
+                            .contains_key(path)
+                    })
+                    .collect();
+                let package = self
+                    .context
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.module_origin.as_ref())
+                    .map(|origin| origin.package());
+                let guarantees = validate_template_call_guarantees(
+                    template_bodies
+                        .clone()
+                        .filter(|node| includes_body(node, &formed_closures.selected)),
+                    TemplateGuaranteeValidationInput {
+                        summaries: &summaries,
+                        boundaries: &constraint_boundaries,
+                        traits: &lookups.trait_environment,
+                        templates: &lookups.generic_function_templates_by_path,
+                        sites: &sites,
+                        published_paths: &public_paths,
+                        package,
+                    },
+                    string_table,
+                )
+                .map_err(|diagnostic| {
+                    self.diagnostic_failure(diagnostic, &mut emitted.warnings, string_table)
+                })?;
+                self.validate_generic_builtin_failure_boundaries(
+                    &summaries,
+                    template_bodies.filter(|node| includes_body(node, &formed_closures.authored)),
                     &mut emitted.warnings,
                     string_table,
                 )?;
-            }
+                guarantees
+            };
             let assertion_paths = if has_assertion_validation_candidates {
                 facts
                     .values()
@@ -383,14 +472,27 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             } else {
                 FxHashSet::default()
             };
-            (facts, assertion_paths)
+            (facts, assertion_paths, symbolic_guarantees)
         };
+        let (skipped_request_bodies, formed_closures) =
+            request_activity.into_active_bodies(&emitted.closures);
         let committed_generic_requests = specialization
             .commit_generic_requests(
                 std::mem::take(&mut emitted.deferred_generic_requests),
                 &assertion_validation_paths,
+                &skipped_request_bodies,
+                &formed_closures,
             )
             .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+        let selected_method_constraints = self
+            .collect_selected_method_constraints(&committed_generic_requests)
+            .map_err(|error| {
+                self.template_normalization_error_messages(
+                    error,
+                    &mut emitted.warnings,
+                    string_table,
+                )
+            })?;
 
         // ----------------------------
         //  Synchronize finalized public defaults
@@ -430,7 +532,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         // Recovering owned access lets the donor-local generic-template map and the builtin
         // struct nodes move directly into the build result without cloning body tokens or an
         // `Rc::try_unwrap` dance in semantic orchestration.
-        let owned_lookups = match Rc::try_unwrap(lookups) {
+        let mut owned_lookups = match Rc::try_unwrap(lookups) {
             Ok(lookups) => lookups,
             Err(shared) => {
                 let error = InfrastructureFailure::internal(
@@ -446,12 +548,23 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             }
         };
 
+        for (path, dependencies) in symbolic_guarantees {
+            let template = owned_lookups
+                .generic_function_templates_by_path
+                .get_mut(&path)
+                .expect("published guarantee dependencies belong to a resolved generic template");
+            template.symbolic_guarantee_dependencies = dependencies;
+        }
+
         let retain_materialisation_context = !owned_lookups.const_function_body_tokens.is_empty()
             || match materialisation_retention {
                 MaterialisationContextRetention::Always => true,
                 MaterialisationContextRetention::ForDeferredRequests => {
                     !committed_generic_requests.executable.is_empty()
                         || !committed_generic_requests.assertion_validation.is_empty()
+                        || selected_method_constraints
+                            .iter()
+                            .any(|check| matches!(check.method, SelectedMethod::Generic(_)))
                         || authored_failure_validation
                             .as_ref()
                             .is_some_and(Self::failure_validation_needs_requester)
@@ -530,20 +643,13 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .freeze(&mut emitted.ast)
             .map_err(|error| PreparedFailure::Infrastructure(error.into()))?;
 
-        let support_trait_environment = support_public_type_roots
-            .as_ref()
-            .map(|_| Rc::clone(&owned_lookups.trait_environment));
-        let support_trait_evidence_environment = support_public_type_roots
-            .as_ref()
-            .map(|_| Rc::clone(&owned_lookups.trait_evidence_environment));
         let support_callable_body_provenance = support_public_type_roots
             .as_ref()
             .map(|_| callable_body_provenance.clone());
         let public_interface_projection_input = AstPublicInterfaceProjectionInput {
             root_table: resolved_public_type_roots,
             trait_roots: resolved_public_trait_roots,
-            trait_environment: Some(owned_lookups.trait_environment),
-            trait_evidence_environment: Some(owned_lookups.trait_evidence_environment),
+
             callable_body_provenance,
         };
         let support_public_interface_projection_input =
@@ -551,8 +657,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 (Some(root_table), Some(trait_roots)) => Some(AstPublicInterfaceProjectionInput {
                     root_table,
                     trait_roots,
-                    trait_environment: support_trait_environment,
-                    trait_evidence_environment: support_trait_evidence_environment,
+
                     callable_body_provenance: support_callable_body_provenance.unwrap_or_default(),
                 }),
                 _ => None,
@@ -562,6 +667,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .map(|services| Rc::clone(&services.module_resources));
         Ok(AstBuildResult {
             authored_failure_validation,
+            selected_method_constraints,
             ast: Ast {
                 nodes: emitted.ast,
                 closures: emitted.closures,
@@ -781,21 +887,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             Some(Arc::new(self.path_fork.shared_table())),
         )
     }
-    fn infallible_cast_evidence_failure_draft(
-        contract: &crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvidenceContract,
-        witness: &BuiltinFailureWitness,
-    ) -> DiagnosticDraft {
-        let diagnostic = generics_traits_api::invalid_trait_conformance(
-            contract.target_name,
-            Some(contract.trait_name),
-            InvalidTraitConformanceReason::InferredFailureInInfallibleCast {
-                requirement_name: contract.requirement_name,
-            },
-            contract.span,
-        );
-        Self::append_builtin_failure_witness_labels(diagnostic, witness)
-    }
-
     fn append_builtin_failure_witness_labels(
         mut diagnostic: DiagnosticDraft,
         witness: &BuiltinFailureWitness,
@@ -861,97 +952,295 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         }
     }
 
-    /// Evidence owns the requirement method identity. Generic instances are direct children of
-    /// their retained template path, including generated sidecars' `__generated_instance`.
-    fn collect_infallible_cast_evidence(
+    /// Signature selection scans only demanded pairs. Project executable requests and nominal
+    /// applications after pruning so validating a branch cannot impose its guarantees.
+    fn collect_selected_method_constraints(
         &self,
-        concrete_nodes: &[crate::compiler_frontend::ast::ast_nodes::AstNode],
-    ) -> Result<FxHashMap<PathId, InfallibleCastEvidenceContract>, InfrastructureFailure> {
+        requests: &CommittedGenericRequests,
+    ) -> Result<
+        Vec<SelectedMethodConstraint<AstGenericMethodSelection, PathId>>,
+        TemplateNormalizationError,
+    > {
         let lookups = &self.environment.lookups;
-        let mut contracts = FxHashMap::default();
-        for evidence in lookups.trait_evidence_environment.canonical_evidence() {
-            if !matches!(
-                lookups.trait_environment.core_trait_kind(evidence.trait_id),
-                Some(CoreTraitKind::Castable {
-                    fallibility: BuiltinCastFallibility::Infallible,
-                    ..
-                })
-            ) {
+        let receiver_methods = &lookups.receiver_methods;
+        let demanded = receiver_methods.demanded.borrow();
+        let active_nominal_demands = receiver_methods.active_nominal_demands.borrow();
+        let request_demands = requests.executable.iter().flat_map(|request| {
+            let consumer = Some(SelectedMethodConsumer::Generated(request.instance_path));
+            request.evidence.iter().filter_map(move |selection| {
+                let (target, trait_id) = match *selection {
+                    BoundEvidenceSelection::Matched {
+                        target_type_id,
+                        trait_id,
+                    } => (target_type_id, trait_id),
+                    // Replay installs signature matches. This call, not the earlier template
+                    // check, makes the selected guarantee an obligation.
+                    BoundEvidenceSelection::Registered(id) => {
+                        let row = lookups.trait_evidence_environment.get(id)?;
+                        (row.target_type_id, row.trait_id)
+                    }
+                    BoundEvidenceSelection::BuiltinCastProof { .. } => return None,
+                };
+                Some((target, trait_id, request.call_span, consumer))
+            })
+        });
+        let mut active = active_nominal_demands
+            .iter()
+            .copied()
+            .chain(requests.nominal_demands.iter().copied())
+            .map(|demand| {
+                (
+                    demand.target,
+                    demand.trait_id,
+                    demand.span,
+                    demand.catch_scope.map(SelectedMethodConsumer::CatchHandler),
+                )
+            })
+            .chain(request_demands);
+        let mut visited_pairs = FxHashSet::default();
+        let mut visited_guarantees = FxHashSet::default();
+        let mut checks = Vec::new();
+
+        let mut dependencies = std::collections::VecDeque::new();
+        while let Some((target, trait_id, demand_span, consumer)) =
+            active.next().or_else(|| dependencies.pop_front())
+        {
+            if !visited_pairs.insert((target, trait_id, consumer)) {
                 continue;
             }
-            let definition = lookups
-                .trait_environment
-                .get(evidence.trait_id)
+            let infallible = match lookups.trait_environment.core_trait_kind(trait_id) {
+                Some(CoreTraitKind::Castable { fallibility, .. }) => {
+                    if !matches!(
+                        self.environment.type_environment.get(target),
+                        Some(TypeDefinition::GenericInstance(_))
+                    ) {
+                        continue;
+                    }
+                    fallibility == BuiltinCastFallibility::Infallible
+                }
+                Some(CoreTraitKind::Displayable) | None => false,
+            };
+            let evidence = demanded
+                .lookup(target, trait_id)
+                .and_then(|id| demanded.get(id))
+                .or_else(|| {
+                    let installed = &lookups.trait_evidence_environment;
+                    installed
+                        .lookup(target, trait_id)
+                        .and_then(|id| installed.get(id))
+                })
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
-                        "Canonical cast evidence has no resolved trait.",
+                        "An active trait demand lost its selected members",
                     )
                 })?;
-            let target_name = self
-                .environment
-                .type_environment
-                .nominal_path(evidence.target_type_id)
-                .and_then(|path| self.path_fork.component(*path))
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
+            let definition = lookups.trait_environment.get(trait_id).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "An active trait demand lost its requirement definition",
+                )
+            })?;
+            if evidence.requirements.len() != definition.requirements.len() {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "An active trait demand has an incomplete member selection",
+                )
+                .into());
+            }
+            for (mapping, requirement) in evidence.requirements.iter().zip(&definition.requirements)
+            {
+                if mapping.requirement_id != requirement.id {
+                    return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
-                        "Canonical cast evidence has no nominal name.",
+                        "An active trait demand has an out-of-order member selection",
                     )
-                })?;
-            for mapping in &evidence.requirements {
-                let requirement = definition
-                    .requirements
+                    .into());
+                }
+                let Some(method) = requirement.method() else {
+                    continue; // Common fields have no execution contract.
+                };
+                let (trait_sites, trait_source_owner) = lookups
+                    .trait_environment
+                    .imported_constraint_sites(requirement.id)
+                    .map_or((&method.constraint_sites, None), |(sites, owner)| {
+                        (sites, Some(owner))
+                    });
+                let path = mapping.member.source_path();
+                let template =
+                    path.and_then(|path| lookups.generic_function_templates_by_path.get(&path));
+                // Eligibility also selected the receiver's own limits. They may impose
+                // guarantees even when this consumer never calls the method.
+                if let Some(template) = template {
+                    let types = &self.environment.type_environment;
+                    let Some(TypeDefinition::GenericInstance(instance)) = types.get(target) else {
+                        return Err(InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Selected generic method has no receiver arguments",
+                        )
+                        .into());
+                    };
+                    let parameters = types
+                        .generic_parameters(template.generic_parameter_list_id)
+                        .expect("selected template has resolved parameters");
+                    for (parameter, &argument) in
+                        parameters.parameters.iter().zip(&instance.arguments)
+                    {
+                        for &bound in &parameter.trait_bounds {
+                            dependencies.push_back((argument, bound, demand_span, consumer));
+                        }
+                    }
+                }
+                for constraint in method
+                    .constraints
                     .iter()
-                    .find(|requirement| requirement.id == mapping.requirement_id)
-                    .ok_or_else(|| {
+                    .map(Some)
+                    .chain(infallible.then_some(None))
+                {
+                    let selected = if let Some(path) = path {
+                        if !visited_guarantees.insert((
+                            path,
+                            template.map(|_| target),
+                            constraint,
+                            consumer,
+                        )) {
+                            continue;
+                        }
+                        // A template is not an executable guarantee. Convergence joins the exact
+                        // receiver to the active method instance before checking its summary.
+                        if template.is_some() {
+                            SelectedMethod::Generic(AstGenericMethodSelection {
+                                path,
+                                receiver: target,
+                            })
+                        } else {
+                            SelectedMethod::Source(
+                                lookups
+                                    .imported_functions_by_local_path
+                                    .get(&path)
+                                    .map_or(SourceFunctionTarget::Local(path), |contract| {
+                                        contract.target.clone()
+                                    }),
+                            )
+                        }
+                    } else if constraint == Some(ExecutionConstraint::NotFail)
+                        && method
+                            .return_contract
+                            .ordinary()
+                            .is_some_and(|returns| returns.is_fallible())
+                    {
+                        // Builtins are synchronous, ordinary operations. Their only possible
+                        // violation still needs a live consumer before it becomes a diagnostic.
+                        SelectedMethod::FallibleBuiltin(requirement.name)
+                    } else {
+                        continue;
+                    };
+                    let span = demand_span.or(requirement.span).ok_or_else(|| {
                         InfrastructureFailure::internal(
                             CompilerStage::AstConstruction,
-                            "Canonical cast evidence has no resolved requirement.",
+                            "A selected method guarantee has no demand or requirement site",
                         )
                     })?;
-                contracts.insert(
-                    mapping.method_path,
-                    InfallibleCastEvidenceContract {
-                        target_name,
-                        trait_name: definition.name,
-                        requirement_name: requirement.name,
-                        span: evidence.declaration_span,
-                    },
-                );
+                    checks.push(SelectedMethodConstraint {
+                        method: selected,
+                        consumer,
+                        constraint,
+                        site: ConstraintSite {
+                            span,
+                            origin: ConstraintOrigin::Conformance {
+                                trait_span: constraint.and_then(|c| trait_sites.span(c)),
+                            },
+                        },
+                        trait_source_owner: trait_source_owner.cloned(),
+                        imported_method_site: path
+                            .and_then(|path| receiver_methods.imported_method_site(path)),
+                    });
+                }
             }
         }
-        // Generated evidence can still name the template. Carry its obligation onto each
-        // emitted concrete instance without replacing any directly selected method mapping.
-        for node in concrete_nodes {
-            let NodeKind::Function(path, _, _) = &node.kind else {
-                continue;
-            };
-            let Some(template_path) = self.path_fork.parent(*path) else {
-                continue;
-            };
-            if !lookups
-                .generic_function_templates_by_path
-                .contains_key(&template_path)
-            {
-                continue;
-            }
-            if let Some(contract) = contracts.get(&template_path).copied() {
-                contracts.entry(*path).or_insert(contract);
-            }
-        }
-        Ok(contracts)
+        Ok(checks)
     }
 
-    /// Validate dormant contracts after AST-local call and catch dependencies reach closure.
-    /// Empty provisional facts cannot discharge evidence or prune recovery. Concrete instances
-    /// still undergo HIR convergence independently of these retained template verdicts.
-    fn validate_generic_builtin_failure_boundaries(
+    /// Every emitted conversion has a proof obligation, including an uncalled nongeneric method.
+    /// Generated instances are emitted below their retained template's path. Use that path for
+    /// method identity and the authored site, but match the concrete body's substituted signature.
+    fn collect_infallible_cast_evidence(
+        &self,
+        concrete_nodes: &[AstNode],
+        closures: &FxHashSet<PathId>,
+        string_table: &StringTable,
+    ) -> FxHashMap<PathId, InfallibleCastEvidenceContract> {
+        let lookups = &self.environment.lookups;
+        let methods = &lookups.receiver_methods;
+        let conversions = Conversions {
+            types: &self.environment.type_environment,
+            traits: &lookups.trait_environment,
+            lookup: BoundLookup::declarations(
+                &lookups.trait_evidence_environment,
+                methods,
+                self.path_fork,
+                &lookups.generic_function_templates_by_path,
+                None,
+            ),
+            strings: string_table,
+        };
+        let mut contracts = FxHashMap::default();
+        for node in concrete_nodes {
+            let NodeKind::Function(path, signature, _) = &node.kind else {
+                continue;
+            };
+            if closures.contains(path) {
+                continue;
+            }
+            let (method, signature_span) = if let Some(method) = methods.by_function_path.get(path)
+            {
+                (method, method.declaration_span.or(node.span))
+            } else {
+                let Some(template_path) = self.path_fork.parent(*path) else {
+                    continue;
+                };
+                let Some(template) = lookups
+                    .generic_function_templates_by_path
+                    .get(&template_path)
+                else {
+                    continue;
+                };
+                let Some(method) = methods.by_function_path.get(&template_path) else {
+                    continue;
+                };
+                (method, template.declaration_span)
+            };
+            if method.evaluation != CallableEvaluation::Runtime {
+                continue;
+            }
+            let Some(name) = self.path_fork.component(method.function_path) else {
+                continue;
+            };
+            let Some(parameter) = signature.parameters.first() else {
+                continue;
+            };
+            let receiver_type = parameter.type_id;
+            let Some(target) = conversions.infallible_target(receiver_type, name, signature) else {
+                continue;
+            };
+            contracts.insert(
+                *path,
+                InfallibleCastEvidenceContract {
+                    receiver_type,
+                    target,
+                    signature_span,
+                },
+            );
+        }
+        contracts
+    }
+
+    /// Check ordinary template failure rules using AST-local call and catch closure. Conversion
+    /// obligations belong only to concrete bodies and are discharged later by HIR convergence.
+    fn validate_generic_builtin_failure_boundaries<'body>(
         &self,
         summaries: &AstBuiltinFailureSummaries,
-        generic_template_bodies: &[AstNode],
-        closures: &FxHashSet<PathId>,
-        infallible_cast_evidence: &FxHashMap<PathId, InfallibleCastEvidenceContract>,
+        selected_template_bodies: impl Iterator<Item = &'body AstNode>,
         warnings: &mut Vec<DiagnosticDraft>,
         string_table: &mut StringTable,
     ) -> Result<(), PreparedFailure> {
@@ -961,25 +1250,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             .type_id_for_canonical_identity(&CanonicalTypeIdentity::Builtin(
                 CanonicalBuiltinType::Error,
             ));
-        // Discarded code keeps its closures as separate nodes, but nothing forms them.
-        let is_closure = |identity: AstFunctionIdentity| matches!(identity, AstFunctionIdentity::Authored(path) if closures.contains(&path));
-        let mut live: Vec<_> = generic_template_bodies
-            .iter()
-            .filter_map(AstNode::function_identity)
-            .filter(|identity| !is_closure(*identity))
-            .collect();
-        let mut formed = FxHashSet::default();
-        while let Some(facts) = live.pop().map(|body| summaries.function_facts(body)) {
-            for path in facts
-                .into_iter()
-                .flat_map(|facts| &facts.body.formed_closures)
-            {
-                if formed.insert(AstFunctionIdentity::Authored(*path)) {
-                    live.push(AstFunctionIdentity::Authored(*path));
-                }
-            }
-        }
-        for node in generic_template_bodies {
+        for node in selected_template_bodies {
             let signature = match &node.kind {
                 NodeKind::Function(_, signature, _) | NodeKind::EntryStart(signature, _) => {
                     signature
@@ -989,9 +1260,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
             let Some(identity) = node.function_identity() else {
                 continue;
             };
-            if is_closure(identity) && !formed.contains(&identity) {
-                continue;
-            }
             let Some(pending) = summaries.function_facts(identity) else {
                 continue;
             };
@@ -999,17 +1267,6 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 AstFunctionIdentity::Authored(path) => Some(path),
                 AstFunctionIdentity::Entry => None,
             };
-            if let Some(path) = authored_path
-                && let Some(contract) = infallible_cast_evidence.get(&path)
-                && let Some(contributor) = summaries.first_active(&pending.body.implicit)
-            {
-                let witness = summaries.witness(contributor);
-                return Err(self.diagnostic_failure(
-                    Self::infallible_cast_evidence_failure_draft(contract, &witness),
-                    warnings,
-                    string_table,
-                ));
-            }
             for check in &pending.body.deferred_custom_catches {
                 let candidate = check
                     .candidates

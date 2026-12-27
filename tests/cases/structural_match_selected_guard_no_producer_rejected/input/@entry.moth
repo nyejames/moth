@@ -1,0 +1,11 @@
+describe {key I32 -> String:
+    label String = if key {
+        case 0 if false: then "unreachable"
+        else:
+            if true {
+                return "fallback"
+            }
+            then "dead"
+    }
+    return label
+}

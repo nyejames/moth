@@ -1,0 +1,6 @@
+Guarded = (grams I32)
+
+weight {this Guarded -> I32:
+    assert(this.grams > 0)
+    return this.grams
+}

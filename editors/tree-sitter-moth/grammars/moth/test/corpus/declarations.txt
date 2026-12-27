@@ -352,24 +352,28 @@ report { item Pair of String, I32, count I32 = 1 : inspect(item, count) }
         (identifier)))))
 
 ==================
-Structural trait declarations, generic bounds and methods have distinct roles
+Structural traits, unrestricted generics and receiver methods have distinct roles
 ==================
 DISPLAY_TEXT = {
-    display { This -> String }
+    display {This -> String},
 }
-TRACKED = {}
+Item = {}
 RESETTABLE = {
-    reset { ~This }
+    reset {~This},
 }
 Label = (text String)
-display { this Label -> String :
+display {
+    this Label -> String
+:
     return this.text
 }
 Textual = DISPLAY_TEXT
-render { item Textual -> String :
+render {
+    item Textual -> String
+:
     return item.display()
 }
-DISPLAY_LIMIT #= 8
+display_limit #= 8
 ---
 
 (source_file
@@ -859,16 +863,17 @@ Rows as [I32
 ---
 
 ==================
-Constraint-only heads omit trailing commas and retain callback into this
+Constraint-only callable heads and constrained trait methods have distinct roles
 ==================
-foo {must NOT_FAIL: return 1}
-bar {must NOT_USE_FAST_MATH, must NOT_FAIL,: return 2}
+foo {must NOT_FAIL: return}
+bar {must NOT_USE_FAST_MATH, must NOT_FAIL,: return}
 take {cb {must NOT_FAIL}, fn {x I32 -> I32} into this:
     apply({must NOT_FAIL: return 1})
 }
-REQ = {
-    empty {},
-    checked {must NOT_FAIL},
+SAFE_LABEL = {
+    must NOT_USE_FAST_MATH,
+    caption String,
+    display {must NOT_FAIL, This -> String},
 }
 direction Direction = ::North
 status Status = ::Failed(message = "offline")
@@ -879,13 +884,13 @@ status Status = ::Failed(message = "offline")
     name: (identifier)
     signature: (callable_head
       constraint: (constraint_clause name: (identifier)))
-    body: (return_statement value: (number)))
+    body: (return_statement))
   (function_definition
     name: (identifier)
     signature: (callable_head
       constraint: (constraint_clause name: (identifier))
       constraint: (constraint_clause name: (identifier)))
-    body: (return_statement value: (number)))
+    body: (return_statement))
   (function_definition
     name: (identifier)
     signature: (callable_head
@@ -910,11 +915,14 @@ status Status = ::Failed(message = "offline")
           body: (return_statement value: (number))))))
   (trait_declaration
     name: (identifier)
-    requirement: (trait_requirement name: (identifier))
+    constraint: (constraint_clause name: (identifier))
+    requirement: (trait_requirement name: (identifier) type: (type_name (builtin_type)))
     requirement: (trait_requirement
       name: (identifier)
       (callable_head
-        constraint: (constraint_clause name: (identifier)))))
+        constraint: (constraint_clause name: (identifier))
+        (trait_receiver type: (trait_self_type))
+        returns: (return_contract success: (type_name (builtin_type))))))
   (binding
     name: (identifier)
     type: (type_annotation (type_name (identifier)))
@@ -974,7 +982,21 @@ BAD = {must NOT_FAIL}
 Trait declaration rejects missing comma after constraint
 :error
 ==================
-BAD = {must NOT_FAIL empty {}}
+BAD = {must NOT_FAIL display {This}}
+---
+
+==================
+Retired positive trait claims do not parse as declarations
+:error
+==================
+Label must DISPLAY_TEXT
+---
+
+==================
+Retired trait exclusions do not parse as declarations
+:error
+==================
+READABLE must not WRITABLE
 ---
 
 

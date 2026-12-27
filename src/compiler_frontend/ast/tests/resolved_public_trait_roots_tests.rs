@@ -53,7 +53,6 @@ fn trait_header(
                 constraints: Default::default(),
                 name: string_table.intern(name),
                 name_span: root_span(),
-                source_order: 0,
                 requirements: Vec::new(),
                 span: root_span(),
             },
@@ -112,7 +111,7 @@ fn register_source_trait(
     path_fork: &mut PathInternerFork,
     trait_name: &str,
     this_type: TypeId,
-) -> crate::compiler_frontend::traits::ids::TraitId {
+) {
     let trait_id = trait_environment.next_trait_id();
     let definition = ResolvedTraitDefinition {
         id: trait_id,
@@ -127,7 +126,6 @@ fn register_source_trait(
         visibility: TraitVisibility::Source { exported: true },
     };
     trait_environment.insert(definition);
-    trait_id
 }
 
 #[test]
@@ -175,7 +173,6 @@ fn retains_directly_authored_active_root_public_source_traits_in_order() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     )
     .expect("two public active-root traits should produce two roots");
 
@@ -241,7 +238,6 @@ fn excludes_private_traits() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     )
     .expect("private traits are excluded, not errors");
 
@@ -299,7 +295,6 @@ fn excludes_imported_and_non_active_root_traits() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     )
     .expect("imported traits are excluded, not errors");
 
@@ -342,7 +337,6 @@ fn rejects_source_trait_header_resolving_to_compiler_owned_core_trait() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     );
 
     let error = result.expect_err("a source header must not project a compiler-owned core trait");
@@ -391,7 +385,6 @@ fn excludes_non_trait_declarations() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     )
     .expect("non-trait headers are skipped");
 
@@ -423,173 +416,10 @@ fn missing_trait_definition_is_infrastructure_failure() {
         &Default::default(),
         active_root_file_id(&headers),
         &trait_environment,
-        &string_table,
     );
 
     assert!(
         matches!(result, Err(InfrastructureFailure { .. })),
         "a public trait header with no registered definition must be an InfrastructureFailure"
-    );
-}
-
-/// Register two public source traits and record a public incompatibility relation between
-/// them, returning the two trait ids.
-fn register_two_public_traits(
-    trait_environment: &mut TraitEnvironment,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-    this_type: TypeId,
-) -> (
-    crate::compiler_frontend::traits::ids::TraitId,
-    crate::compiler_frontend::traits::ids::TraitId,
-) {
-    let alpha_id = register_source_trait(
-        trait_environment,
-        string_table,
-        path_fork,
-        "Alpha",
-        this_type,
-    );
-    let beta_id = register_source_trait(
-        trait_environment,
-        string_table,
-        path_fork,
-        "Beta",
-        this_type,
-    );
-    trait_environment.record_public_incompatible_traits(alpha_id, beta_id);
-    (alpha_id, beta_id)
-}
-
-#[test]
-fn retains_public_incompatibilities_symmetrically_for_direct_public_traits() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut type_environment = TypeEnvironment::new();
-    let mut trait_environment = TraitEnvironment::new();
-
-    let this_id = this_type(&mut type_environment, &mut string_table);
-    let (alpha_id, beta_id) = register_two_public_traits(
-        &mut trait_environment,
-        &mut string_table,
-        &mut path_fork,
-        this_id,
-    );
-
-    let headers = vec![
-        trait_header(
-            "Alpha",
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-        trait_header(
-            "Beta",
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-    ];
-
-    let trait_roots = build_resolved_public_trait_roots(
-        &headers,
-        &Default::default(),
-        active_root_file_id(&headers),
-        &trait_environment,
-        &string_table,
-    )
-    .expect("two public traits with a public incompatibility produce two roots");
-
-    assert_eq!(trait_roots.len(), 2);
-
-    // The relation is symmetric: each direct public trait carries the other side, regardless
-    // of which side authored the public relation. The order is the deterministic authored
-    // source order recorded by the trait environment.
-    assert_eq!(
-        path_fork
-            .component(trait_roots[0].canonical_path)
-            .map(|id| string_table.resolve(id)),
-        Some("Alpha")
-    );
-    assert_eq!(trait_roots[0].incompatible_trait_ids, vec![beta_id]);
-
-    assert_eq!(
-        path_fork
-            .component(trait_roots[1].canonical_path)
-            .map(|id| string_table.resolve(id)),
-        Some("Beta")
-    );
-    assert_eq!(trait_roots[1].incompatible_trait_ids, vec![alpha_id]);
-}
-
-#[test]
-fn private_incompatibility_relation_is_absent_from_trait_roots() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut type_environment = TypeEnvironment::new();
-    let mut trait_environment = TraitEnvironment::new();
-
-    let this_id = this_type(&mut type_environment, &mut string_table);
-    let alpha_id = register_source_trait(
-        &mut trait_environment,
-        &mut string_table,
-        &mut path_fork,
-        "Alpha",
-        this_id,
-    );
-    let beta_id = register_source_trait(
-        &mut trait_environment,
-        &mut string_table,
-        &mut path_fork,
-        "Beta",
-        this_id,
-    );
-
-    // A private relation is recorded in the conformance-validation store only, never in the
-    // public store, so it must not enter the direct public trait records.
-    trait_environment.record_incompatible_traits(alpha_id, beta_id);
-
-    let headers = vec![
-        trait_header(
-            "Alpha",
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-        trait_header(
-            "Beta",
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-    ];
-
-    let trait_roots = build_resolved_public_trait_roots(
-        &headers,
-        &Default::default(),
-        active_root_file_id(&headers),
-        &trait_environment,
-        &string_table,
-    )
-    .expect("private relations are excluded from trait roots, not errors");
-
-    assert_eq!(trait_roots.len(), 2);
-    assert!(
-        trait_roots[0].incompatible_trait_ids.is_empty(),
-        "Alpha must not carry a private incompatibility"
-    );
-    assert!(
-        trait_roots[1].incompatible_trait_ids.is_empty(),
-        "Beta must not carry a private incompatibility"
-    );
-
-    // The private relation is still present for conformance validation.
-    assert!(
-        trait_environment.traits_are_incompatible(alpha_id, beta_id),
-        "the private relation must remain in the conformance-validation store"
     );
 }

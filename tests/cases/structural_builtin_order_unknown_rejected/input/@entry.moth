@@ -1,0 +1,12 @@
+SET_ENTRY = {
+    set {~This, position I32, amount I32 -> Error!},
+}
+
+update type Store is SET_ENTRY {
+    target ~Store -> Error!
+:
+    ~target.set(position = 0, value = 2)!
+}
+
+scores ~[I32 -> I32] = [0 -> 10]
+update(~scores)!

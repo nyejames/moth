@@ -15,8 +15,8 @@
 --    method step before either pending argument resolves.
 -- 4. `make_items(item_count).length()` and `meter.amounts(method_count).length()`
 --    resolve the collection builtin from the declared `[I32]` result, and
---    `make_scores(score_count).length` resolves the map length property the same
---    way, so each observable length is 3.
+--    `make_scores(score_count).length()` resolves the map method the same way,
+--    so each observable length is 3.
 -- 5. A no-success mutable method statement and a free call statement each run
 --    before the read authored after them: `method_read` observes 9 and
 --    `free_read` observes 11, so a dropped or reordered statement changes the
@@ -77,7 +77,7 @@ grouped_amount = (make_meter(grouped_value)).amount
 chain_amount = meter.with_amount(chain_first).shift_amount(chain_second).amount
 item_length = make_items(item_count).length()
 method_length = meter.amounts(method_count).length()
-score_length = make_scores(score_count).length
+score_length = make_scores(score_count).length()
 
 mutation_meter ~= Meter(amount = 0)
 set_value = 9

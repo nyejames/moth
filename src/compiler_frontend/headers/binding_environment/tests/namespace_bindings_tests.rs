@@ -7,8 +7,8 @@
 use super::*;
 use crate::builder_surface::external_import_providers::resolution_table::ExternalImportSourceResolutions;
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalCoreTraitIdentity, CanonicalEvidenceIdentity, CanonicalTraitIdentity,
-    CanonicalTypeIdentity,
+    CanonicalTraitIdentity, CanonicalTypeIdentity, ExportedGenericParameterIdentity,
+    GenericDeclarationOrigin,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -37,6 +37,7 @@ use crate::compiler_frontend::external_packages::{
     ExternalSymbolPath, ExternalTypeDef, ExternalTypeId, external_success_returns,
 };
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, PublicFoldedValue};
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
 use crate::compiler_frontend::headers::binding_environment::{
     BindingEnvironmentInput, ExternalPackageSymbolLookup, ExternalPackageSymbolResolutionInput,
     VisibleNameBinding, VisibleNameRegistry, prepare_binding_environment,
@@ -62,15 +63,16 @@ use crate::compiler_frontend::public_call_summary::typed::{
     lane::{Lane, Product},
 };
 use crate::compiler_frontend::public_call_summary::{
-    FunctionReturnAliasSummary, PublicCallSummary,
+    FunctionReturnAliasSummary, PublicCallParameterAccess, PublicCallSummary,
 };
 use crate::compiler_frontend::public_interface::{
     ConcreteCallSummaryRecord, ProviderDependencyKind, PublicAliasSemantics, PublicBindingExport,
     PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
-    PublicDeclarationRecord, PublicDeclarationSemantics, PublicEvidenceOwnership,
-    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitSemantics, SourceProviderDependency,
-    SourceProviderDependencySet,
+    PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
+    PublicFunctionSemantics, PublicGenericParameterSurface, PublicGenericTemplateDescriptor,
+    PublicParameterTypeSlot, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
+    PublicSemanticInterface, PublicTraitRequirementKind, PublicTraitRequirementSurface,
+    PublicTraitSemantics, SourceProviderDependency, SourceProviderDependencySet,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModuleRootRole, OriginConstantId, OriginDeclarationId, OriginFunctionId,
@@ -1939,7 +1941,7 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
 }
 
 #[test]
-fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
+fn traits_retained_only_by_generic_bounds_keep_separate_facade_witnesses() {
     let mut strings = StringTable::new();
     let mut paths = PathInternerFork::empty();
     let mut spans = ExtendedSpanBuilder::new();
@@ -1947,22 +1949,77 @@ fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
     let mut clauses = Vec::new();
     let mut providers = Vec::new();
     for (index, (facade, marker, name)) in [
-        ("small", "first", "READ_SMALL"),
-        ("large", "second", "READ_HEAVY"),
+        ("small", "take_small", "READ_SMALL"),
+        ("large", "take_heavy", "READ_HEAVY"),
     ]
     .into_iter()
     .enumerate()
     {
-        let mut provider = constant_provider(facade, &[marker]);
-        // The two facades re-export different traits declared in the same module.
+        // Each facade exports a function bounded by a different public trait from the same
+        // defining module, without re-exporting the trait name.
         let record = trait_provider("common", name).declarations.pop().unwrap();
-        provider.export_bindings.push(ExportBinding::new(
-            provider.module_origin.clone(),
-            PublicExportRoute::ROOT,
-            name.to_owned(),
-            record.origin.clone(),
-        ));
-        provider.declarations.push(record);
+        let OriginDeclarationId::Trait(trait_origin) = &record.origin else {
+            panic!("fixture must supply a trait record");
+        };
+        let module_origin = StableModuleOriginIdentity::from_portable_path(
+            StablePackageIdentity::project_local(facade),
+            format!("{facade}/@mod.moth"),
+            ModuleRootRole::Normal,
+        );
+        let function_origin = OriginFunctionId::new_free(module_origin.clone(), marker.to_owned());
+        let parameter = ExportedGenericParameterIdentity::new(
+            GenericDeclarationOrigin::free_function(function_origin.clone()).unwrap(),
+            0,
+            "Item".to_owned(),
+        );
+        let origin = OriginDeclarationId::Function(function_origin);
+        let provider = PublicSemanticInterface {
+            module_origin: module_origin.clone(),
+            export_bindings: vec![ExportBinding::new(
+                module_origin,
+                PublicExportRoute::ROOT,
+                marker.to_owned(),
+                origin.clone(),
+            )],
+            export_diagnostic_provenance: Vec::new(),
+            binding_exports: Vec::new(),
+            declarations: vec![
+                PublicDeclarationRecord {
+                    origin,
+                    synthetic_interface_provenance: Default::default(),
+                    semantics: PublicDeclarationSemantics::Function(PublicFunctionSemantics {
+                        category: PublicFunctionCategory::GenericTemplate(
+                            PublicGenericTemplateDescriptor {
+                                symbolic_guarantee_dependencies: Default::default(),
+                                generic_parameters: vec![PublicGenericParameterSurface {
+                                    identity: parameter.clone(),
+                                    bounds: vec![CanonicalTraitIdentity::Source(
+                                        trait_origin.clone(),
+                                    )],
+                                }],
+                            },
+                        ),
+                        evaluation: CallableEvaluation::Runtime,
+                        parameters: vec![PublicParameterTypeSlot {
+                            default_sites: Default::default(),
+                            name: Some("item".to_owned()),
+                            type_identity: CanonicalTypeIdentity::GenericParameter(parameter),
+                            access: PublicCallParameterAccess::Shared,
+                            folded_default: None,
+                            callback: None,
+                        }],
+                        return_contract: PublicCallableReturnContract::Returns {
+                            success: Vec::new(),
+                            error: None,
+                        },
+                        constraints: Default::default(),
+                    }),
+                },
+                record,
+            ],
+            concrete_call_summaries: Vec::new(),
+            ordered_call_descriptors: Vec::new(),
+        };
         let mut clause = test_dependency(intern_path(&[facade], &mut strings, &mut paths));
         clause.dependency.dependency_shell_id =
             DependencyShellId::new(SourceId::from_index(0), index as u32);
@@ -1993,8 +2050,21 @@ fn retained_traits_from_one_module_keep_separate_facade_witnesses() {
     let mut symbols = single_file_module_symbols(clauses, selections, &mut strings, &mut paths);
     let env = bind_environment(&dependencies, &mut symbols, &mut strings, &mut paths).unwrap();
     for (provider, span) in &providers {
-        let origin = &provider.declarations.last().unwrap().origin;
-        assert_eq!(env.imported_trait_spans.get(origin), Some(span));
+        let trait_record = provider.declarations.last().unwrap();
+        assert_eq!(
+            env.imported_declarations_by_origin
+                .get(&trait_record.origin),
+            Some(trait_record)
+        );
+        assert_eq!(
+            env.imported_trait_spans.get(&trait_record.origin),
+            Some(span)
+        );
+        assert!(
+            !env.imported_declarations_by_local_path
+                .values()
+                .any(|origin| { origin == &trait_record.origin })
+        );
     }
 }
 
@@ -2149,11 +2219,6 @@ fn provider_semantics_bind_once_across_many_shells() {
         10,
         "each alias stores its stable origin, never a cloned declaration"
     );
-    assert_eq!(
-        environment.imported_evidence_by_identity.len(),
-        1,
-        "ten shells from one provider must not duplicate evidence"
-    );
     assert!(
         environment.imported_call_summaries_by_origin.is_empty(),
         "constant-only provider contributes no summaries"
@@ -2250,178 +2315,6 @@ fn reversed_selection_order_keeps_one_provider_surface_identity() {
     )
     .expect("both selection orders should bind through one provider surface");
     assert_eq!(environment.imported_declarations_by_origin.len(), 2);
-    assert_eq!(environment.imported_evidence_by_identity.len(), 1);
-}
-
-#[test]
-fn differing_evidence_records_with_one_identity_fail_before_projection() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::string(),
-        CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-    );
-    let alpha_origin = StableModuleOriginIdentity::from_portable_path(
-        StablePackageIdentity::project_local("alpha"),
-        "alpha/@mod.moth".to_string(),
-        ModuleRootRole::Normal,
-    );
-    let alpha_value = OriginDeclarationId::Constant(OriginConstantId::new(
-        alpha_origin.clone(),
-        "value".to_owned(),
-    ));
-    let first_provider = PublicSemanticInterface {
-        module_origin: alpha_origin.clone(),
-        export_bindings: vec![ExportBinding::new(
-            alpha_origin.clone(),
-            PublicExportRoute::ROOT,
-            "value".to_owned(),
-            alpha_value.clone(),
-        )],
-        export_diagnostic_provenance: Vec::new(),
-        binding_exports: Vec::new(),
-        declarations: vec![PublicDeclarationRecord {
-            origin: alpha_value,
-            synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                sites: Default::default(),
-                type_identity: CanonicalTypeIdentity::string(),
-                folded_value: PublicFoldedValue::String(OwnedFoldedString::Text(
-                    "alpha".to_owned(),
-                )),
-                template_sites: Vec::new(),
-            }),
-        }],
-        reusable_evidence: vec![PublicEvidenceRecord {
-            identity: identity.clone(),
-            ownership: PublicEvidenceOwnership::SourceCanonical,
-            requirement_mappings: Vec::new(),
-        }],
-        concrete_call_summaries: Vec::new(),
-        ordered_call_descriptors: Vec::new(),
-    };
-    let beta_origin = StableModuleOriginIdentity::from_portable_path(
-        StablePackageIdentity::project_local("beta"),
-        "beta/@mod.moth".to_string(),
-        ModuleRootRole::Normal,
-    );
-    let beta_value = OriginDeclarationId::Constant(OriginConstantId::new(
-        beta_origin.clone(),
-        "value".to_owned(),
-    ));
-    let mut second_provider = PublicSemanticInterface {
-        module_origin: beta_origin.clone(),
-        export_bindings: vec![ExportBinding::new(
-            beta_origin.clone(),
-            PublicExportRoute::ROOT,
-            "value".to_owned(),
-            beta_value.clone(),
-        )],
-        export_diagnostic_provenance: Vec::new(),
-        binding_exports: Vec::new(),
-        declarations: vec![PublicDeclarationRecord {
-            origin: beta_value,
-            synthetic_interface_provenance: Default::default(),
-            semantics: PublicDeclarationSemantics::Constant(PublicConstantSemantics {
-                sites: Default::default(),
-                type_identity: CanonicalTypeIdentity::string(),
-                folded_value: PublicFoldedValue::String(OwnedFoldedString::Text("beta".to_owned())),
-                template_sites: Vec::new(),
-            }),
-        }],
-        reusable_evidence: vec![PublicEvidenceRecord {
-            identity: identity.clone(),
-            ownership: PublicEvidenceOwnership::SourceCanonical,
-            requirement_mappings: Vec::new(),
-        }],
-        concrete_call_summaries: Vec::new(),
-        ordered_call_descriptors: Vec::new(),
-    };
-    // Different requirement mappings claim the same canonical evidence identity.
-    second_provider.reusable_evidence[0]
-        .requirement_mappings
-        .push(crate::compiler_frontend::public_interface::PublicEvidenceRequirementMapping {
-            requirement_identity:
-                crate::compiler_frontend::canonical_type_identity::StableTraitRequirementIdentity::new(
-                    CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-                    "show".to_owned(),
-                ),
-            method_origin: crate::compiler_frontend::semantic_identity::OriginFunctionId::new_free(
-                alpha_origin.clone(),
-                "show".to_owned(),
-            ),
-        });
-
-    let mut module_symbols = ModuleSymbols::empty();
-    let source_file = intern_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-    module_symbols.module_file_paths.insert(source_file);
-    let mut dependency_selections = Vec::new();
-    let mut alpha_dependency =
-        test_dependency(intern_path(&["alpha"], &mut string_table, &mut path_fork));
-    alpha_dependency.dependency.dependency_shell_id =
-        DependencyShellId::new(SourceId::from_index(0), 0);
-    add_selection(
-        &mut alpha_dependency,
-        &mut dependency_selections,
-        "value",
-        None,
-        &mut string_table,
-    );
-    let mut beta_dependency =
-        test_dependency(intern_path(&["beta"], &mut string_table, &mut path_fork));
-    beta_dependency.dependency.dependency_shell_id =
-        DependencyShellId::new(SourceId::from_index(0), 1);
-    add_selection(
-        &mut beta_dependency,
-        &mut dependency_selections,
-        "value",
-        None,
-        &mut string_table,
-    );
-    let dependencies = vec![alpha_dependency, beta_dependency];
-    module_symbols
-        .file_dependency_clauses_by_source
-        .insert(source_file, dependencies);
-    module_symbols
-        .dependency_selections_by_source
-        .insert(source_file, dependency_selections);
-
-    let provider_dependencies = SourceProviderDependencySet::new(vec![
-        SourceProviderDependency {
-            kind: ProviderDependencyKind::Authored {
-                shell: DependencyShellId::new(SourceId::from_index(0), 0),
-                route: PublicExportRoute::ROOT,
-            },
-            interface: &first_provider,
-        },
-        SourceProviderDependency {
-            kind: ProviderDependencyKind::Authored {
-                shell: DependencyShellId::new(SourceId::from_index(0), 1),
-                route: PublicExportRoute::ROOT,
-            },
-            interface: &second_provider,
-        },
-    ])
-    .expect("two distinct providers should register");
-
-    let failure = prepare_binding_environment(BindingEnvironmentInput {
-        module_symbols: &mut module_symbols,
-        external_package_registry: &ExternalPackageRegistry::new(),
-        external_imports: ExternalImportSourceResolutions::default(),
-        source_provider_dependencies: &provider_dependencies,
-        source_files: &SourceDatabase::empty(),
-        string_table: &mut string_table,
-        path_fork: &mut path_fork,
-    })
-    .expect_err("differing evidence records with one identity must fail before AST projection");
-
-    let error = primary_infrastructure_error(&failure).expect(
-        "differing evidence records with one identity must fail with an infrastructure error",
-    );
-    assert!(
-        error.message.contains("evidence identity"),
-        "unexpected infrastructure error: {error:?}"
-    );
 }
 
 fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
@@ -2462,14 +2355,6 @@ fn constant_provider(prefix: &str, names: &[&str]) -> PublicSemanticInterface {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations,
-        reusable_evidence: vec![PublicEvidenceRecord {
-            identity: CanonicalEvidenceIdentity::new(
-                CanonicalTypeIdentity::string(),
-                CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-            ),
-            ownership: PublicEvidenceOwnership::SourceCanonical,
-            requirement_mappings: Vec::new(),
-        }],
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -2503,7 +2388,6 @@ fn alias_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
                 target_type_identity: CanonicalTypeIdentity::string(),
             }),
         }],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -2531,11 +2415,13 @@ fn trait_provider(prefix: &str, name: &str) -> PublicSemanticInterface {
             origin,
             synthetic_interface_provenance: Default::default(),
             semantics: PublicDeclarationSemantics::Trait(PublicTraitSemantics {
-                requirements: Vec::new(),
-                incompatibilities: Vec::new(),
+                requirements: vec![PublicTraitRequirementSurface {
+                    name: "text".to_owned(),
+                    kind: PublicTraitRequirementKind::Field(CanonicalTypeIdentity::string()),
+                }],
+                requirement_sites: Default::default(),
             }),
         }],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -2575,6 +2461,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 fields: Vec::new(),
                 variants: Vec::new(),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
+                    declaration_span: None,
                     constraints: Default::default(),
                     evaluation: CallableEvaluation::Runtime,
                     method_origin: method_origin.clone(),
@@ -2587,7 +2474,6 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 }],
             }),
         }],
-        reusable_evidence: Vec::new(),
         ordered_call_descriptors: Vec::new(),
         concrete_call_summaries: vec![ConcreteCallSummaryRecord {
             origin: method_origin,
@@ -2681,7 +2567,6 @@ fn binding_provider_with_members(
             })
             .collect(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }
@@ -3175,11 +3060,6 @@ fn namespace_and_direct_selection_share_provider_semantics() {
     .expect("direct-selection and namespace dependencies should bind");
 
     assert_eq!(environment.imported_declarations_by_origin.len(), 2);
-    assert_eq!(
-        environment.imported_evidence_by_identity.len(),
-        1,
-        "direct-selection and namespace dependencies must share one evidence record"
-    );
     assert!(environment.imported_call_summaries_by_origin.is_empty());
 }
 
@@ -3847,15 +3727,15 @@ fn one_receiver_method_imported_through_two_aliases_has_one_visible_entry() {
         first_alias_method,
         "the visible entry should keep the first deterministic alias binding"
     );
-    assert!(
-        environment
-            .imported_functions_by_local_path
-            .contains_key(&first_alias_method)
-            && environment
-                .imported_functions_by_local_path
-                .contains_key(&second_alias_method),
-        "both alias method paths must keep their own callable contracts"
-    );
+    let expected_origin = &provider.concrete_call_summaries[0].origin;
+    for method_path in [first_alias_method, second_alias_method] {
+        assert!(matches!(
+            &environment.imported_functions_by_local_path[&method_path].target,
+            SourceFunctionTarget::Imported { origin, local_path }
+                if origin == expected_origin && *local_path == method_path
+        ));
+    }
+    assert!(!visibility.visible_source_names.contains_key(&method_name));
 }
 
 #[test]
@@ -3929,43 +3809,6 @@ fn differing_provider_summaries_with_one_origin_fail_as_infrastructure_failure()
     let error = super::super::builder::insert_agreed(&mut table, origin, &second, "summary origin")
         .expect_err("second publisher must disagree");
     assert!(error.message.contains("summary origin"));
-}
-
-#[test]
-fn differing_evidence_records_with_one_identity_fail_as_infrastructure_failure() {
-    let module_origin = StableModuleOriginIdentity::from_portable_path(
-        StablePackageIdentity::project_local("shared"),
-        "shared/@mod.moth".to_owned(),
-        ModuleRootRole::Normal,
-    );
-    let identity = CanonicalEvidenceIdentity::new(
-        CanonicalTypeIdentity::string(),
-        CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-    );
-    let first = PublicEvidenceRecord {
-        identity: identity.clone(),
-        ownership: PublicEvidenceOwnership::SourceCanonical,
-        requirement_mappings: Vec::new(),
-    };
-    let mut second = first.clone();
-    second.requirement_mappings.push(
-        crate::compiler_frontend::public_interface::PublicEvidenceRequirementMapping {
-            requirement_identity:
-                crate::compiler_frontend::canonical_type_identity::StableTraitRequirementIdentity::new(
-                    CanonicalTraitIdentity::Core(CanonicalCoreTraitIdentity::Displayable),
-                    "show".to_owned(),
-                ),
-            method_origin: OriginFunctionId::new_free(module_origin, "show".to_owned()),
-        },
-    );
-
-    let mut table = FxHashMap::default();
-    super::super::builder::insert_agreed(&mut table, identity.clone(), &first, "evidence identity")
-        .expect("first publisher should insert");
-    let error =
-        super::super::builder::insert_agreed(&mut table, identity, &second, "evidence identity")
-            .expect_err("second publisher must disagree");
-    assert!(error.message.contains("evidence identity"));
 }
 
 #[test]

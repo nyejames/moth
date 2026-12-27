@@ -1,0 +1,24 @@
+$export
+TEXT_VALUE = {
+    value String,
+}
+
+$export
+TITLED_VALUE = {
+    value [Char],
+    heading {This -> String},
+}
+
+$export
+read_value type Item is TEXT_VALUE {
+    item Item -> String
+:
+    return item.value
+}
+
+$export
+format_title type Item is TITLED_VALUE {
+    item Item -> String
+:
+    return [:[item.heading()]: [item.value]]
+}

@@ -1,0 +1,18 @@
+READS = { read {must NOT_FAIL, This -> I32} }
+Number = (value I32)
+
+read {this Number -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+consume type T is READS {value T -> I32:
+    return value.read()
+}
+
+Box type T is READS, Count = (value T, copies Count)
+
+held = Box(Number(0), 1 + 2)
+
+$runtime
+[:[held.copies]]

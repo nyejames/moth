@@ -1,0 +1,12 @@
+PUSH_ENTRY = {
+    push {~This, value ~I32},
+}
+
+keep type Items is PUSH_ENTRY {items Items -> Items:
+    return items
+}
+
+input [I32] = [1]
+retained = keep(input)
+$runtime
+[:[retained.length()]]

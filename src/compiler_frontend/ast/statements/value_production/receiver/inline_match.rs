@@ -15,6 +15,7 @@ use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::generic_functions::GenericRequestBody;
 use crate::compiler_frontend::ast::numeric_construction::{
     DeferredArmPattern, StatementExpression,
 };
@@ -93,14 +94,34 @@ pub(super) fn parse_inline_value_match(
     } = predicate;
     let then_context = &arm_scope;
     let output = match output {
-        InlineThenElseOutcome::Complete(output) => output,
+        InlineThenElseOutcome::Complete(output) => {
+            if guard.is_some() {
+                GenericRequestBody::Conditional(arm_scope.scope).record_range(
+                    &mut context
+                        .shared
+                        .generic_function_instantiation_requests
+                        .borrow_mut(),
+                    output.generic_request_ranges.then_branch,
+                );
+            }
+            output
+        }
         InlineThenElseOutcome::Retained {
             then_body,
             else_body,
             then_range: _,
             else_range: _,
-            generic_request_ranges: _,
+            generic_request_ranges,
         } => {
+            if guard.is_some() {
+                GenericRequestBody::Conditional(arm_scope.scope).record_range(
+                    &mut context
+                        .shared
+                        .generic_function_instantiation_requests
+                        .borrow_mut(),
+                    generic_request_ranges.then_branch,
+                );
+            }
             // A branch still depends on an unresolved numeric origin, so the committed header and
             // the authored inline bodies travel together to the enclosing body root.
             return Ok(ParsedReceiverValue::Retained(Box::new(
@@ -179,6 +200,7 @@ pub(super) fn parse_inline_value_match(
             pattern,
             guard,
             body: then_body,
+            request_body_scope: guard.map(|_| arm_scope.scope),
         }],
         default: Some(else_body),
         exhaustiveness: MatchExhaustiveness::HasDefault,

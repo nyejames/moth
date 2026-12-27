@@ -3,4 +3,4 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["handled 0, recovered 0, code 301"]
+rendered_output_contains = ["handled 0, generic 0, valid 42, recovered 0, code 301"]

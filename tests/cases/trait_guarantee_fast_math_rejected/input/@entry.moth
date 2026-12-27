@@ -13,6 +13,8 @@ ratio {this Pair -> I32:
     return this.left // this.right
 }
 
-Pair must CHECKED
+select_pair type Item is CHECKED {item Item -> I32: return 42}
+
+result = select_pair(Pair(1, 2))
 
 io.line("unused")

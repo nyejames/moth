@@ -1,14 +1,18 @@
-@provider STOPPABLE, abort, Other
+@provider abort as abort_value, Other as Endpoint
 
 Thing = (
     code I32,
 )
 
--- abort of Other diverges through Other's own proof, not through this method.
-stop {this Thing  -> !:
-    abort(Other(code = this.code))
+StopTarget as Endpoint
+
+-- The nested instance selects Endpoint.stop, not the active Thing.stop.
+stop {
+    this Thing -> !
+:
+    io.line("first stop")
+    target StopTarget = Endpoint(code = this.code)
+    abort_value(target)
 }
 
-Thing must STOPPABLE
-
-Thing(code = 1).stop()
+abort_value(Thing(code = 1))

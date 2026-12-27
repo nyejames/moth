@@ -1,14 +1,10 @@
 @core/time Duration, duration_from_seconds
 
-DURATION_LABEL = {
-    label {This -> String}
-}
 
 label {this Duration  -> String:
     return [:duration=[this.as_seconds()]]
 }
 
-Duration must DURATION_LABEL
 
 duration = duration_from_seconds(2.5)
 $runtime

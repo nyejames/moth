@@ -744,9 +744,6 @@ DISPLAY_TEXT = {\n\
 Plain = (\n\
     text String,\n\
 )\n\
-display {this Plain  -> String:\n\
-    return this.text\n\
-}\n\
 Box type A = (\n\
     value A,\n\
 )\n\
@@ -1841,6 +1838,7 @@ fn parses_catch_handler_with_fallback_scope_in_declaration_rhs() {
     let FallibleHandling::Handler {
         error: Some(_),
         body,
+        ..
     } = &value_catch.handler
     else {
         panic!("expected catch-handler call handling");

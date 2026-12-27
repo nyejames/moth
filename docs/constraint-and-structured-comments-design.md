@@ -1,6 +1,6 @@
 # Constraint contracts and structured comments
 
-Status: structured comments (section 6) are delivered, and so are the constraint sections for callable heads, statements, traits, public contracts and call-bounded callbacks. [Comments and naming](docs/language-overview/comments-and-naming.mtf) and [template directives](docs/template-directives/template-directives.mtf) own the current comment rules. The [constraints](docs/directives/constraints.mtf) and [trait requirements](docs/traits/trait-requirements.mtf) references own the constraint rules, and the progress matrix records actual support. Matching with [structural traits](roadmap/plans/structural-trait-conformance-plan.md) is still to come. Section 7 points to pending research, not accepted proof syntax or a prerequisite.
+[Comments and naming](docs/language-overview/comments-and-naming.mtf) and [template directives](docs/template-directives/template-directives.mtf) own the comment rules. The language references own [constraints](docs/directives/constraints.mtf), [trait requirements](docs/traits/trait-requirements.mtf) and [structural matching](docs/traits/conformance.mtf). The [compiler design](compiler-design-overview.md) owns evidence selection, materialisation and verification. See the [progress matrix](docs/progress/@entry.moth) for support. Section 7 describes pending research, not accepted proof syntax or a prerequisite.
 
 This design separates three roles: directives configure a construct, constraints require proof of a property and comments document source. Preserve existing semantics unless this document explicitly changes them. There is no compatibility dialect.
 
@@ -99,11 +99,11 @@ DATA_SOURCE = {
 
 The effective guarantee set is the union of the trait-wide and requirement-local sets. Reject duplicates within either list. Overlap across the two distinct levels is an idempotent union, not a change in meaning. A trait-wide guarantee applies to method invocation, not unrelated methods of the type or the nested callback signatures of its parameters. A trait with constraints needs at least one actual method requirement. Field requirements carry no execution guarantees. An empty list declares an unrestricted generic. Do not introduce inheritance, aliases, standalone constraint-set declarations or type-wide execution guarantees.
 
-Structural matching checks exact receiver, input, result and error shapes at each demand. The implementing method need not repeat a required guarantee if the existing mandatory verifier proves it. The conformance does not configure the method's arithmetic mode. A method that cannot prove the obligation rejects conformance with the required guarantee's site and a useful implementation witness. Stronger proven guarantees can satisfy a weaker requirement.
+Structural matching compares signatures at the demand. It checks receiver and input access, ordered results and the exact error channel, including the rules for Never and nested callback contracts. It does not prove execution guarantees. The implementing method need not repeat a required guarantee if the mandatory verifier proves it. The demand neither changes the method's declaration nor configures its arithmetic mode. If proof fails, point to the required guarantee and the implementation witness. Stronger proven guarantees can satisfy a weaker requirement.
 
-A generic body can rely only on the members and guarantees its limit declares. This is checked once against the limit, even for an unused body. No instance can widen it. Structural matching delivers this check.
+Check each generic body against the members and guarantees its limit declares, even if the body is unused. No concrete instance can widen that limit. Determine the type before matching rather than choosing it by searching implementations.
 
-Retain the existing materialisation-based policy for executable proofs of concrete instances. A dormant generic template is not a completed effect summary. Record its declared obligations and the resolved trait requirements, and validate the relevant concrete method/instance before its conformance evidence is used as a settled executable guarantee or a successful consumer is published. Check every demanded concrete obligation, including in validated unused source. Ordinary methods have no obligations from unrelated traits. Do not narrow a generic limit, inspect candidate implementations to choose a type or treat an unused template as a proof of every instance.
+A dormant generic template has no settled effect summary. Check each demanded concrete obligation before publishing success, including a guarantee required by a type application that doesn't call the selected method. An inactive branch still checks signatures and limits but does not create an executable request or effect. When an active obligation needs a generic method that would otherwise go unused, verify its concrete summary in the compiler transaction without publishing or linking a proof-only body. Unrelated traits impose no obligations on a method.
 
 No source declaration asserts or forbids trait conformance. The compiler owns [conversion conflicts](docs/traits/conversion-conflicts.mtf) separately from execution guarantees. A builtin constraint is not a type, trait, generic limit, runtime value or standalone callable. See [traits](docs/traits/trait-declarations.mtf), [requirements](docs/traits/trait-requirements.mtf), [conformance](docs/traits/conformance.mtf) and [generic limits](docs/generics/generic-limits.mtf).
 
@@ -141,9 +141,9 @@ Callback fields and the `into this`, `into owner` and `into return` forms report
 
 Protect the exact Moth source names `NOT_FAIL`, `NOT_USE_FAST_MATH` and `NOT_SUSPEND` in semantic name resolution. Do not place them in the shared lexical keyword/reserved-word inventory. A user cannot redefine, shadow, import or alias a declaration to one of these exact names. Do not create a case-insensitive or leading-underscore reservation. `not_fail`, `NotFail` and `_NOT_FAIL` remain available in Moth subject to ordinary category and lexical rules. All exact and variant spellings remain available as MON names. Do not reserve future candidate names.
 
-Use one compiler-owned exact-name classifier/identity for the three constraints. For this migration, in a head or prefix obligation position, `must` selects this builtin vocabulary. Reject a builtin constraint used as a trait limit. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait lookup or value lookup. User-defined and imported constraint identities remain a separate future design.
+Use one compiler-owned exact-name classifier for the three constraints. In a head or prefix obligation, `must` selects this builtin vocabulary. Reject a builtin constraint used as a trait limit. Resolve context structurally before naming. Unknown names in constraint position receive a constraint-specific error, never an implicit trait or value lookup. User-defined and imported constraint identities remain a separate future design.
 
-Keep authored required contracts, resolved callable effects and discharged evidence distinct. A declaration or assumed initial state is not proof. A compact finite set and source spans suffice for current requirements. Consume existing fast-use, escaping-error, trap and eventual suspension facts through the existing summary convergence. Do not store another summary or add general effect parameters, a registry of executable proof hooks, a new solver or a new fingerprint domain. Declaration-only requirements belong to signature/trait metadata, with method/statement verification consuming the existing semantic owners. Retain canonical constraint identities and declared nested requirements across interfaces, re-exports, generic materialisation and compatible invocation. Do not send donor-local IDs or spans as semantic identity.
+Keep authored contracts, structural selections and proved execution guarantees distinct. Signature and trait metadata retain declared requirements, including nested callback requirements across interfaces and re-exports. The requesting AST owns selected method obligations and their diagnostic sites. The verifier checks them with the existing fast-use, escaping-error, trap and suspension summaries after convergence. A declaration or provisional summary is not proof. This adds no separate summary, solver, executable proof-hook registry or fingerprint domain. Donor-local IDs and spans are not semantic identity.
 
 Public contracts that differ in required guarantees must not compare equal. Use existing canonical interface comparison and fingerprint owners, including resolved effect summaries when they change. For a given executable, optional proofs and profile-specific optimisation cannot change accepted constraints or erase required evidence. A trusted foreign implementation supplies closed per-callable facts, not blanket trust. A missing or provisional fact never proves an absence.
 
@@ -221,15 +221,7 @@ grammar or reserving additional names. Keep the builtin vocabulary small
 and review its stability before beta. Package specifications would supply
 properties to prove, never authority to approve their own evidence.
 
-The immediate migration keeps its closed builtin set and existing mandatory
-proof owners. It needs no solver, extension registry, general proof IR,
-proof-only package resolution or placeholder syntax. Separate required
-contracts from validated evidence and underlying execution facts as in
-section 5. The separate checked-proof-budget research changes proof effort,
-not source semantics, and is not a constraint of its own.
-
-## 8. Delivery and authority handoff
-
-Constraint contracts and structured comments are delivered. The roadmap owns the order of the remaining work.
-
-The implementation plans own code changes, migration evidence and deletion. The canonical references and architecture owners hold each delivered rule. Change supported examples and progress only with actual delivery. This document owns the undelivered parts until their own work lands. The separate proof draft owns the pending research. Do not maintain a second permanent grammar or promote the research syntax into accepted source examples.
+The builtin constraints keep their closed vocabulary and existing verifier.
+They need no general proof IR or proof-only package resolution. The separate
+checked-proof-budget research concerns proof effort, not source semantics, and
+is not a constraint of its own.

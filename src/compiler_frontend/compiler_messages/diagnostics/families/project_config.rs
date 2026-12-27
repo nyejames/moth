@@ -511,8 +511,7 @@ unit_code! {
         DuplicateKey = 5,
         FunctionUnsupported = 6,
         TraitDeclarationUnsupported = 7,
-        TraitConformanceUnsupported = 8,
-        TraitIncompatibilityUnsupported = 9,
+        // Codes 8 and 9 belonged to the retired trait relationship grammar.
         NamedTypeUnsupported = 10,
         MutableBindingUnsupported = 11,
         PlainBindingUnsupported = 12,
@@ -600,10 +599,6 @@ impl InvalidConfigCode {
             InvalidConfigReason::DuplicateKey => Self::DuplicateKey,
             InvalidConfigReason::FunctionUnsupported => Self::FunctionUnsupported,
             InvalidConfigReason::TraitDeclarationUnsupported => Self::TraitDeclarationUnsupported,
-            InvalidConfigReason::TraitConformanceUnsupported => Self::TraitConformanceUnsupported,
-            InvalidConfigReason::TraitIncompatibilityUnsupported => {
-                Self::TraitIncompatibilityUnsupported
-            }
             InvalidConfigReason::NamedTypeUnsupported => Self::NamedTypeUnsupported,
             InvalidConfigReason::MutableBindingUnsupported => Self::MutableBindingUnsupported,
             InvalidConfigReason::PlainBindingUnsupported => Self::PlainBindingUnsupported,
@@ -1226,12 +1221,6 @@ pub(crate) fn decode_invalid_config(
         InvalidConfigCode::FunctionUnsupported => InvalidConfigReason::FunctionUnsupported,
         InvalidConfigCode::TraitDeclarationUnsupported => {
             InvalidConfigReason::TraitDeclarationUnsupported
-        }
-        InvalidConfigCode::TraitConformanceUnsupported => {
-            InvalidConfigReason::TraitConformanceUnsupported
-        }
-        InvalidConfigCode::TraitIncompatibilityUnsupported => {
-            InvalidConfigReason::TraitIncompatibilityUnsupported
         }
         InvalidConfigCode::NamedTypeUnsupported => InvalidConfigReason::NamedTypeUnsupported,
         InvalidConfigCode::MutableBindingUnsupported => {

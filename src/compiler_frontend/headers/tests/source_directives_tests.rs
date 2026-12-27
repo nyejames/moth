@@ -874,18 +874,28 @@ $export\ntyped #I32 = 2\n";
 }
 
 #[test]
-fn export_modifier_rejects_conformance_and_incompatibility() {
-    let cases = [
-        "DISPLAY = {\n    show {This -> String}\n}\n\nBox = ( x I32 )\n\n$export\nBox must DISPLAY\n",
-        "DISPLAY = {\n    show {This -> String}\n}\n\nOTHER = {\n    other {This -> String}\n}\n\nBox = ( x I32 )\n\n$export\nDISPLAY must not OTHER\n",
-    ];
-
-    for source in cases {
-        let errors = expect_header_error(
-            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
-            "conformances and incompatibilities are not exportable declarations",
+fn an_export_prefix_does_not_mask_retired_trait_syntax() {
+    for (source, reason) in [
+        (
+            "$export\nBox must DISPLAY\n",
+            "invalid_declaration.removed_trait_claim",
+        ),
+        (
+            "$export @forms\nDISPLAY must not OTHER\n",
+            "invalid_declaration.removed_trait_exclusion",
+        ),
+    ] {
+        let errors = export_route_diagnostics(source);
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("removed syntax diagnostic");
+        assert_eq!(diagnostic.reason_key(), Some(reason), "{source}");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "must", 0)),
+            "{source}"
         );
-        assert_directive_reason(&errors, InvalidTemplateDirectiveCode::WrongTarget);
     }
 }
 
@@ -1541,15 +1551,6 @@ fn routed_export_keeps_existing_target_eligibility() {
         Some(source_span_for(receiver_method, "value", 0)),
         "the receiver declaration owns the rejection span"
     );
-
-    let conformance = "DISPLAY = {\n    show {This -> String}\n}\n\nBox = ( x I32 )\n\n$export @forms\nBox must DISPLAY\n";
-    let diagnostics = export_route_diagnostics(conformance);
-    let diagnostic =
-        assert_directive_reason(&diagnostics, InvalidTemplateDirectiveCode::WrongTarget);
-    assert_eq!(
-        diagnostic_primary_span(diagnostic),
-        Some(source_span_for(conformance, "$export", 0))
-    );
 }
 
 #[test]
@@ -1604,7 +1605,7 @@ enum InvalidDependencyCode {
 
 #[test]
 fn region_rejects_declaration_headers() {
-    for declaration in ["run {:}", "Shape = (value I32)", "DISPLAY = {}"] {
+    for declaration in ["run {:}", "Shape = (value I32)", "DISPLAY = {value I32}"] {
         let source = format!("$region scratch\n{declaration}\n");
         let errors = expect_header_error(
             parse_single_file_headers_with_entry(&source, "src/@entry.moth", "src/@entry.moth"),

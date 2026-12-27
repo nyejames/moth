@@ -1,0 +1,20 @@
+GET_TEXT = {
+    get {This -> String},
+}
+
+Box type Item = (value Item)
+
+get type Item {this Box of Item -> Item:
+    return this.value
+}
+
+read_text type Item is GET_TEXT {item Item -> String:
+    return item.get()
+}
+
+valid = read_text(Box("accepted"))
+boxed Box of I32 = Box(17)
+text = read_text(boxed)
+
+$runtime
+[:[text]]

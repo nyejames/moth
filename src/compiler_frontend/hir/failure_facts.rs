@@ -24,7 +24,8 @@ use crate::compiler_frontend::traits::evidence::environment::InfallibleCastEvide
 pub(crate) struct HirFunctionFailureFacts {
     pub(crate) span: Option<SourceSpan>,
     pub(crate) boundary: HirBuiltinFailureBoundary,
-    /// Source evidence promises no escaping failure, independently of ordinary private inference.
+    /// An exact emitted conversion signature promises no escaping failure, including for a
+    /// private method whose ordinary signature would otherwise permit inference.
     pub(crate) infallible_cast_evidence: Option<InfallibleCastEvidenceContract>,
     /// Temporary reachability terms over exact call targets, consumed at failure convergence.
     pub(crate) predicates: Vec<PredicateNode<CallTarget>>,

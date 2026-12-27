@@ -1,0 +1,21 @@
+$export
+Box type Item = (payload Item, label String)
+
+relabel type Item {
+    this Box of Item, replacement String -> Box of Item
+:
+    updated Box of Item = Box(this.payload, replacement)
+    return updated
+}
+
+$export
+Envelope type Item = (contents Box of Item)
+
+$export
+make_delivery type Item {
+    value Item, old_label String -> Envelope of Item
+:
+    boxed Box of Item = Box(value, old_label)
+    wrapped Envelope of Item = Envelope(boxed)
+    return wrapped
+}

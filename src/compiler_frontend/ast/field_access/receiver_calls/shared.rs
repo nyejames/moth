@@ -26,16 +26,18 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitReceiverRequirement,
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitMethodRequirement,
+    TraitReceiverRequirement,
 };
 use crate::compiler_frontend::traits::evidence::TraitEvidenceDefinition;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::FxHashMap;
-pub(super) struct TraitSurfaceReceiverMethod {
+pub(in crate::compiler_frontend::ast::field_access) struct TraitSurfaceReceiverMethod {
     pub(super) method_path: PathId,
     pub(super) signature: FunctionSignature,
     pub(super) receiver_mutable: bool,
@@ -112,7 +114,7 @@ pub(in crate::compiler_frontend::ast::field_access) fn recover_pending_producer(
     )?)
 }
 
-pub(super) fn requirement_receiver_is_mutable(requirement: &ResolvedTraitRequirement) -> bool {
+pub(super) fn requirement_receiver_is_mutable(requirement: &TraitMethodRequirement) -> bool {
     matches!(
         requirement.receiver,
         TraitReceiverRequirement::Mutable { .. }
@@ -127,13 +129,13 @@ pub(super) fn method_path_from_evidence(
         .requirements
         .iter()
         .find(|requirement_evidence| requirement_evidence.requirement_id == requirement.id)
-        .map(|requirement_evidence| requirement_evidence.method_path)
+        .and_then(|mapping| mapping.member.source_path())
 }
 
 pub(super) fn signature_from_trait_requirement(
     method_path: &PathId,
     trait_definition: &ResolvedTraitDefinition,
-    requirement: &ResolvedTraitRequirement,
+    (requirement, requirement_span): (&TraitMethodRequirement, Option<SourceSpan>),
     receiver_type_id: TypeId,
     type_environment: &mut TypeEnvironment,
     string_table: &mut StringTable,
@@ -166,7 +168,7 @@ pub(super) fn signature_from_trait_requirement(
         value_mode: receiver_mode,
         default: None,
         // The receiver has no authored name, so point at the requirement.
-        binding_span: requirement.span,
+        binding_span: requirement_span,
         callback: None,
     });
     parameters.extend(requirement.parameters.iter().cloned());

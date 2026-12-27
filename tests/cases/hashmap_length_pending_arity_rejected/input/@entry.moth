@@ -1,0 +1,9 @@
+entries {key U64 -> [U64 -> String]:
+    return [key -> "saved"]
+}
+
+key = 7
+count = entries(key).length(key)
+
+$runtime
+[:[count]]

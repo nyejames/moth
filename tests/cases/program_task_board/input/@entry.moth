@@ -9,7 +9,6 @@ Status = (:
 
 Task = (title String, status Status = Status::Waiting)
 
-Task must DESCRIBED
 
 describe {this Task -> String:
     return if this.status {

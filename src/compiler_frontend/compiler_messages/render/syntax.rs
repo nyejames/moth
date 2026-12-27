@@ -252,6 +252,9 @@ pub(crate) fn invalid_type_annotation_message(
         InvalidTypeAnnotationReason::TraitThisMustBeDirect => {
             "`This` must be used directly in trait requirements. Composed forms such as `This?`, `[This]`, and `This of T` are deferred.".to_string()
         }
+        InvalidTypeAnnotationReason::TraitThisInField => {
+            "A trait field requirement needs a concrete type, not `This`.".to_string()
+        }
         InvalidTypeAnnotationReason::AsNotValidHere => {
             "`as` is not valid here. It is only supported in type aliases, dependency clauses, and choice payload patterns.".to_string()
         }

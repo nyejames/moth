@@ -371,7 +371,7 @@ pub(super) fn validate_const_body_expressions(
         }
         view.visit_children(|child| roots.push((child.id(), in_tir)));
         if let ExpressionOperationView::ValueBlock(ValueBlock::Catch(block)) = view.operation()
-            && let FallibleHandling::Handler { error, body } = &block.handler
+            && let FallibleHandling::Handler { error, body, .. } = &block.handler
         {
             // The handler contract introduces the error binding; no body statement declares it.
             if let Some(binding) = error {

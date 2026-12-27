@@ -1,0 +1,8 @@
+@contract read_value
+@inventory count_box
+
+parcel = count_box(17)
+text = read_value(parcel)
+
+$runtime
+[:[text]]

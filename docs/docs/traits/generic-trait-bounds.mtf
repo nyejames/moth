@@ -20,7 +20,8 @@ The limit applies to every concrete instance.
 `Textual` names a reusable generic. `DISPLAY_TEXT` is its sole limit.
 The limit belongs to that declaration and applies wherever a function or
 Custom Type uses `Textual`. To require several methods, put the requirements
-in one trait. Trait lists, `and`, `or` and `where` cannot combine limits.
+in one trait. A reusable declaration doesn't combine limits with a list,
+`and`, `or` or `where`.
 
 `Item = {}` admits every eligible argument and promises no members.
 A closed numeric family such as `NUMERIC` is a separate kind of limit.
@@ -52,15 +53,21 @@ different types or the same type twice. Repeating `Textual` in
 
 ### Forwarding a limit
 
-A body can pass its parameter to a weaker limit if the declared members
-and guarantees already suffice. A trait requiring `display` and a `caption`
-field implies `DISPLAY_TEXT`. The reverse fails even when every caller
-currently supplies a caption. Compare both sides with the same `This`.
-The two traits keep their own names and identities.
+A body can pass its parameter to a weaker limit if one declared limit
+already promises every required member and guarantee. A trait requiring
+`display` and a `caption` field implies `DISPLAY_TEXT`. The reverse fails
+even when every caller currently supplies a caption. When a declaration-local
+Alpha parameter has several `and` bounds, Moth checks each bound but cannot
+pool their members to prove a forwarded limit.
 
-A method signature alone cannot prove a builtin conversion guarantee.
-A builtin conversion also gives no ordinary receiver method. Use the
-core limit when the body needs a cast.
+Moth compares the requirements with the same `This` without merging their
+trait identities. Method parameter names can differ. A named call keeps the
+names of the requirement selected in the body, even after forwarding.
+
+A core conversion is a separate obligation. An ordinary `to_string`
+requirement cannot prove `CASTABLE_TO_STRING`, and the core limit cannot
+prove that `item.to_string()` is callable. Use the core limit and an
+explicit cast when the body needs conversion.
 
 ### Evidence travels with values @#evidence-travels-with-values
 

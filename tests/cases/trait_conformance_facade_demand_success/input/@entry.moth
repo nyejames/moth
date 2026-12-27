@@ -1,0 +1,5 @@
+@sub Label, show
+
+value = Label("module facade")
+$runtime
+[:[show(value)]]

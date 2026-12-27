@@ -1,0 +1,16 @@
+DISPLAY_TEXT = {
+    display {This -> String},
+}
+
+Plain = (text String)
+
+display {this Plain -> I32:
+    return this.text.length()
+}
+
+Box type T is DISPLAY_TEXT = (value T)
+
+valid = Plain("still a valid type")
+assert(valid.display() is 18)
+
+bad Box of Plain = Box(valid)

@@ -5,3 +5,10 @@ diagnostic_codes = ["MOTH-RULE-0041"]
 message_contains = [
     "Source-authored receiver methods must be declared in the same file",
 ]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0041"
+reason = "invalid_receiver_declaration.nonlocal_source_type"
+path = "input/@entry.moth"
+line = 4
+count = 1

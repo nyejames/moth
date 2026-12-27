@@ -1,0 +1,7 @@
+$export
+Wrapper type Payload = (item Payload)
+
+$export
+wrap type Payload {input Payload -> Wrapper of Payload:
+    return Wrapper(input)
+}

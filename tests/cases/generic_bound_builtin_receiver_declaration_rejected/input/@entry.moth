@@ -1,0 +1,16 @@
+HAS_LENGTH = {
+    length {This -> I32},
+}
+
+display {this String -> String:
+    return this
+}
+
+Box type T is HAS_LENGTH = (
+    value T,
+)
+
+boxed Box of String = Box("builtin length")
+
+$runtime
+[:[boxed.value.length()]]

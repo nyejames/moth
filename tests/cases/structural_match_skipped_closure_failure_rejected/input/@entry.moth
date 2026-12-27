@@ -1,0 +1,15 @@
+Broken = (detail String)
+Status = (: Ready, Busy)
+
+choose {make {-> I32, Broken!} -> I32, Broken!:
+    return make()!
+}
+
+dormant type T {item T, status Status, left I32, right I32 -> I32, Broken!:
+    if status {
+        case Ready if false:
+            return choose({: return left + right})!
+        else:
+            return left
+    }
+}

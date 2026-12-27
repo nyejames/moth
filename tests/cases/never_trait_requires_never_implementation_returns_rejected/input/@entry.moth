@@ -10,4 +10,10 @@ stop {this Thing  -> I32:
     return this.value
 }
 
-Thing must STOPPABLE
+terminate type T is STOPPABLE {
+    value T -> !
+:
+    value.stop()
+}
+
+terminate(Thing(1))

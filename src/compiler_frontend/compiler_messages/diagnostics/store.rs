@@ -8,9 +8,7 @@
 use super::extras::{DiagnosticExtraRecord, ExtraDataKind};
 use super::facts::FactReader;
 use super::foreign::{ForeignSiteRecord, SiteRef};
-use super::labels::{
-    DurableLabel, DurableLabelMessage, GenericSubstitutionRecord, SecondaryDiagnosticLabel,
-};
+use super::labels::{DurableLabel, DurableLabelMessage, LabelTypeRecord, SecondaryDiagnosticLabel};
 use super::record::{DiagnosticCode, DiagnosticRecord, SeverityOverride};
 use super::resource::DiagnosticLimits;
 use crate::compiler_frontend::compiler_messages::DiagnosticCapacityResource;
@@ -31,7 +29,8 @@ pub(super) struct DiagnosticStore {
     /// Two-word rows for labels whose code carries data: a string, a type display, a substitution run or an origin.
     pub(super) label_data: Vec<[u32; 2]>,
     pub(super) string_ids: Vec<StringId>,
-    pub(super) substitutions: Vec<GenericSubstitutionRecord>,
+    /// Variable label type lists share this arena and its substitution budget.
+    pub(super) substitutions: Vec<LabelTypeRecord>,
     pub(super) foreign_sites: Vec<ForeignSiteRecord>,
     pub(super) limits: DiagnosticLimits,
     /// The resource whose ceiling latched the store. Once set, every later compaction is rejected.
@@ -90,7 +89,7 @@ impl DiagnosticStore {
             substitution_capacity_bytes: self
                 .substitutions
                 .capacity()
-                .saturating_mul(std::mem::size_of::<GenericSubstitutionRecord>()),
+                .saturating_mul(std::mem::size_of::<LabelTypeRecord>()),
             foreign_site_rows: self.foreign_sites.len(),
             foreign_site_capacity_bytes: self
                 .foreign_sites

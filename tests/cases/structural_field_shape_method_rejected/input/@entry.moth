@@ -1,0 +1,8 @@
+@facade read_label
+@labels make_label
+
+label = make_label("Emmy")
+text = read_label(label)
+
+$runtime
+[:[text]]

@@ -1,0 +1,36 @@
+$export
+SET_ENTRY = {
+    set {~This, position I32, amount I32 -> Error!},
+}
+
+record {
+    trace ~String, event Char, result I32 -> I32
+:
+    ~trace.push(event)
+    return result
+}
+
+select_amount {
+    round U64, amount I32 -> I32
+:
+    if round is 1 {
+        return amount
+    }
+    return 0
+}
+
+$export
+set_positional type Store is SET_ENTRY {
+    target ~Store, position I32, amount I32 -> Error!
+:
+    ~target.set(position, amount)!
+}
+
+$export
+set_reordered type Store is SET_ENTRY {
+    target ~Store, trace ~String, position I32, amount I32 -> Error!
+:
+    -- The nested argument keeps its unannotated round pending. Routing must not reorder the effects.
+    round = 1
+    ~target.set(amount = record(~trace, 'A', select_amount(round, amount)), position = record(~trace, 'P', position))!
+}

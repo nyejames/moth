@@ -1459,7 +1459,7 @@ relay type T {value T, a ~Holder, b ~Holder, decoy OtherHolder :
     let summary = &report.analysis.public_call_summaries[&method];
     assert!(summary.return_alias.facts().is_some());
     let mut preparation = declaring
-        .detach(&ast.const_values, &[], &[], resources, &paths)
+        .detach(&ast.const_values, &[], resources, &paths)
         .unwrap();
     preparation.update_callable_summary(&method_path, summary, Some(descriptor));
 

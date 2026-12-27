@@ -147,7 +147,9 @@ Each named declaration creates a distinct type:
     Position = (x I32, y I32)
 ]
 
-`Point` and `Position` remain incompatible despite identical fields.
+`Point` and `Position` remain incompatible despite identical fields. Both
+can meet the same @../traits/#conformance (trait requirements) without
+becoming interchangeable in assignments or calls to a concrete parameter.
 Variants belong to their enclosing type and have no separate type identity,
 subtype relationship or method namespace.
 `Marker = ()` is an ordinary empty nominal type.

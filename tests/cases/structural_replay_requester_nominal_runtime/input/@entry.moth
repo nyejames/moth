@@ -1,0 +1,13 @@
+@provider wrap
+
+READS = { read {must NOT_FAIL, This -> I32}, }
+Meter = (amount I32)
+read {this Meter -> I32:
+    return this.amount
+}
+Inspection type Subject is READS = (subject Subject)
+
+inspected Inspection of Meter = Inspection(Meter(31))
+wrapped = wrap(inspected)
+$runtime
+[:reading=[wrapped.item.subject.read()]]

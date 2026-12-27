@@ -9,8 +9,6 @@ use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
-use crate::compiler_frontend::traits::ids::TraitEvidenceId;
-
 /// Classification of an expression's compile-time foldability.
 ///
 /// WHAT: distinguishes scalar literals, composite aggregates, template shapes, and
@@ -60,22 +58,13 @@ pub(crate) enum ResolvedCastEvidence {
     /// Compiler-owned builtin policy identified by its stable policy id.
     Builtin { policy: BuiltinCastPolicyId },
 
-    /// User-defined same-file nominal evidence with the selected method path.
-    UserDefined {
-        evidence_id: TraitEvidenceId,
-        method_path: PathId,
-    },
+    /// Concrete receiver method selected for a named Custom Type.
+    UserDefined { method_path: PathId },
 
     /// Validation-only evidence supplied by a declaration-site generic bound.
     ///
-    /// WHAT: proves a cast from an unresolved generic parameter to a builtin
-    ///      target using the parameter's `type T is CASTABLE_TO_*` bound.
-    /// WHY: generic function bodies are validated once before any concrete
-    ///      instance exists, so there is no builtin or canonical evidence yet.
-    ///      Concrete instance emission reparses the same body with substitutions
-    ///      and selects real builtin or user-defined evidence; this marker is
-    ///      discarded with the validation-only AST nodes and must never reach
-    ///      HIR or backend lowering.
+    /// The concrete body replays the bound using the request's intrinsic policy or installed
+    /// callable. This marker is discarded with the validation AST and never reaches HIR.
     GenericBound,
 }
 
@@ -130,6 +119,8 @@ pub enum FallibleHandling {
 
     /// A `catch` block with an optional error binding and handler body.
     Handler {
+        /// The authored handler scope links executable demands to this handler's CFG entry.
+        scope: Option<PathId>,
         /// Optional name and path binding for the caught error value.
         error: Option<CatchErrorBinding>,
 

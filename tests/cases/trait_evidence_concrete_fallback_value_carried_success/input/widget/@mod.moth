@@ -4,9 +4,6 @@ $export
 @impl Label
 
 $export
-@traits DISPLAY_TEXT
-
-$export
 PublicLabel as Label
 
 $export

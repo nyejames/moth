@@ -4,6 +4,7 @@ use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::style_directives::{PrefixAnnotationKind, SourceDirectiveOperand};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
+use crate::compiler_frontend::traits::syntax::TraitRequirementSyntaxKind;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 #[test]
@@ -854,16 +855,13 @@ fn const_template_and_config_spans_rebind_before_whole_file_freeze() {
 fn trait_shell_spans_retain_original_ranges_after_remapping_and_rebinding() {
     let trait_name = format!("DISPLAYABLE_{}", "X".repeat(1100));
     let requirement_name = format!("render_{}", "x".repeat(1100));
-    let target_name = format!("Target{}", "X".repeat(1100));
-    let incompatible_name = format!("INCOMPATIBLE_{}", "Y".repeat(1100));
+    let field_type_name = format!("Field{}", "X".repeat(1100));
     let source = format!(
         "-- é🦋\n\
 {trait_name} = {{\n\
-    {requirement_name} {{This -> String}}\n\
-}}\n\
-{target_name} must {trait_name}, SERIALIZABLE\n\
-{trait_name} must not {incompatible_name}, OTHER_TRAIT\n\
-Generic of A must {trait_name}\n"
+    {requirement_name} {{This -> String}},\n\
+    value {field_type_name}\n\
+}}\n"
     );
     let canonical = PathBuf::from("trait-spans.moth");
     let mut strings = StringTable::new();
@@ -906,74 +904,45 @@ Generic of A must {trait_name}\n"
     let snapshot = |prepared: &FileFrontendPrepareOutput,
                     table: &StringTable,
                     path_fork: &PathInternerFork| {
-        let mut anchors = Vec::new();
-        let mut generated_header_names = Vec::new();
-        let mut header_counts = [0usize; 4];
+        let (header, declaration) = prepared
+            .headers
+            .iter()
+            .find_map(|header| match &header.kind {
+                HeaderKind::Trait { declaration } => Some((header, declaration)),
+                _ => None,
+            })
+            .expect("retained trait declaration");
+        let [method, field] = declaration.requirements.as_slice() else {
+            panic!("expected a method and field requirement");
+        };
+        let signature = method.method().expect("method requirement");
+        let receiver = &signature.parameters[0];
+        let TraitRequirementSyntaxKind::Field(ParsedTypeRef::Named { name, span, .. }) =
+            &field.kind
+        else {
+            panic!("expected a field with a named type");
+        };
+
+        let anchors = [
+            (declaration.span, table.resolve(declaration.name).to_owned()),
+            (method.span, table.resolve(method.name).to_owned()),
+            (
+                receiver.span.expect("authored receiver span"),
+                "This".to_owned(),
+            ),
+            (field.span, table.resolve(field.name).to_owned()),
+            (
+                span.expect("authored field type span"),
+                table.resolve(*name).to_owned(),
+            ),
+        ];
         let mut path_scratch = Vec::new();
-        for header in &prepared.headers {
-            match &header.kind {
-                HeaderKind::Trait { declaration } => {
-                    header_counts[0] += 1;
-                    anchors.push((declaration.span, table.resolve(declaration.name).to_owned()));
-                    let requirement = declaration.requirements.first().expect("trait requirement");
-                    anchors.push((requirement.span, table.resolve(requirement.name).to_owned()));
-                }
-                HeaderKind::TraitConformance { conformance } => {
-                    match conformance.target.kind {
-                        ConformanceTargetKind::Named => {
-                            header_counts[1] += 1;
-                        }
-                        ConformanceTargetKind::SpecializedGenericInstance => {
-                            header_counts[3] += 1;
-                        }
-                    }
-                    generated_header_names.push(path_fork.render_portable(
-                        header.declaration_path,
-                        table,
-                        &mut path_scratch,
-                    ));
-                    anchors.push((
-                        conformance.target.span,
-                        table.resolve(conformance.target.name).to_owned(),
-                    ));
-                    for trait_ref in &conformance.traits {
-                        anchors.push((trait_ref.span, table.resolve(trait_ref.name).to_owned()));
-                    }
-                }
-                HeaderKind::TraitIncompatibility { incompatibility } => {
-                    header_counts[2] += 1;
-                    generated_header_names.push(path_fork.render_portable(
-                        header.declaration_path,
-                        table,
-                        &mut path_scratch,
-                    ));
-                    anchors.push((
-                        incompatibility.subject.span,
-                        table.resolve(incompatibility.subject.name).to_owned(),
-                    ));
-                    for trait_ref in &incompatibility.incompatible_traits {
-                        anchors.push((trait_ref.span, table.resolve(trait_ref.name).to_owned()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        (anchors, generated_header_names, header_counts)
+        let paths = [header.declaration_path, receiver.id]
+            .map(|path| path_fork.render_portable(path, table, &mut path_scratch));
+        (anchors, paths)
     };
 
-    let (original_anchors, original_header_names, original_header_counts) =
-        snapshot(&prepared, &strings, &path_fork);
-    assert_eq!(original_header_counts, [1, 1, 1, 1]);
-    assert_eq!(
-        original_anchors.len(),
-        10,
-        "all trait shell anchors are captured"
-    );
-    assert_eq!(
-        spans.len(),
-        7,
-        "only the seven long authored identifier tokens should need extended rows"
-    );
+    let (original_anchors, original_paths) = snapshot(&prepared, &strings, &path_fork);
 
     let mut merged = StringTable::new();
     let mut remapped_path_fork = PathInternerFork::empty();
@@ -1027,11 +996,8 @@ Generic of A must {trait_name}\n"
         &source[range.start() as usize..range.end() as usize]
     };
 
-    let (rebound_anchors, rebound_header_names, rebound_header_counts) =
-        snapshot(&prepared, &merged, &remapped_path_fork);
-    assert_eq!(rebound_header_counts, original_header_counts);
-    assert_eq!(rebound_header_names, original_header_names);
-    assert_eq!(rebound_anchors.len(), original_anchors.len());
+    let (rebound_anchors, rebound_paths) = snapshot(&prepared, &merged, &remapped_path_fork);
+    assert_eq!(rebound_paths, original_paths);
     for ((original_span, expected_text), (rebound_span, rebound_text)) in
         original_anchors.iter().zip(rebound_anchors.iter())
     {

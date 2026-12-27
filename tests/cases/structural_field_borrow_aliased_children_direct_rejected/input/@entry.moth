@@ -1,0 +1,17 @@
+Counter = (total I32)
+Pair = (left Counter, right Counter)
+
+right_view {
+    pair Pair -> Counter
+:
+    return pair.right
+}
+
+child = Counter(1)
+shared = Pair(child, child)
+pair ~= copy shared
+view = right_view(pair)
+~pair.left.total = 9
+
+$runtime
+[:[view.total]]

@@ -56,7 +56,8 @@ between those spellings requires no cast.
 - `Bool -> String` and `Char -> String` are infallible.
 - `String -> Error` creates an error message with code `0`. `Error -> String` returns only the message. Both are infallible.
 
-Same-type casts are invalid. No cast acts as an identity conversion.
+Same-type casts are invalid, including casts between transparent aliases
+of the same type. No cast acts as an identity conversion.
 
 No other source-target pair follows from this list. In particular, `Dec` and
 binary floats have no implicit mixing or direct cast pair.

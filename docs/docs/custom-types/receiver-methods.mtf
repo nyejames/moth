@@ -78,8 +78,9 @@ of the type, including fields in inactive variants. Different variants can
 reuse a payload field name. A callback field remains a field and does not
 become a receiver method by spelling.
 
-Moth checks the available methods against a trait at the point of use.
-The type and the trait can come from different packages.
+Moth checks available runtime methods against a trait at the point of use.
+The type and trait can come from different packages. A matching trait
+neither adds a method nor changes how an existing one is called.
 See @../traits/#conformance (Conformance).
 
 Private methods can propagate implicit failure within their module.

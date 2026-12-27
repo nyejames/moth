@@ -9,11 +9,17 @@
 use crate::compiler_frontend::compiler_messages::InvalidConstraintUseReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::invalid_constraint_use;
-use crate::compiler_frontend::source::{SourceId, SourceSpan, SourceSpanCover};
+use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
+use crate::compiler_frontend::source::{
+    FrozenIdentityHandle, SourceId, SourceSpan, SourceSpanCover,
+};
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 
 /// One guarantee the compiler can be asked to verify.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[allow(
     clippy::enum_variant_names,
     reason = "each variant mirrors its authored NOT_ spelling"
@@ -243,12 +249,14 @@ impl RequiredConstraints {
 /// What makes one boundary require a constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConstraintOrigin {
-    /// The boundary states the constraint itself. A conformance may require it too.
-    Authored { required_by_trait: bool },
+    /// The boundary states the constraint itself.
+    Authored,
     /// A conformance selected this method for a requirement that states the constraint.
     ///
     /// `trait_span` is the trait's own `must`, absent when another module declares the trait.
     Conformance { trait_span: Option<SourceSpan> },
+    /// A selected implementation also states this requirement on its own head.
+    AuthoredAndRequired { trait_span: Option<SourceSpan> },
     /// The closure is passed to a callback parameter that states the constraint.
     ///
     /// `parameter_span` is that parameter's own `must`. It is absent when another module declares
@@ -258,29 +266,57 @@ pub(crate) enum ConstraintOrigin {
 
 /// Where and why one boundary requires one constraint, as read from its obligations.
 ///
-/// `span` covers the authored `must NAME`, the trait name in the conformance
-/// or the closure's opening brace.
+/// `span` covers the authored `must NAME`, the bound demand or the closure's opening brace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConstraintSite {
     pub(crate) span: SourceSpan,
     pub(crate) origin: ConstraintOrigin,
 }
 
-/// Every constraint one verified boundary must prove.
-///
-/// WHAT: one site per constraint, the constraints that a conformance or callback parameter imposes
-///       with its own `must` spans, and the authored constraints that a conformance requires as well.
-/// WHY: only the records that verification reads can hold an imposed one, so authored syntax stays
-///      at one span per constraint. Removing an authored constraint that a trait also requires
-///      doesn't lift the guarantee, so the diagnostic has to know.
+/// A selected method obligation. Declaration-site and unconditional nominal applications
+/// have no executable consumer; other demands must survive handler and closure pruning.
+pub(crate) struct SelectedMethodConstraint<
+    Generic = GeneratedFunctionIdentity,
+    Consumer = GeneratedFunctionIdentity,
+> {
+    pub(crate) method: SelectedMethod<Generic>,
+    pub(crate) consumer: Option<SelectedMethodConsumer<Consumer>>,
+    /// None denotes an infallible conversion, discharged by failure convergence rather
+    /// than the stronger NOT_FAIL rule (which also forbids explicit assertion traps).
+    pub(crate) constraint: Option<ExecutionConstraint>,
+    pub(crate) site: ConstraintSite,
+    pub(crate) trait_source_owner: Option<FrozenIdentityHandle>,
+    pub(crate) imported_method_site: Option<(SourceSpan, FrozenIdentityHandle)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SelectedMethodConsumer<Generic> {
+    Generated(Generic),
+    CatchHandler(PathId),
+}
+
+pub(crate) enum SelectedMethod<Generic> {
+    Source(SourceFunctionTarget),
+    Generic(Generic),
+    /// A public builtin operation with an escaping error cannot supply NOT_FAIL.
+    FallibleBuiltin(StringId),
+}
+
+/// The AST owns requester-local receiver handles. Local template origins are assigned during
+/// materialisation preparation; imported ones already carry their origin.
+pub(crate) struct AstGenericMethodSelection {
+    pub(crate) path: PathId,
+
+    pub(crate) receiver: TypeId,
+}
+
+/// Authored boundaries and callback guarantees. Structural demands are separate
+/// sites so one method can be selected by several independent consumers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConstraintObligations {
     sites: RequiredConstraints,
     imposed: ConstraintSet,
-    authored_and_required_by_trait: ConstraintSet,
     imposed_by: RequiredConstraints,
-    /// Whether `imposed` comes from a closure's callback parameter rather than from a conformance.
-    imposed_by_callback: bool,
 }
 
 impl From<RequiredConstraints> for ConstraintObligations {
@@ -293,21 +329,6 @@ impl From<RequiredConstraints> for ConstraintObligations {
 }
 
 impl ConstraintObligations {
-    /// Require `constraint` through a conformance, keeping the site of an earlier requirement.
-    pub(crate) fn require_from_conformance(
-        &mut self,
-        constraint: ExecutionConstraint,
-        conformance_span: SourceSpan,
-        trait_span: Option<SourceSpan>,
-    ) {
-        if self.sites.require(constraint, conformance_span).is_ok() {
-            self.imposed.insert(constraint);
-            *self.imposed_by.slot_mut(constraint) = trait_span;
-        } else if !self.imposed.contains(constraint) {
-            self.authored_and_required_by_trait.insert(constraint);
-        }
-    }
-
     /// The guarantees a closure owes: its own, its parameter's and never suspending.
     pub(crate) fn for_closure(
         authored: RequiredConstraints,
@@ -317,7 +338,7 @@ impl ConstraintObligations {
     ) -> Self {
         let mut owed = Self {
             sites: authored,
-            imposed_by_callback: true,
+
             ..Self::default()
         };
         required.insert(ExecutionConstraint::NotSuspend);
@@ -331,30 +352,14 @@ impl ConstraintObligations {
         owed
     }
 
-    /// Add the guarantees that conformances require of this method.
-    pub(crate) fn add_conformance_obligations(&mut self, owed: &Self) {
-        for constraint in owed.imposed.iter() {
-            if let Some(span) = owed.sites.span(constraint) {
-                self.require_from_conformance(constraint, span, owed.imposed_by.span(constraint));
-            }
-        }
-    }
-
     /// Where and why this boundary requires `constraint`, if it does.
     pub(crate) fn site(&self, constraint: ExecutionConstraint) -> Option<ConstraintSite> {
-        let imposed_by = self.imposed_by.span(constraint);
-        let origin = if !self.imposed.contains(constraint) {
-            ConstraintOrigin::Authored {
-                required_by_trait: self.authored_and_required_by_trait.contains(constraint),
-            }
-        } else if self.imposed_by_callback {
+        let origin = if self.imposed.contains(constraint) {
             ConstraintOrigin::Closure {
-                parameter_span: imposed_by,
+                parameter_span: self.imposed_by.span(constraint),
             }
         } else {
-            ConstraintOrigin::Conformance {
-                trait_span: imposed_by,
-            }
+            ConstraintOrigin::Authored
         };
         self.sites
             .span(constraint)

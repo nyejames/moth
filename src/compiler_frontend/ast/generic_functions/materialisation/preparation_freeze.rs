@@ -4,16 +4,16 @@ use super::artefact_emit::ModuleMaterialisationContext;
 use super::frozen_syntax::{SharedDonorIdentity, StableBodyCaptureFacts, StableBodySyntax};
 use super::nominal_blueprints::NominalMaterialisationBlueprint;
 use super::semantic_closure::{
-    StableBodyNames, StableLocalAlias, StableLocalConstant, StableSemanticClosure,
-    stable_body_symbol_names,
+    StableBodyNames, StableLocalAlias, StableLocalConstant, StableNominalClosure,
+    StableSemanticClosure, TemplateNominalRoots, stable_body_symbol_names,
 };
 use super::sidecar_build::bootstrap_call_summary_from_signature;
 use super::stable_types::{
     ConstFunctionArtefact, GenericTemplateArtefact, MaterialisationNominalSource,
-    StableCallableBinding, StableDeclarationBinding, StableFunctionParameter,
-    StableFunctionReturnContract, StableFunctionSignature, StableFunctionTarget,
-    StableGenericCallableContract, StableGenericParameter, StableNominalBinding,
-    StableParameterType, StableReceiverKey, StableReturns,
+    StableCallableBinding, StableConversionProbe, StableDeclarationBinding,
+    StableFunctionParameter, StableFunctionReturnContract, StableFunctionSignature,
+    StableFunctionTarget, StableGenericCallableContract, StableGenericParameter,
+    StableNominalBinding, StableParameterType, StableReceiverKey, StableReturns,
 };
 use super::visibility::{
     StableExternalSymbol, StableFileVisibility, StableNamespaceBinding, StableReceiverMethod,
@@ -64,22 +64,23 @@ use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_call_summary::typed::lane::OrderedDescriptor;
 use crate::compiler_frontend::public_interface::{
-    ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicEvidenceRecord, PublicReceiverMethodCategory, PublicSemanticInterface,
+    ConcreteCallSummaryRecord, PublicDeclarationRecord, PublicSemanticInterface,
+    reachable_receiver_summary_origins,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
     ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTraitId, OriginTypeCategory,
     OriginTypeId, StableModuleOriginIdentity,
 };
-use crate::compiler_frontend::source::FrozenIdentityHandle;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
+use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
-use crate::compiler_frontend::traits::ids::TraitId;
+use crate::compiler_frontend::traits::ids::{TraitEvidenceId, TraitId};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{OnceCell, RefCell};
@@ -92,6 +93,7 @@ pub(crate) struct ModuleMaterialisationCapture {
     donor_identity_cache: Rc<OnceCell<SharedDonorIdentity>>,
     /// Original declaring facts remain authoritative when generated builds retain nested bodies.
     inherited_stable_context: Option<ModuleMaterialisationContext>,
+    inherited_probe_surface: Option<Rc<ConversionProbeSurface>>,
     /// Requester-owned declaring modules remain separate from the generated body's provider.
     retained_declaring_contexts: Vec<Arc<ModuleMaterialisationContext>>,
     pub(crate) module_origin: Option<StableModuleOriginIdentity>,
@@ -142,14 +144,16 @@ pub(crate) struct ModuleMaterialisationPreparationBuilder {
 /// Detached generic inputs. No declaration, default expression or AST lookup owner survives here.
 #[derive(Clone)]
 pub(crate) struct ModuleMaterialisationPreparation {
+    pub(super) selected_members: FxHashMap<CanonicalEvidenceIdentity, TraitEvidenceId>,
     pub(super) stable_context: Arc<ModuleMaterialisationContext>,
     retained_declaring_contexts: Vec<Arc<ModuleMaterialisationContext>>,
     pub(super) callable_contracts: Box<[StableCallableBinding]>,
-    pub(super) generic_callable_contracts: Box<[StableGenericCallableContract]>,
+    pub(super) generic_callable_contracts: Rc<[StableGenericCallableContract]>,
+    pub(super) probe_surface: Option<Rc<ConversionProbeSurface>>,
     pub(super) nominal_bindings: Box<[StableNominalBinding]>,
     pub(crate) string_table: StringTable,
     pub(crate) frozen_identity_handle: FrozenIdentityHandle,
-    pub(crate) type_environment: TypeEnvironment,
+    pub(crate) type_environment: Rc<TypeEnvironment>,
     pub(crate) trait_environment: Rc<TraitEnvironment>,
     pub(crate) trait_evidence_environment: TraitEvidenceEnvironment,
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
@@ -162,6 +166,25 @@ pub(crate) struct ModuleMaterialisationPreparation {
     pub(crate) const_execution_meter: Rc<RefCell<ConstExecutionMeter>>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
+}
+
+/// An expression-free index into the requester's existing callable contracts. Nested
+/// replay can ask about the same private value without installing its receiver surface.
+pub(super) struct ConversionProbeSurface {
+    pub(super) methods: FxHashMap<CanonicalTypeIdentity, FxHashMap<StringId, ProbeCallable>>,
+    pub(super) generic_callable_contracts: Rc<[StableGenericCallableContract]>,
+    pub(super) types: Rc<TypeEnvironment>,
+    pub(super) traits: Rc<TraitEnvironment>,
+    pub(super) owner: FrozenIdentityHandle,
+    pub(super) parent: Option<Rc<ConversionProbeSurface>>,
+}
+
+pub(super) enum ProbeCallable {
+    Concrete {
+        path: PathId,
+        signature: Arc<StableFunctionSignature>,
+    },
+    Generic(usize),
 }
 
 /// Summary convergence mutates only stable facts after the executable AST has been released.
@@ -190,8 +213,11 @@ struct TemplateDeclarationSelection<'template> {
     referenced_names: FxHashSet<String>,
     selected_paths: FxHashSet<PathId>,
     declarations: Box<[StableDeclarationBinding]>,
+    unnamed_receiver_roots: Box<[OriginTypeId]>,
+    receiver_summary_origins: Box<[OriginFunctionId]>,
+    private_trait_roots: FxHashSet<CanonicalTraitIdentity>,
     member_calls: FxHashSet<String>,
-    /// Methods that only a bound selects, so no retained name reaches them.
+    /// Selected receiver methods not already captured by body names.
     bound_methods: Vec<PathId>,
     called_paths: FxHashSet<PathId>,
     local_declarations: Box<[PathId]>,
@@ -220,6 +246,9 @@ impl ModuleMaterialisationPreparationBuilder {
         &mut self,
         requester: &ModuleMaterialisationPreparation,
     ) {
+        self.context
+            .inherited_probe_surface
+            .clone_from(&requester.probe_surface);
         for context in
             std::iter::once(&requester.stable_context).chain(&requester.retained_declaring_contexts)
         {
@@ -247,7 +276,7 @@ impl ModuleMaterialisationPreparationBuilder {
         path_fork: &PathInternerFork,
     ) -> Result<ModuleMaterialisationPreparation, PreparedFailure> {
         Ok(self
-            .detach(const_values, &[], &[], resources, path_fork)?
+            .detach(const_values, &[], resources, path_fork)?
             .context)
     }
 
@@ -261,12 +290,11 @@ impl ModuleMaterialisationPreparationBuilder {
         self,
         const_values: &ConstValueStore,
         declarations: &[PublicDeclarationRecord],
-        evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
         self.context
-            .detach(const_values, declarations, evidence, resources, path_fork)
+            .detach(const_values, declarations, resources, path_fork)
     }
 
     pub(crate) fn install_concrete_executable_contracts(
@@ -364,6 +392,9 @@ impl ModuleMaterialisationPreparedBuilder {
     ) -> Result<Option<ModuleMaterialisationContext>, InfrastructureFailure> {
         // Public convergence replaces owned facts only. AST/default projection ended at detach.
         let context = Arc::make_mut(&mut self.context.stable_context);
+        if context.artefacts.is_empty() && context.const_functions.is_empty() {
+            return Ok(None);
+        }
         // The registry resolves one published const row per stable origin, so two retained bodies
         // must never share an exported origin. Unexported helper rows keep `origin: None` and stay
         // reachable only through closure edges.
@@ -402,57 +433,34 @@ impl ModuleMaterialisationPreparedBuilder {
         }
         declarations.sort_by(|left, right| left.origin.cmp(&right.origin));
         context.declaration_closure = declarations.into_boxed_slice();
-        let mut evidence_records = std::mem::take(&mut context.evidence).into_vec();
-        for public_interface in public_interfaces {
-            for evidence in &public_interface.reusable_evidence {
-                if let Some(existing) = evidence_records
-                    .iter_mut()
-                    .find(|existing| existing.identity == evidence.identity)
-                {
-                    *existing = evidence.clone();
-                } else {
-                    evidence_records.push(evidence.clone());
-                }
+        // Replace bootstrap contracts only for receivers reachable by at least one artefact.
+        let mut summaries = std::mem::take(&mut context.concrete_call_summaries).into_vec();
+        let detached_count = summaries.len();
+        for origin in retained_receiver_summary_origins(&context.artefacts) {
+            let Some((interface, record)) = public_interfaces.iter().find_map(|interface| {
+                let summaries = &interface.concrete_call_summaries;
+                let index = summaries
+                    .binary_search_by(|record| record.origin.cmp(origin))
+                    .ok()?;
+                Some((*interface, &summaries[index]))
+            }) else {
+                continue;
+            };
+            match summaries[..detached_count].binary_search_by(|record| record.origin.cmp(origin)) {
+                Ok(index) => summaries[index].summary = record.summary.clone(),
+                Err(_) => summaries.push(record.clone()),
+            }
+            let target = StableFunctionTarget::Imported(origin.clone());
+            if let Some(descriptor) = interface.ordered_call_descriptor(origin) {
+                context
+                    .ordered_call_descriptors
+                    .insert(target, descriptor.clone());
+            } else {
+                context.ordered_call_descriptors.remove(&target);
             }
         }
-        evidence_records.sort_by(|left, right| left.identity.cmp(&right.identity));
-        context.evidence = evidence_records.into_boxed_slice();
-        let mut published_summaries = Vec::new();
-        for public_interface in public_interfaces {
-            for summary in &public_interface.concrete_call_summaries {
-                if !published_summaries
-                    .iter()
-                    .any(|published: &crate::compiler_frontend::public_interface::ConcreteCallSummaryRecord| published.origin == summary.origin)
-                {
-                    published_summaries.push(summary.clone());
-                    if let Some(descriptor) = public_interface.ordered_call_descriptor(&summary.origin) {
-                        let target = StableFunctionTarget::Imported(summary.origin.clone());
-                        context.ordered_call_descriptors.insert(target, descriptor.clone());
-                    } else if !context.ordered_call_descriptors.is_empty() {
-                        let target = StableFunctionTarget::Imported(summary.origin.clone());
-                        context.ordered_call_descriptors.remove(&target);
-                    }
-                }
-            }
-        }
-        let mut imported_summaries = FxHashMap::default();
-        for record in &context.concrete_call_summaries {
-            if !published_summaries
-                .iter()
-                .any(|published| published.origin == record.origin)
-            {
-                imported_summaries.insert(record.origin.clone(), record.summary.clone());
-            }
-        }
-        context.concrete_call_summaries = retained_concrete_call_summaries(
-            &imported_summaries,
-            &published_summaries,
-            &context.declaration_closure,
-            &context.evidence,
-        )?;
-        if context.artefacts.is_empty() && context.const_functions.is_empty() {
-            return Ok(None);
-        }
+        summaries.sort_unstable_by(|left, right| left.origin.cmp(&right.origin));
+        context.concrete_call_summaries = summaries.into_boxed_slice();
         Ok(Some(Arc::unwrap_or_clone(self.context.stable_context)))
     }
 }
@@ -539,14 +547,12 @@ impl ModuleMaterialisationPreparation {
                         .ordered_call_descriptors
                         .remove(&contract.target);
                 }
-                if let super::stable_types::StableFunctionTarget::Imported(origin) =
-                    &contract.target
+                if let StableFunctionTarget::Imported(origin) = &contract.target
+                    && let Ok(index) = stable_context
+                        .concrete_call_summaries
+                        .binary_search_by(|record| record.origin.cmp(origin))
                 {
-                    for record in &mut stable_context.concrete_call_summaries {
-                        if &record.origin == origin {
-                            record.summary = summary.clone();
-                        }
-                    }
+                    stable_context.concrete_call_summaries[index].summary = summary.clone();
                 }
             }
         }
@@ -571,7 +577,32 @@ impl ModuleMaterialisationPreparation {
     }
 }
 
+fn retained_receiver_summary_origins(
+    artefacts: &[GenericTemplateArtefact],
+) -> FxHashSet<&OriginFunctionId> {
+    artefacts
+        .iter()
+        .flat_map(|artefact| &artefact.receiver_summary_origins)
+        .collect()
+}
+
 impl ModuleMaterialisationCapture {
+    pub(super) fn frozen_method_site(
+        &self,
+        path: PathId,
+    ) -> Option<(SourceSpan, FrozenIdentityHandle)> {
+        self.receiver_methods
+            .imported_method_site(path)
+            .or_else(|| {
+                let span = self
+                    .receiver_methods
+                    .by_function_path
+                    .get(&path)?
+                    .declaration_span?;
+                Some((span, self.frozen_identity_handle.clone()))
+            })
+    }
+
     /// Freeze the declaring string domain once for the stable bodies captured at detach.
     pub(super) fn donor_identity(&self) -> &SharedDonorIdentity {
         self.donor_identity_cache
@@ -582,7 +613,6 @@ impl ModuleMaterialisationCapture {
         mut self,
         const_values: &ConstValueStore,
         declarations: &[PublicDeclarationRecord],
-        public_evidence: &[PublicEvidenceRecord],
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<ModuleMaterialisationPreparedBuilder, PreparedFailure> {
@@ -605,23 +635,39 @@ impl ModuleMaterialisationCapture {
             })
             .collect::<Vec<_>>();
         templates.sort_by(|left, right| left.declaration_identity.cmp(&right.declaration_identity));
-        let generic_methods_by_trait = self.generic_methods_by_trait();
-        let template_selections = templates
-            .into_iter()
-            .map(|template| {
-                self.template_declaration_selection(
-                    const_values,
-                    template,
-                    &generic_methods_by_trait,
-                    declarations,
-                    path_fork,
-                )
-            })
-            .collect::<Result<Vec<_>, InfrastructureFailure>>()?;
+        let template_selections = if templates.is_empty() {
+            Vec::new()
+        } else {
+            let public_declarations = declarations
+                .iter()
+                .map(|record| (&record.origin, record))
+                .collect::<FxHashMap<_, _>>();
+            templates
+                .into_iter()
+                .map(|template| {
+                    self.template_declaration_selection(
+                        const_values,
+                        template,
+                        &public_declarations,
+                        path_fork,
+                    )
+                })
+                .collect::<Result<Vec<_>, InfrastructureFailure>>()?
+        };
         let retained_local_paths = template_selections
             .iter()
             .flat_map(|selection| selection.local_declarations.iter().copied())
             .collect();
+        let retained_evidence = {
+            let template_evidence = self.receiver_methods.template_evidence.borrow();
+            template_selections
+                .iter()
+                .filter_map(|selection| {
+                    template_evidence.get(&selection.template.generic_parameter_list_id)
+                })
+                .flat_map(|pairs| pairs.iter().copied())
+                .collect()
+        };
 
         let mut declaration_closure = self
             .inherited_stable_context
@@ -637,26 +683,6 @@ impl ModuleMaterialisationCapture {
         declaration_closure.extend(declarations.iter().cloned());
         declaration_closure.sort_by(|left, right| left.origin.cmp(&right.origin));
         declaration_closure.dedup_by(|left, right| left.origin == right.origin);
-
-        let mut evidence = self
-            .inherited_stable_context
-            .as_ref()
-            .map(|context| context.evidence.to_vec())
-            .unwrap_or_default();
-        evidence.extend(
-            self.binding_environment
-                .imported_evidence_by_identity
-                .values()
-                .cloned(),
-        );
-        evidence.extend(public_evidence.iter().cloned());
-        evidence.sort_by(|left, right| left.identity.cmp(&right.identity));
-        evidence.dedup_by(|left, right| left.identity == right.identity);
-        let mut bootstrap_summaries = self
-            .binding_environment
-            .imported_call_summaries_by_origin
-            .clone();
-        use super::stable_types::StableFunctionTarget;
         let mut ordered_call_descriptors = FxHashMap::default();
         ordered_call_descriptors.extend(
             self.binding_environment
@@ -676,9 +702,6 @@ impl ModuleMaterialisationCapture {
                     .iter()
                     .map(|(target, descriptor)| (target.clone(), descriptor.clone())),
             );
-            for summary in &context.concrete_call_summaries {
-                bootstrap_summaries.insert(summary.origin.clone(), summary.summary.clone());
-            }
         }
         for contract in self.imported_functions_by_local_path.values() {
             if let Some(descriptor) = &contract.ordered_descriptor
@@ -688,18 +711,7 @@ impl ModuleMaterialisationCapture {
                     .entry(target)
                     .or_insert_with(|| descriptor.clone());
             }
-            if let SourceFunctionTarget::Imported { origin, .. } = &contract.target {
-                bootstrap_summaries
-                    .entry(origin.clone())
-                    .or_insert_with(|| contract.summary.clone());
-            }
         }
-        let concrete_call_summaries = retained_concrete_call_summaries(
-            &bootstrap_summaries,
-            &[],
-            &declaration_closure,
-            &evidence,
-        )?;
         // Private evidence rows carry their method's concrete binding, so the closure reads this
         // table. It is captured once here and reused by the callable detach below.
         let all_callable_paths = self
@@ -709,24 +721,24 @@ impl ModuleMaterialisationCapture {
             .collect();
         let callable_contracts =
             self.stable_callable_bindings(const_values, &all_callable_paths, resources, path_fork)?;
-        // Empty source modules still supply requester/provider metadata below. Only the closure
-        // that freeze would discard is skipped, and bodyless generic contracts keep their lane.
-        let mut semantic_closure = if self.generic_function_templates_by_path.is_empty()
-            && self.inherited_stable_context.is_none()
-        {
+        let semantic_closure = if let Some(declaring) = &self.inherited_stable_context {
+            // Generated bodies instantiate retained declarations. Their new evidence belongs to
+            // the requester preparation below, not to the original artefacts' declaring closure.
+            // Those artefacts have no blueprints for the new requester's concrete types.
+            declaring.semantic_closure.clone()
+        } else if self.generic_function_templates_by_path.is_empty() {
+            // An empty source module can still supply requester and bodyless callable contracts.
             StableSemanticClosure::default()
         } else {
             self.stable_semantic_closure(
                 const_values,
                 &retained_local_paths,
+                &retained_evidence,
                 &callable_contracts,
                 resources,
                 path_fork,
             )?
         };
-        if let Some(context) = &self.inherited_stable_context {
-            semantic_closure.inherit_original(&context.semantic_closure);
-        }
 
         let (const_functions, const_path_table, const_source_string_table) =
             if let Some(declaring) = &self.inherited_stable_context {
@@ -738,12 +750,7 @@ impl ModuleMaterialisationCapture {
                     declaring.const_source_string_table.clone(),
                 )
             } else {
-                let rows = self.freeze_const_functions(
-                    const_values,
-                    &semantic_closure,
-                    resources,
-                    path_fork,
-                )?;
+                let rows = self.freeze_const_functions(const_values, resources, path_fork)?;
                 let has_rows = !rows.is_empty();
                 (
                     Arc::<[_]>::from(rows),
@@ -768,7 +775,9 @@ impl ModuleMaterialisationCapture {
             artefacts.extend(context.artefacts.iter().cloned());
         }
         artefacts.sort_by(|left, right| left.declaration_identity.cmp(&right.declaration_identity));
-        let generic_callable_contracts = self
+        let concrete_call_summaries =
+            self.stable_receiver_summaries(&artefacts, &callable_contracts);
+        let mut generic_callable_contracts = self
             .generic_function_templates_by_path
             .values()
             .map(|template| {
@@ -804,10 +813,82 @@ impl ModuleMaterialisationCapture {
                 })
             })
             .collect::<Result<Box<[_]>, InfrastructureFailure>>()?;
+        generic_callable_contracts.sort_unstable_by_key(|template| template.function_path);
+        // Applied, constructed and alias-resolved arguments need not have reverse entries in
+        // the nominal index. Freeze the exact demand while its issuing tables are still here.
+        let mut selected_members = FxHashMap::default();
+        for row in self.trait_evidence_environment.selections() {
+            let Some(trait_identity) = self
+                .trait_environment
+                .canonical_identity_for_id(row.trait_id)
+            else {
+                continue;
+            };
+            let pair = CanonicalEvidenceIdentity::new(
+                self.stable_type_identity(row.target_type_id)?,
+                trait_identity.clone(),
+            );
+            selected_members.insert(pair, row.id);
+        }
         let nominal_bindings = self.stable_nominal_bindings(&self.nominal_blueprints);
+        let mut probe_methods = FxHashMap::<_, FxHashMap<_, _>>::default();
+        for ((receiver, name), entries) in &self.receiver_methods.by_receiver_and_name {
+            let ReceiverKey::Custom(path) = receiver else {
+                continue;
+            };
+            let Some(method) = entries.iter().find(|method| method.value_carried) else {
+                continue;
+            };
+            if !method.evaluation.has_runtime_body() {
+                continue;
+            }
+            let Some(identity) = self
+                .type_environment
+                .nominal_id_for_path(path)
+                .and_then(|id| self.type_environment.type_id_for_nominal_id(id))
+                .and_then(|type_id| {
+                    self.type_environment
+                        .canonical_identity_for_type_id(type_id)
+                })
+            else {
+                continue;
+            };
+            let path = method.function_path;
+            let callable = if let Ok(index) =
+                generic_callable_contracts.binary_search_by_key(&path, |row| row.function_path)
+            {
+                ProbeCallable::Generic(index)
+            } else if let Ok(index) =
+                callable_contracts.binary_search_by_key(&path, |row| row.local_path)
+            {
+                ProbeCallable::Concrete {
+                    path,
+                    signature: Arc::clone(&callable_contracts[index].signature),
+                }
+            } else {
+                continue;
+            };
+            probe_methods
+                .entry(identity.clone())
+                .or_default()
+                .insert(*name, callable);
+        }
+        let type_environment = Rc::new(self.type_environment);
+        let generic_callable_contracts = Rc::from(generic_callable_contracts);
+        let probe_surface = if probe_methods.is_empty() {
+            self.inherited_probe_surface
+        } else {
+            Some(Rc::new(ConversionProbeSurface {
+                methods: probe_methods,
+                generic_callable_contracts: Rc::clone(&generic_callable_contracts),
+                types: Rc::clone(&type_environment),
+                traits: Rc::clone(&self.trait_environment),
+                owner: self.frozen_identity_handle.clone(),
+                parent: self.inherited_probe_surface,
+            }))
+        };
         let stable_context = ModuleMaterialisationContext {
             declaration_closure: declaration_closure.into_boxed_slice(),
-            evidence: evidence.into_boxed_slice(),
             concrete_call_summaries,
             ordered_call_descriptors,
             semantic_closure,
@@ -822,14 +903,16 @@ impl ModuleMaterialisationCapture {
         };
         Ok(ModuleMaterialisationPreparedBuilder {
             context: ModuleMaterialisationPreparation {
+                selected_members,
                 stable_context: Arc::new(stable_context),
                 retained_declaring_contexts: self.retained_declaring_contexts,
                 string_table: self.string_table,
                 callable_contracts,
                 generic_callable_contracts,
+                probe_surface,
                 nominal_bindings,
                 frozen_identity_handle: self.frozen_identity_handle,
-                type_environment: self.type_environment,
+                type_environment,
                 trait_environment: self.trait_environment,
                 trait_evidence_environment: self.trait_evidence_environment,
                 external_package_registry: self.external_package_registry,
@@ -850,7 +933,6 @@ impl ModuleMaterialisationCapture {
     fn freeze_const_functions(
         &self,
         const_values: &ConstValueStore,
-        semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<Box<[ConstFunctionArtefact]>, PreparedFailure> {
@@ -862,13 +944,9 @@ impl ModuleMaterialisationCapture {
         bodies.sort();
         let mut artefacts = Vec::with_capacity(bodies.len());
         for function_path in bodies {
-            if let Some(artefact) = self.freeze_const_function_row(
-                function_path,
-                const_values,
-                semantic_closure,
-                resources,
-                path_fork,
-            )? {
+            if let Some(artefact) =
+                self.freeze_const_function_row(function_path, const_values, resources, path_fork)?
+            {
                 artefacts.push(artefact);
             }
         }
@@ -880,7 +958,6 @@ impl ModuleMaterialisationCapture {
         &self,
         function_path: PathId,
         const_values: &ConstValueStore,
-        semantic_closure: &StableSemanticClosure,
         resources: &ModuleResourceTable,
         path_fork: &PathInternerFork,
     ) -> Result<Option<ConstFunctionArtefact>, PreparedFailure> {
@@ -959,14 +1036,16 @@ impl ModuleMaterialisationCapture {
         let constants =
             self.stable_selected_constants(const_values, &selected_paths, resources, path_fork)?;
         let aliases = self.stable_selected_aliases(&selected_paths)?;
-        let nominal_blueprints = self.stable_nominal_blueprints(
-            const_values,
-            &selected_paths,
-            std::iter::once(&signature),
-            semantic_closure,
-            resources,
-            path_fork,
-        );
+        let nominal_blueprints = self
+            .stable_nominal_blueprints(
+                const_values,
+                &selected_paths,
+                std::iter::once(&signature),
+                None,
+                resources,
+                path_fork,
+            )?
+            .blueprints;
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
         let content_value_at_path = |logical_path: &PathId| {
             self.stable_content_value_for_capture(const_values, logical_path, resources, path_fork)
@@ -1075,6 +1154,51 @@ impl ModuleMaterialisationCapture {
         Ok(aliases.into_boxed_slice())
     }
 
+    fn stable_receiver_summaries(
+        &self,
+        artefacts: &[GenericTemplateArtefact],
+        callable_contracts: &[StableCallableBinding],
+    ) -> Box<[ConcreteCallSummaryRecord]> {
+        let retained_origins = retained_receiver_summary_origins(artefacts);
+        let mut retained = Vec::with_capacity(retained_origins.len());
+        let mut pending_local_origins = FxHashSet::default();
+        for origin in retained_origins {
+            let summary = self
+                .inherited_stable_context
+                .as_ref()
+                .and_then(|context| context.receiver_summary(origin))
+                .or_else(|| {
+                    self.binding_environment
+                        .imported_call_summaries_by_origin
+                        .get(origin)
+                });
+            if let Some(summary) = summary {
+                retained.push(ConcreteCallSummaryRecord {
+                    origin: origin.clone(),
+                    summary: summary.clone(),
+                });
+            } else {
+                pending_local_origins.insert(origin);
+            }
+        }
+
+        // Public methods defined here have a resolved local contract before the facade publishes.
+        if !pending_local_origins.is_empty() {
+            for contract in callable_contracts {
+                if let StableFunctionTarget::Imported(origin) = &contract.target
+                    && pending_local_origins.remove(origin)
+                {
+                    retained.push(ConcreteCallSummaryRecord {
+                        origin: origin.clone(),
+                        summary: contract.summary.clone(),
+                    });
+                }
+            }
+        }
+        retained.sort_unstable_by(|left, right| left.origin.cmp(&right.origin));
+        retained.into_boxed_slice()
+    }
+
     fn freeze_template(
         &self,
         const_values: &ConstValueStore,
@@ -1089,6 +1213,9 @@ impl ModuleMaterialisationCapture {
             generic_parameters,
             referenced_names,
             selected_paths,
+            unnamed_receiver_roots,
+            receiver_summary_origins,
+            private_trait_roots,
             member_calls,
             bound_methods,
             called_paths,
@@ -1118,6 +1245,33 @@ impl ModuleMaterialisationCapture {
             .map(|receiver| StableReceiverKey::capture(receiver, &self.string_table))
             .transpose()?;
         let parameter_slots = self.generic_parameter_slots(template)?;
+        let mut conversion_probes = Vec::new();
+        if let Some(probes) = self
+            .receiver_methods
+            .template_conversion_probes
+            .borrow()
+            .get(&template.generic_parameter_list_id)
+        {
+            let mut probes = probes.iter().copied().collect::<Vec<_>>();
+            probes.sort_unstable();
+            for (target, bound, resolution) in probes {
+                let identity = self
+                    .trait_environment
+                    .canonical_identity_for_id(bound)
+                    .ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::GenericMaterialisation,
+                            "A retained conversion limit has no canonical trait identity",
+                        )
+                    })?;
+                let target = self.materialisation_type_blueprint(target, &parameter_slots)?;
+                conversion_probes.push(StableConversionProbe {
+                    target,
+                    bound: identity.clone(),
+                    resolution,
+                });
+            }
+        }
         let signature = self.stable_function_signature(
             const_values,
             &template.signature,
@@ -1188,21 +1342,31 @@ impl ModuleMaterialisationCapture {
             self.stable_callable_bindings(const_values, &callable_paths, resources, path_fork)?;
         // Retained contracts can mention nominals never named in the generic body's syntax.
         let retained_signatures = std::iter::once(&signature)
-            .chain(callables.iter().map(|callable| &callable.signature))
+            .chain(callables.iter().map(|callable| callable.signature.as_ref()))
             .chain(
                 visibility
                     .receiver_methods
                     .iter()
                     .map(|method| &method.signature),
             );
-        let nominal_blueprints = self.stable_nominal_blueprints(
+        let evidence_rows =
+            self.template_evidence_rows(template.generic_parameter_list_id, semantic_closure)?;
+        let StableNominalClosure {
+            blueprints: nominal_blueprints,
+            private_trait_rows,
+        } = self.stable_nominal_blueprints(
             const_values,
             &selected_paths,
             retained_signatures,
-            semantic_closure,
+            Some(TemplateNominalRoots {
+                semantic_closure,
+                evidence_rows: &evidence_rows,
+                conversion_probes: &conversion_probes,
+                private_traits: private_trait_roots,
+            }),
             resources,
             path_fork,
-        );
+        )?;
         // Keep every already-resolved spelling of the retained nominals, not just body-visible
         // names. Imported canonical paths must survive nested sidecars and global publication.
         let nominals = self.stable_nominal_bindings(&nominal_blueprints);
@@ -1241,9 +1405,14 @@ impl ModuleMaterialisationCapture {
             )?,
             signature,
             generic_parameters,
+            conversion_probes: conversion_probes.into_boxed_slice(),
             visibility,
             declarations,
+            unnamed_receiver_roots,
+            receiver_summary_origins,
             local_declarations,
+            private_trait_rows,
+            evidence_rows,
             const_callable_rows: const_callable_rows.into_boxed_slice(),
             callables,
             nominals,
@@ -1303,8 +1472,7 @@ impl ModuleMaterialisationCapture {
         &self,
         const_values: &ConstValueStore,
         template: &'template GenericFunctionTemplate,
-        generic_methods_by_trait: &FxHashMap<TraitId, Vec<PathId>>,
-        declarations: &[PublicDeclarationRecord],
+        public_declarations: &FxHashMap<&OriginDeclarationId, &PublicDeclarationRecord>,
         path_fork: &PathInternerFork,
     ) -> Result<TemplateDeclarationSelection<'template>, InfrastructureFailure> {
         let body = template.body_tokens.as_ref().ok_or_else(|| {
@@ -1358,12 +1526,88 @@ impl ModuleMaterialisationCapture {
             &mut selected_paths,
             Some((&names.qualified_calls, &mut called_paths)),
         )?;
-        let bound_methods =
-            self.select_bound_methods(generic_methods_by_trait, &mut selected_paths)?;
+        let mut bound_methods = Vec::new();
+        let mut unnamed_receiver_roots = Vec::new();
+        if let Some(paths) = self
+            .receiver_methods
+            .template_methods
+            .borrow()
+            .get(&template.generic_parameter_list_id)
+        {
+            for &path in paths {
+                if selected_paths.insert(path) {
+                    bound_methods.push(path);
+                }
+                if let Some(parent) = path_fork.try_parent(path)
+                    && matches!(
+                        self.binding_environment
+                            .imported_declarations_by_local_path
+                            .get(&parent),
+                        Some(OriginDeclarationId::Type(_))
+                    )
+                {
+                    selected_paths.insert(parent);
+                } else if let Some(receiver_origin) = self
+                    .receiver_methods
+                    .by_function_path
+                    .get(&path)
+                    .and_then(|method| method.imported_origin.as_ref())
+                    .and_then(OriginFunctionId::receiver)
+                {
+                    // A field can carry the receiver without any named binding. Replay the
+                    // provider's selected surface by origin, including ordinary receiver calls.
+                    unnamed_receiver_roots.push(receiver_origin.clone());
+                }
+            }
+            bound_methods.sort_unstable();
+        }
         let local_declarations =
             self.stable_local_declaration_bindings(const_values, &selected_paths);
+        let declarations = self.stable_declaration_bindings(&selected_paths, public_declarations);
+        unnamed_receiver_roots.sort_unstable();
+        unnamed_receiver_roots.dedup();
+
+        let mut roots = declarations
+            .iter()
+            .map(|binding| binding.origin.clone())
+            .chain(
+                unnamed_receiver_roots
+                    .iter()
+                    .cloned()
+                    .map(OriginDeclarationId::Type),
+            )
+            .collect::<Vec<_>>();
+        let mut private_trait_roots = FxHashSet::default();
+        for path in selected_paths
+            .iter()
+            .chain(std::iter::once(&template.function_path))
+        {
+            let traits = self
+                .declared_trait_bounds(path)?
+                .chain(self.trait_environment.id_for_path(path));
+            for trait_id in traits {
+                match self.trait_environment.canonical_identity_for_id(trait_id) {
+                    Some(CanonicalTraitIdentity::Source(origin)) => {
+                        roots.push(OriginDeclarationId::Trait(origin.clone()));
+                    }
+                    Some(identity @ CanonicalTraitIdentity::ModulePrivate(_)) => {
+                        private_trait_roots.insert(identity.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let receiver_summary_origins = reachable_receiver_summary_origins(roots, |origin| {
+            self.binding_environment
+                .imported_declarations_by_origin
+                .get(origin)
+                .or_else(|| public_declarations.get(origin).copied())
+        });
         Ok(TemplateDeclarationSelection {
-            declarations: self.stable_declaration_bindings(&selected_paths, declarations),
+            declarations,
+            unnamed_receiver_roots: unnamed_receiver_roots.into_boxed_slice(),
+            receiver_summary_origins,
+            private_trait_roots,
             member_calls: names.member_calls,
             bound_methods,
             called_paths,
@@ -1678,68 +1922,6 @@ impl ModuleMaterialisationCapture {
             .flat_map(|parameter| parameter.trait_bounds.iter().copied()))
     }
 
-    /// Generic methods that satisfy each trait. Concrete methods carry their contract in the
-    /// evidence row, so nothing needs to follow or retain them.
-    fn generic_methods_by_trait(&self) -> FxHashMap<TraitId, Vec<PathId>> {
-        let mut methods: FxHashMap<TraitId, Vec<PathId>> = FxHashMap::default();
-        for definition in self.trait_evidence_environment.canonical_evidence() {
-            for requirement in &definition.requirements {
-                if self
-                    .generic_function_templates_by_path
-                    .contains_key(&requirement.method_path)
-                {
-                    methods
-                        .entry(definition.trait_id)
-                        .or_default()
-                        .push(requirement.method_path);
-                }
-            }
-        }
-        methods
-    }
-
-    /// Selects the generic methods that bounds can reach from the declarations a body selected.
-    ///
-    /// WHAT: follows each bound to the methods that satisfy its trait, then follows the bounds
-    ///       those methods declare. Returns the methods the body's own names did not select.
-    /// WHY: the body never writes these names, but an instance it requests calls its argument's
-    ///      methods through them, so the requesting environment needs their templates. An imported
-    ///      method returns with its nominal's public declaration, so only its bounds matter here.
-    fn select_bound_methods(
-        &self,
-        generic_methods_by_trait: &FxHashMap<TraitId, Vec<PathId>>,
-        selected_paths: &mut FxHashSet<PathId>,
-    ) -> Result<Vec<PathId>, InfrastructureFailure> {
-        let mut bound_methods = Vec::new();
-        if generic_methods_by_trait.is_empty() {
-            return Ok(bound_methods);
-        }
-        let mut followed_traits = FxHashSet::default();
-        let mut pending = selected_paths.iter().copied().collect::<Vec<_>>();
-        while let Some(path) = pending.pop() {
-            for trait_id in self.declared_trait_bounds(&path)? {
-                if !followed_traits.insert(trait_id) {
-                    continue;
-                }
-                for method in generic_methods_by_trait
-                    .get(&trait_id)
-                    .into_iter()
-                    .flatten()
-                {
-                    pending.push(*method);
-                    let authored_here = self.generic_function_templates_by_path[method]
-                        .body_tokens
-                        .is_some();
-                    if authored_here && selected_paths.insert(*method) {
-                        bound_methods.push(*method);
-                    }
-                }
-            }
-        }
-        bound_methods.sort_unstable();
-        Ok(bound_methods)
-    }
-
     /// Inserts each spelling the declaring file gives `trait_id`. Reports whether there was one.
     fn retain_visible_trait_spellings(
         &self,
@@ -1939,7 +2121,8 @@ impl ModuleMaterialisationCapture {
         // WHY: a value-carried method reaches a body through its receiver value, so a body that
         // names it captures it without the name entering the body's file visibility. Paths already
         // captured through a visible name keep that entry, which also carries the span.
-        // `bound_methods` reach the body through a callee's bound and also have no visible name.
+        // Bound-selected methods have no visible name either. Template validation recorded the
+        // exact paths it needed, including those the body never spells.
         for local_path in self
             .value_carried_paths_for_names(referenced_names, member_calls)
             .into_iter()
@@ -2033,6 +2216,7 @@ impl ModuleMaterialisationCapture {
             .transpose()?
             .unwrap_or_default();
         Ok(StableReceiverMethod {
+            declaration: self.frozen_method_site(*local_path),
             evaluation: resolved.evaluation,
             visible_name: None,
             local_path: *local_path,
@@ -2612,6 +2796,7 @@ impl ModuleMaterialisationCapture {
             string_table: string_table.clone_preserving_inherited_prefix(),
             donor_identity_cache: Rc::new(OnceCell::new()),
             inherited_stable_context: None,
+            inherited_probe_surface: None,
             retained_declaring_contexts: Vec::new(),
             module_origin,
             source_roles_by_path: lookups
@@ -2652,92 +2837,16 @@ impl ModuleMaterialisationCapture {
             nominal_blueprints: FxHashMap::default(),
             // Trait identities may fork this owner during preparation; evidence mutates per request.
             trait_environment: Rc::clone(&lookups.trait_environment),
-            trait_evidence_environment: (*lookups.trait_evidence_environment).clone(),
+            trait_evidence_environment: {
+                let mut evidence = (*lookups.trait_evidence_environment).clone();
+                for selected in lookups.receiver_methods.demanded.borrow().selections() {
+                    evidence.insert(selected.clone());
+                }
+                evidence
+            },
             external_package_registry: Arc::clone(&lookups.external_package_registry),
             style_directives: lookups.style_directives.clone(),
             template_const_loop_iteration_limit,
         }
     }
-}
-
-/// Retain the exact published summaries needed to reconstruct reusable evidence dispatch.
-///
-/// Generic receiver templates have no base summary. Concrete methods keep the provider's
-/// analysed summary, independently of the template's ordinary file visibility.
-fn retained_concrete_call_summaries(
-    imported_summaries: &FxHashMap<OriginFunctionId, PublicCallSummary>,
-    published_summaries: &[ConcreteCallSummaryRecord],
-    declaration_closure: &[PublicDeclarationRecord],
-    evidence: &[PublicEvidenceRecord],
-) -> Result<Box<[ConcreteCallSummaryRecord]>, InfrastructureFailure> {
-    let mut evidenced_origins = evidence
-        .iter()
-        .flat_map(|record| record.requirement_mappings.iter())
-        .map(|mapping| &mapping.method_origin)
-        .collect::<Vec<_>>();
-    evidenced_origins.sort_unstable();
-    evidenced_origins.dedup();
-    if evidenced_origins.is_empty() {
-        return Ok(Box::new([]));
-    }
-
-    let summary_free_methods = summary_free_receiver_origins(declaration_closure);
-    let mut retained = Vec::with_capacity(evidenced_origins.len());
-    for origin in evidenced_origins {
-        let imported_summary = imported_summaries.get(origin);
-        let published_summary = published_summaries
-            .binary_search_by(|record| record.origin.cmp(origin))
-            .ok()
-            .map(|index| &published_summaries[index].summary);
-        if let (Some(imported), Some(published)) = (imported_summary, published_summary)
-            && imported != published
-        {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                format!(
-                    "materialisation concrete call summary {origin:?} disagrees between imported provider records and this module's published interface"
-                ),
-            ));
-        }
-        let Some(summary) = imported_summary.or(published_summary) else {
-            if summary_free_methods.contains(origin) {
-                continue;
-            }
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::GenericMaterialisation,
-                format!(
-                    "retained reusable evidence names receiver method {origin:?} but neither an imported provider interface nor this module's published interface carries its call summary"
-                ),
-            ));
-        };
-        retained.push(ConcreteCallSummaryRecord {
-            origin: origin.clone(),
-            summary: summary.clone(),
-        });
-    }
-    Ok(retained.into_boxed_slice())
-}
-
-/// Generic templates and const methods have no runtime summary.
-fn summary_free_receiver_origins(
-    declaration_closure: &[PublicDeclarationRecord],
-) -> FxHashSet<&OriginFunctionId> {
-    let mut origins = FxHashSet::default();
-    for record in declaration_closure {
-        let methods = match &record.semantics {
-            PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
-            _ => continue,
-        };
-        for method in methods {
-            if method.evaluation == CallableEvaluation::Const
-                || matches!(
-                    method.category,
-                    PublicReceiverMethodCategory::GenericTemplate(_)
-                )
-            {
-                origins.insert(&method.method_origin);
-            }
-        }
-    }
-    origins
 }

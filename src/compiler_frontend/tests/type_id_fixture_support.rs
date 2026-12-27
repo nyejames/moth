@@ -392,9 +392,14 @@ pub(crate) fn build_ast_with_choices(
         .expect("completed fixture expression store");
     // HIR projects the same function failure facts production finalization retains.
     let template_ir_store = crate::compiler_frontend::ast::templates::tir::TemplateIrStore::new();
-    let function_failure_facts =
-        selected_function_failure_facts(&nodes, &template_ir_store, &const_values, &expressions)
-            .expect("fixture failure facts");
+    let function_failure_facts = selected_function_failure_facts(
+        &nodes,
+        &template_ir_store,
+        &const_values,
+        &expressions,
+        None,
+    )
+    .expect("fixture failure facts");
 
     Ast {
         synthesizes_entry_start: true,

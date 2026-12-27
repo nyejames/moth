@@ -3,4 +3,5 @@ capture_binding {maybe I32?  -> I32:
 }
 
 活 = {
+    active Bool,
 }

@@ -1,0 +1,23 @@
+GET_TEXT = {
+    get {This -> String},
+}
+
+Box type Item = (value Item)
+
+get type Item {this Box of Item -> Item:
+    return this.value
+}
+
+read_text type Item is GET_TEXT {item Item -> String:
+    return item.get()
+}
+
+TextSource type Reader is GET_TEXT = (reader Reader)
+
+StringBox as Box of String
+
+source TextSource of StringBox = TextSource(Box("ready"))
+count Box of I32 = Box(17)
+
+$runtime
+[:text=[read_text(source.reader)] | number=[count.get()]]

@@ -1,0 +1,7 @@
+Roster = (team String, reviewer String)
+
+assign_reviewer {
+    roster Roster, reviewer String
+:
+    ~roster.reviewer = reviewer
+}

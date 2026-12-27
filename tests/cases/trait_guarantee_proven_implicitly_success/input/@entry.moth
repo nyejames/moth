@@ -21,8 +21,10 @@ base {this Counter -> I8:
     return this.start
 }
 
-Counter must SAFE_ADD
+compute type T is SAFE_ADD {must NOT_FAIL, value T -> I16:
+    return value.add(2)
+}
 
 counter = Counter(40)
 $runtime
-[:[counter.add(2)] [counter.base()]]
+[:[compute(counter)] [counter.base()]]

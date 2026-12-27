@@ -452,7 +452,7 @@ fn parses_inline_catch_fallback_that_reads_error_binding() {
         call.handling().unwrap().handling,
         FallibleExpressionHandling::Recover
     ));
-    let FallibleHandling::Handler { body, error } = &value_catch.handler else {
+    let FallibleHandling::Handler { body, error, .. } = &value_catch.handler else {
         panic!("expected catch handler handling")
     };
 

@@ -1,0 +1,16 @@
+ParseError = (detail String)
+Label = (text String)
+
+try_to_string {
+    this Label -> String, ParseError!
+:
+    return this.text
+}
+
+render type Item is TRY_CASTABLE_TO_STRING {
+    item Item -> String
+:
+    return cast item catch then "invalid"
+}
+
+caption = render(Label("wrong error"))

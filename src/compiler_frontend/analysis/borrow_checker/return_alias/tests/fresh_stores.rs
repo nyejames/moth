@@ -1194,7 +1194,7 @@ probe {  -> I32:
     saved ~= Saved([1])
     map ~= ["present" -> 9]
     result = failed(~pair, ~saved, [2], ~map) catch then 0
-    return result + pair.left.f.tag + map.length
+    return result + pair.left.f.tag + map.length()
 }
 "#,
     );

@@ -36,7 +36,7 @@ occurrence = 4
 reason = "invalid_constraint_use.name_used_as_trait"
 path = "input/conformance/@entry.moth"
 line = 2
-column = 11
+column = 20
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"
@@ -44,7 +44,7 @@ occurrence = 5
 reason = "invalid_constraint_use.name_used_as_type"
 path = "input/conformance_target/@entry.moth"
 line = 4
-column = 1
+column = 14
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"
@@ -60,7 +60,7 @@ occurrence = 7
 reason = "invalid_constraint_use.name_used_as_trait"
 path = "input/incompatibility/@entry.moth"
 line = 4
-column = 15
+column = 29
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0093"

@@ -1,0 +1,12 @@
+LABELED = { label {This -> String} }
+Label = (text String)
+Box type Item is LABELED = (item Item)
+
+boxed #Box of Label = Box(Label("inventory"))
+
+label {this Label -> String:
+    return this.text
+}
+
+$runtime
+[:[boxed.item.text]]

@@ -1,0 +1,9 @@
+@stock make_label as make_card
+@summary brief as compact
+@detail detail as expanded
+
+card = make_card("north")
+first = compact(card)
+second = expanded(card)
+$runtime
+[:[first] | [second]]

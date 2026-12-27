@@ -4481,13 +4481,10 @@ impl Completion<'_, '_> {
             requires_optional_wrap_after_cast,
             handling,
             scope_context: self.context,
-            trait_environment: self.context.trait_environment(),
-            trait_evidence_environment: self.context.trait_evidence_environment(),
             type_interner: &mut *self.type_interner,
             expression_builder: &mut *self.expression_builder,
             string_table: &mut *self.string_table,
             path_fork: &mut *self.path_fork,
-            active_generic_type_context: self.context.active_generic_type_context(),
             span,
         })?;
         Ok(cast)

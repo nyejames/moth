@@ -1,5 +1,5 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = ""
+rendered_output_exact = "first stop"
 runtime_error_contains = ["other stops"]

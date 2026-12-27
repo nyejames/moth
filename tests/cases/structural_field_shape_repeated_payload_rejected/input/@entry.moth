@@ -1,0 +1,20 @@
+TEXT_VALUE = {
+    value String,
+}
+
+Delivery = (:
+    Queued = (value String),
+    Arrived = (receipt I32, value String),
+)
+
+read_value type Item is TEXT_VALUE {
+    item Item -> String
+:
+    return item.value
+}
+
+arrived = Delivery::Arrived(7, "Huw")
+text = read_value(arrived)
+
+$runtime
+[:[text]]

@@ -488,10 +488,7 @@ fn ordered_semantic_declaration_kind(
         HeaderKind::Constant { .. } => Some(OrderedSemanticDeclarationKind::Constant),
         HeaderKind::Trait { .. } => Some(OrderedSemanticDeclarationKind::Trait),
         HeaderKind::Function { .. } => Some(OrderedSemanticDeclarationKind::Function),
-        HeaderKind::ConstTemplate { .. }
-        | HeaderKind::StartFunction { .. }
-        | HeaderKind::TraitConformance { .. }
-        | HeaderKind::TraitIncompatibility { .. } => None,
+        HeaderKind::ConstTemplate { .. } | HeaderKind::StartFunction { .. } => None,
     }
 }
 
@@ -525,11 +522,9 @@ fn declaration_from_header(header: &Header) -> Option<Declaration> {
             // declaration. It owns no declaration path, symbol registration or binding surface.
             None
         }
-        HeaderKind::TypeAlias { .. } => None,
-        HeaderKind::ConstTemplate { .. } => None,
-        HeaderKind::Trait { .. }
-        | HeaderKind::TraitConformance { .. }
-        | HeaderKind::TraitIncompatibility { .. } => None,
+        HeaderKind::TypeAlias { .. }
+        | HeaderKind::ConstTemplate { .. }
+        | HeaderKind::Trait { .. } => None,
     }
 }
 

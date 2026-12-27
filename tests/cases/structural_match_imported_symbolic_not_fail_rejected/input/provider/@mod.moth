@@ -1,0 +1,11 @@
+$export
+READER = {
+    read {This -> I32},
+}
+
+$export
+read_second type A, B is READER {
+    first A, second B -> I32
+:
+    return second.read()
+}

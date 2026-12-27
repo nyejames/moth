@@ -20,9 +20,9 @@ the label method to `display`.
   returns `String, Error!`, they conflict only for `Box of String`,
   including its aliases. Even an annotation can establish that application.
 - Moth checks the effects of a concrete generic method when it materialises
-  the method. An escaping failure invalidates an infallible conversion.
-  Moth never silently falls back to another method.
+  the method. An escaping recoverable failure invalidates an infallible
+  conversion. Moth never silently falls back to another method.
 
-A method with a different signature remains an ordinary method. Offering
-conversions to two different targets is legal. See @#core-cast-traits
-(Core cast traits) for the supported pairs.
+A method with a different signature doesn't supply conversion evidence.
+Offering conversions to two different targets is legal. See
+@#core-cast-traits (Core cast traits) for the supported pairs.

@@ -1,0 +1,7 @@
+@contract inspect
+@provider make_box
+
+result = inspect(make_box(7))
+
+$runtime
+[:[result]]

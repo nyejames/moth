@@ -1,0 +1,9 @@
+@detail detail as longer
+@summary brief as short_form
+@stock make_label as load
+
+card = load("north")
+second = longer(card)
+first = short_form(card)
+$runtime
+[:[first] | [second]]

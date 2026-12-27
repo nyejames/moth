@@ -796,10 +796,6 @@ fn validate_authored_config_surface(
                 continue;
             }
             HeaderKind::Trait { .. } => InvalidConfigReason::TraitDeclarationUnsupported,
-            HeaderKind::TraitConformance { .. } => InvalidConfigReason::TraitConformanceUnsupported,
-            HeaderKind::TraitIncompatibility { .. } => {
-                InvalidConfigReason::TraitIncompatibilityUnsupported
-            }
             HeaderKind::Constant { .. } | HeaderKind::StartFunction { .. } => continue,
             HeaderKind::Custom { .. } | HeaderKind::TypeAlias { .. } => {
                 InvalidConfigReason::NamedTypeUnsupported

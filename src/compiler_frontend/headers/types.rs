@@ -45,7 +45,7 @@ use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRema
 use crate::compiler_frontend::tokenizer::lexer::TokenizeFailure;
 use crate::compiler_frontend::tokenizer::tokens::{SourceTokens, TokenRange, TokenSequenceId};
 use crate::compiler_frontend::traits::syntax::{
-    TraitConformanceSyntax, TraitDeclarationSyntax, TraitIncompatibilitySyntax,
+    TraitDeclarationSyntax, TraitRequirementSyntaxKind,
 };
 use crate::compiler_frontend::utilities::token_scan::InitializerReference;
 use rustc_hash::FxHashMap;
@@ -358,25 +358,6 @@ pub enum HeaderKind {
     Trait {
         declaration: TraitDeclarationSyntax,
     },
-
-    /// Trait conformance declaration: `Type must TRAIT, TRAIT`
-    ///
-    /// WHAT: parse-only shell for an explicit conformance declaration.
-    /// WHY: conformance declarations are bodyless top-level declarations discovered at
-    ///      the header stage; evidence validation happens during AST environment construction.
-    TraitConformance {
-        conformance: TraitConformanceSyntax,
-    },
-
-    /// Trait incompatibility declaration: `TRAIT must not TRAIT, TRAIT`
-    ///
-    /// WHAT: parse-only shell for a source-authored mutual incompatibility between traits.
-    /// WHY: incompatibility declarations are bodyless top-level metadata discovered at the
-    ///      header stage; semantic resolution and symmetric recording happen during AST
-    ///      environment construction after trait registration.
-    TraitIncompatibility {
-        incompatibility: TraitIncompatibilitySyntax,
-    },
 }
 
 impl HeaderKind {
@@ -393,16 +374,18 @@ impl HeaderKind {
                 }
             }
             Self::Trait { declaration } => {
-                for requirement in &declaration.requirements {
-                    visit(&requirement.signature.parameters)?;
+                for signature in declaration
+                    .requirements
+                    .iter()
+                    .filter_map(|member| member.method())
+                {
+                    visit(&signature.parameters)?;
                 }
             }
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction { .. }
-            | Self::TraitConformance { .. }
-            | Self::TraitIncompatibility { .. } => {}
+            | Self::StartFunction { .. } => {}
         }
         Ok(())
     }
@@ -421,15 +404,15 @@ impl HeaderKind {
             }
             Self::Trait { declaration } => {
                 for requirement in &mut declaration.requirements {
-                    visit(&mut requirement.signature.parameters)?;
+                    if let TraitRequirementSyntaxKind::Method(signature) = &mut requirement.kind {
+                        visit(&mut signature.parameters)?;
+                    }
                 }
             }
             Self::Constant { .. }
             | Self::TypeAlias { .. }
             | Self::ConstTemplate { .. }
-            | Self::StartFunction { .. }
-            | Self::TraitConformance { .. }
-            | Self::TraitIncompatibility { .. } => {}
+            | Self::StartFunction { .. } => {}
         }
         Ok(())
     }
@@ -922,10 +905,7 @@ impl HeaderKind {
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::Trait { .. } => true,
             HeaderKind::Constant { declaration } => declaration.config_contract.is_none(),
-            HeaderKind::StartFunction { .. }
-            | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::TraitConformance { .. }
-            | HeaderKind::TraitIncompatibility { .. } => false,
+            HeaderKind::StartFunction { .. } | HeaderKind::ConstTemplate { .. } => false,
         }
     }
 
@@ -981,14 +961,6 @@ impl HeaderKind {
             HeaderKind::Trait { declaration } => {
                 declaration.remap_string_ids(remap);
             }
-
-            HeaderKind::TraitConformance { conformance } => {
-                conformance.remap_string_ids(remap);
-            }
-
-            HeaderKind::TraitIncompatibility { incompatibility } => {
-                incompatibility.remap_string_ids(remap);
-            }
         }
     }
 
@@ -1001,9 +973,7 @@ impl HeaderKind {
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction { .. }
-            | HeaderKind::TraitConformance { .. }
-            | HeaderKind::TraitIncompatibility { .. } => {}
+            | HeaderKind::StartFunction { .. } => {}
         }
     }
 
@@ -1025,9 +995,7 @@ impl HeaderKind {
             HeaderKind::Constant { .. }
             | HeaderKind::TypeAlias { .. }
             | HeaderKind::ConstTemplate { .. }
-            | HeaderKind::StartFunction { .. }
-            | HeaderKind::TraitConformance { .. }
-            | HeaderKind::TraitIncompatibility { .. } => Ok(()),
+            | HeaderKind::StartFunction { .. } => Ok(()),
         }
     }
 
@@ -1099,21 +1067,6 @@ impl HeaderKind {
                     logical_path,
                     path_fork,
                 )?;
-            }
-
-            HeaderKind::TraitConformance { conformance } => {
-                conformance.target.span = SourceSpan::new(file_id, conformance.target.span.local());
-                for trait_ref in &mut conformance.traits {
-                    trait_ref.span = SourceSpan::new(file_id, trait_ref.span.local());
-                }
-            }
-
-            HeaderKind::TraitIncompatibility { incompatibility } => {
-                incompatibility.subject.span =
-                    SourceSpan::new(file_id, incompatibility.subject.span.local());
-                for trait_ref in &mut incompatibility.incompatible_traits {
-                    trait_ref.span = SourceSpan::new(file_id, trait_ref.span.local());
-                }
             }
         }
         Ok(())
@@ -1280,15 +1233,21 @@ fn rebind_trait_declaration_source_identity(
     declaration.span = SourceSpan::new(file_id, declaration.span.local());
     declaration.constraints.rebind_source_identity(file_id);
     for requirement in &mut declaration.requirements {
-        requirement.name_span = SourceSpan::new(file_id, requirement.name_span.local());
         requirement.span = SourceSpan::new(file_id, requirement.span.local());
-        rebind_function_signature_source_identity(
-            &mut requirement.signature,
-            file_id,
-            provisional_source_file,
-            logical_path,
-            path_fork,
-        )?;
+        match &mut requirement.kind {
+            TraitRequirementSyntaxKind::Field(annotation) => {
+                rebind_parsed_type_ref_source_identity(annotation, file_id);
+            }
+            TraitRequirementSyntaxKind::Method(signature) => {
+                rebind_function_signature_source_identity(
+                    signature,
+                    file_id,
+                    provisional_source_file,
+                    logical_path,
+                    path_fork,
+                )?;
+            }
+        }
     }
     Ok(())
 }
@@ -2825,23 +2784,25 @@ fn validate_header_kind(
             }
         }
         HeaderKind::Trait { declaration } => {
-            // Trait name/reference fields currently retain source-local spans without an owning
-            // SourceId. Their constraints and nested signatures carry the source-qualified spans
-            // that can be checked here.
+            validate_source_span(Some(declaration.name_span), file_id, "trait name")?;
+            validate_source_span(Some(declaration.span), file_id, "trait declaration")?;
             validate_constraint_spans(&declaration.constraints, file_id)?;
             for requirement in &declaration.requirements {
-                validate_function_signature(
-                    &requirement.signature,
-                    file_id,
-                    source_file,
-                    path_fork,
-                    source_tokens,
-                )?;
+                validate_source_span(Some(requirement.span), file_id, "trait requirement name")?;
+                match &requirement.kind {
+                    TraitRequirementSyntaxKind::Field(annotation) => {
+                        validate_parsed_type_ref(annotation, file_id)?;
+                    }
+                    TraitRequirementSyntaxKind::Method(signature) => validate_function_signature(
+                        signature,
+                        file_id,
+                        source_file,
+                        path_fork,
+                        source_tokens,
+                    )?,
+                }
             }
         }
-        // Trait metadata currently stores LocalSpan values for these names, so there is no global
-        // source identity to validate at this boundary.
-        HeaderKind::TraitConformance { .. } | HeaderKind::TraitIncompatibility { .. } => {}
     }
     Ok(())
 }

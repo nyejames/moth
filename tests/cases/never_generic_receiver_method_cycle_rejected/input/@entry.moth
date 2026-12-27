@@ -18,5 +18,3 @@ Thing = (
 stop {this Thing  -> !:
     Box(this).halt()
 }
-
-Thing must STOPPABLE

@@ -181,11 +181,12 @@ fn parses_flat_selections_and_aliases() {
 
 #[test]
 fn continues_only_after_comma() {
-    let (clause, _) = parse_clause("@core/math sin,\n    cos\n");
+    let (clause, strings) = parse_clause("@core/math sin,\n    cos\nmust NOT_FAIL\nvalue = 1\n");
     let ScannedDependencyBinding::DirectSelections { selections } = clause.binding else {
         panic!("expected direct selections");
     };
     assert_eq!(selections.len(), 2);
+    assert_eq!(strings.resolve(selections[1].source_name), "cos");
 
     let (single, _) = parse_clause("@core/math sin\ncos = 1\n");
     assert!(
@@ -455,18 +456,37 @@ fn comma_continued_into_declaration_reports_continuation_entered_statement() {
         ),
         (
             "trait declaration",
-            "@core/html/tables data,\nSHOW = {\n}\n",
+            "@core/html/tables data,\nSHOW = {value I32}\n",
             "SHOW",
-        ),
-        (
-            "specialised conformance",
-            "@core/html/tables data,\nBox of T must SHOW\n",
-            "Box",
         ),
     ];
 
     for (label, source, name) in cases {
         assert_continuation_entered_statement(label, source, name);
+    }
+}
+
+#[test]
+fn comma_continued_into_removed_trait_claim_reports_the_must_token() {
+    for source in [
+        "@core/html/tables data,\nBox of T must SHOW\n",
+        "@core/math sin,\nU32 must SHOW\n",
+    ] {
+        let diagnostic = compact_clause_diagnostic(clause_diagnostic(source));
+        let view = diagnostic.first().expect("expected removed trait claim");
+        assert_eq!(view.descriptor().code, "MOTH-RULE-0043");
+        assert_eq!(
+            view.reason_key(),
+            Some("invalid_declaration.removed_trait_claim")
+        );
+
+        let must_start = source.find("must").expect("fixture must contain `must`");
+        let must_span = LocalSpan::exact(must_start as u32, 4, &mut ExtendedSpanBuilder::new())
+            .expect("test source span should fit");
+        assert_eq!(
+            primary_span(view),
+            Some(SourceSpan::new(SourceId::COMPILATION_ROOT, must_span))
+        );
     }
 }
 

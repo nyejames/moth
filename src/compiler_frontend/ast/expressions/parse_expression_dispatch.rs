@@ -2441,13 +2441,10 @@ fn parse_cast_expression(
         requires_optional_wrap_after_cast,
         handling,
         scope_context: context,
-        trait_environment: context.trait_environment(),
-        trait_evidence_environment: context.trait_evidence_environment(),
         type_interner: &mut *type_interner,
         expression_builder: &mut *expression_builder,
         string_table: &mut *string_table,
         path_fork: &mut *path_fork,
-        active_generic_type_context: context.active_generic_type_context(),
         span: cast_span,
     })?;
 

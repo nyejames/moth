@@ -351,9 +351,12 @@ See @../templates (Templates) and @../template-directives (Template directives).
 
 ## Reusing behaviour @#reuse
 
-`as` aliases a type. A file-private generic names one limit. Use `{}`
-for any eligible type, `NUMERIC` for numbers or a trait for members.
-A generic constructor needs a receiving type.
+`as` gives an existing type another name without changing its identity.
+In the reusable declaration syntax below, a file-private generic names
+one limit. Use `{}` for any eligible type, `NUMERIC` for numbers or a trait
+for members. A generic constructor needs a receiving type.
+See the @../traits/#alpha-structural-example (Alpha example) for a
+declaration-local trait limit.
 
 [codeblock, $code "moth":
     UserId as I32
@@ -382,10 +385,12 @@ A generic constructor needs a receiving type.
     title = render(Label("Moth"))
 ]
 
-Moth matches exact common fields and methods, including public builtins,
-per concrete type. Each required direct trait input of an ordinary free
-function is independent. Declare `Textual = DISPLAY_TEXT` and repeat
-`Textual` to link types. A callback gets its signature from the receiving slot.
+Moth matches requirements on the full applied type. A common field and
+a method with the same name are different requirements. Public builtin
+methods can match, such as map `length()` for `length {This -> I32}`.
+Each direct trait input above introduces an independent parameter. Declare
+`Textual = DISPLAY_TEXT` and repeat `Textual` to link types.
+A callback gets its signature from the receiving slot.
 
 [codeblock, $code "moth":
     label {

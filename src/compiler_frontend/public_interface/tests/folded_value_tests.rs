@@ -65,13 +65,10 @@ use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
 };
-use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
 
 #[test]
 fn public_constant_equality_ignores_template_diagnostic_sites() {
@@ -216,8 +213,6 @@ fn build_constant_records(
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
     let registry = ExternalPackageRegistry::new();
@@ -1220,7 +1215,6 @@ fn provider_with_nested_graph(
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations,
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     }

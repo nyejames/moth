@@ -1,0 +1,17 @@
+@storage reset
+
+Retaining = (entries [String -> I32], touched Bool = false)
+
+clear {
+    this ~Retaining
+:
+    ~this.touched = true
+}
+
+key ~= "north"
+holder ~= Retaining([key -> 7])
+reset(~holder)
+~key.push('!')
+
+$runtime
+[:touched=[holder.touched] contains=[holder.entries.contains("north")]]

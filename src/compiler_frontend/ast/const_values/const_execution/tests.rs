@@ -1940,6 +1940,7 @@ fn failed_rewrite_restores_the_handler_it_replaced() {
             ValueBlock::Catch(ValueCatchBlock {
                 handled_value: call,
                 handler: FallibleHandling::Handler {
+                    scope: None,
                     error: None,
                     body: Vec::new(),
                 },

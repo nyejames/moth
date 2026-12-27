@@ -6,7 +6,7 @@
 
 use super::payload::RenderedPayload;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::constraints::{
-    InvalidConstraintUseView, InvalidSourceConstraintView,
+    InvalidConstraintUseView, InvalidSourceConstraintView, MissingBoundMethodGuaranteeView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
@@ -15,6 +15,24 @@ use crate::compiler_frontend::compiler_messages::{
     InvalidConstraintUseReason, InvalidSourceConstraintReason,
 };
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
+
+pub(crate) fn render_missing_bound_method_guarantee(
+    _diagnostic: &DiagnosticView<'_>,
+    view: &MissingBoundMethodGuaranteeView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let constraint = view.constraint.name();
+    let trait_name = context.string_table.resolve(view.trait_name);
+    let method = context.string_table.resolve(view.method_name);
+    RenderedPayload {
+        message: format!(
+            "The `{trait_name}` limit does not guarantee `must {constraint}` for `{method}`."
+        ),
+        guidance: vec![format!(
+            "Use a limit that guarantees `must {constraint}` for this method, or move the call outside the constrained body or statement."
+        )],
+    }
+}
 
 /// Renders one constraint that is not accepted where it was written.
 pub(crate) fn render_invalid_constraint_use(
@@ -90,13 +108,17 @@ pub(crate) fn render_invalid_constraint_use(
         InvalidConstraintUseReason::NameUsedAsValue => misplaced_name("value"),
         InvalidConstraintUseReason::NameUsedAsTrait => misplaced_name("trait"),
         InvalidConstraintUseReason::AfterRequirement => (
-            format!("`must {name}` appears after a method requirement."),
+            format!("`must {name}` appears after a trait requirement."),
             "Write the trait's constraints first, or write this one first in the head of the method it applies to."
                 .to_owned(),
         ),
         InvalidConstraintUseReason::TraitWithoutRequirement => (
             format!("`must {name}` has no method to apply to, because this trait requires none."),
             "Add a method requirement, or remove the constraint.".to_owned(),
+        ),
+        InvalidConstraintUseReason::TraitField => (
+            format!("`must {name}` cannot apply to a trait field."),
+            "Move the constraint into a method head, or remove it.".to_owned(),
         ),
     };
     RenderedPayload {
@@ -124,7 +146,7 @@ pub(crate) fn render_invalid_source_constraint(
             |name| format!("`{}`", context.string_table.resolve(name)),
         );
         guidance.push(format!(
-            "The guarantee comes from the trait in this conformance. {method} must prove it, even when nothing calls it."
+            "The trait requires this guarantee. {method} must prove it, even when nothing calls it."
         ));
     }
     let from_callback = matches!(
@@ -317,10 +339,12 @@ fn source_constraint_guidance(
                 format!("remove `must {name}` from the callback parameter")
             }
             ConstraintRemoval::Boundary => format!("remove `must {name}` from this boundary"),
-            ConstraintRemoval::Conformance => "remove the trait from this conformance".to_owned(),
-            ConstraintRemoval::BoundaryAndConformance => format!(
-                "remove both `must {name}` here and the conformance to the trait that requires it"
-            ),
+            ConstraintRemoval::Conformance => {
+                "use a limit that does not require this guarantee".to_owned()
+            }
+            ConstraintRemoval::BoundaryAndConformance => {
+                format!("remove `must {name}` here and use a limit that does not require it")
+            }
         }
     };
     let remove_not_fast = || remove(ExecutionConstraint::NotUseFastMath);

@@ -1,13 +1,21 @@
 FORMATTER = {
-    format {This, value I32 -> String}
+    format {This, value I32 -> String},
 }
 
-Label = (
-    text String,
-)
+Label = (text String)
 
-format {this Label, value String  -> String:
-    return value
+format {
+    this Label, value String -> String
+:
+    return [:[this.text]:[value]]
 }
 
-Label must FORMATTER
+show type Item is FORMATTER {
+    item Item -> String
+:
+    return item.format(3)
+}
+
+result = show(Label("mismatched"))
+$runtime
+[:[result]]

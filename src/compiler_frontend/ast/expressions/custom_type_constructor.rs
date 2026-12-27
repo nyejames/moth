@@ -37,6 +37,7 @@ use crate::compiler_frontend::ast::expressions::generic_nominal_inference::{
     seed_generic_nominal_constructor,
 };
 use crate::compiler_frontend::ast::expressions::generic_nominal_retention::DeferredGenericNominalCall;
+use crate::compiler_frontend::ast::generic_functions::GenericRequestSlot;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
     GenericNominalShapeInput, link_generic_nominal_result_shape,
 };
@@ -456,6 +457,20 @@ pub(super) fn parse_custom_constructor(
                     string_table,
                     call_span: constructor_span,
                 })?;
+                // Numeric completion can run outside the constructor's authored scope.
+                // Reserve its proof position and handler owner alongside deferred calls.
+                let mut seed = seed;
+                if !context.generic_template_validation && !context.is_const_body() {
+                    let mut ledger = context
+                        .shared
+                        .generic_function_instantiation_requests
+                        .borrow_mut();
+                    seed.demand_slot = Some(ledger.len());
+                    ledger.push(GenericRequestSlot::DeferredNominal {
+                        catch_scope: context.catch_scope,
+                        demands: Vec::new(),
+                    });
+                }
                 DeferredGenericNominalCall {
                     nominal_path,
                     diagnostic_name,
@@ -515,6 +530,10 @@ pub(crate) fn complete_generic_custom_instance(
             },
             declared_type_id: constructor.declared_type_id,
             variant,
+            expression_span: match constructor.target {
+                CustomConstructorTarget::Fields => span,
+                CustomConstructorTarget::Variant { span, .. } => span,
+            },
             raw_args: &arguments,
             expression_builder,
         },
@@ -522,7 +541,12 @@ pub(crate) fn complete_generic_custom_instance(
         context,
         type_interner,
         string_table,
+        path_fork,
     )?;
+    let variant = match constructor.target {
+        CustomConstructorTarget::Fields => None,
+        CustomConstructorTarget::Variant { index, .. } => Some(index),
+    };
     let fields = ConstructorFieldViews::new(
         context,
         type_interner.environment(),

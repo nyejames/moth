@@ -329,6 +329,27 @@ impl<'environment> TypeDisplaySnapshotBuilder<'environment> {
         }
     }
 
+    /// Resolve all arguments before installing aliases so substitutions are simultaneous,
+    /// including when a symbolic caller permutes the method's own parameters.
+    pub(crate) fn bind_parameters(
+        &mut self,
+        bindings: &[(TypeId, TypeId)],
+    ) -> Result<(), TypeDisplayCapacityError> {
+        let start = self.scratch.len();
+        for &(_, argument) in bindings {
+            let display = self.display_id(argument)?;
+            self.scratch.push(display);
+        }
+        // A signature subtree can itself be an argument. Its unsubstituted snapshot
+        // remains reachable through the aliases, but is not the applied subtree.
+        self.memo.clear();
+        for (&(parameter, _), display) in bindings.iter().zip(self.scratch.drain(start..)) {
+            self.memo
+                .insert(TypeDisplayMemoKey::Encoded(parameter), display);
+        }
+        Ok(())
+    }
+
     /// Returns the id of `type_id`, encoding it and its arguments on first request.
     ///
     /// The same `TypeId` always returns the same id. Distinct `TypeId`s get distinct ids even when

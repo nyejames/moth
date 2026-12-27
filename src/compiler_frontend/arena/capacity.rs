@@ -110,8 +110,6 @@ impl FrontendArenaCapacityEstimate {
                 .saturating_add(header_stats.choices)
                 .saturating_add(header_stats.type_aliases)
                 .saturating_add(header_stats.traits)
-                .saturating_add(header_stats.conformances)
-                .saturating_add(header_stats.trait_incompatibilities)
                 .saturating_add(header_stats.const_templates)
                 .saturating_add(header_stats.start_functions)
                 .saturating_add(header_stats.dependency_clauses),

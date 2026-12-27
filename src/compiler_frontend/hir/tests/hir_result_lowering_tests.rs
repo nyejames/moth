@@ -1446,6 +1446,7 @@ fn statement_catch_handler_lowering_builds_explicit_result_branching() {
         &mut builder,
         caught_call,
         FallibleHandling::Handler {
+            scope: None,
             error: Some(CatchErrorBinding { error_binding }),
             body: vec![],
         },

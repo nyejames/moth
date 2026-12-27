@@ -1,0 +1,80 @@
+READS = { read {must NOT_FAIL, This -> I32} }
+Number = (value I32)
+
+read {this Number -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+consume type T is READS {value T -> I32:
+    return value.read()
+}
+
+Box type T is READS, Count = (value T, copies Count)
+Status = (: Ready, Busy)
+READ_ONLY = {read {This -> I32}}
+
+dormant type T is READ_ONLY {
+    must NOT_FAIL,
+    must NOT_SUSPEND,
+    value T, status Status -> I32
+:
+    return if status {
+        case Ready if false:
+            then value.read()
+        case Ready:
+            then 1
+        case Busy:
+            then 2
+    }
+}
+
+make_text {build {-> String} -> String:
+    return build()
+}
+
+if false {
+    held = Box(Number(0), 1 + 2)
+    result = consume(held.value)
+    io.line([:[result]])
+}
+
+enabled #= false
+loop enabled {
+    held = Box(Number(0), 3 + 4)
+    result = consume(held.value)
+    io.line([:[result]])
+}
+
+status = Status::Ready
+if status {
+    case Ready if false:
+        held = Box(Number(0), 5 + 6)
+        result = consume(held.value)
+        io.line([:[result]])
+    else:
+}
+
+if false {
+    discarded = make_text({:
+        return make_text({:
+            held = Box(Number(0), 7 + 8)
+            return [:[consume(held.value)]]
+        })
+    })
+    io.line(discarded)
+}
+
+label = make_text({:
+    return "unused"
+    dead = Box(Number(0), 1 + 2)
+    discarded = consume(dead.value)
+    io.line([:[discarded]])
+    loop false {
+        held = Box(Number(0), 9 + 10)
+        result = consume(held.value)
+        io.line([:[result]])
+    }
+})
+$runtime
+[:[label]]

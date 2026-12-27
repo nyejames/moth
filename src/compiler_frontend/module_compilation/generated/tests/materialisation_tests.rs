@@ -27,7 +27,6 @@ calculate {this Scale, operand I32  -> I32:
     return operand
 }
 
-Scale must NUMERIC
 
 process type T is NUMERIC {value T, operand I32  -> I32:
     return value.calculate(operand)

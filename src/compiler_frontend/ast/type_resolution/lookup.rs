@@ -132,16 +132,6 @@ impl<'a> VisibleTypeNameSources<'a> {
             generic_parameters: None,
         }
     }
-
-    pub(crate) fn same_file_nominal_types(visibility: &'a FileVisibility) -> Self {
-        Self {
-            visible_source_bindings: Some(&visibility.visible_source_names),
-            visible_declaration_ids: Some(visibility.visible_declaration_paths.as_ref()),
-            visible_type_aliases: None,
-            visible_external_symbols: None,
-            generic_parameters: None,
-        }
-    }
 }
 
 /// Collect visible type-name candidates for an unknown-type diagnostic.

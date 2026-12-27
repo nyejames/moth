@@ -15,4 +15,4 @@ run({:
     ~writer = model.title
     ~writer.push('!')
 })
-io.line([:[table.length]])
+io.line([:[table.length()]])

@@ -1,12 +1,15 @@
-@provider STOPPABLE, abort
+@provider abort as abort_value
 
 Thing = (
     code I32,
 )
 
--- The imported template reaches the requirement through a nested generic call.
-stop {this Thing  -> !:
-    abort(this)
-}
+StopTarget as Thing
 
-Thing must STOPPABLE
+-- The aliased argument still selects this very method through both imported templates.
+stop {
+    this Thing -> !
+:
+    target StopTarget = this
+    abort_value(target)
+}

@@ -19,7 +19,11 @@ STOPPABLE = {
     stop {This -> !}
 }
 
-Controller must STOPPABLE
+stop_controller type T is STOPPABLE {
+    value T -> !
+:
+    value.stop()
+}
 
 -- A block-form value producer may complete one branch by diverging.
 describe {ready Bool  -> String:
@@ -45,6 +49,6 @@ pending_remote { :
     text = future_value()
 }
 
--- The producing branch of `describe` is observable; the receiver method then terminates.
+-- The producing branch of `describe` is observable before the selected method terminates.
 io.line(describe(true))
-Controller(code = 1).stop()
+stop_controller(Controller(code = 1))

@@ -401,6 +401,14 @@ impl<'a> HirBuilder<'a> {
             }
 
             self.set_current_block(arm_body_block)?;
+            if cfg_guard.is_some_and(|guard| self.folded_bool_condition(guard) == Some(false)) {
+                // Keep pattern and guard lowering intact, but the guard cannot enter the
+                // authored body. Selected-source constraint evidence still has an owner.
+                self.record_skipped_statement_evidence(expressions, &arm.body)?;
+                self.emit_jump_to(arm_body_block, next_dispatch, span, "match.guard.skipped")?;
+                dispatch_block = next_dispatch;
+                continue;
+            }
             let capture_locals =
                 self.register_pattern_capture_locals(&arm.pattern, super::CapturePhase::Body)?;
             if !capture_locals.is_empty() {
@@ -840,7 +848,7 @@ impl<'a> HirBuilder<'a> {
         self.log_block_created(block.id, label, source_span);
 
         let id = block.id;
-        self.push_block(block);
+        self.push_body_block(block);
         id
     }
 

@@ -2228,7 +2228,7 @@ fn malformed_map_separators_report_their_own_cause() {
 #[test]
 fn segmented_default_keeps_map_arrow_adjacency_and_span() {
     // The line break after `+` splits this callable default into two token runs.
-    let source = "f {n I32 = 2 +\n    [\"é\" -- key\r\n ->1].length: }\n";
+    let source = "f {n I32 = 2 +\n    [\"é\" -- key\r\n ->1].length(): }\n";
     let failure = parse_single_file_ast_diagnostic(source);
     let diagnostic = assert_ast_diagnostic(
         &failure,
@@ -2426,9 +2426,10 @@ fn parses_map_clear_with_mutable_receiver() {
 }
 
 #[test]
-fn parses_map_length_as_property() {
-    let (ast, _, _) =
-        parse_single_file_ast("scores ~[String -> I32] = [\"Ada\" -> 10]\ncount = scores.length\n");
+fn parses_map_length_method() {
+    let (ast, _, _) = parse_single_file_ast(
+        "scores [String -> I32] = [\"Ada\" -> 10]\ncount I32 = scores.length()\n",
+    );
     let body = start_function_body(&ast);
 
     let NodeKind::VariableDeclaration(count_decl) = &body[1].kind else {
@@ -2499,7 +2500,7 @@ fn rejects_map_clear_with_fallible_suffix() {
 #[test]
 fn rejects_map_length_with_fallible_suffix() {
     let diagnostic = parse_single_file_ast_diagnostic(
-        "scores ~[String -> I32] = [\"Ada\" -> 10]\ncount = scores.length!\n",
+        "scores ~[String -> I32] = [\"Ada\" -> 10]\ncount = scores.length()!\n",
     );
 
     assert_ast_diagnostic(

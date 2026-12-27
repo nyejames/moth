@@ -16,7 +16,7 @@ use super::super::{
     CallableSeed, CallableSeedKind, DirectExportSeed, PublicCallableReturnContract,
     PublicDeclarationSemantics, PublicFunctionCategory, PublicFunctionSemantics,
     PublicInterfaceDraftBuilder, PublicInterfaceDraftBuilderInput, PublicReceiverMethodCategory,
-    receiver_method_semantics_from_seed,
+    PublicTraitRequirementKind, receiver_method_semantics_from_seed,
 };
 use super::test_support::{
     choice_origin, constant_origin, empty_fields, free_function_origin, module_origin,
@@ -73,8 +73,10 @@ use crate::compiler_frontend::synthetic_interface_provenance::{
     SyntheticInterfaceClass, SyntheticInterfaceMemberIdentity, SyntheticInterfaceProvenance,
 };
 use crate::compiler_frontend::tokenizer::tokens::TestSourceTokensBuilder;
-use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
+use crate::compiler_frontend::traits::definitions::{
+    ResolvedTraitRequirement, TraitRequirementKind,
+};
+use crate::compiler_frontend::traits::ids::TraitRequirementId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -342,9 +344,19 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         trait_source_facts: FxHashMap::default(),
     };
 
-    // Build the trait root.
     let this_id = this_type(&mut env, &mut string_table);
-    let trait_root = trait_root("Shape", this_id, vec![], &mut string_table, &mut path_fork);
+    let trait_root = trait_root(
+        "Shape",
+        this_id,
+        vec![ResolvedTraitRequirement {
+            id: TraitRequirementId(0),
+            name: string_table.intern("width"),
+            span: None,
+            kind: TraitRequirementKind::Field(builtin_type_ids::fixed_scalar(FixedScalar::I32)),
+        }],
+        &mut string_table,
+        &mut path_fork,
+    );
 
     // Build export bindings for all six categories, in deterministic sorted order by name.
     let bindings = vec![
@@ -400,8 +412,6 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![trait_root],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -500,18 +510,23 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
         );
     }
 
-    // The trait record carries zero requirements and the correct origin.
     let trait_record = draft
         .declarations
         .iter()
-        .find(|record| matches!(record.semantics, PublicDeclarationSemantics::Trait(_)))
+        .find(|record| record.origin == OriginDeclarationId::Trait(trait_origin("Shape")))
         .expect("trait record exists");
-    if let PublicDeclarationSemantics::Trait(semantics) = &trait_record.semantics {
-        assert!(semantics.requirements.is_empty());
-    }
+    let PublicDeclarationSemantics::Trait(semantics) = &trait_record.semantics else {
+        panic!("expected trait semantics");
+    };
+    let [width] = semantics.requirements.as_slice() else {
+        panic!("expected one trait requirement");
+    };
+    assert_eq!(width.name, "width");
     assert_eq!(
-        trait_record.origin,
-        OriginDeclarationId::Trait(trait_origin("Shape"))
+        width.kind,
+        PublicTraitRequirementKind::Field(CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::FixedScalar(FixedScalar::I32)
+        ))
     );
 }
 
@@ -596,8 +611,6 @@ fn builder_attaches_const_receiver_without_a_runtime_origin() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -709,8 +722,6 @@ fn projects_never_function_and_receiver_method_contracts() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -896,8 +907,6 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -912,6 +921,7 @@ fn builder_classifies_generic_receiver_from_exact_template_path_and_excludes_hir
         signature: FunctionSignature::default(),
         fast_math: false,
         required_constraints: ConstraintObligations::default(),
+        symbolic_guarantee_dependencies: Default::default(),
         body_tokens: Some({
             let body = TestSourceTokensBuilder::new(SourceId::COMPILATION_ROOT)
                 .finish()
@@ -993,8 +1003,6 @@ fn module_origin_survives_empty_public_surface() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table: ResolvedPublicTypeRootTable::default(),
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -1198,8 +1206,6 @@ fn free_function_retains_folded_parameter_defaults_in_authored_order() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -1348,8 +1354,6 @@ fn struct_retains_folded_field_defaults_in_authored_order() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -1511,8 +1515,6 @@ fn custom_common_and_payload_defaults_are_published() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 
@@ -1659,8 +1661,6 @@ fn receiver_method_retains_folded_parameter_defaults() {
     let projection_input = AstPublicInterfaceProjectionInput {
         root_table,
         trait_roots: vec![],
-        trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-        trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
         callable_body_provenance: Default::default(),
     };
 

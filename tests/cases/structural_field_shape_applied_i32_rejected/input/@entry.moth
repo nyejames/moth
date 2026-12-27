@@ -1,0 +1,22 @@
+TEXT_VALUE = {
+    value String,
+}
+
+Box type Item = (
+    shelf I32 = 4,
+    value Item,
+)
+
+read_value type Item is TEXT_VALUE {
+    item Item -> String
+:
+    return item.value
+}
+
+accepted Box of String = Box(value = "ready")
+assert(read_value(accepted) is "ready")
+boxed Box of I32 = Box(value = 17)
+text = read_value(boxed)
+
+$runtime
+[:[text]]

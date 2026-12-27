@@ -22,8 +22,6 @@ view {this Holder  -> Point:
     return this.point
 }
 
-Holder must PRIVATE_VIEW
-
 helper type U is PRIVATE_VIEW {value U  -> Point:
     return value.view()
 }

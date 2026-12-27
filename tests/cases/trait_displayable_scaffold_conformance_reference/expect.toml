@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["displayable scaffold reference resolved"]
+rendered_output_exact = "displayable scaffold reference resolved"

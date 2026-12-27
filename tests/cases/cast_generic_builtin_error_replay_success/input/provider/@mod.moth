@@ -1,0 +1,4 @@
+$export
+show type T is CASTABLE_TO_STRING {value T -> String:
+    return cast value
+}

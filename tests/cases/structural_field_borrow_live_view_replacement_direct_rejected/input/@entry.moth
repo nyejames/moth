@@ -1,0 +1,21 @@
+Ticket = (number I32)
+Queue = (first Ticket)
+Batch = (pending Queue)
+
+pending_view {
+    batch Batch -> Queue
+:
+    return batch.pending
+}
+
+probe {
+    -> I32
+:
+    batch ~= Batch(Queue(Ticket(1)))
+    view = pending_view(batch)
+    ~batch.pending.first = Ticket(3)
+    return view.first.number
+}
+
+$runtime
+[:[probe()]]

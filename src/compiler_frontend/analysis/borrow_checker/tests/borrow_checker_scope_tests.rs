@@ -175,6 +175,7 @@ fn match_arm_local_alias_does_not_escape_merge() {
     let y = symbol("y", &mut path_fork, &mut string_table);
 
     let arm = MatchArm {
+        request_body_scope: None,
         pattern: MatchPattern::Literal({
             let value = i32_expression(
                 &mut builder,

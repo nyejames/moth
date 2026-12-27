@@ -28,6 +28,19 @@ pub enum CollectionBuiltinOp {
 
 /// Collection access classification is independent of the declared result slots.
 impl CollectionBuiltinOp {
+    /// Only source-visible operations participate in direct calls and trait matching.
+    pub(crate) fn from_source_name(name: &str, fixed_capacity: Option<usize>) -> Option<Self> {
+        match name {
+            "get" => Some(Self::Get),
+            "set" => Some(Self::Set),
+            "push" if fixed_capacity.is_some() => Some(Self::PushFixed),
+            "push" => Some(Self::PushGrowable),
+            "remove" => Some(Self::Remove),
+            "length" => Some(Self::Length),
+            _ => None,
+        }
+    }
+
     /// Whether the receiver must be accessed mutably.
     pub fn requires_mutable_receiver(self) -> bool {
         // Operations that modify collection contents.

@@ -1,4 +1,3 @@
-@traits WEIGHS
 
 $export
 Light = (
@@ -9,4 +8,3 @@ weigh {this Light -> I32:
     return this.grams
 }
 
-Light must WEIGHS

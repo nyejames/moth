@@ -22,6 +22,8 @@ invert {this Pair -> I32:
     return this.right // this.left
 }
 
-Pair must RATIO
+select_pair type Item is RATIO {item Item -> I32: return 42}
+
+result = select_pair(Pair(1, 2))
 
 io.line("unused")

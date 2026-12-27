@@ -452,7 +452,7 @@ count_after_edit {seed String -> String:
     graph = KeyGraph(key, [key -> 1])
     owned ~= copy graph
     ~owned.text.push('!')
-    return [:[owned.table.length]/[owned.text]]
+    return [:[owned.table.length()]/[owned.text]]
 }
 clear_after_edit {seed String -> String:
     key = [..seed]
@@ -460,7 +460,7 @@ clear_after_edit {seed String -> String:
     owned ~= copy graph
     ~owned.text.push('!')
     ~owned.table.clear()
-    return [:[owned.table.contains(seed)]/[owned.table.length]/[owned.text]]
+    return [:[owned.table.contains(seed)]/[owned.table.length()]/[owned.text]]
 }
 CountedGraph = (text String, count I32, table [String -> I32])
 increment_count {graph ~CountedGraph:

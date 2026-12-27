@@ -48,8 +48,7 @@ use crate::compiler_frontend::module_compilation::context::ModuleCompilationCont
 use crate::compiler_frontend::module_compilation::external_imports::collect_external_import_candidates;
 use crate::compiler_frontend::module_compilation::generated::artefacts::GeneratedFunctionDelta;
 use crate::compiler_frontend::module_compilation::generated::convergence::{
-    DeferredAuthoredFailureValidation, install_exact_concrete_call_summaries,
-    run_generated_summary_convergence,
+    GeneratedValidation, install_exact_concrete_call_summaries, run_generated_summary_convergence,
 };
 use crate::compiler_frontend::module_compilation::generated::failure_validation::ModuleFailureValidation;
 use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
@@ -57,10 +56,11 @@ use crate::compiler_frontend::module_compilation::generated::materialisation::{
     SelectedGeneratedFailureFacts, materialise_generated_request_roots,
 };
 use crate::compiler_frontend::module_compilation::generated::never_proofs::GeneratedNeverProofs;
-use crate::compiler_frontend::module_compilation::generated::requests::install_generated_request_contracts;
-use crate::compiler_frontend::module_compilation::generated::transaction::{
-    GeneratedFunctionTransaction, GeneratedRequestFacts,
+use crate::compiler_frontend::module_compilation::generated::requests::{
+    canonicalize_selected_method_constraints, install_generated_request_contracts,
+    register_generated_requests,
 };
+use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::module_compilation::outcome::{
     ModuleCompilationOutcome, ModuleSemanticResult,
 };
@@ -574,6 +574,7 @@ fn run_semantic_stages(
     let AstBuildResult {
         ast: mut module_ast,
         authored_failure_validation,
+        selected_method_constraints,
         public_interface_projection_input,
         mut support_public_interface_projection_input,
         module_resources,
@@ -762,18 +763,18 @@ fn run_semantic_stages(
         &compiler.path_fork,
         &mut module_ast,
     )?;
+    let mut selected_method_constraints = canonicalize_selected_method_constraints(
+        selected_method_constraints,
+        Some(materialisation_context_builder.context()),
+        &module_ast,
+        compiler.external_package_registry.as_ref(),
+    )?;
     let mut selected_generated_failure_facts = SelectedGeneratedFailureFacts::new();
-    let generated_request_ids =
-        generated_transaction.register_requests(generated_requests.iter().map(|request| {
-            GeneratedRequestFacts {
-                identity: request.identity.clone(),
-                display_name: request
-                    .function_name
-                    .map(|name| compiler.string_table.resolve(name).to_owned())
-                    .unwrap_or_else(|| "<generated>".to_owned()),
-                call_span: request.call_span,
-            }
-        }));
+    let generated_request_ids = register_generated_requests(
+        &mut generated_transaction,
+        &generated_requests,
+        &compiler.string_table,
+    );
     // The Never proof union starts with this module's exact-target nodes translated through its
     // own registered spellings. Each sidecar adds its nodes under its own domain's spellings, so
     // equal `__generic_instance_<TypeId>` spellings from different domains never merge.
@@ -802,10 +803,10 @@ fn run_semantic_stages(
     // Detach syntax, defaults and module constants while AST value owners are still live.
     // Same-module generated requests and publication consume this single stable capture.
     // Materialisation is module-wide, not surface-local. A support generic body may depend on a
-    // support-only public declaration or evidence that the normal draft does not export, so detach
+    // support-only public declaration that the normal draft does not export, so detach
     // the deduplicated union of both validated drafts in surface order.
     let mut materialisation_declarations = Vec::new();
-    let mut materialisation_evidence = Vec::new();
+
     for (_, build) in &surface_builds {
         for declaration in &build.draft.declarations {
             if !materialisation_declarations.iter().any(
@@ -816,20 +817,10 @@ fn run_semantic_stages(
                 materialisation_declarations.push(declaration.clone());
             }
         }
-        for evidence in &build.draft.reusable_evidence {
-            if !materialisation_evidence.iter().any(
-                |existing: &crate::compiler_frontend::public_interface::PublicEvidenceRecord| {
-                    existing.identity == evidence.identity
-                },
-            ) {
-                materialisation_evidence.push(evidence.clone());
-            }
-        }
     }
     let mut materialisation_context_builder = materialisation_context_builder.detach(
         &module_ast.const_values,
         &materialisation_declarations,
-        &materialisation_evidence,
         &module_resources.borrow(),
         &compiler.path_fork,
     )?;
@@ -994,28 +985,7 @@ fn run_semantic_stages(
         )
     );
     generated_materialisation?;
-    if let Some((first_cyclic, diagnostic)) = generated_never_proofs.cycle() {
-        // Requester nodes precede sidecar nodes, so a requester index means this module's own
-        // source declaration lies on the cycle and owns the report. An instance-only cycle needs
-        // instance-to-instance edges, which are nested requests, so depth-first materialisation
-        // has already rejected it as recursive generic instantiation.
-        if first_cyclic >= generated_never_proofs.requester_count() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::ProjectBuildAssembly,
-                "generated Never proof cycle has no requester declaration; recursive generic \
-                 instantiation should have rejected it during materialisation",
-            )
-            .into());
-        }
-        let batch = PreparedDiagnosticBatch::capture_with_required_paths(
-            DiagnosticBag::from(diagnostic),
-            compiler.string_table.take_for_handoff(),
-            None,
-            || Some(Arc::new(compiler.path_fork.shared_table())),
-        )
-        .map_err(PreparedFailure::from)?;
-        return Err(PreparedFailure::Diagnosed(batch));
-    }
+
     let projection_registry = Arc::clone(compiler.external_package_registry);
     let borrow_analysis =
         crate::compiler_frontend::ast::generic_functions::with_registered_type_projection(
@@ -1032,13 +1002,13 @@ fn run_semantic_stages(
                     &mut type_environment,
                     &mut warning_bag,
                     projection,
-                    authored_failure_validation.map(|validation| {
-                        DeferredAuthoredFailureValidation {
-                            validation,
-                            selected: selected_generated_failure_facts,
-                            requester: materialisation_context_builder.context(),
-                        }
-                    }),
+                    GeneratedValidation {
+                        validation: authored_failure_validation,
+                        selected: selected_generated_failure_facts,
+                        requester: materialisation_context_builder.context(),
+                        never_proofs: generated_never_proofs,
+                    },
+                    &mut selected_method_constraints,
                     #[cfg(feature = "timers")]
                     timing_context,
                 )
@@ -1051,6 +1021,7 @@ fn run_semantic_stages(
             materialisation_context_builder
                 .context()
                 .type_environment
+                .as_ref()
                 .clone(),
         );
         report

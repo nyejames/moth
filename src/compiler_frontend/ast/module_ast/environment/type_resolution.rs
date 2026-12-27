@@ -24,7 +24,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::function_body_to_ast;
 use crate::compiler_frontend::ast::generic_bounds::{
-    GenericBoundEvidenceContext, validate_nominal_generic_bound_evidence,
+    GenericBoundEvidenceContext, validate_instance_bounds, validate_nominal_generic_bound_evidence,
 };
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionBody;
 use crate::compiler_frontend::ast::module_ast::emission::emitter::enclosing_callable_contract;
@@ -64,11 +64,14 @@ use crate::compiler_frontend::headers::RequiredDependency;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use std::sync::Arc;
 
+use crate::compiler_frontend::ast::ReceiverMethodCatalog;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::definitions::TraitRequirementKind;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
@@ -84,8 +87,11 @@ enum MemberPass {
 }
 
 struct NominalBoundSurfaceValidationContext<'a> {
+    parameters: Option<crate::compiler_frontend::datatypes::ids::GenericParameterListId>,
     trait_environment: &'a TraitEnvironment,
     trait_evidence_environment: &'a TraitEvidenceEnvironment,
+    receiver_methods: &'a ReceiverMethodCatalog,
+    strings: &'a StringTable,
 }
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
@@ -343,25 +349,89 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
     /// Validate concrete bounded generic instances on declaration surfaces.
     ///
-    /// WHAT: checks aliases, nominal member types, and function signatures after trait evidence
-    /// has been validated.
-    /// WHY: those surfaces are resolved before receiver methods and conformance evidence exist,
-    /// but each concrete `Box of T` still needs reusable evidence at its declaration site.
+    /// Checks declaration expressions, aliases, nominal members and callable signatures after the
+    /// receiver catalog and conversion evidence have been completed. Their types are resolved
+    /// earlier for declaration dependencies, but a provisional surface cannot prove a bound.
     pub(in crate::compiler_frontend::ast) fn validate_nominal_generic_bound_surfaces(
-        &mut self,
+        &self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
         trait_environment: &TraitEnvironment,
         trait_evidence_environment: &TraitEvidenceEnvironment,
+        receiver_methods: &ReceiverMethodCatalog,
+        strings: &StringTable,
     ) -> Result<(), ExpressionParseError> {
+        let deferred = std::mem::take(
+            &mut self
+                .early_const_function_signatures
+                .borrow_mut()
+                .deferred_nominal_bounds,
+        );
+        let validation_context = NominalBoundSurfaceValidationContext {
+            parameters: None,
+            trait_environment,
+            trait_evidence_environment,
+            receiver_methods,
+            strings,
+        };
+        let mut deferred_evidence = self.nominal_bound_evidence_context(&validation_context);
+        // Declaration-time expressions need signature validation, not runtime invocation proofs.
+        deferred_evidence.lookup = deferred_evidence.lookup.map(BoundLookup::signature_only);
+        for application in deferred {
+            validate_nominal_generic_bound_evidence(
+                application.type_id,
+                application.instance_name,
+                application.span,
+                &deferred_evidence,
+            )?;
+        }
+
         for &declaration_id in &declaration_lanes.ordered {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             let validation_context = NominalBoundSurfaceValidationContext {
+                parameters: self
+                    .generic_function_templates_by_path
+                    .get(&header.declaration_path)
+                    .map(|template| template.generic_parameter_list_id),
                 trait_environment,
                 trait_evidence_environment,
+                receiver_methods,
+                strings,
             };
 
             match &header.kind {
+                HeaderKind::Trait { .. } => {
+                    let Some(definition) = trait_environment
+                        .id_for_path(&header.declaration_path)
+                        .and_then(|id| trait_environment.get(id))
+                    else {
+                        continue;
+                    };
+                    for requirement in &definition.requirements {
+                        let validate = |id| {
+                            self.validate_nominal_generic_bound_type_id(
+                                id,
+                                requirement.span,
+                                &validation_context,
+                            )
+                        };
+                        match &requirement.kind {
+                            TraitRequirementKind::Field(id) => validate(*id)?,
+                            TraitRequirementKind::Method(method) => {
+                                for parameter in &method.parameters {
+                                    validate(parameter.type_id)?;
+                                }
+                                if let Some(returns) = method.return_contract.ordinary() {
+                                    for id in
+                                        returns.success().iter().copied().chain(returns.error())
+                                    {
+                                        validate(id)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 HeaderKind::TypeAlias { .. } => {
                     let Some(alias) = self
                         .resolved_type_aliases_by_path
@@ -415,7 +485,27 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         continue;
                     };
 
-                    for parameter in &resolved_signature.signature.parameters {
+                    for (index, parameter) in
+                        resolved_signature.signature.parameters.iter().enumerate()
+                    {
+                        if index == 0
+                            && validation_context.parameters.is_some()
+                            && receiver_methods
+                                .by_function_path
+                                .contains_key(&header.declaration_path)
+                        {
+                            let name = self
+                                .type_environment
+                                .nominal_path(parameter.type_id)
+                                .and_then(|path| self.path_fork.component(*path));
+                            validate_instance_bounds(
+                                parameter.type_id,
+                                name,
+                                parameter.binding_span,
+                                &self.nominal_bound_evidence_context(&validation_context),
+                            )?;
+                            continue;
+                        }
                         self.validate_nominal_generic_bound_type_id(
                             parameter.type_id,
                             parameter.binding_span,
@@ -454,29 +544,42 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         span: Option<SourceSpan>,
         validation_context: &NominalBoundSurfaceValidationContext<'_>,
     ) -> Result<(), ExpressionParseError> {
-        let evidence_context = GenericBoundEvidenceContext {
-            type_environment: &self.type_environment,
-            trait_environment: Some(validation_context.trait_environment),
-            trait_evidence_environment: Some(validation_context.trait_evidence_environment),
-        };
-
         let instance_name = self
             .type_environment
             .nominal_path(type_id)
             .and_then(|path| self.path_fork.component(*path));
-        validate_nominal_generic_bound_evidence(type_id, instance_name, span, &evidence_context)
-            .map_err(ExpressionParseError::from)
+        validate_nominal_generic_bound_evidence(
+            type_id,
+            instance_name,
+            span,
+            &self.nominal_bound_evidence_context(validation_context),
+        )?;
+        Ok(())
     }
 
-    /// Publish constant-dependent aliases before user trait definitions resolve.
+    fn nominal_bound_evidence_context<'a>(
+        &'a self,
+        validation: &NominalBoundSurfaceValidationContext<'a>,
+    ) -> GenericBoundEvidenceContext<'a> {
+        GenericBoundEvidenceContext {
+            type_environment: &self.type_environment,
+            trait_environment: Some(validation.trait_environment),
+            lookup: Some(BoundLookup::declarations(
+                validation.trait_evidence_environment,
+                validation.receiver_methods,
+                self.path_fork,
+                &self.generic_function_templates_by_path,
+                validation.parameters,
+            )),
+            strings: validation.strings,
+        }
+    }
+
+    /// Complete capacity prerequisites before resolving trait requirements.
     ///
-    /// WHAT: drives the declaration scheduler from only the alias roots waiting for a constant,
-    /// folding their transitive prerequisites so every alias target is complete.
-    /// WHY: a trait requirement may name such an alias (`names {This -> Names}`), and trait
-    /// resolution runs before the main constant pass. Demand-driven roots keep unrelated
-    /// declarations out of the pre-trait barrier while preserving core-trait checks on any member
-    /// shapes actually needed by those alias prerequisites.
-    pub(in crate::compiler_frontend::ast) fn resolve_constant_dependent_aliases(
+    /// A requirement can name a capacity directly or through an alias. Resolve only those
+    /// prerequisites and waiting aliases here; the main constant pass reuses completed facts.
+    pub(super) fn resolve_pre_trait_constant_dependencies(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
@@ -484,22 +587,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         aliases_waiting_for_constants: &FxHashSet<PathId>,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        if aliases_waiting_for_constants.is_empty() {
-            return Ok(());
-        }
-
-        let mut waiting_alias_ids = Vec::with_capacity(aliases_waiting_for_constants.len());
-        for &declaration_id in &declaration_lanes.aliases {
-            let header = declaration_lanes.header(declaration_id, sorted_headers)?;
-            if aliases_waiting_for_constants.contains(&header.declaration_path) {
-                waiting_alias_ids.push(declaration_id);
+        let mut roots = Vec::with_capacity(aliases_waiting_for_constants.len());
+        if !aliases_waiting_for_constants.is_empty() {
+            for &id in &declaration_lanes.aliases {
+                let header = declaration_lanes.header(id, sorted_headers)?;
+                if aliases_waiting_for_constants.contains(&header.declaration_path) {
+                    roots.push(id);
+                }
             }
         }
+        for &id in &declaration_lanes.traits {
+            let header = declaration_lanes.header(id, sorted_headers)?;
+            if !header.capacity_references.is_empty() {
+                roots.push(id);
+            }
+        }
+        if roots.is_empty() {
+            return Ok(());
+        }
+        roots.sort_unstable_by_key(|id| id.index());
 
         self.walk_stage_three_declarations(
             declaration_lanes,
             sorted_headers,
-            &waiting_alias_ids,
+            &roots,
             false,
             core_traits,
             aliases_waiting_for_constants,

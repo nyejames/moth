@@ -1,0 +1,13 @@
+Label type Item = (caption String, payload Item)
+
+try_to_string type Item {
+    this Label of Item -> String, Error!
+:
+    return this.caption
+}
+
+to_string type Item {
+    this Label of Item -> [Char]
+:
+    return this.caption
+}

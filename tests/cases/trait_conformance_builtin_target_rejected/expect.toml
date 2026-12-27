@@ -1,7 +1,0 @@
-entry = "."
-
-[backends.html]
-mode = "failure"
-warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0073"]
-message_contains = ["Builtin type 'I32' cannot declare user-authored trait conformance"]

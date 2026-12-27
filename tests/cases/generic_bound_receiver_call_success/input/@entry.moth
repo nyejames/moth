@@ -1,4 +1,3 @@
-@traits DISPLAY_TEXT
 @models Label
 @renderers render
 

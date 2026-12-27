@@ -1,0 +1,17 @@
+$export
+Box type Item = (label Item, value I32)
+
+read type Item {this Box of Item -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+$export
+make_box {value I32 -> Box of String:
+    return Box("imported", value)
+}
+
+$export
+read_here {value I32 -> I32:
+    return make_box(value).read()
+}

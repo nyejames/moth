@@ -14,4 +14,4 @@ run({:
     ~holder.table.set(word, 1) catch {}
 })
 ~word.push('!')
-io.line([:[model.table.length]])
+io.line([:[model.table.length()]])

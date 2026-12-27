@@ -1590,6 +1590,7 @@ fn parse_head_items(
                         type_interner,
                         const_values,
                         string_table,
+                        path_fork,
                     )?;
                     let key = match guard {
                         GuardDeclaration::Presence(key) => key,

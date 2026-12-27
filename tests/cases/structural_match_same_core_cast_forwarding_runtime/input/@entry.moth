@@ -1,0 +1,10 @@
+to_text type Item is CASTABLE_TO_STRING {item Item -> String:
+    return cast item
+}
+
+caption type Item is CASTABLE_TO_STRING {item Item -> String:
+    return [:value=[to_text(item)]]
+}
+
+$runtime
+[:[caption(42)] | [caption(true)]]

@@ -8,6 +8,7 @@
 use crate::compiler_frontend::ast::ast_nodes::ChoiceVariant;
 use crate::compiler_frontend::ast::ast_nodes::{Declaration, DeclarationShell, DeclarationValue};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
@@ -33,6 +34,7 @@ use crate::compiler_frontend::ast::{
     AstChoiceDefinition, AstImportedFunctionContract, AstImportedStructDefinition,
 };
 use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
+use crate::compiler_frontend::builtins::casts::conventions::Conversions;
 use crate::compiler_frontend::builtins::record_types::{
     BUILTIN_RECORDS, builtin_record_fields, builtin_record_path,
 };
@@ -70,7 +72,7 @@ use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
     PublicConstantSemantics, PublicCustomSemantics, PublicDeclarationSemantics,
     PublicFunctionCategory, PublicGenericParameterSurface, PublicParameterTypeSlot,
-    PublicReceiverMethodCategory,
+    PublicReceiverMethodCategory, PublicSymbolicGuaranteeDependency,
 };
 use crate::compiler_frontend::semantic_identity::{
     GeneratedDeclarationIdentity, OriginDeclarationId, OriginFunctionId, OriginTypeId,
@@ -80,10 +82,7 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::{
-    ConformanceConstraints, TraitEvidenceEnvironment, ValidateTraitEvidenceInput,
-    validate_trait_evidence,
-};
+use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use crate::timing_scope_attributed;
@@ -303,6 +302,7 @@ struct PendingImportedGenericMethod {
     owner_list_id: GenericParameterListId,
     parameter_names: Vec<(TypeParameterId, StringId)>,
     surfaces: Vec<PublicGenericParameterSurface>,
+    symbolic_guarantee_dependencies: Arc<[PublicSymbolicGuaranteeDependency]>,
 }
 
 /// Receiver catalogue cached for const-body preparation.
@@ -504,11 +504,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     continue;
                 }
                 HeaderKind::Trait { declaration } => {
-                    for requirement in &declaration.requirements {
-                        unsupported_callback_parameters(
-                            &requirement.signature.parameters,
-                            &mut callbacks,
-                        );
+                    for signature in declaration
+                        .requirements
+                        .iter()
+                        .filter_map(|member| member.method())
+                    {
+                        unsupported_callback_parameters(&signature.parameters, &mut callbacks);
                     }
                     continue;
                 }
@@ -648,15 +649,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         ))?;
 
         // ----------------------------------------------
-        //  Publish constant-dependent alias targets
+        // Complete constant prerequisites for traits
         // ----------------------------------------------
-        // Trait requirements may name an alias whose target folds a capacity constant, so the
-        // Stage 3 walk runs as far as the last waiting alias before user traits are resolved. The
-        // main constant pass below continues the same sequence with full trait metadata. Core
-        // traits are registered first so member shells reached by this prefix keep rejecting
-        // trait names in ordinary type positions.
+        // The scheduler completes capacities named directly in a requirement or through an alias
+        // before resolving trait definitions. The main constant pass reuses the completed facts.
         let core_traits = prepare!(self.register_core_traits(string_table))?;
-        prepare!(self.resolve_constant_dependent_aliases(
+        prepare!(self.resolve_pre_trait_constant_dependencies(
             &declaration_lanes,
             sorted_headers,
             &core_traits,
@@ -730,10 +728,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             prepare!(self.build_receiver_catalog(sorted_headers, string_table, true))?;
         prepare!(self.validate_receiver_method_visibility_invariants(&receiver_methods))?;
 
-        // Register compiler-owned builtin evidence rows for the complete cast plan. Must run
-        // before `validate_trait_evidence` so user-declared conformances that would override
-        // builtin evidence or conflict with incompatible builtin evidence are rejected while
-        // trait ids are already stable.
+        // Only intrinsic conversions are known before a bound is demanded.
         let mut trait_evidence_environment = TraitEvidenceEnvironment::new();
         prepare!(Self::register_builtin_cast_evidence(
             &trait_environment,
@@ -742,41 +737,22 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             string_table,
             self.path_fork,
         ))?;
-        prepare!(self.project_imported_trait_evidence(
-            &trait_environment,
-            &mut trait_evidence_environment,
-            string_table,
-        ))?;
 
-        // ---------------------------
-        //  Validate trait evidence
-        // ---------------------------
-        let mut conformance_constraints = prepare!(validate_trait_evidence(
-            ValidateTraitEvidenceInput {
-                sorted_headers,
-                trait_environment: &trait_environment,
-                receiver_methods: receiver_methods.as_ref(),
-                type_environment: &self.type_environment,
-                binding_environment: &self.binding_environment,
-                nominal_type_ids_by_path: &self.nominal_type_ids_by_path,
-                nominal_source_by_path: &self.nominal_source_by_path,
-                source_paths_by_source_id: &self.module_symbols.source_paths_by_source_id,
-                string_table,
-            },
-            &mut trait_evidence_environment,
-        ))?;
-        // A generic method carries its guarantees on its template, so every instance proves them
-        // wherever it is materialised. The rest wait for their concrete body.
-        conformance_constraints.retain(|method_path, constraints| {
-            let Some(template) = self.generic_function_templates_by_path.get_mut(method_path)
-            else {
-                return true;
-            };
-            template
-                .required_constraints
-                .add_conformance_obligations(constraints);
-            false
-        });
+        prepare!(
+            Conversions {
+                types: &self.type_environment,
+                traits: &trait_environment,
+                lookup: BoundLookup::declarations(
+                    &trait_evidence_environment,
+                    &receiver_methods,
+                    self.path_fork,
+                    &self.generic_function_templates_by_path,
+                    None
+                ),
+                strings: string_table,
+            }
+            .validate_declarations()
+        )?;
 
         // -----------------------------------------
         //  Validate bounded nominal instantiations
@@ -786,12 +762,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             sorted_headers,
             &trait_environment,
             &trait_evidence_environment,
-        ))?;
-        prepare!(self.validate_public_export_surfaces(
-            sorted_headers,
-            &trait_environment,
+            &receiver_methods,
             string_table,
         ))?;
+        prepare!(self.validate_public_export_surfaces(sorted_headers, &trait_environment,))?;
 
         // ---------------------------------------------
         //  Build resolved public type-root handoff
@@ -859,7 +833,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &reexport_target_paths,
             active_root_file_id,
             &trait_environment,
-            string_table,
         ))?;
 
         // A paired module has a second active API-only root. Project its re-export targets and
@@ -911,7 +884,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &support_reexport_target_paths,
                     support_root_file_id,
                     &trait_environment,
-                    string_table,
                 ))?;
                 (Some(support_type_roots), Some(support_trait_roots))
             }
@@ -922,7 +894,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             receiver_methods,
             trait_environment,
             trait_evidence_environment,
-            conformance_constraints,
             ResolvedPublicSurfaceOutputs {
                 type_roots: resolved_public_type_roots,
                 trait_roots: resolved_public_trait_roots,
@@ -1006,7 +977,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         receiver_methods: Rc<ReceiverMethodCatalog>,
         trait_environment: TraitEnvironment,
         trait_evidence_environment: TraitEvidenceEnvironment,
-        conformance_constraints: ConformanceConstraints,
+
         resolved_public_surface_outputs: ResolvedPublicSurfaceOutputs,
     ) -> AstModuleEnvironment {
         let source_nominal_paths = self.nominal_source_by_path.keys().cloned().collect();
@@ -1051,7 +1022,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 receiver_methods,
                 trait_environment: Rc::new(trait_environment),
                 trait_evidence_environment: Rc::new(trait_evidence_environment),
-                conformance_constraints,
+
                 generic_declarations_by_path: self.generic_declarations_by_path,
                 nominal_type_ids_by_path: self.nominal_type_ids_by_path,
                 source_nominal_paths: Rc::new(source_nominal_paths),

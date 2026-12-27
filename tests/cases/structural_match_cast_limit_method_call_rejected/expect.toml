@@ -1,0 +1,12 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0047"]
+message_contains = ["to_string", "Use `cast` with a concrete receiving type"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0047"
+reason = "invalid_receiver_call.core_cast_bound_is_not_callable"
+path = "input/@entry.moth"
+line = 8
+count = 1

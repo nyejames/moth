@@ -2,3 +2,20 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0073"]
+message_contains = ["'Label' cannot conform to 'FORMATTER'", "parameter 1 of 'format' has type String, expected I32"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0073"
+reason = "invalid_trait_conformance.parameter_type_mismatch"
+path = "input/@entry.moth"
+line = 19
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/@entry.moth"
+line = 8

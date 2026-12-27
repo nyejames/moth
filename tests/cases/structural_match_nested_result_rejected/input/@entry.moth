@@ -1,0 +1,15 @@
+GET_TEXT = {
+    get {This -> [String]},
+}
+
+Box type Item = (values [Item])
+
+get type Item {this Box of Item -> [Item]:
+    return this.values
+}
+
+TextSource type Reader is GET_TEXT = (reader Reader)
+
+IntBox as Box of I32
+
+Invalid as TextSource of IntBox

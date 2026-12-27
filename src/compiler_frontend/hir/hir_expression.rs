@@ -503,7 +503,7 @@ impl<'a> HirBuilder<'a> {
             ExpressionOperationView::FieldAccess {
                 base,
                 field,
-                common_index,
+                common_index: Some(common_index),
             } => self.lower_field_access_expression(
                 base,
                 field,
@@ -511,6 +511,12 @@ impl<'a> HirBuilder<'a> {
                 expr.value_type_id()?,
                 &expr.span(),
             ),
+            ExpressionOperationView::FieldAccess {
+                common_index: None, ..
+            } => Err(InfrastructureFailure::hir_transformation(
+                "Unresolved common field read reached HIR construction",
+            )
+            .into()),
 
             ExpressionOperationView::Call(_)
             | ExpressionOperationView::MethodCall { .. }
@@ -1542,7 +1548,7 @@ impl<'a> HirBuilder<'a> {
                     }
                 }
             }
-            ResolvedCastEvidence::UserDefined { method_path, .. } => self
+            ResolvedCastEvidence::UserDefined { method_path } => self
                 .lower_user_defined_cast_expression(source, cast, method_path, expr_type_id, span),
             ResolvedCastEvidence::GenericBound => Err(InfrastructureFailure::hir_transformation(
                 "Generic-bound cast evidence reached HIR lowering",

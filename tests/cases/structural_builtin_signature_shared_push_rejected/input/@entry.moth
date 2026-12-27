@@ -1,0 +1,12 @@
+SHARED_PUSH = {
+    push {This, value I32},
+}
+
+append type Items is SHARED_PUSH {
+    items Items, value I32
+:
+    items.push(value)
+}
+
+growable [I32] = [1]
+append(growable, 2)

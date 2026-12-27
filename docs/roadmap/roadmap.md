@@ -35,7 +35,8 @@ Use the [Packages and Builders Progress Matrix](../docs/progress/packages-and-bu
 
 - [Official foreign-binding trust and constraint evidence](./plans/official-foreign-binding-trust-and-constraints-foundation-plan.md) - **Core foundation delivered. Native vendor integration blocked.** Structural trait conformance and reusable Core bindings can use the delivered registration and public evidence. Only the vendor check waits for an approved Rust implementation and native package ABI installation. Resume it when both are available, without bringing native embedding forward.
 
-- [Structural trait conformance](./plans/structural-trait-conformance-plan.md) - **Accepted design, queued.** After trusted binding evidence, match exact common fields and public methods at use, including builtin operations and applied generic instances. Standardise map `length()`. Preserve nominal types and static calls. Replace claims, markers and user incompatibilities. Reserve exclusivity for compiler-owned conversion pairs with dedicated diagnostics. Carry selected members across packages.
+
+- Cleanup, hardening and test expansion - **Checkpoint before reusable generics.** Review and validate the integrated compiler and hosted CI repairs before starting the next language change.
 
 - [Reusable generics and trusted Core bindings](./plans/reusable-generics-and-core-bindings-plan.md) - **Accepted design, queued.** Consume structural matching. Introduce `Item = {}`, `Textual = DISPLAY_TEXT` and independent required trait inputs on ordinary free functions. Keep linked results named. Release `type` in Moth and MON. Deliver closed numeric families, bounded call context, explicit nominal receivers and trusted scalar binding instances.
 

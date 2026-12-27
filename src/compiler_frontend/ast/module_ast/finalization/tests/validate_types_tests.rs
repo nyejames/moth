@@ -1043,6 +1043,7 @@ fn catch_over(expressions: &mut AstExpressionBuilder, handled: ExprId) -> ExprId
             ValueBlock::Catch(ValueCatchBlock {
                 handled_value: handled,
                 handler: FallibleHandling::Handler {
+                    scope: None,
                     error: None,
                     body: vec![],
                 },

@@ -114,7 +114,6 @@ pub(crate) struct IfGenericRequestRanges {
 ///      keep one meaning for the whole body. An inactive continuation can only mark its own
 ///      tombstone and therefore cannot publish into a later call's slot.
 // Concrete states keep the owned request inline: boxing would add one allocation per request.
-// Pending states and `Dropped` carry no payload.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub(crate) enum GenericRequestSlot {
@@ -122,7 +121,45 @@ pub(crate) enum GenericRequestSlot {
     AssertionValidationPending,
     Concrete(GenericFunctionInstantiationRequest),
     AssertionValidation(GenericFunctionInstantiationRequest),
+    /// Retains a callee contract for HIR's selected-source checks, not trait execution proof.
+    SourceValidation(GenericFunctionInstantiationRequest),
+    NominalDemand(crate::compiler_frontend::ast::generic_bounds::NominalDemand),
+    // One deferred constructor may establish more than one constrained application.
+    DeferredNominal {
+        catch_scope: Option<PathId>,
+        demands: Vec<crate::compiler_frontend::ast::generic_bounds::NominalDemand>,
+    },
+    /// Exact request ownership for a body whose activity is decided after authored validation.
+    Body {
+        owner: GenericRequestBody,
+        range: GenericRequestRange,
+    },
     Dropped,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum GenericRequestBody {
+    /// A loop or guarded arm body that lowers only when its condition can be true.
+    Conditional(PathId),
+    /// A separately parsed closure body that lowers only if its value is formed.
+    Closure(PathId),
+}
+
+impl GenericRequestBody {
+    pub(crate) fn record(self, ledger: &mut Vec<GenericRequestSlot>, start: usize) {
+        let end = ledger.len();
+        self.record_range(ledger, GenericRequestRange::new(start, end));
+    }
+
+    pub(crate) fn record_range(
+        self,
+        ledger: &mut Vec<GenericRequestSlot>,
+        range: GenericRequestRange,
+    ) {
+        if range.start != range.end {
+            ledger.push(GenericRequestSlot::Body { owner: self, range });
+        }
+    }
 }
 
 /// Stable index of a pending slot in the ordered generic-request ledger.

@@ -32,6 +32,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_input::{
     ExpressionParseInput, ExpressionParseResources, NumericFragmentRetention,
 };
 use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
+use crate::compiler_frontend::ast::generic_bounds::BoundLookup;
 use crate::compiler_frontend::ast::module_ast::environment::config_resolution::expression_for_resolved_build_config_value;
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::numeric_construction::{
@@ -519,7 +520,9 @@ pub fn resolve_declaration_syntax(
                     .as_ref()
                     .map(|fv| &fv.visible_namespace_records),
                 trait_environment: Some(context.trait_environment()),
-                trait_evidence_environment: Some(context.trait_evidence_environment()),
+                trait_evidence_environment: Some(
+                    BoundLookup::in_scope(context, path_fork).at_occurrence(binding_span),
+                ),
                 visible_trait_names: context
                     .file_visibility
                     .as_ref()

@@ -1,0 +1,11 @@
+$export
+SAFE = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+$export
+Box type Item = (item Item)
+
+display type Item is SAFE {this Box of Item -> String:
+    return "unused"
+}

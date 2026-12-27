@@ -596,7 +596,6 @@ fn typed_shallow_validation_rejects_an_invalid_edge_before_an_unavailable_provid
                 return_contract: PublicCallableReturnContract::Never,
             }),
         }],
-        reusable_evidence: vec![],
     };
     let close = |ports| {
         PublicSemanticInterface::close_from_local(

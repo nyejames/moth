@@ -4,6 +4,11 @@
 //! WHY: related diagnostics share one schema table.
 
 use super::super::schema::DiagnosticCategory;
+use super::calls_data::CastConversionTargetFact;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
+use crate::compiler_frontend::builtins::casts::traits::core_cast_trait_for_target_and_fallibility;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -23,32 +28,21 @@ use crate::compiler_frontend::compiler_messages::render::{
     render_invalid_function_signature, render_invalid_generic_application,
     render_invalid_generic_instantiation, render_invalid_generic_parameter,
     render_invalid_receiver_declaration, render_invalid_this_usage,
-    render_invalid_trait_conformance, render_invalid_trait_incompatibility,
-    render_invalid_trait_keyword_usage, render_private_type_in_exported_api, render_title_only,
-    render_trait_name_used_as_type, render_trait_private_surface_leak, render_unknown_trait,
-    render_unsupported_trait_feature,
+    render_invalid_trait_conformance, render_invalid_trait_keyword_usage,
+    render_private_type_in_exported_api, render_title_only, render_trait_name_used_as_type,
+    render_trait_private_surface_leak, render_unknown_trait,
 };
 use crate::compiler_frontend::compiler_messages::{
     DiagnosticSeverity, GenericApplicationErrorReason, GenericInferenceSubject,
     InvalidFunctionSignatureReason, InvalidGenericInstantiationReason,
     InvalidGenericParameterReason, InvalidReceiverDeclarationReason, InvalidThisUsageReason,
-    InvalidTraitConformanceReason, InvalidTraitIncompatibilityReason,
-    InvalidTraitKeywordUsageReason, PublicGenericOwnerKind,
+    InvalidTraitConformanceReason, InvalidTraitKeywordUsageReason, PublicGenericOwnerKind,
 };
 use crate::compiler_frontend::datatypes::generic_bindings::BindingConflict;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
-
-unit_code! {
-    impl InvalidTraitIncompatibilityReason {
-        SelfIncompatible = 1,
-        UnknownTrait = 2,
-        DuplicateRelation = 3,
-        PrivateTraitSurfaceLeak = 4,
-    }
-}
 
 unit_code! {
     impl InvalidTraitKeywordUsageReason {
@@ -631,6 +625,8 @@ pub(crate) enum GenericInstantiationExtra<'a> {
     MissingTraitEvidence {
         parameter_name: StringId,
         trait_name: StringId,
+        // A builtin conversion bound has no user-implementable receiver member.
+        member_name: Option<StringId>,
     },
 }
 
@@ -657,10 +653,11 @@ pub(crate) fn decode_generic_instantiation_extra(
         }
         (
             Code::MissingTraitEvidence | Code::MissingNominalTraitEvidence,
-            [parameter_name, trait_name],
-        ) => Some(Extra::MissingTraitEvidence {
+            [parameter_name, trait_name, member @ ..],
+        ) if member.len() <= 1 => Some(Extra::MissingTraitEvidence {
             parameter_name: *parameter_name,
             trait_name: *trait_name,
+            member_name: member.first().copied(),
         }),
         (_, []) => Some(Extra::None),
         _ => None,
@@ -725,8 +722,10 @@ fn split_generic_instantiation(
             parameter_name,
             trait_name,
             concrete_type_id,
+            member_name,
         } => {
             ids.extend([parameter_name, trait_name]);
+            ids.extend(member_name);
             GenericInstantiationShape::MissingTraitEvidence {
                 type_name,
                 concrete_type: concrete_type_id,
@@ -736,8 +735,10 @@ fn split_generic_instantiation(
             parameter_name,
             trait_name,
             concrete_type_id,
+            member_name,
         } => {
             ids.extend([parameter_name, trait_name]);
+            ids.extend(member_name);
             GenericInstantiationShape::MissingNominalTraitEvidence {
                 type_name,
                 concrete_type: concrete_type_id,
@@ -764,7 +765,7 @@ diagnostic_family! {
         severity: DiagnosticSeverity::Error,
         title: "Invalid generic instantiation",
         facts: [shape: GenericInstantiationFact],
-        labels: [LabelMessageCode::GENERIC_INFERENCE_PREVIOUS_EVIDENCE],
+        labels: [LabelMessageCode::GENERIC_INFERENCE_PREVIOUS_EVIDENCE, LabelMessageCode::TRAIT_REQUIREMENT_SITE],
         extra: StringIds,
         ctor: manual,
         reason_key: shape,
@@ -910,32 +911,9 @@ diagnostic_family! {
     }
 }
 
-diagnostic_family! {
-    UNSUPPORTED_TRAIT_FEATURE {
-        internal: 3072,
-        stable: "MOTH-RULE-0072",
-        category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Error,
-        title: "Unsupported trait feature",
-        facts: [trait_name: StringFact, feature: StringFact],
-        labels: [],
-        extra: None,
-        ctor: generated unsupported_trait_feature,
-        view: UnsupportedTraitFeatureView,
-        render: render_unsupported_trait_feature,
-    }
-}
-
 unit_code! {
     pub(crate) enum InvalidTraitConformanceCode {
-        AliasTarget = 2,
-        NonCanonicalTarget = 3,
-        NonlocalSourceTarget = 4,
-        BuiltinTarget = 5,
-        ExternalOpaqueTarget = 6,
-        DuplicateCanonicalEvidence = 7,
-        BuiltinEvidenceOverride = 8,
-        IncompatibleTraitEvidence = 9,
+
         MissingMethod = 10,
         ReceiverMutabilityMismatch = 11,
         ParameterCountMismatch = 12,
@@ -948,6 +926,9 @@ unit_code! {
         ReturnContractMismatch = 20,
         CallbackAccessMismatch = 21,
         CallbackGuaranteeMismatch = 22,
+        FieldTypeMismatch = 23,
+        MethodInsteadOfField = 24,
+        FieldInsteadOfMethod = 25,
     }
 }
 
@@ -955,15 +936,10 @@ impl InvalidTraitConformanceCode {
     pub(crate) fn of(reason: &InvalidTraitConformanceReason) -> Self {
         use InvalidTraitConformanceReason as Reason;
         match reason {
-            Reason::AliasTarget => Self::AliasTarget,
-            Reason::NonCanonicalTarget => Self::NonCanonicalTarget,
-            Reason::NonlocalSourceTarget => Self::NonlocalSourceTarget,
-            Reason::BuiltinTarget => Self::BuiltinTarget,
-            Reason::ExternalOpaqueTarget => Self::ExternalOpaqueTarget,
-            Reason::DuplicateCanonicalEvidence => Self::DuplicateCanonicalEvidence,
-            Reason::BuiltinEvidenceOverride => Self::BuiltinEvidenceOverride,
-            Reason::IncompatibleTraitEvidence { .. } => Self::IncompatibleTraitEvidence,
             Reason::MissingMethod { .. } => Self::MissingMethod,
+            Reason::MethodInsteadOfField { .. } => Self::MethodInsteadOfField,
+            Reason::FieldInsteadOfMethod { .. } => Self::FieldInsteadOfMethod,
+            Reason::FieldTypeMismatch { .. } => Self::FieldTypeMismatch,
             Reason::ReceiverMutabilityMismatch { .. } => Self::ReceiverMutabilityMismatch,
             Reason::ParameterCountMismatch { .. } => Self::ParameterCountMismatch,
             Reason::ParameterModeMismatch { .. } => Self::ParameterModeMismatch,
@@ -974,24 +950,27 @@ impl InvalidTraitConformanceCode {
             Reason::ReturnTypeMismatch { .. } => Self::ReturnTypeMismatch,
             Reason::ReturnChannelMismatch { .. } => Self::ReturnChannelMismatch,
             Reason::ReturnContractMismatch { .. } => Self::ReturnContractMismatch,
-            Reason::InferredFailureInInfallibleCast { .. } => Self::InferredFailureInInfallibleCast,
         }
     }
 }
 
-/// Word 0 stores the reason code, word 1 a count or index, word 2 a found count or the expected
-/// type and word 3 the found type.
+/// Word 0 stores the reason code. The conformance checks use the remaining words for indexes,
+/// counts and types. Member kind and field type mismatches store the applied receiver in word 1.
+/// The conversion effect check uses word 1 for the target and word 2 for the exact receiver type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InvalidTraitConformanceShape<Type> {
-    AliasTarget,
-    NonCanonicalTarget,
-    NonlocalSourceTarget,
-    BuiltinTarget,
-    ExternalOpaqueTarget,
-    DuplicateCanonicalEvidence,
-    BuiltinEvidenceOverride,
-    IncompatibleTraitEvidence,
     MissingMethod,
+    MethodInsteadOfField {
+        receiver_type: Type,
+    },
+    FieldInsteadOfMethod {
+        receiver_type: Type,
+    },
+    FieldTypeMismatch {
+        receiver_type: Type,
+        expected_type: Type,
+        found_type: Type,
+    },
     ReceiverMutabilityMismatch,
     ParameterCountMismatch {
         expected: usize,
@@ -1024,26 +1003,20 @@ pub(crate) enum InvalidTraitConformanceShape<Type> {
         return_index: usize,
     },
     ReturnContractMismatch,
-    InferredFailureInInfallibleCast,
+    InferredFailureInInfallibleCast {
+        receiver_type: Type,
+        target: BuiltinCastTarget,
+    },
 }
 
 impl<Type> InvalidTraitConformanceShape<Type> {
     pub(crate) fn code(&self) -> InvalidTraitConformanceCode {
         use InvalidTraitConformanceShape as Shape;
         match self {
-            Shape::AliasTarget => InvalidTraitConformanceCode::AliasTarget,
-            Shape::NonCanonicalTarget => InvalidTraitConformanceCode::NonCanonicalTarget,
-            Shape::NonlocalSourceTarget => InvalidTraitConformanceCode::NonlocalSourceTarget,
-            Shape::BuiltinTarget => InvalidTraitConformanceCode::BuiltinTarget,
-            Shape::ExternalOpaqueTarget => InvalidTraitConformanceCode::ExternalOpaqueTarget,
-            Shape::DuplicateCanonicalEvidence => {
-                InvalidTraitConformanceCode::DuplicateCanonicalEvidence
-            }
-            Shape::BuiltinEvidenceOverride => InvalidTraitConformanceCode::BuiltinEvidenceOverride,
-            Shape::IncompatibleTraitEvidence => {
-                InvalidTraitConformanceCode::IncompatibleTraitEvidence
-            }
             Shape::MissingMethod => InvalidTraitConformanceCode::MissingMethod,
+            Shape::MethodInsteadOfField { .. } => InvalidTraitConformanceCode::MethodInsteadOfField,
+            Shape::FieldInsteadOfMethod { .. } => InvalidTraitConformanceCode::FieldInsteadOfMethod,
+            Shape::FieldTypeMismatch { .. } => InvalidTraitConformanceCode::FieldTypeMismatch,
             Shape::ReceiverMutabilityMismatch => {
                 InvalidTraitConformanceCode::ReceiverMutabilityMismatch
             }
@@ -1068,7 +1041,7 @@ impl<Type> InvalidTraitConformanceShape<Type> {
                 InvalidTraitConformanceCode::ReturnChannelMismatch
             }
             Shape::ReturnContractMismatch => InvalidTraitConformanceCode::ReturnContractMismatch,
-            Shape::InferredFailureInInfallibleCast => {
+            Shape::InferredFailureInInfallibleCast { .. } => {
                 InvalidTraitConformanceCode::InferredFailureInInfallibleCast
             }
         }
@@ -1082,12 +1055,16 @@ impl FactCodec for InvalidTraitConformanceFact {
     type Draft = InvalidTraitConformanceShape<TypeId>;
     type Durable = InvalidTraitConformanceShape<TypeDisplayId>;
     const WORDS: usize = 4;
-    const PENDING_MASK: u8 = 0b1100;
+    const PENDING_MASK: u8 = 0b1110;
 
     fn pending_mask(draft: &Self::Draft) -> u8 {
         match draft {
+            InvalidTraitConformanceShape::MethodInsteadOfField { .. }
+            | InvalidTraitConformanceShape::FieldInsteadOfMethod { .. } => 0b0010,
+            InvalidTraitConformanceShape::FieldTypeMismatch { .. } => 0b1110,
             InvalidTraitConformanceShape::ParameterTypeMismatch { .. }
             | InvalidTraitConformanceShape::ReturnTypeMismatch { .. } => 0b1100,
+            InvalidTraitConformanceShape::InferredFailureInInfallibleCast { .. } => 0b0100,
             _ => 0,
         }
     }
@@ -1096,6 +1073,19 @@ impl FactCodec for InvalidTraitConformanceFact {
         words.fill(0);
         UnitFact::<InvalidTraitConformanceCode>::encode(&draft.code(), &mut words[0..1])?;
         match draft {
+            InvalidTraitConformanceShape::MethodInsteadOfField { receiver_type }
+            | InvalidTraitConformanceShape::FieldInsteadOfMethod { receiver_type } => {
+                TypeFact::encode(receiver_type, &mut words[1..2])?;
+            }
+            InvalidTraitConformanceShape::FieldTypeMismatch {
+                receiver_type,
+                expected_type,
+                found_type,
+            } => {
+                TypeFact::encode(receiver_type, &mut words[1..2])?;
+                TypeFact::encode(expected_type, &mut words[2..3])?;
+                TypeFact::encode(found_type, &mut words[3..4])?;
+            }
             InvalidTraitConformanceShape::ParameterCountMismatch { expected, found }
             | InvalidTraitConformanceShape::ReturnCountMismatch { expected, found } => {
                 CountFact::encode(expected, &mut words[1..2])?;
@@ -1127,6 +1117,13 @@ impl FactCodec for InvalidTraitConformanceFact {
             InvalidTraitConformanceShape::ReturnChannelMismatch { return_index } => {
                 CountFact::encode(return_index, &mut words[1..2])?;
             }
+            InvalidTraitConformanceShape::InferredFailureInInfallibleCast {
+                receiver_type,
+                target,
+            } => {
+                CastConversionTargetFact::encode(target, &mut words[1..2])?;
+                TypeFact::encode(receiver_type, &mut words[2..3])?;
+            }
             _ => {}
         }
         Ok(())
@@ -1137,15 +1134,18 @@ impl FactCodec for InvalidTraitConformanceFact {
         use InvalidTraitConformanceShape as Shape;
         let code = Code::from_code(*words.first()?)?;
         Some(match code {
-            Code::AliasTarget => Shape::AliasTarget,
-            Code::NonCanonicalTarget => Shape::NonCanonicalTarget,
-            Code::NonlocalSourceTarget => Shape::NonlocalSourceTarget,
-            Code::BuiltinTarget => Shape::BuiltinTarget,
-            Code::ExternalOpaqueTarget => Shape::ExternalOpaqueTarget,
-            Code::DuplicateCanonicalEvidence => Shape::DuplicateCanonicalEvidence,
-            Code::BuiltinEvidenceOverride => Shape::BuiltinEvidenceOverride,
-            Code::IncompatibleTraitEvidence => Shape::IncompatibleTraitEvidence,
             Code::MissingMethod => Shape::MissingMethod,
+            Code::MethodInsteadOfField => Shape::MethodInsteadOfField {
+                receiver_type: TypeFact::decode(words.get(1..2)?)?,
+            },
+            Code::FieldInsteadOfMethod => Shape::FieldInsteadOfMethod {
+                receiver_type: TypeFact::decode(words.get(1..2)?)?,
+            },
+            Code::FieldTypeMismatch => Shape::FieldTypeMismatch {
+                receiver_type: TypeFact::decode(words.get(1..2)?)?,
+                expected_type: TypeFact::decode(words.get(2..3)?)?,
+                found_type: TypeFact::decode(words.get(3..4)?)?,
+            },
             Code::ReceiverMutabilityMismatch => Shape::ReceiverMutabilityMismatch,
             Code::ParameterCountMismatch => Shape::ParameterCountMismatch {
                 expected: CountFact::decode(words.get(1..2)?)?,
@@ -1178,7 +1178,10 @@ impl FactCodec for InvalidTraitConformanceFact {
                 return_index: CountFact::decode(words.get(1..2)?)?,
             },
             Code::ReturnContractMismatch => Shape::ReturnContractMismatch,
-            Code::InferredFailureInInfallibleCast => Shape::InferredFailureInInfallibleCast,
+            Code::InferredFailureInInfallibleCast => Shape::InferredFailureInInfallibleCast {
+                receiver_type: TypeFact::decode(words.get(2..3)?)?,
+                target: CastConversionTargetFact::decode(words.get(1..2)?)?,
+            },
         })
     }
 
@@ -1190,83 +1193,68 @@ impl FactCodec for InvalidTraitConformanceFact {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InvalidTraitConformanceNames {
     pub(crate) target_name: StringId,
-    pub(crate) reason_name: Option<StringId>,
+    pub(crate) requirement_name: StringId,
     pub(crate) trait_name: Option<StringId>,
 }
 
-/// Decodes `[target_name, reason_name?, trait_name?]`; the reason name is the requirement name
-/// except for `IncompatibleTraitEvidence`, and the optional trait name is always last.
 pub(crate) fn decode_invalid_trait_conformance_names(
-    code: InvalidTraitConformanceCode,
     ids: &[StringId],
 ) -> Option<InvalidTraitConformanceNames> {
-    let has_reason_name = matches!(
-        code,
-        InvalidTraitConformanceCode::IncompatibleTraitEvidence
-            | InvalidTraitConformanceCode::MissingMethod
-            | InvalidTraitConformanceCode::ReceiverMutabilityMismatch
-            | InvalidTraitConformanceCode::ParameterCountMismatch
-            | InvalidTraitConformanceCode::ParameterModeMismatch
-            | InvalidTraitConformanceCode::CallbackAccessMismatch
-            | InvalidTraitConformanceCode::CallbackGuaranteeMismatch
-            | InvalidTraitConformanceCode::ParameterTypeMismatch
-            | InvalidTraitConformanceCode::ReturnCountMismatch
-            | InvalidTraitConformanceCode::ReturnTypeMismatch
-            | InvalidTraitConformanceCode::ReturnChannelMismatch
-            | InvalidTraitConformanceCode::ReturnContractMismatch
-            | InvalidTraitConformanceCode::InferredFailureInInfallibleCast
-    );
-    match (has_reason_name, ids) {
-        (false, [target_name]) => Some(InvalidTraitConformanceNames {
-            target_name: *target_name,
-            reason_name: None,
-            trait_name: None,
-        }),
-        (false, [target_name, trait_name]) => Some(InvalidTraitConformanceNames {
-            target_name: *target_name,
-            reason_name: None,
-            trait_name: Some(*trait_name),
-        }),
-        (true, [target_name, reason_name]) => Some(InvalidTraitConformanceNames {
-            target_name: *target_name,
-            reason_name: Some(*reason_name),
-            trait_name: None,
-        }),
-        (true, [target_name, reason_name, trait_name]) => Some(InvalidTraitConformanceNames {
-            target_name: *target_name,
-            reason_name: Some(*reason_name),
-            trait_name: Some(*trait_name),
-        }),
-        _ => None,
-    }
+    let [target_name, requirement_name, tail @ ..] = ids else {
+        return None;
+    };
+    let trait_name = match tail {
+        [] => None,
+        [name] => Some(*name),
+        _ => return None,
+    };
+    Some(InvalidTraitConformanceNames {
+        target_name: *target_name,
+        requirement_name: *requirement_name,
+        trait_name,
+    })
 }
 
 fn split_invalid_trait_conformance(
     reason: InvalidTraitConformanceReason,
-) -> (InvalidTraitConformanceShape<TypeId>, Option<StringId>) {
+) -> (InvalidTraitConformanceShape<TypeId>, StringId) {
     use InvalidTraitConformanceReason as Reason;
     use InvalidTraitConformanceShape as Shape;
-    let mut reason_name = None;
+    let reason_name;
     let shape = match reason {
-        Reason::AliasTarget => Shape::AliasTarget,
-        Reason::NonCanonicalTarget => Shape::NonCanonicalTarget,
-        Reason::NonlocalSourceTarget => Shape::NonlocalSourceTarget,
-        Reason::BuiltinTarget => Shape::BuiltinTarget,
-        Reason::ExternalOpaqueTarget => Shape::ExternalOpaqueTarget,
-        Reason::DuplicateCanonicalEvidence => Shape::DuplicateCanonicalEvidence,
-        Reason::BuiltinEvidenceOverride => Shape::BuiltinEvidenceOverride,
-        Reason::IncompatibleTraitEvidence {
-            incompatible_trait_name,
-        } => {
-            reason_name = Some(incompatible_trait_name);
-            Shape::IncompatibleTraitEvidence
-        }
         Reason::MissingMethod { requirement_name } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::MissingMethod
         }
+        Reason::MethodInsteadOfField {
+            requirement_name,
+            receiver_type,
+        } => {
+            reason_name = requirement_name;
+            Shape::MethodInsteadOfField { receiver_type }
+        }
+        Reason::FieldInsteadOfMethod {
+            requirement_name,
+            receiver_type,
+        } => {
+            reason_name = requirement_name;
+            Shape::FieldInsteadOfMethod { receiver_type }
+        }
+        Reason::FieldTypeMismatch {
+            requirement_name,
+            receiver_type,
+            expected_type,
+            found_type,
+        } => {
+            reason_name = requirement_name;
+            Shape::FieldTypeMismatch {
+                receiver_type,
+                expected_type,
+                found_type,
+            }
+        }
         Reason::ReceiverMutabilityMismatch { requirement_name } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ReceiverMutabilityMismatch
         }
         Reason::ParameterCountMismatch {
@@ -1274,28 +1262,28 @@ fn split_invalid_trait_conformance(
             expected,
             found,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ParameterCountMismatch { expected, found }
         }
         Reason::ParameterModeMismatch {
             requirement_name,
             parameter_index,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ParameterModeMismatch { parameter_index }
         }
         Reason::CallbackAccessMismatch {
             requirement_name,
             parameter_index,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::CallbackAccessMismatch { parameter_index }
         }
         Reason::CallbackGuaranteeMismatch {
             requirement_name,
             parameter_index,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::CallbackGuaranteeMismatch { parameter_index }
         }
         Reason::ParameterTypeMismatch {
@@ -1304,7 +1292,7 @@ fn split_invalid_trait_conformance(
             expected_type,
             found_type,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ParameterTypeMismatch {
                 parameter_index,
                 expected_type,
@@ -1316,7 +1304,7 @@ fn split_invalid_trait_conformance(
             expected,
             found,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ReturnCountMismatch { expected, found }
         }
         Reason::ReturnTypeMismatch {
@@ -1325,7 +1313,7 @@ fn split_invalid_trait_conformance(
             expected_type,
             found_type,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ReturnTypeMismatch {
                 return_index,
                 expected_type,
@@ -1336,16 +1324,12 @@ fn split_invalid_trait_conformance(
             requirement_name,
             return_index,
         } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ReturnChannelMismatch { return_index }
         }
         Reason::ReturnContractMismatch { requirement_name } => {
-            reason_name = Some(requirement_name);
+            reason_name = requirement_name;
             Shape::ReturnContractMismatch
-        }
-        Reason::InferredFailureInInfallibleCast { requirement_name } => {
-            reason_name = Some(requirement_name);
-            Shape::InferredFailureInInfallibleCast
         }
     };
     (shape, reason_name)
@@ -1360,9 +1344,7 @@ pub(crate) fn invalid_trait_conformance(
     let mut string_ids = Vec::with_capacity(3);
     string_ids.push(target_name);
     let (shape, reason_name) = split_invalid_trait_conformance(reason);
-    if let Some(reason_name) = reason_name {
-        string_ids.push(reason_name);
-    }
+    string_ids.push(reason_name);
     if let Some(trait_name) = trait_name {
         string_ids.push(trait_name);
     }
@@ -1370,6 +1352,32 @@ pub(crate) fn invalid_trait_conformance(
         cursor.push::<InvalidTraitConformanceFact>(&shape)
     })
     .with_string_ids(string_ids)
+}
+
+pub(crate) fn infallible_conversion_failure(
+    receiver_type: TypeId,
+    target: BuiltinCastTarget,
+    signature_span: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let shape = InvalidTraitConformanceShape::InferredFailureInInfallibleCast {
+        receiver_type,
+        target,
+    };
+    let method =
+        core_cast_trait_for_target_and_fallibility(target, BuiltinCastFallibility::Infallible)
+            .unwrap_or_else(|| {
+                crate::compiler_bug!(
+                    CompilerStage::ProjectBuildAssembly,
+                    "infallible conversion failure requires a source conversion target"
+                )
+            });
+    DiagnosticDraft::with_facts(&INVALID_TRAIT_CONFORMANCE, signature_span, |cursor| {
+        cursor.push::<InvalidTraitConformanceFact>(&shape)
+    })
+    .with_primary_label(LabelDraftMessage::ConversionMethod {
+        method,
+        receiver_type: Some(receiver_type),
+    })
 }
 
 diagnostic_family! {
@@ -1383,7 +1391,9 @@ diagnostic_family! {
         labels: [
             LabelMessageCode::PREVIOUS_DECLARATION,
             LabelMessageCode::TRAIT_REQUIREMENT_SITE,
-            LabelMessageCode::RECEIVER_METHOD_SITE,
+            LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS,
+            LabelMessageCode::COMMON_FIELD_SITE,
+            LabelMessageCode::CONVERSION_METHOD,
             LabelMessageCode::BUILTIN_FAILURE_CALL,
             LabelMessageCode::BUILTIN_FAILURE_ORIGIN,
             LabelMessageCode::BUILTIN_WRITE_BACK_ORIGIN,
@@ -1544,27 +1554,6 @@ diagnostic_family! {
     }
 }
 
-diagnostic_family! {
-    INVALID_TRAIT_INCOMPATIBILITY {
-        internal: 3084,
-        stable: "MOTH-RULE-0084",
-        category: DiagnosticCategory::Rule,
-        severity: DiagnosticSeverity::Error,
-        title: "Invalid trait incompatibility",
-        facts: [
-            subject_name: StringFact,
-            incompatible_trait_name: OptStringFact,
-            reason: UnitFact<InvalidTraitIncompatibilityReason>,
-        ],
-        labels: [],
-        extra: None,
-        ctor: generated invalid_trait_incompatibility,
-        reason_key: reason,
-        view: InvalidTraitIncompatibilityView,
-        render: render_invalid_trait_incompatibility,
-    }
-}
-
 pub(crate) fn invalid_generic_parameter(
     reason: InvalidGenericParameterReason,
     span: Option<SourceSpan>,
@@ -1678,7 +1667,6 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     UNKNOWN_TRAIT,
     DUPLICATE_TRAIT_REQUIREMENT,
     TRAIT_PRIVATE_SURFACE_LEAK,
-    UNSUPPORTED_TRAIT_FEATURE,
     INVALID_TRAIT_CONFORMANCE,
     GENERIC_BOUND_PRIVATE_SURFACE_LEAK,
     TRAIT_NAME_USED_AS_TYPE,
@@ -1687,5 +1675,4 @@ pub(in crate::compiler_frontend::compiler_messages::diagnostics) const FAMILIES:
     DUPLICATE_PUBLIC_EXPORT,
     CASE_CONFLICTING_PUBLIC_EXPORT_ROUTE,
     PRIVATE_TYPE_IN_EXPORTED_API,
-    INVALID_TRAIT_INCOMPATIBILITY,
 ];

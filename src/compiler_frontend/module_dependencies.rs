@@ -880,8 +880,10 @@ fn header_requires_declaration_schedule(header: &Header) -> bool {
                     .iter()
                     .any(|hint| hint.fact() == OrderingFact::TypeValue)
         }
-        // A constant-dependent alias resolves before user traits through demand-driven roots.
-        HeaderKind::TypeAlias { .. } => !header.capacity_references.is_empty(),
+        // Aliases and trait requirements need their capacity constants before trait resolution.
+        HeaderKind::TypeAlias { .. } | HeaderKind::Trait { .. } => {
+            !header.capacity_references.is_empty()
+        }
         _ => false,
     }
 }

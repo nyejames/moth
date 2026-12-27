@@ -7,7 +7,6 @@
 //! MUST NOT: parse executable bodies, fold constants, or perform AST semantic validation.
 
 use crate::compiler_frontend::builder_root_slots::PackageTypeExport;
-use crate::compiler_frontend::canonical_type_identity::CanonicalEvidenceIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::{
     CompilerStage, NamespaceMemberRole, NamespaceRecordKind,
@@ -15,9 +14,9 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::external_packages::ExternalSymbolId;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxId;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
-use crate::compiler_frontend::public_interface::{PublicDeclarationRecord, PublicEvidenceRecord};
+use crate::compiler_frontend::public_interface::PublicDeclarationRecord;
 use crate::compiler_frontend::semantic_identity::{
-    ModulePrivateExecutableIdentity, OriginDeclarationId, OriginFunctionId,
+    ModulePrivateExecutableIdentity, OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -298,7 +297,7 @@ pub(crate) struct FileVisibility {
     /// Trait declarations: local visible name → canonical trait path.
     ///
     /// WHY: traits are compile-time contracts, not value declarations or datatypes. Keeping them
-    /// in their own map lets conformances and generic bounds resolve imported trait names without
+    /// in their own map lets generic bounds resolve imported trait names without
     /// making `TRAIT` usable as a normal type annotation.
     pub(crate) visible_trait_names: FxHashMap<StringId, SourceDeclarationTarget>,
 
@@ -383,6 +382,8 @@ pub(crate) struct HeaderBindingEnvironment {
     ///       [`HeaderBindingEnvironment::imported_declarations_by_origin`] rather than duplicating a
     ///       complete declaration payload per local path.
     pub(crate) imported_declarations_by_local_path: FxHashMap<PathId, OriginDeclarationId>,
+    /// Receiver origins selected during template validation, without a source name binding.
+    pub(crate) retained_nominal_projection_roots: Box<[OriginTypeId]>,
     /// Consumer-authored import-site spans keyed by the projected local declaration path.
     ///
     /// WHAT: the selected-name span from the direct-selection or qualified-reference clause.
@@ -393,11 +394,10 @@ pub(crate) struct HeaderBindingEnvironment {
     ///
     /// The path is registered for projection only. No file sees a name for it.
     pub(crate) root_receivers: Vec<(PackageTypeExport, PathId)>,
-    /// Unselected trait and evidence roots can still pull default graphs into the consumer.
-    /// Two facades of one module need not expose the same roots.
+    /// Traits retained through a provider signature can pull in type and default graphs without
+    /// a name binding. Two facades of one module need not expose the same traits.
     pub(crate) imported_trait_spans: FxHashMap<OriginDeclarationId, SourceSpan>,
-    pub(crate) imported_evidence_spans: FxHashMap<CanonicalEvidenceIdentity, SourceSpan>,
-    /// Requester site for generated imports and evidence-only closure roots without a binding.
+    /// Requester site for generated imports without an authored binding.
     pub(crate) imported_projection_request_span: Option<SourceSpan>,
     /// Identity domain of the generated request site, when different from this module.
     pub(crate) imported_projection_request_owner:
@@ -421,13 +421,6 @@ pub(crate) struct HeaderBindingEnvironment {
         crate::compiler_frontend::semantic_identity::OriginDeclarationId,
         PublicDeclarationRecord,
     >,
-    /// Stable reusable evidence supplied by imported provider interfaces, keyed by canonical
-    /// evidence identity.
-    ///
-    /// Equal records deduplicate; differing records claiming one identity fail before AST
-    /// projection.
-    pub(crate) imported_evidence_by_identity:
-        FxHashMap<CanonicalEvidenceIdentity, PublicEvidenceRecord>,
     /// Stable concrete call summaries supplied by imported provider interfaces, keyed by
     /// function origin.
     ///

@@ -1,0 +1,11 @@
+TEXT_METHOD = {
+    to_string {This -> String},
+}
+
+render type Item is TEXT_METHOD {item Item -> String:
+    return item.to_string()
+}
+
+unused type Item is CASTABLE_TO_STRING {item Item -> String:
+    return render(item)
+}

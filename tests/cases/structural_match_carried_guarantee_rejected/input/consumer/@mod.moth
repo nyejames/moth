@@ -1,0 +1,14 @@
+$export
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+$export
+consume type T is READS {item T -> String:
+    return "unused member"
+}
+
+$export
+consume_again type Item is READS {item Item -> String:
+    return "unused member"
+}

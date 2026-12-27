@@ -10,12 +10,17 @@ to_error {this Token  -> Error:
     return Error(message = [:error:[this.raw]], code = 1)
 }
 
-Token must CASTABLE_TO_STRING
-Token must CASTABLE_TO_ERROR
+try_to_u16 {
+    this Token -> U16, Error!
+:
+    return cast this.raw
+}
 
 token = Token(raw = "x")
 text String = cast token
 err Error = cast token
+parsed U16 = cast Token(raw = "42") catch then 0
+fallback U16 = cast token catch then 8080
 
 $runtime
-[:user multiple targets: [text]|[err.message]]
+[:user multiple targets: [text]|[err.message]|[parsed]|[fallback]]

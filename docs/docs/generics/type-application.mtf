@@ -49,9 +49,11 @@ slot then supplies an applied type to the constructor in the body.
     inferred = make_pair(count, name)
 ]
 
-Every application supplies one type per parameter and respects its limit.
+Every application supplies one type per parameter. Moth checks each limit
+at the application, even in a type annotation or alias with no method call.
 In a generic declaration, arguments can themselves be parameters established
-by that declaration. Every concrete instance resolves all of them.
+by that declaration, but their declared limits must already suffice.
+Every concrete instance resolves all of them.
 Constructors use ordinary parentheses or variant syntax. Neither constructors
 nor function calls take explicit type arguments in expression position.
 

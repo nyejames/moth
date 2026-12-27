@@ -1,0 +1,22 @@
+TITLED = {
+    title String,
+}
+
+$export
+PRINTABLE = {
+    body String,
+    title String,
+}
+
+$export
+headline type Document is PRINTABLE {document Document -> String:
+    return title_of(document)
+}
+
+title_of type Item is TITLED {item Item -> String:
+    return pick(item, 1 + 2).title
+}
+
+pick type Value {item Value, position I32 -> Value:
+    return item
+}

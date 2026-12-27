@@ -1,0 +1,92 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = [
+    "MOTH-RULE-0083", "MOTH-RULE-0083",
+    "MOTH-RULE-0098", "MOTH-RULE-0098", "MOTH-RULE-0098",
+    "MOTH-RULE-0098", "MOTH-RULE-0098", "MOTH-RULE-0098",
+]
+message_contains = [
+    "requires `to_string`, but only `try_to_string` has a matching signature",
+    "remove or rename `try_to_string` and declare or correct `to_string` on the generic type in its defining file",
+    "The signature must match after substituting the type arguments",
+    "Expected shared runtime form: `to_string {this Box of String -> String}`",
+]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0083"
+occurrence = 1
+reason = "invalid_cast.builtin_only_target"
+path = "input/builtin_byte/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0083"
+occurrence = 2
+reason = "invalid_cast.builtin_only_target"
+path = "input/builtin_decimal/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 1
+reason = "unavailable_conversion.access"
+path = "input/access/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/access/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 2
+reason = "unavailable_conversion.constant"
+path = "input/constant/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/constant/@entry.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 3
+reason = "unavailable_conversion.error_type"
+path = "input/error/@entry.moth"
+line = 16
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/error/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 4
+reason = "unavailable_conversion.missing"
+path = "input/missing/@entry.moth"
+line = 9
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 5
+reason = "unavailable_conversion.missing"
+path = "input/missing_generic/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0098"
+occurrence = 6
+reason = "unavailable_conversion.opposite"
+path = "input/opposite/@entry.moth"
+line = 23
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/opposite/@entry.moth"
+line = 9

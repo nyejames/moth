@@ -166,7 +166,7 @@ pub(crate) struct PlaceView<'a> {
 pub(crate) enum PlaceProjectionView<'a> {
     Field {
         field: StringId,
-        common_index: u32,
+        common_index: Option<u32>,
         result_type: TypeId,
     },
     Index {
@@ -215,7 +215,7 @@ pub(crate) enum ExpressionOperationView<'a> {
     FieldAccess {
         base: ExpressionView<'a>,
         field: StringId,
-        common_index: u32,
+        common_index: Option<u32>,
     },
     NumericUnary {
         operand: ExpressionView<'a>,

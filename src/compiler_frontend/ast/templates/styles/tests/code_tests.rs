@@ -590,10 +590,17 @@ fn moth_highlighter_marks_functions_declarations_calls_and_methods() {
         "call name before ( must be a function, got: {call}"
     );
 
-    let method = highlight_code_html("value.render()", CodeLanguage::Moth);
+    let method = highlight_code_html(
+        "scores [String -> I32] = [\"Rob\" -> 12]\nentries = scores.length()\ncount = record.length",
+        CodeLanguage::Moth,
+    );
     assert!(
-        method.contains("<span class='moth-code-function'>render</span>"),
-        "method name before ( must be a function, got: {method}"
+        method.contains("scores.<span class='moth-code-function'>length</span>"),
+        "map length call must be a function, got: {method}"
+    );
+    assert!(
+        method.ends_with(" record.length"),
+        "a same-named field must stay plain, got: {method}"
     );
 
     let plain = highlight_code_html("count = total", CodeLanguage::Moth);
@@ -605,17 +612,45 @@ fn moth_highlighter_marks_functions_declarations_calls_and_methods() {
 
 #[test]
 fn moth_highlighter_marks_contracts_with_bounded_context() {
-    let declaration = highlight_code_html("DISPLAY_TEXT = {}", CodeLanguage::Moth);
+    let declaration = highlight_code_html(
+        "DISPLAY_TEXT = {\n    must NOT_FAIL,\n    text String,\n    display {This -> String},\n}",
+        CodeLanguage::Moth,
+    );
     assert!(
         declaration.contains("<span class='moth-code-contract'>DISPLAY_TEXT</span>"),
         "trait declaration name must be a contract, got: {declaration}"
     );
-
-    let conformance = highlight_code_html("Label must DISPLAY_TEXT", CodeLanguage::Moth);
     assert!(
-        conformance.contains("<span class='moth-code-contract'>DISPLAY_TEXT</span>"),
-        "conformance trait must be a contract, got: {conformance}"
+        declaration.contains(
+            "<span class='moth-code-keyword'>must</span> <span class='moth-code-contract'>NOT_FAIL</span>"
+        ),
+        "trait-wide guarantee must be a contract, got: {declaration}"
     );
+    assert!(
+        declaration.contains("text <span class='moth-code-type'>String</span>"),
+        "trait field name must stay plain before its type, got: {declaration}"
+    );
+
+    let statement =
+        highlight_code_html("must NOT_FAIL\ncount = scores.length()", CodeLanguage::Moth);
+    assert!(
+        statement.contains(
+            "<span class='moth-code-keyword'>must</span> <span class='moth-code-contract'>NOT_FAIL</span>"
+        ),
+        "statement constraint must be a contract, got: {statement}"
+    );
+
+    for source in [
+        "Label must DISPLAY_TEXT",
+        "READABLE must not WRITABLE",
+        "value is NOT_FAIL",
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(
+            !highlighted.contains("moth-code-contract"),
+            "only a known execution constraint after `must` is a contract: {highlighted}"
+        );
+    }
 
     let list = highlight_code_html("type A is SERIALIZABLE and COMPARABLE", CodeLanguage::Moth);
     assert!(
@@ -627,13 +662,7 @@ fn moth_highlighter_marks_contracts_with_bounded_context() {
         "and-continued trait must be a contract, got: {list}"
     );
 
-    let incompatibility = highlight_code_html("Color must not FROZEN", CodeLanguage::Moth);
-    assert!(
-        incompatibility.contains("<span class='moth-code-contract'>FROZEN</span>"),
-        "must-not trait must be a contract, got: {incompatibility}"
-    );
-
-    let interrupted = highlight_code_html("Label must FIRST String,\nPI", CodeLanguage::Moth);
+    let interrupted = highlight_code_html("type A is FIRST String,\nPI", CodeLanguage::Moth);
     assert!(interrupted.contains("<span class='moth-code-contract'>FIRST</span>"));
     assert!(interrupted.contains("<span class='moth-code-type'>String</span>"));
     assert!(
@@ -875,21 +904,20 @@ fn rust_types_no_longer_inherit_typescript_words() {
 
 #[test]
 fn moth_contract_state_resets_at_operator_boundaries() {
-    let arrow = highlight_code_html("TRAIT must ONE -> NEXT", CodeLanguage::Moth);
-    assert!(
-        arrow.contains("<span class='moth-code-contract'>ONE</span>"),
-        "ONE must stay a contract before the arrow, got: {arrow}"
-    );
-    assert!(
-        !arrow.contains("<span class='moth-code-contract'>NEXT</span>"),
-        "NEXT must not be a contract after ->, got: {arrow}"
-    );
-
-    let assign = highlight_code_html("TRAIT must ONE = NEXT", CodeLanguage::Moth);
-    assert!(
-        !assign.contains("<span class='moth-code-contract'>NEXT</span>"),
-        "NEXT must not be a contract after =, got: {assign}"
-    );
+    for operator in ["->", "="] {
+        let highlighted = highlight_code_html(
+            &format!("type A is ONE {operator} and NEXT"),
+            CodeLanguage::Moth,
+        );
+        assert!(
+            highlighted.contains("<span class='moth-code-contract'>ONE</span>"),
+            "ONE must stay a contract before {operator}, got: {highlighted}"
+        );
+        assert!(
+            !highlighted.contains("<span class='moth-code-contract'>NEXT</span>"),
+            "and must not continue a bound after {operator}, got: {highlighted}"
+        );
+    }
 }
 
 #[test]
@@ -928,7 +956,7 @@ fn highlighted_output_preserves_every_source_byte_exactly_once() {
         "case |value| if ready: return value;",
         "render {label [Char] = [:Text], callback {text [Char] = fallback -> [Char]}: }",
         "items [[Char]] = [loop names |name|: [[:Hello, [name]]]]",
-        "Label must DISPLAY_TEXT",
+        "must NOT_FAIL\n~total += 1",
         "value 42\n-- note",
     ];
 
@@ -1359,16 +1387,17 @@ fn moth_generic_bounds_are_contracts_only_in_generic_declarations() {
 }
 
 #[test]
-fn moth_conformance_and_generic_commas_classify_differently() {
-    let conformance = highlight_code_html("Label must FIRST, SECOND", CodeLanguage::Moth);
-    assert!(
-        conformance.contains("<span class='moth-code-contract'>FIRST</span>"),
-        "FIRST must be a conformance contract, got: {conformance}"
-    );
-    assert!(
-        conformance.contains("<span class='moth-code-contract'>SECOND</span>"),
-        "SECOND must continue the conformance list, got: {conformance}"
-    );
+fn moth_bound_lists_end_at_commas_and_newlines() {
+    for source in [
+        "type A is FIRST, and SECOND",
+        "type A is FIRST\n    and SECOND",
+    ] {
+        let highlighted = highlight_code_html(source, CodeLanguage::Moth);
+        assert!(
+            !highlighted.contains("<span class='moth-code-contract'>SECOND</span>"),
+            "and must not continue a bound across a comma or newline, got: {highlighted}"
+        );
+    }
 
     let generic = highlight_code_html("type A is FIRST, B is SECOND", CodeLanguage::Moth);
     assert!(
@@ -1467,42 +1496,27 @@ fn moth_generic_function_owners_are_functions() {
 
 #[test]
 fn moth_contract_names_use_compiler_uppercase_policy() {
-    let single = highlight_code_html("A = {}", CodeLanguage::Moth);
+    let single = highlight_code_html("A = {value I32}", CodeLanguage::Moth);
     assert!(
         single.contains("<span class='moth-code-contract'>A</span>"),
         "single-letter trait name must be a contract, got: {single}"
     );
 
-    let conformance = highlight_code_html("Label must A", CodeLanguage::Moth);
+    let bound = highlight_code_html("type T is A", CodeLanguage::Moth);
     assert!(
-        conformance.contains("<span class='moth-code-contract'>A</span>"),
-        "single-letter conformance name must be a contract, got: {conformance}"
+        bound.contains("<span class='moth-code-contract'>A</span>"),
+        "single-letter bound name must be a contract, got: {bound}"
     );
 
-    let titlecase = highlight_code_html("Label must ǅ", CodeLanguage::Moth);
+    let titlecase = highlight_code_html("type T is ǅ", CodeLanguage::Moth);
     assert!(!titlecase.contains("moth-code-contract"), "{titlecase}");
     for name in ["TRAIT2", "HTTP_2", "帳"] {
-        let highlighted = highlight_code_html(&format!("Label must {name}"), CodeLanguage::Moth);
+        let highlighted = highlight_code_html(&format!("type T is {name}"), CodeLanguage::Moth);
         assert!(
             highlighted.contains(&format!("<span class='moth-code-contract'>{name}</span>")),
             "{name} must be a contract under the compiler naming policy, got: {highlighted}"
         );
     }
-}
-
-#[test]
-fn moth_conformance_lists_survive_comma_continued_newlines() {
-    let continued = highlight_code_html("Label must FIRST,\n    SECOND", CodeLanguage::Moth);
-    assert!(
-        continued.contains("<span class='moth-code-contract'>SECOND</span>"),
-        "comma-continued conformance must survive the newline, got: {continued}"
-    );
-
-    let reset = highlight_code_html("Label must FIRST\n    SECOND", CodeLanguage::Moth);
-    assert!(
-        !reset.contains("<span class='moth-code-contract'>SECOND</span>"),
-        "newline without a preceding comma must reset conformance state, got: {reset}"
-    );
 }
 
 #[test]

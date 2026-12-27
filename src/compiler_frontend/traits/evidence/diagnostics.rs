@@ -1,65 +1,62 @@
-//! Trait conformance diagnostic construction.
-//!
-//! WHAT: Constructs compact diagnostic drafts and their secondary labels for trait conformance failures.
-//! WHY: Centralizes reporting structure for missing requirements, override issues, duplicate conformances,
-//!      and signature mismatches, keeping them separated from validation logic.
+//! Attach member declaration sites in their original source domains.
 
-use crate::compiler_frontend::ast::ReceiverMethodEntry;
-use crate::compiler_frontend::compiler_messages::InvalidTraitConformanceReason;
+use crate::compiler_frontend::ast::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
+use crate::compiler_frontend::datatypes::definitions::FieldDefinition;
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 
-use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::string_interning::StringId;
-use crate::compiler_frontend::traits::definitions::ResolvedTraitRequirement;
+pub(super) enum MethodLabelSite {
+    Declaration,
+    Receiver,
+}
 
-pub(super) fn invalid_conformance(
-    target_name: StringId,
-    trait_name: Option<StringId>,
-    reason: InvalidTraitConformanceReason,
-    primary_span: Option<SourceSpan>,
-    secondary_labels: impl IntoIterator<Item = (Option<SourceSpan>, LabelDraftMessage)>,
+pub(super) fn with_method_label(
+    diagnostic: DiagnosticDraft,
+    method: &ReceiverMethodEntry,
+    receivers: &ReceiverMethodCatalog,
+    site: MethodLabelSite,
 ) -> DiagnosticDraft {
-    let mut diagnostic = generics_traits_api::invalid_trait_conformance(
-        target_name,
-        trait_name,
-        reason,
-        primary_span,
-    );
-    for (span, message) in secondary_labels {
-        diagnostic = diagnostic.with_label(span, Some(message));
+    let message = Some(LabelDraftMessage::ReceiverMethodSite);
+    if let Some((span, owner)) = receivers.imported_method_site(method.function_path) {
+        let index = diagnostic.label_count();
+        return diagnostic
+            .with_label(Some(span), message)
+            .with_label_frozen_identity_handle(index, owner);
+    }
+
+    if method.imported_origin.is_some() {
+        return diagnostic;
+    }
+    let span = match site {
+        MethodLabelSite::Declaration => method.declaration_span,
+        MethodLabelSite::Receiver => method
+            .signature
+            .parameters
+            .first()
+            .and_then(|parameter| parameter.binding_span)
+            .or(method.declaration_span),
+    };
+    if let Some(span) = span {
+        return diagnostic.with_label(Some(span), message);
     }
     diagnostic
 }
 
-pub(super) fn previous_declaration_label(
-    previous_span: Option<SourceSpan>,
-) -> impl Iterator<Item = (Option<SourceSpan>, LabelDraftMessage)> {
-    previous_span
-        .map(|span| (Some(span), LabelDraftMessage::PreviousDeclaration))
-        .into_iter()
-}
-
-pub(super) fn requirement_label(
-    requirement: &ResolvedTraitRequirement,
-) -> impl Iterator<Item = (Option<SourceSpan>, LabelDraftMessage)> {
-    std::iter::once((requirement.span, LabelDraftMessage::TraitRequirementSite))
-}
-
-pub(super) fn requirement_and_method_labels(
-    requirement: &ResolvedTraitRequirement,
-    method: &ReceiverMethodEntry,
-) -> [(Option<SourceSpan>, LabelDraftMessage); 2] {
-    [
-        (requirement.span, LabelDraftMessage::TraitRequirementSite),
-        (
-            method
-                .signature
-                .parameters
-                .first()
-                .and_then(|parameter| parameter.binding_span),
-            LabelDraftMessage::ReceiverMethodSite,
-        ),
-    ]
+pub(super) fn with_field_label(
+    diagnostic: DiagnosticDraft,
+    field: &FieldDefinition,
+    types: &TypeEnvironment,
+) -> DiagnosticDraft {
+    let message = Some(LabelDraftMessage::CommonFieldSite);
+    if let Some((span, owner)) = types.imported_field_site(field.name) {
+        let index = diagnostic.label_count();
+        return diagnostic
+            .with_label(Some(*span), message)
+            .with_label_frozen_identity_handle(index, owner.clone());
+    }
+    if let Some(span) = field.span {
+        return diagnostic.with_label(Some(span), message);
+    }
+    diagnostic
 }

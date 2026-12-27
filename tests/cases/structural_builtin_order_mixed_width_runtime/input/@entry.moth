@@ -1,0 +1,15 @@
+TABLE = {
+    set {~This, key I32, entry U64 -> Error!},
+}
+
+put type Store is TABLE {table ~Store -> Error!:
+    wide = 18_446_744_073_709_551_614
+    ~table.set(entry = wide, key = 1 + 2)!
+}
+
+table ~[I32 -> U64] = [->]
+put(~table)!
+value = table.get(3)!
+
+$runtime
+[:[value]]

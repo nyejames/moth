@@ -1,0 +1,12 @@
+Label = (text String)
+
+to_string {this Label -> String:
+    return this.text
+}
+
+probe type T is CASTABLE_TO_STRING {item T -> String:
+    return item.to_string()
+}
+
+$runtime
+[:[probe(Label("example"))]]

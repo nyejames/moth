@@ -2480,7 +2480,9 @@ impl SubstituteWalk {
                     if result != expression
                         && matches!(folding.coverage, BindingFoldCoverage::Changed)
                         && let ExpressionOperationView::FieldAccess {
-                            base, common_index, ..
+                            base,
+                            common_index: Some(common_index),
+                            ..
                         } = builder.view(result)?.operation()
                     {
                         let base = base.id();

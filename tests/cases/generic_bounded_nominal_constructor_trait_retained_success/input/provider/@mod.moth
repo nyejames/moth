@@ -23,8 +23,6 @@ display {this Label  -> String:
     return this.text
 }
 
-Label must DISPLAY_TEXT
-
 caption type T {this Wrapper of T  -> String:
     boxed = Box(Label(this.name))
     return boxed.value.display()

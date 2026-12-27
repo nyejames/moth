@@ -30,6 +30,7 @@ use crate::compiler_frontend::hir::constraint_facts::{
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::module_compilation::generated::convergence::update_generated_summary;
+use crate::compiler_frontend::module_compilation::generated::known::KnownGeneratedFunctions;
 use crate::compiler_frontend::module_compilation::generated::transaction::GeneratedFunctionTransaction;
 use crate::compiler_frontend::semantic_identity::{
     GeneratedFunctionIdentity, ModulePrivateExecutableIdentity, OriginFunctionId,
@@ -109,6 +110,7 @@ pub(crate) fn converge_constraint_summaries(
     let mut bits = Vec::new();
     let mut index = NodeIndex::default();
 
+    seed_published_generated_bits(base_hir, transaction.known_functions());
     build_base_nodes(base_hir, base_report, &mut nodes, &mut bits, &mut index)?;
     let sidecar_identities = build_sidecar_nodes(transaction, &mut nodes, &mut bits, &mut index)?;
 
@@ -126,6 +128,17 @@ pub(crate) fn converge_constraint_summaries(
     write_back_base_summaries(base_hir, base_report, &nodes, &index, &bits)?;
     write_back_sidecar_summaries(transaction, &sidecar_identities, &index, &bits)?;
     Ok(())
+}
+
+/// Selected calls in pruned handlers keep their HIR summary slots but have no executable edge
+/// to install the published summary. Seed their constraint bits here, before both the worklist
+/// and verifier read the same leaf maps. Allocation and link facts are unchanged.
+fn seed_published_generated_bits(hir: &mut HirModule, known: KnownGeneratedFunctions<'_>) {
+    for (identity, summary) in &mut hir.generated_call_summaries {
+        if let Some(published) = known.summary(identity) {
+            ConstraintSummaryBits::from_summary(published).apply_to(summary);
+        }
+    }
 }
 
 fn build_base_nodes(
@@ -182,9 +195,11 @@ fn build_sidecar_nodes(
     identities.sort();
     identities.dedup();
 
+    let known = transaction.known_functions();
     for identity in &identities {
         let sidecar = transaction.sidecar_mut(identity);
-        let hir = &sidecar.module.executable.hir;
+        let hir = &mut sidecar.module.executable.hir;
+        seed_published_generated_bits(hir, known);
         let report = &sidecar.module.executable.borrow_analysis;
         let mut function_ids = hir
             .functions

@@ -14,8 +14,6 @@ show {this Kid -> String:
     return this.title
 }
 
-Kid must SHOW
-
 choose type T {make {-> T} -> T:
     return make()
 }

@@ -1,0 +1,22 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0096"]
+message_contains = ["`HEADING`", "`must NOT_USE_FAST_MATH`", "`heading`"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0096"
+path = "input/provider/@mod.moth"
+line = 13
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/provider/@mod.moth"
+line = 3

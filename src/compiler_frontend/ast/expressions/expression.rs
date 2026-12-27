@@ -85,7 +85,7 @@ impl AstExpressionBuilder {
         &mut self,
         base: OwnedExpr,
         field: StringId,
-        common_index: u32,
+        common_index: Option<u32>,
         type_id: TypeId,
         span: Option<SourceSpan>,
         value_mode: ValueMode,

@@ -4,17 +4,23 @@
 use super::*;
 use crate::build_system::create_project_modules::compiled_boundary::ProjectFrontendCompilation;
 use crate::compiler_frontend::ast::generic_functions::reuse_probe;
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::hir::expressions::HirExpressionKind;
+use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::reachability::collect_reachability_from_function_link_facts;
 use crate::compiler_frontend::hir::statements::HirStatementKind;
+use crate::compiler_frontend::hir::terminators::HirTerminator;
 use crate::compiler_frontend::hir::utils::{collect_reachable_blocks, for_each_terminator_target};
 use crate::compiler_frontend::module_compilation::CompiledModuleArtifact;
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::public_interface::{
-    PublicDeclarationSemantics, PublicSemanticInterface,
+    ConcreteCallSummaryRecord, PublicDeclarationSemantics, PublicSemanticInterface,
+    PublicTraitRequirementKind,
 };
-use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
+use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginFunctionId};
+use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
 const BASE_HELPER: &str = "compute {value I32  -> I32:\n    return value\n}\n";
 
@@ -1206,6 +1212,58 @@ fn retained_trait_default_budget_refusal_points_to_its_provider() {
     );
 }
 
+#[test]
+fn unrelated_structural_evidence_does_not_charge_the_consumer_of_an_identity_template() {
+    let source = r"row #[I32] = [1, 2, 3, 4]
+
+$export
+Heavy = (values [I32] = [loop 0 to 64 |i|:[row]])
+
+$export
+STORED = {
+    values [I32],
+}
+
+Inspection type Item is STORED = (subject Item)
+
+$export
+identity type Item {
+    value Item -> Item
+:
+    return value
+}
+";
+    let entry = "@data identity\nresult = identity(19)\n$runtime\n[:[result]]\n";
+    for unrelated in [
+        "Unused as Inspection of Heavy\n",
+        "UNUSED = { sample Heavy, }\n",
+        r"inspect_heavy type Ticket {
+    ticket Ticket -> Ticket
+:
+    sample Inspection of Heavy = Inspection(Heavy([]))
+    return ticket
+}
+",
+    ] {
+        let provider = format!("{source}\n{unrelated}");
+        let compiled = successful_compilation_value(compile_with_ordered_limits(
+            &[
+                ("src/@entry.moth", entry),
+                ("src/data/@mod.moth", &provider),
+            ],
+            |limits| limits.max_attempt_memory_bytes = 16 << 10,
+        ));
+        assert!(
+            compiled.project.generated.sidecars().any(|sidecar| sidecar
+                .identity
+                .declaration()
+                .defining_name()
+                == "identity"),
+            "the consumer must actually instantiate the identity template"
+        );
+    }
+}
+
 fn compile_ordered_members_with_memory_limits(
     source: &str,
 ) -> CompilationResult<ProjectFrontendCompilation> {
@@ -1954,6 +2012,467 @@ fn declared_guarantees_distinguish_otherwise_equal_public_interfaces() {
         requirements(&wide, "READS"),
         requirements(&single, "READS"),
         "a trait-wide guarantee reaches the requirement that does not state it"
+    );
+}
+
+#[test]
+fn reexported_field_bound_retains_canonical_type_and_changes_fingerprint() {
+    let compile = |member: &str| {
+        let provider = format!(
+            "$export\nPosition = (row I32)\n\n\
+             $export\nOtherPosition = (row I32)\n\n\
+             PositionAlias as Position\n\n\
+             $export\nPOSITIONED = {{{member}}}\n\n\
+             $export\nkeep type Item is POSITIONED {{item Item -> Item:\n    return item\n}}\n"
+        );
+        compile_fixture(&[
+            ("src/@entry.moth", "$runtime\n[:unused]\n"),
+            ("src/facade/@mod.moth", "$export\n@provider keep\n"),
+            ("src/facade/provider/@mod.moth", &provider),
+        ])
+    };
+
+    let direct = compile("position [Position]");
+    let alias = compile("position [PositionAlias]");
+    let different_type = compile("position [OtherPosition]");
+    let method = compile("position {This -> [Position]}");
+
+    let provider_fingerprint = |frontend: &ProjectFrontendCompilation| {
+        interface_fingerprint_content(normal_interface_for(frontend, "facade/provider"))
+    };
+    let original = provider_fingerprint(&direct);
+    assert_eq!(
+        original,
+        provider_fingerprint(&alias),
+        "transparent aliases preserve field type identity"
+    );
+    assert_ne!(
+        original,
+        provider_fingerprint(&different_type),
+        "the canonical field type is part of the fingerprint"
+    );
+    assert_ne!(
+        original,
+        provider_fingerprint(&method),
+        "a method is a different contract from a field"
+    );
+
+    let facade = normal_interface_for(&alias, "facade");
+    let required_trait = facade
+        .declarations
+        .iter()
+        .find_map(|record| match &record.semantics {
+            PublicDeclarationSemantics::Trait(semantics) => Some(semantics),
+            _ => None,
+        })
+        .expect("re-exporting the generic retains its unbound trait limit");
+    let field = &required_trait.requirements[0];
+    let position = facade
+        .declarations
+        .iter()
+        .find_map(|record| match &record.origin {
+            OriginDeclarationId::Type(origin) if origin.defining_name() == "Position" => {
+                Some(origin)
+            }
+            _ => None,
+        })
+        .expect("the field type retains the unbound nominal declaration");
+    assert_eq!(
+        field.kind,
+        PublicTraitRequirementKind::Field(CanonicalTypeIdentity::Collection {
+            element: Box::new(CanonicalTypeIdentity::SourceNominal(position.clone())),
+            fixed_capacity: None,
+        })
+    );
+}
+
+const STRUCTURAL_PROVIDER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/cases/structural_match_carried_guarantee_rejected/input/provider/@mod.moth"
+));
+const STRUCTURAL_CONTRACT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/cases/structural_match_carried_guarantee_rejected/input/consumer/@mod.moth"
+));
+const STRUCTURAL_REQUESTER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/cases/structural_match_carried_guarantee_rejected/input/@entry.moth"
+));
+
+fn compile_structural_edit(
+    provider: &str,
+    contract: &str,
+    requester: &str,
+) -> CompilationResult<ProjectFrontendCompilation> {
+    compile_fixture_result(
+        &[
+            ("src/provider/@mod.moth", provider),
+            ("src/consumer/@mod.moth", contract),
+            ("src/@entry.moth", requester),
+        ],
+        false,
+    )
+}
+
+fn assert_structural_edit_rejected(
+    result: CompilationResult<ProjectFrontendCompilation>,
+    code: &str,
+    reason: &str,
+) {
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let errors = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .map(|(_, diagnostic)| (diagnostic.descriptor().code, diagnostic.reason_key()))
+        .collect::<Vec<_>>();
+    assert_eq!(errors, [(code, Some(reason))]);
+}
+
+#[test]
+fn structural_trait_signature_and_guarantee_edits_revalidate_the_requester() {
+    let relaxed = STRUCTURAL_CONTRACT.replace("must NOT_FAIL, ", "");
+    let changed_return = relaxed.replace("This -> I32", "This -> I64");
+    let baseline = successful_compilation_value(compile_structural_edit(
+        STRUCTURAL_PROVIDER,
+        &relaxed,
+        STRUCTURAL_REQUESTER,
+    ));
+    let original = interface_fingerprint_content(normal_interface_for(&baseline, "consumer"));
+    let trait_binding = original
+        .export_bindings
+        .iter()
+        .find(|binding| binding.public_name() == "READS")
+        .expect("the contract module publishes READS");
+
+    for (contract, code, reason) in [
+        (
+            changed_return.as_str(),
+            "MOTH-RULE-0073",
+            "invalid_trait_conformance.return_type_mismatch",
+        ),
+        (
+            STRUCTURAL_CONTRACT,
+            "MOTH-RULE-0091",
+            "invalid_source_constraint.unavailable_callee_trap_evidence",
+        ),
+    ] {
+        // Compile without the demand so the revised interface can publish independently.
+        let revised = successful_compilation_value(compile_structural_edit(
+            STRUCTURAL_PROVIDER,
+            contract,
+            "",
+        ));
+        let edited = interface_fingerprint_content(normal_interface_for(&revised, "consumer"));
+        assert_eq!(original.export_bindings, edited.export_bindings);
+        assert_ne!(
+            original.declaration(trait_binding.origin()),
+            edited.declaration(trait_binding.origin()),
+            "{reason}: the retained trait surface changes at the same origin"
+        );
+        assert_ne!(original, edited, "{reason}: the contract interface changes");
+        assert_eq!(
+            interface_fingerprint_content(normal_interface_for(&baseline, "provider")),
+            interface_fingerprint_content(normal_interface_for(&revised, "provider")),
+            "{reason}: the independent receiver provider did not change"
+        );
+        assert_structural_edit_rejected(
+            compile_structural_edit(STRUCTURAL_PROVIDER, contract, STRUCTURAL_REQUESTER),
+            code,
+            reason,
+        );
+    }
+}
+
+#[test]
+fn structural_provider_member_type_edits_reject_the_same_applied_receiver() {
+    let provider = r"$export
+Number type Tag = (value I32, tag Tag)
+
+read type Tag {
+    this Number of Tag -> I32
+:
+    return 1
+}
+
+$export
+number {
+    tag String -> Number of String
+:
+    return Number(0, tag)
+}
+";
+    let contract = r"$export
+READS = {
+    value I32,
+    read {This -> I32},
+}
+
+$export
+consume type Item is READS {
+    item Item -> String
+:
+    return [:[item.value]/[item.read()]]
+}
+";
+    let requester = r#"@provider number
+@consumer consume
+
+$runtime
+[:[consume(number("tag"))]]
+"#;
+    let baseline =
+        successful_compilation_value(compile_structural_edit(provider, contract, requester));
+    let original = normal_interface_for(&baseline, "provider");
+    let binding_origin = |name| {
+        original
+            .export_bindings
+            .iter()
+            .find(|binding| binding.public_name() == name)
+            .unwrap_or_else(|| panic!("the provider must export `{name}`"))
+            .origin()
+    };
+    let receiver_origin = binding_origin("Number");
+    let receiver = original
+        .declaration(receiver_origin)
+        .expect("the receiver declaration is published");
+    let factory = original
+        .declaration(binding_origin("number"))
+        .expect("the factory declaration is published");
+
+    for (provider, code, reason) in [
+        (
+            provider.replace("this Number of Tag -> I32", "this Number of Tag -> I64"),
+            "MOTH-RULE-0073",
+            "invalid_trait_conformance.return_type_mismatch",
+        ),
+        (
+            provider.replace("value I32, tag Tag", "value I64, tag Tag"),
+            "MOTH-RULE-0073",
+            "invalid_trait_conformance.field_type_mismatch",
+        ),
+    ] {
+        // Only the member changes. The same factory still supplies Number of String.
+        let revised =
+            successful_compilation_value(compile_structural_edit(&provider, contract, ""));
+        let edited = normal_interface_for(&revised, "provider");
+        assert_eq!(original.export_bindings, edited.export_bindings);
+        assert_eq!(edited.declaration(&factory.origin), Some(factory));
+        let edited_receiver = edited
+            .declaration(receiver_origin)
+            .expect("Number stays published under its original origin");
+        let (
+            PublicDeclarationSemantics::Custom(original_surface),
+            PublicDeclarationSemantics::Custom(edited_surface),
+        ) = (&receiver.semantics, &edited_receiver.semantics)
+        else {
+            panic!("Number must publish its Custom Type surface");
+        };
+        let ([original_method], [edited_method]) = (
+            original_surface.receiver_methods.as_slice(),
+            edited_surface.receiver_methods.as_slice(),
+        ) else {
+            panic!("Number must publish exactly its read method");
+        };
+        assert_eq!(original_method.method_origin, edited_method.method_origin);
+        assert_ne!(
+            original_surface, edited_surface,
+            "{reason}: the published receiver surface changes at the same origin"
+        );
+        assert_structural_edit_rejected(
+            compile_structural_edit(&provider, contract, requester),
+            code,
+            reason,
+        );
+    }
+}
+
+fn selected_read_summary(interface: &PublicSemanticInterface) -> &ConcreteCallSummaryRecord {
+    interface
+        .concrete_call_summaries
+        .iter()
+        .find(|record| {
+            record.origin.defining_name() == "read"
+                && record
+                    .origin
+                    .receiver()
+                    .is_some_and(|receiver| receiver.defining_name() == "Number")
+        })
+        .expect("the provider publishes Number.read with its concrete summary")
+}
+
+/// Follow the live entry request through its sidecar to the defining receiver method.
+/// The result is the method's local ID, for the reordering control.
+fn assert_linked_read_returns(
+    compilation: &ProjectFrontendCompilation,
+    expected_origin: &OriginFunctionId,
+    expected: i64,
+) -> FunctionId {
+    let entry = &entry_artifact(compilation).module;
+    let start = entry.executable.hir.start_function.expect("entry start");
+    let reachable =
+        collect_reachability_from_function_link_facts(&entry.link_facts.functions, &[start])
+            .expect("the entry's published link facts must cover its start function");
+    let consume = reachable
+        .reachable_generated_functions
+        .iter()
+        .find(|identity| identity.declaration().defining_name() == "consume")
+        .expect("the entry must call the generated consumer");
+    let sidecar = compilation
+        .project
+        .generated
+        .sidecars()
+        .find(|sidecar| &sidecar.identity == consume)
+        .expect("the generated target must resolve to a published sidecar");
+    let hir = &sidecar.module.executable.hir;
+    let root = hir.function_ids_by_generated[consume];
+    let reachable = collect_reachability_from_function_link_facts(
+        &sidecar.module.link_facts.functions,
+        &[root],
+    )
+    .expect("the sidecar's published link facts must cover the consumer");
+    assert!(
+        reachable
+            .reachable_cross_module_functions
+            .contains(expected_origin)
+    );
+    let mut calls = reachable
+        .backend_selection()
+        .blocks_for_function(root)
+        .expect("the generated consumer must have reachable blocks")
+        .iter()
+        .flat_map(|&block| &hir.block(block).expect("reachable HIR block").statements)
+        .filter_map(|statement| match &statement.kind {
+            HirStatementKind::Call { target, .. } => Some(target),
+            _ => None,
+        });
+    let Some(CallTarget::CrossModule(origin)) = calls.next() else {
+        panic!("the generated consumer must call the defining module's receiver method");
+    };
+    assert_eq!(origin, expected_origin);
+    assert!(
+        calls.next().is_none(),
+        "consume must call read exactly once"
+    );
+
+    let (hir, function_id) = compilation
+        .project
+        .successful_artefacts_in_module_id_order()
+        .find_map(|artifact| {
+            let hir = &artifact.module.executable.hir;
+            let function_id = *hir.function_ids_by_origin.get(origin)?;
+            Some((hir, function_id))
+        })
+        .expect("the linked method origin must resolve to its executable");
+    let function = hir
+        .functions
+        .iter()
+        .find(|function| function.id == function_id)
+        .expect("the linked receiver has a validated HIR function");
+    let entry = hir.block(function.entry).expect("receiver entry block");
+    let HirTerminator::Return(values) = &entry.terminator else {
+        panic!("the method must return its new literal directly");
+    };
+    let [returned] = hir.expressions.values(*values) else {
+        panic!("the method must return a single I32");
+    };
+    let HirExpressionKind::FixedScalar(value) = &hir.expressions.expression(*returned).kind else {
+        panic!("the method must return a fixed-width scalar literal");
+    };
+    assert_eq!(
+        Some(*value),
+        FixedScalarValue::signed(FixedScalar::I32, expected)
+    );
+    function_id
+}
+
+#[test]
+fn selected_method_access_and_body_edits_distinguish_executable_and_public_facts() {
+    let trapping = STRUCTURAL_PROVIDER.replace("return this.value", "return 1");
+    let safe = trapping.replace("    assert(this.value > 0)\n", "");
+    let revised_body = safe.replace("return 1", "return 2");
+    let revised_access = safe.replace("this Number", "this ~Number");
+
+    let invoking = STRUCTURAL_CONTRACT
+        .replace("-> String:", "-> I32:")
+        .replace("return \"unused member\"", "return item.read()");
+    let baseline = successful_compilation_value(compile_structural_edit(
+        &safe,
+        &invoking,
+        STRUCTURAL_REQUESTER,
+    ));
+    let body = successful_compilation_value(compile_structural_edit(
+        &revised_body,
+        &invoking,
+        STRUCTURAL_REQUESTER,
+    ));
+
+    let original = normal_interface_for(&baseline, "provider");
+    let method = selected_read_summary(original);
+    assert_eq!(
+        original,
+        normal_interface_for(&body, "provider"),
+        "a different literal leaves the public interface unchanged"
+    );
+    let original_id = assert_linked_read_returns(&baseline, &method.origin, 1);
+    assert_linked_read_returns(&body, &method.origin, 2);
+
+    // Move the factory before the method and reverse and rename the entry imports.
+    let (receiver, callables) = safe.split_once("\n\nread ").expect("Number and its method");
+    let (read, factory) = callables
+        .split_once("\n\n$export")
+        .expect("read and number");
+    let reordered_provider = format!("{receiver}\n\n$export{factory}\n\nread {read}\n");
+    let reordered = successful_compilation_value(compile_structural_edit(
+        &reordered_provider,
+        &invoking,
+        "@consumer consume as inspect\n@provider number as make_number\n\n\
+         $runtime\n[:[inspect(make_number(0))]]\n",
+    ));
+    let original = interface_fingerprint_content(original);
+    assert_eq!(
+        original,
+        interface_fingerprint_content(normal_interface_for(&reordered, "provider")),
+        "moving the declarations leaves the public surface unchanged"
+    );
+    let reordered_id = assert_linked_read_returns(&reordered, &method.origin, 1);
+    assert_ne!(
+        original_id, reordered_id,
+        "the control must move read to a different local HIR function ID"
+    );
+
+    let trap =
+        successful_compilation_value(compile_structural_edit(&trapping, STRUCTURAL_CONTRACT, ""));
+    let access =
+        successful_compilation_value(compile_structural_edit(&revised_access, &invoking, ""));
+    let trap_edit = interface_fingerprint_content(normal_interface_for(&trap, "provider"));
+    let access_edit = interface_fingerprint_content(normal_interface_for(&access, "provider"));
+
+    assert_eq!(original.export_bindings, trap_edit.export_bindings);
+    assert_eq!(original.declarations, trap_edit.declarations);
+    assert_eq!(method.origin, selected_read_summary(&trap_edit).origin);
+    assert!(!method.summary.may_trap);
+    assert!(selected_read_summary(&trap_edit).summary.may_trap);
+    assert_ne!(
+        original, trap_edit,
+        "a body edit also changes the public interface when its summary changes"
+    );
+    // The original consumer does not call read, but still has to prove its guarantee.
+    assert_structural_edit_rejected(
+        compile_structural_edit(&trapping, STRUCTURAL_CONTRACT, STRUCTURAL_REQUESTER),
+        "MOTH-RULE-0091",
+        "invalid_source_constraint.unavailable_callee_trap_evidence",
+    );
+
+    assert_eq!(original.export_bindings, access_edit.export_bindings);
+    assert_eq!(method.origin, selected_read_summary(&access_edit).origin);
+    assert_ne!(
+        original.declarations, access_edit.declarations,
+        "receiver access belongs to the public method surface"
+    );
+    assert_ne!(original, access_edit);
+    assert_structural_edit_rejected(
+        compile_structural_edit(&revised_access, &invoking, STRUCTURAL_REQUESTER),
+        "MOTH-RULE-0073",
+        "invalid_trait_conformance.receiver_mutability_mismatch",
     );
 }
 

@@ -1,11 +1,7 @@
 //! Public module-root export surface validation.
 //!
-//! WHAT: rejects explicit public exports whose authored type surfaces require a type name that is
-//! not part of the same module-root public export surface, and exported trait metadata relations
-//! that expose private trait names.
-//! WHY: consumers can only name declarations exposed by the module-root public export surface.
-//! AST environment owns this check because it has canonical `TypeId`s, resolved trait identities,
-//! and the header-built public export maps.
+//! Rejects exports whose resolved signatures or type surfaces expose private named types or
+//! traits. The AST environment can check nameability against the root's public export map.
 
 use super::builder::AstModuleEnvironmentBuilder;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -13,7 +9,6 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
-use crate::compiler_frontend::compiler_messages::InvalidTraitIncompatibilityReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
@@ -25,43 +20,21 @@ use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counte
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::syntax::TraitIncompatibilitySyntax;
 
 use rustc_hash::FxHashSet;
-use std::sync::Arc;
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
-    /// Validate all explicit public authored declarations and trait metadata in a module root.
-    ///
-    /// WHAT: walks the resolved type IDs for signatures, fields, payloads, aliases, and explicit
-    /// constant annotations, then validates exported trait incompatibility relations. Type walks
-    /// recurse through option/collection/function/generic shapes.
-    /// WHY: exported declarations and exported trait metadata are consumed from the public export
-    /// surface alone, so every named type or trait they expose must also be public there.
+    /// Check the resolved signatures, fields, variant payloads, aliases and constants that a
+    /// module root exposes, including nested type shapes.
     pub(in crate::compiler_frontend::ast) fn validate_public_export_surfaces(
         &mut self,
         sorted_headers: &[Header],
         trait_environment: &TraitEnvironment,
-        string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         for header in sorted_headers {
-            if is_public_export_trait_incompatibility_header(header) {
-                if let HeaderKind::TraitIncompatibility { incompatibility } = &header.kind {
-                    for public_root_file in self.public_export_roots_for_header(header) {
-                        self.validate_public_trait_incompatibility_surface(
-                            incompatibility,
-                            &public_root_file,
-                            trait_environment,
-                            string_table,
-                        )?;
-                    }
-                }
-                continue;
-            }
-
             if !header.kind.is_authored_public_export_declaration() {
                 continue;
             }
@@ -168,10 +141,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
                     HeaderKind::Trait { .. } => {}
 
-                    HeaderKind::ConstTemplate { .. }
-                    | HeaderKind::StartFunction { .. }
-                    | HeaderKind::TraitConformance { .. }
-                    | HeaderKind::TraitIncompatibility { .. } => {}
+                    HeaderKind::ConstTemplate { .. } | HeaderKind::StartFunction { .. } => {}
                 }
             }
         }
@@ -594,77 +564,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         roots.dedup();
         roots
     }
-
-    /// Validate exported `TRAIT must not TRAIT` relations in a module-root public export.
-    ///
-    /// WHAT: an exported incompatibility relation is part of the module root's public trait metadata,
-    ///      so consumers must be able to name both sides from that public export. The check rejects a
-    ///      relation when exactly one side is public/nameable from that export and the other is not.
-    ///      Core traits are always public/nameable; private-private relations remain valid.
-    /// WHY: without this check, a public trait could reference a private trait name in exported
-    ///      metadata, forcing consumers to know a name they cannot legally spell.
-    fn validate_public_trait_incompatibility_surface(
-        &self,
-        incompatibility: &TraitIncompatibilitySyntax,
-        public_root_file: &PathId,
-        trait_environment: &TraitEnvironment,
-        string_table: &mut StringTable,
-    ) -> Result<(), ExpressionParseError> {
-        let visibility = Arc::clone(self.binding_environment.visibility_for(public_root_file)?);
-
-        let subject_id = trait_environment.resolve_visible_trait(
-            incompatibility.subject.name,
-            Some(incompatibility.subject.span),
-            &visibility,
-            string_table,
-        )?;
-
-        let subject_is_nameable = trait_environment.get(subject_id).is_some_and(|definition| {
-            self.public_trait_definition_is_nameable(
-                definition,
-                public_root_file,
-                trait_environment,
-            )
-        });
-
-        for incompatible_trait in &incompatibility.incompatible_traits {
-            let incompatible_id = trait_environment.resolve_visible_trait(
-                incompatible_trait.name,
-                Some(incompatible_trait.span),
-                &visibility,
-                string_table,
-            )?;
-
-            let incompatible_is_nameable =
-                trait_environment
-                    .get(incompatible_id)
-                    .is_some_and(|definition| {
-                        self.public_trait_definition_is_nameable(
-                            definition,
-                            public_root_file,
-                            trait_environment,
-                        )
-                    });
-
-            if subject_is_nameable != incompatible_is_nameable {
-                let diagnostic = generics_traits_api::invalid_trait_incompatibility(
-                    incompatibility.subject.name,
-                    Some(incompatible_trait.name),
-                    InvalidTraitIncompatibilityReason::PrivateTraitSurfaceLeak,
-                    Some(incompatible_trait.span),
-                );
-                return Err(diagnostic.into());
-            }
-        }
-
-        Ok(())
-    }
-}
-
-fn is_public_export_trait_incompatibility_header(header: &Header) -> bool {
-    header.file_role.is_export_capable()
-        && header.export_mode.is_public()
-        && matches!(header.kind, HeaderKind::TraitIncompatibility { .. })
 }
 
 fn header_name_span(header: &Header) -> Option<SourceSpan> {

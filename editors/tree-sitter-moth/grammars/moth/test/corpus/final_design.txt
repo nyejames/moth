@@ -1,11 +1,11 @@
 ==================
 Final design: braced callables, methods and empty heads
 ==================
-add {
+sum_small {
     must NOT_FAIL,
-    a U8, b U8 -> U8
+    left I8, right U8 -> I16
 :
-    return a + b
+    return left + right
 }
 
 refresh {:
@@ -52,6 +52,7 @@ Direction = (: North, East)
 Request = (url String, : Pending, Complete = (response String))
 Window = (size = (width I32, height I32 = 720))
 Item = {}
+Other = {}
 Pair of Item, Other = (first Item, second Other)
 ---
 
@@ -93,6 +94,7 @@ Pair of Item, Other = (first Item, second Other)
             fields: (field_list
               (field_declaration name: (identifier) type: (type_name (builtin_type)))
               (field_declaration name: (identifier) type: (type_name (builtin_type)) default: (number))))))))
+  (generic_declaration name: (identifier))
   (generic_declaration name: (identifier))
   (custom_type_declaration
     name: (identifier)

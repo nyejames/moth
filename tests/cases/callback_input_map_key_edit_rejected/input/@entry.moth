@@ -11,4 +11,4 @@ edit {change {target ~Graph}, target ~Graph:
 
 graph ~= Graph([->], Kid("start"))
 edit({target: ~target.last.title.push('!')}, ~graph)
-io.line([:[graph.table.length]])
+io.line([:[graph.table.length()]])

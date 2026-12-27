@@ -1,12 +1,15 @@
 use super::*;
 use crate::compiler_frontend::declaration_syntax::signature_members::SignatureMemberKind;
 use crate::compiler_frontend::execution_constraints::{ExecutionConstraint, RequiredConstraints};
+use crate::compiler_frontend::style_directives::PrefixAnnotationKind;
+use crate::compiler_frontend::traits::syntax::TraitRequirementSyntaxKind;
 
 #[test]
 fn trait_declaration_headers_parse_requirement_shells() {
     let (headers, string_table) = parse_single_file_headers_with_table(
         "DISPLAYABLE = {\n\
              display {This -> String},\n\
+             coordinates Pair of String, I32,\n\
              reset {~This},\n\
              copy_value {This, other This -> This}\n\
          }\n",
@@ -23,23 +26,32 @@ fn trait_declaration_headers_parse_requirement_shells() {
     };
 
     assert_eq!(string_table.resolve(declaration.name), "DISPLAYABLE");
-    assert_eq!(declaration.requirements.len(), 3);
+    let [display, coordinates, reset, copy] = declaration.requirements.as_slice() else {
+        panic!("expected all four requirements in source order");
+    };
+    assert_eq!(string_table.resolve(coordinates.name), "coordinates");
+    let TraitRequirementSyntaxKind::Field(ParsedTypeRef::Applied { arguments, .. }) =
+        &coordinates.kind
+    else {
+        panic!("an applied field type must leave the next member to the trait");
+    };
+    assert_eq!(arguments.len(), 2);
     assert_eq!(
-        declaration.requirements[0].signature.parameters[0].value_mode,
+        display.method().expect("display method").parameters[0].value_mode,
         ValueMode::ImmutableOwned
     );
     assert_eq!(
-        declaration.requirements[1].signature.parameters[0].value_mode,
+        reset.method().expect("reset method").parameters[0].value_mode,
         ValueMode::MutableOwned
     );
 
-    let copy_requirement = &declaration.requirements[2];
+    let copy_signature = copy.method().expect("copy method");
     assert!(matches!(
-        copy_requirement.signature.parameters[1].kind,
+        copy_signature.parameters[1].kind,
         SignatureMemberKind::DeclaredType(ParsedTypeRef::This { .. })
     ));
     assert!(matches!(
-        copy_requirement.signature.ordinary_return_slots()[0].value,
+        copy_signature.ordinary_return_slots()[0].value,
         FunctionReturnSyntax {
             type_annotation: ParsedTypeRef::This { .. },
             ..
@@ -48,23 +60,87 @@ fn trait_declaration_headers_parse_requirement_shells() {
 }
 
 #[test]
-fn empty_marker_trait_declaration_is_a_valid_header() {
-    let headers = parse_single_file_headers("MARKER = {\n}\n");
+fn empty_trait_declaration_is_rejected_before_casing() {
+    for (source, name) in [
+        ("MARKER = {}\n", "MARKER"),
+        ("Item = {\n    -- no requirements\n}\n", "Item"),
+    ] {
+        let result =
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, "empty braces do not declare a marker or generic");
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic.reason_key() == Some("invalid_declaration.empty_trait_declaration")
+                    && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, name, 0))
+            }),
+            "{source}"
+        );
+    }
+}
 
-    let trait_header = headers
-        .headers
-        .iter()
-        .find(|header| matches!(header.kind, HeaderKind::Trait { .. }))
-        .expect("expected trait header");
-
-    let HeaderKind::Trait { declaration } = &trait_header.kind else {
-        panic!("expected trait header kind");
-    };
-
-    assert!(
-        declaration.requirements.is_empty(),
-        "marker traits should parse with no requirement shells"
-    );
+#[test]
+fn trait_field_heads_reject_method_only_syntax() {
+    for (member, reason, site) in [
+        (
+            "value String = \"\"",
+            "invalid_signature_member.trait_field_default_value",
+            "=",
+        ),
+        (
+            "value ~String",
+            "invalid_signature_member.trait_field_access_marker",
+            "~",
+        ),
+        (
+            "value #String",
+            "invalid_signature_member.trait_field_access_marker",
+            "#",
+        ),
+        (
+            "value must NOT_FAIL",
+            "invalid_constraint_use.trait_field",
+            "must NOT_FAIL",
+        ),
+        (
+            "value String must NOT_FAIL",
+            "invalid_constraint_use.trait_field",
+            "must NOT_FAIL",
+        ),
+        (
+            "value This",
+            "invalid_type_annotation.trait_this_in_field",
+            "This",
+        ),
+        (
+            "value [String -> [This]]",
+            "invalid_type_annotation.trait_this_in_field",
+            "This",
+        ),
+        (
+            "value Box of This",
+            "invalid_type_annotation.trait_this_in_field",
+            "This",
+        ),
+        (
+            "Callback {must NOT_FAIL, value I32}",
+            "invalid_signature_member.trait_receiver_must_be_this",
+            "value",
+        ),
+    ] {
+        let source = format!("CONTRACT = {{ {member} }}\n");
+        let site_occurrence = usize::from(site == "=");
+        let result =
+            parse_single_file_headers_with_entry(&source, "src/@mod.moth", "src/@entry.moth");
+        let errors = expect_header_error(result, member);
+        assert!(
+            errors.diagnostics.views().any(|diagnostic| {
+                diagnostic.reason_key() == Some(reason)
+                    && diagnostic_primary_span(diagnostic)
+                        == Some(source_span_for(&source, site, site_occurrence))
+            }),
+            "{member}"
+        );
+    }
 }
 
 #[test]
@@ -95,8 +171,15 @@ fn trait_constraint_prefix_stays_apart_from_requirement_constraints() {
         let [add, clear] = declaration.requirements.as_slice() else {
             panic!("the prefix must leave both requirements: {source}");
         };
-        assert_eq!(declared(&add.signature.constraints), [NotFail], "{source}");
-        assert!(clear.signature.constraints.is_empty(), "{source}");
+        assert_eq!(
+            declared(&add.method().expect("add method").constraints),
+            [NotFail],
+            "{source}"
+        );
+        assert!(
+            clear.method().expect("clear method").constraints.is_empty(),
+            "{source}"
+        );
     }
 }
 
@@ -122,7 +205,7 @@ fn trait_constraint_mistakes_name_the_misplaced_constraint() {
             0,
         ),
         (
-            "SAFE = {\n    must NOT_SUSPEND,\n}\n",
+            "SAFE = {\n    must NOT_SUSPEND,\n    text String,\n}\n",
             "trait_without_requirement",
             "must NOT_SUSPEND",
             0,
@@ -165,70 +248,100 @@ fn trait_constraint_mistakes_name_the_misplaced_constraint() {
 }
 
 #[test]
-fn trait_conformance_headers_parse_single_and_continued_trait_lists() {
-    let (headers, string_table) =
-        parse_single_file_headers_with_table("Card must DISPLAYABLE,\n    SERIALIZABLE\n");
-
-    let conformance_header = headers
-        .headers
-        .iter()
-        .find(|header| matches!(header.kind, HeaderKind::TraitConformance { .. }))
-        .expect("expected trait conformance header");
-
-    let HeaderKind::TraitConformance { conformance } = &conformance_header.kind else {
-        panic!("expected trait conformance header kind");
-    };
-
-    let trait_names = conformance
-        .traits
-        .iter()
-        .map(|trait_ref| string_table.resolve(trait_ref.name).to_owned())
-        .collect::<Vec<_>>();
-
-    assert_eq!(string_table.resolve(conformance.target.name), "Card");
-    assert_eq!(trait_names, vec!["DISPLAYABLE", "SERIALIZABLE"]);
+fn retired_trait_relations_report_the_must_token() {
+    for (source, reason) in [
+        (
+            "Card = (text String)\nCard must DISPLAYABLE,\n    SERIALIZABLE\n",
+            "invalid_declaration.removed_trait_claim",
+        ),
+        (
+            "U32 must DISPLAYABLE\n",
+            "invalid_declaration.removed_trait_claim",
+        ),
+        (
+            "Box of String must DISPLAYABLE\n",
+            "invalid_declaration.removed_trait_claim",
+        ),
+        (
+            "READABLE = { text String }\nREADABLE must not WRITABLE\n",
+            "invalid_declaration.removed_trait_exclusion",
+        ),
+        ("Card must:\n", "invalid_declaration.removed_trait_claim"),
+        (
+            "READABLE must not\n",
+            "invalid_declaration.removed_trait_exclusion",
+        ),
+        (
+            "Card must NOT_FAIL\n",
+            "invalid_declaration.removed_trait_claim",
+        ),
+    ] {
+        let outcome =
+            parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
+        let errors = expect_header_error(outcome, source);
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("removed syntax diagnostic");
+        assert_eq!(diagnostic.reason_key(), Some(reason), "{source}");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, "must", 0)),
+            "{source}"
+        );
+    }
 }
 
 #[test]
-fn builtin_type_conformance_headers_parse_as_trait_conformances() {
-    let (headers, string_table) = parse_single_file_headers_with_table("I32 must DISPLAYABLE\n");
+fn method_and_entry_statement_not_fail_guarantees_remain_valid() {
+    let source = r#"
+Card = (text String)
 
-    let conformance_header = headers
-        .headers
-        .iter()
-        .find(|header| matches!(header.kind, HeaderKind::TraitConformance { .. }))
-        .expect("expected builtin trait conformance header");
-
-    let HeaderKind::TraitConformance { conformance } = &conformance_header.kind else {
-        panic!("expected trait conformance header kind");
-    };
-
-    assert_eq!(string_table.resolve(conformance.target.name), "I32");
-    assert_eq!(
-        string_table.resolve(conformance.traits[0].name),
-        "DISPLAYABLE"
-    );
+display {
+    must NOT_FAIL,
+    this Card -> String
+:
+    return this.text
 }
 
-#[test]
-fn uint_conformance_header_parses_as_builtin_trait_conformance() {
-    let (headers, string_table) = parse_single_file_headers_with_table("U32 must DISPLAYABLE\n");
-
-    let conformance_header = headers
+must NOT_FAIL
+value = 1
+"#;
+    let headers = parse_single_file_headers(source);
+    let method = headers
         .headers
         .iter()
-        .find(|header| matches!(header.kind, HeaderKind::TraitConformance { .. }))
-        .expect("expected builtin trait conformance header");
-
-    let HeaderKind::TraitConformance { conformance } = &conformance_header.kind else {
-        panic!("expected trait conformance header kind");
-    };
-
-    assert_eq!(string_table.resolve(conformance.target.name), "U32");
+        .find(|header| matches!(header.kind, HeaderKind::Function { .. }))
+        .expect("receiver method header");
     assert_eq!(
-        string_table.resolve(conformance.traits[0].name),
-        "DISPLAYABLE"
+        method
+            .required_constraints()
+            .span(ExecutionConstraint::NotFail),
+        Some(source_span_for(source, "must NOT_FAIL", 0))
     );
+
+    let runs = headers
+        .headers
+        .iter()
+        .find_map(|header| match &header.kind {
+            HeaderKind::StartFunction { runs } => Some(runs),
+            _ => None,
+        })
+        .expect("entry body header");
+    let [run] = runs.as_slice() else {
+        panic!("expected one standalone statement constraint run");
+    };
+    let [annotation] = run.annotations.as_slice() else {
+        panic!("expected one constraint on the entry statement");
+    };
+    assert!(matches!(
+        annotation.kind,
+        PrefixAnnotationKind::Constraint {
+            constraint: ExecutionConstraint::NotFail,
+            ..
+        }
+    ));
+    assert_eq!(annotation.span, source_span_for(source, "must NOT_FAIL", 1));
 }
 
 #[test]
@@ -350,24 +463,9 @@ fn trait_requirement_rejects_method_bodies_and_reversed_mutability() {
 }
 
 #[test]
-fn trait_conformance_rejects_missing_trait_name() {
-    let result =
-        parse_single_file_headers_with_entry("Card must\n", "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(result, "conformance declarations require a trait name");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_declaration.trait_conformance_missing_trait")
-    }));
-}
-
-#[test]
 fn trait_declaration_names_must_be_all_caps() {
     let declaration_result = parse_single_file_headers_with_entry(
-        "Displayable = {\n}\n",
+        "Displayable = {\n text String\n}\n",
         "src/@entry.moth",
         "src/@entry.moth",
     );
@@ -380,110 +478,6 @@ fn trait_declaration_names_must_be_all_caps() {
         diagnostic
             .family_view::<names_declarations::IdentifierNamingConventionView>()
             .is_some()
-    }));
-}
-
-#[test]
-fn trait_incompatibility_headers_parse_single_and_continued_trait_lists() {
-    let (headers, string_table) = parse_single_file_headers_with_table("A must not B,\n    C\n");
-
-    let incompatibility_header = headers
-        .headers
-        .iter()
-        .find(|header| matches!(header.kind, HeaderKind::TraitIncompatibility { .. }))
-        .expect("expected trait incompatibility header");
-
-    let HeaderKind::TraitIncompatibility { incompatibility } = &incompatibility_header.kind else {
-        panic!("expected trait incompatibility header kind");
-    };
-
-    let trait_names = incompatibility
-        .incompatible_traits
-        .iter()
-        .map(|trait_ref| string_table.resolve(trait_ref.name).to_owned())
-        .collect::<Vec<_>>();
-
-    assert_eq!(string_table.resolve(incompatibility.subject.name), "A");
-    assert_eq!(trait_names, vec!["B", "C"]);
-}
-
-#[test]
-fn trait_incompatibility_reuses_subject_trait_name_without_duplicate_error() {
-    let headers = parse_single_file_headers(
-        "A = {\n\
-         }
-\
-         A must not B\n",
-    );
-
-    let trait_headers = headers
-        .headers
-        .iter()
-        .filter(|header| matches!(header.kind, HeaderKind::Trait { .. }))
-        .count();
-    let incompatibility_headers = headers
-        .headers
-        .iter()
-        .filter(|header| matches!(header.kind, HeaderKind::TraitIncompatibility { .. }))
-        .count();
-
-    assert_eq!(trait_headers, 1, "subject trait should parse once");
-    assert_eq!(
-        incompatibility_headers, 1,
-        "incompatibility declaration should parse without duplicate-name error"
-    );
-}
-
-#[test]
-fn trait_incompatibility_rejects_missing_trait_name() {
-    let result =
-        parse_single_file_headers_with_entry("A must not\n", "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(
-        result,
-        "incompatibility declarations require at least one trait name",
-    );
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_declaration.trait_incompatibility_missing_trait")
-    }));
-}
-
-#[test]
-fn trait_incompatibility_rejects_trailing_comma() {
-    let result = parse_single_file_headers_with_entry(
-        "A must not B,\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let errors = expect_header_error(result, "trailing incompatibility commas should be rejected");
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic_has_family::<token_lexical::UnexpectedTrailingCommaView>(&diagnostic)
-    }));
-}
-
-#[test]
-fn trait_incompatibility_rejects_semicolon_terminator() {
-    let result = parse_single_file_headers_with_entry(
-        "A must not B;\n",
-        "src/@entry.moth",
-        "src/@entry.moth",
-    );
-    let errors = expect_header_error(
-        result,
-        "incompatibility declarations should be newline terminated",
-    );
-
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic
-            .family_view::<names_declarations::InvalidDeclarationView>()
-            .is_some()
-            && diagnostic.reason_key()
-                == Some("invalid_declaration.trait_incompatibility_semicolon")
     }));
 }
 
@@ -507,6 +501,7 @@ fn trait_this_outside_trait_declaration_is_targeted() {
 #[test]
 fn trait_requirements_allow_a_trailing_comma_and_adjacent_closers() {
     for source in [
+        "ANY = {name String,}\n",
         "MARKER = {name {This -> String},}\n",
         "MARKER = {\n    name {This -> String}}\n",
     ] {
@@ -519,7 +514,7 @@ fn trait_requirements_allow_a_trailing_comma_and_adjacent_closers() {
 
 #[test]
 fn a_newline_does_not_separate_trait_requirements() {
-    let source = "DISPLAY = {name {This -> String}\n reset {~This}}\n";
+    let source = "DISPLAY = {name String\n reset {~This}}\n";
     let outcome =
         parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
     let errors = expect_header_error(outcome, "missing requirement comma");
@@ -531,7 +526,7 @@ fn a_newline_does_not_separate_trait_requirements() {
 
 #[test]
 fn trait_closer_trailing_code_reports_the_first_trailing_token() {
-    let source = "MARKER = {\n} io.line(\"x\")\n";
+    let source = "DISPLAY = {\n    name String,\n} io.line(\"x\")\n";
     let outcome = parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth");
     assert_scope_layout_diagnostic(
         outcome,
@@ -553,17 +548,5 @@ fn omitting_trait_assignment_leaves_a_callable_not_a_trait() {
             .family_view::<names_declarations::IdentifierNamingConventionView>()
             .is_some()
             && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, "MARKER", 0))
-    }));
-}
-
-#[test]
-fn must_requires_a_relation_not_a_trait_body() {
-    let source = "MARKER must:;\n";
-    let outcome =
-        parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-    let errors = expect_header_error(outcome, "retired trait spelling");
-    assert!(errors.diagnostics.views().any(|diagnostic| {
-        diagnostic.reason_key() == Some("invalid_declaration.trait_conformance_missing_trait")
-            && diagnostic_primary_span(diagnostic) == Some(source_span_for(source, ":", 0))
     }));
 }

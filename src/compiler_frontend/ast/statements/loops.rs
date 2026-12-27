@@ -4,6 +4,8 @@
 //! their parsing with templates; repeated pattern predicates use ordinary match
 //! lowering inside an unconditional loop.
 
+use std::rc::Rc;
+
 use crate::ast_log;
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::ConstValueStore;
@@ -11,6 +13,7 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::directive_wait::DirectiveFrame;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
+use crate::compiler_frontend::ast::generic_functions::GenericRequestBody;
 use crate::compiler_frontend::ast::numeric_construction::{
     BodyDraft, DeferredArmPattern, DeferredBody, DeferredConstruct, DeferredLoop,
     DeferredLoopHeader, DeferredRangeHeader, NumericContinuation, StatementExpression,
@@ -96,7 +99,7 @@ pub fn create_loop(
     // the header and body parses consume this context; keeping the shared handle registers the
     // continuation without cloning the scope payload or re-deriving the domain.
     let numeric_construction = context.numeric_construction_handle();
-    let (scope, parsed) = if let Some(DirectiveFrame::StatementLoop(saved)) =
+    let (scope, parsed, request_start) = if let Some(DirectiveFrame::StatementLoop(saved)) =
         context.directive_frame_if(|frame| matches!(frame, DirectiveFrame::StatementLoop(_)))
     {
         let StatementLoopFrame {
@@ -104,6 +107,7 @@ pub fn create_loop(
             header,
             predicate,
             body_open,
+            request_start,
         } = *saved;
         (
             scope,
@@ -115,6 +119,7 @@ pub fn create_loop(
                     .ok_or_else(DirectiveFrame::wrong_owner)?,
                 body_open,
             },
+            request_start,
         )
     } else {
         let scope = context.scope;
@@ -128,7 +133,8 @@ pub fn create_loop(
             string_table,
             path_fork,
         )?;
-        (scope, parsed)
+        let request_start = parsed.body_context.generic_request_checkpoint();
+        (scope, parsed, request_start)
     };
     let StatementLoop {
         header,
@@ -142,6 +148,7 @@ pub fn create_loop(
 
     let body_scope = body_context.scope;
     let body_policy = body_context.numeric_policy.get();
+    let request_ledger = Rc::clone(&body_context.shared.generic_function_instantiation_requests);
     let parsed_body = match parse_function_body_statements(
         token_stream,
         body_context,
@@ -160,6 +167,7 @@ pub fn create_loop(
                     header,
                     predicate,
                     body_open,
+                    request_start,
                 },
             )));
             return Err(ExpressionParseError::DirectiveOperand(wait));
@@ -178,6 +186,16 @@ pub fn create_loop(
             .into());
         }
         _ => return Err(unexpected_statement_token(token_stream, string_table)?.into()),
+    }
+
+    let conditional_body = if let Some(predicate) = &predicate {
+        predicate.guard.is_some().then_some(body_scope)
+    } else {
+        matches!(header, ParsedLoopHeader::Conditional { .. }).then_some(scope)
+    };
+    if let Some(body) = conditional_body {
+        GenericRequestBody::Conditional(body)
+            .record(&mut request_ledger.borrow_mut(), request_start);
     }
 
     let mut body = match parsed_body {
@@ -377,6 +395,7 @@ pub(crate) struct StatementLoopFrame {
     header: ParsedLoopHeader,
     predicate: Option<LoopPredicate>,
     body_open: usize,
+    request_start: usize,
 }
 
 /// Statement-only header facts after bounds and capture placement are known.

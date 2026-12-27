@@ -1,6 +1,8 @@
 //! Stable nominal blueprints and generated-local nominal reconstruction.
 
-use super::preparation_freeze::{ModuleMaterialisationCapture, ModuleMaterialisationPreparation};
+use super::preparation_freeze::ModuleMaterialisationCapture;
+#[cfg(test)]
+use super::preparation_freeze::ModuleMaterialisationPreparation;
 use super::semantic_closure::collect_reachable_nominal_identities;
 use super::stable_types::{
     GeneratedFoldedValueMaterialiser, GeneratedValueMaterialisationServices,
@@ -40,6 +42,7 @@ use crate::compiler_frontend::semantic_identity::OriginTypeCategory;
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, OriginDeclarationId};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::value_mode::ValueMode;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -135,6 +138,72 @@ pub(super) enum MaterialisationTypeBlueprint {
 }
 
 impl NominalMaterialisationBlueprint {
+    pub(super) fn has_parameter_bounds(&self) -> bool {
+        self.generic_parameters
+            .iter()
+            .any(|parameter| !parameter.bounds.is_empty())
+    }
+
+    /// Rebind declaration limits after the local trait definitions have been installed.
+    pub(super) fn restore_parameter_bounds(
+        &self,
+        type_id: TypeId,
+        types: &mut TypeEnvironment,
+        traits: &TraitEnvironment,
+    ) -> Result<(), InfrastructureFailure> {
+        let list_id = types
+            .generic_parameter_list_id_for_type(type_id)
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::GenericMaterialisation,
+                    "Materialised nominal with retained limits has no generic parameter list",
+                )
+            })?;
+        let parameters = types.generic_parameters(list_id).ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Materialised nominal generic parameter list is missing",
+            )
+        })?;
+        if parameters.parameters.len() != self.generic_parameters.len() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::GenericMaterialisation,
+                "Materialised nominal generic parameter count disagrees with its blueprint",
+            ));
+        }
+
+        let mut bounds_by_local = FxHashMap::default();
+        let mut canonical_by_local = FxHashMap::default();
+        for (slot, (retained, local)) in self
+            .generic_parameters
+            .iter()
+            .zip(&parameters.parameters)
+            .enumerate()
+        {
+            let mut bounds = Vec::with_capacity(retained.bounds.len());
+            for identity in &retained.bounds {
+                let id = traits.id_for_canonical_identity(identity).ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::GenericMaterialisation,
+                        format!(
+                            "Materialised nominal bound {identity:?} has no local trait definition"
+                        ),
+                    )
+                })?;
+                bounds.push(id);
+            }
+            if bounds != local.trait_bounds {
+                let slot = TypeParameterId(slot as u32);
+                bounds_by_local.insert(slot, bounds);
+                canonical_by_local.insert(slot, local.id);
+            }
+        }
+        if !bounds_by_local.is_empty() {
+            types.update_generic_parameter_bounds(list_id, &bounds_by_local, &canonical_by_local);
+        }
+        Ok(())
+    }
+
     pub(super) fn merge_provenance_from(&mut self, other: &Self) {
         for (field, other_field) in self
             .definition
@@ -385,8 +454,8 @@ impl ModuleMaterialisationCapture {
         nominal_type_ids.sort_by(|left, right| left.0.cmp(&right.0));
 
         for (identity, type_id) in nominal_type_ids {
-            // An inherited blueprint is the original declaration's authority. A generated
-            // shell intentionally does not reconstruct bound solving or donor provenance.
+            // An inherited blueprint is the original declaration's authority, including its
+            // source and default provenance that the generated shell cannot recover.
             if self.nominal_blueprints.contains_key(&identity) {
                 continue;
             }
@@ -1233,8 +1302,8 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
         )
     })?;
 
-    // Bounds remain exact stable facts on the immutable blueprint. Reconstructing a concrete
-    // nominal for field/variant substitution does not re-run declaration-site evidence solving.
+    // Trait signatures can refer back to this shell before their local IDs exist. Rebind the
+    // retained limits after installing the traits, without re-running declaration-site solving.
     let generic_parameter_registration = (!blueprint.generic_parameters.is_empty()).then(|| {
         type_environment.register_generic_parameter_list(
             blueprint
@@ -1427,6 +1496,7 @@ impl ModuleMaterialisationCapture {
     }
 }
 
+#[cfg(test)]
 impl ModuleMaterialisationPreparation {
     pub(super) fn stable_type_identity(
         &self,
@@ -1440,7 +1510,7 @@ impl ModuleMaterialisationPreparation {
     }
 }
 
-fn stable_type_identity(
+pub(super) fn stable_type_identity(
     type_id: TypeId,
     type_environment: &TypeEnvironment,
     external_package_registry: &ExternalPackageRegistry,

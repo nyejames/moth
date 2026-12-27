@@ -6,13 +6,19 @@
 use super::subject::DiagnosticSubject;
 use super::*;
 use crate::builder_surface::SourceFileKind;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
+use crate::compiler_frontend::builtins::casts::traits::{
+    builtin_cast_trait_metadata, core_cast_trait_for_target_and_fallibility,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidValueReceiverView;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     CaseConflictingPublicExportRouteView, DuplicatePublicExportView, DuplicateTraitRequirementView,
     GenericBoundPrivateSurfaceLeakView, InvalidTraitConformanceNames, InvalidTraitConformanceShape,
-    InvalidTraitConformanceView, InvalidTraitIncompatibilityView, InvalidTraitKeywordUsageView,
-    PrivateTypeInExportedApiView, TraitNameUsedAsTypeView, TraitPrivateSurfaceLeakView,
-    UnknownTraitView, UnsupportedTraitFeatureView, decode_invalid_trait_conformance_names,
+    InvalidTraitConformanceView, InvalidTraitKeywordUsageView, PrivateTypeInExportedApiView,
+    TraitNameUsedAsTypeView, TraitPrivateSurfaceLeakView, UnknownTraitView,
+    decode_invalid_trait_conformance_names,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::imports::{
     AmbiguousImportTargetView, BareFileImportView, CrossModuleImportNotExportedView,
@@ -33,11 +39,11 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::token_le
 use crate::compiler_frontend::compiler_messages::diagnostics::families::types_borrows_targets::{
     EmptyCollectionTypeAmbiguityView, EmptyLiteralProblem, TypeMismatchView,
 };
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::DurableLabelMessage;
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticCapacityResource, InvalidTraitIncompatibilityReason, InvalidTraitKeywordUsageReason,
-    ProjectContextEscapeReason, PublicGenericOwnerKind, RootLocalDeclarationRole,
-    TypeMismatchContext, ValueReceiverContext,
+    DiagnosticCapacityResource, InvalidTraitKeywordUsageReason, ProjectContextEscapeReason,
+    PublicGenericOwnerKind, RootLocalDeclarationRole, TypeMismatchContext, ValueReceiverContext,
 };
 use crate::projects::settings::CONFIG_FILE_NAME;
 
@@ -507,87 +513,63 @@ pub(crate) fn render_project_context_escape(
 fn invalid_trait_conformance_message(
     shape: &InvalidTraitConformanceShape<TypeDisplayId>,
     names: InvalidTraitConformanceNames,
+    applied: Option<TypeDisplayId>,
     types: &TypeDisplaySnapshot,
     context: DiagnosticRenderContext<'_>,
 ) -> String {
     use InvalidTraitConformanceShape as Shape;
     let string_table = context.string_table;
-    let target = string_table.resolve(names.target_name);
+    let applied = applied.map(|id| diagnostic_type_display_name(types, id, context));
+    let target = applied
+        .as_deref()
+        .unwrap_or_else(|| string_table.resolve(names.target_name));
     let trait_text = names
         .trait_name
         .map(|name| format!(" to '{}'", string_table.resolve(name)))
         .unwrap_or_default();
-    let reason_name = || {
-        string_table.resolve(
-            names
-                .reason_name
-                .expect("reason-shaped conformance facts carry their name"),
-        )
-    };
-
+    let requirement = string_table.resolve(names.requirement_name);
     match shape {
-        Shape::AliasTarget => {
-            format!(
-                "Type alias '{target}' cannot declare trait conformance. Use the underlying nominal type."
-            )
-        }
-        Shape::NonCanonicalTarget => {
-            format!(
-                "'{target}' cannot produce trait evidence{trait_text}. User-authored conformance targets must be a user-defined struct, choice, or generic type constructor declared in the same file."
-            )
-        }
-        Shape::NonlocalSourceTarget => {
-            format!(
-                "User-authored trait conformance for '{target}'{trait_text} is allowed only when the type is declared in the same file. Use a local wrapper choice or struct when adapting an imported type."
-            )
-        }
-        Shape::BuiltinTarget => {
-            format!(
-                "Builtin type '{target}' cannot declare user-authored trait conformance{trait_text}. Use a local wrapper choice or struct when adapting a builtin value."
-            )
-        }
-        Shape::ExternalOpaqueTarget => {
-            format!(
-                "External opaque type '{target}' cannot declare user-authored trait conformance{trait_text}. Use a local wrapper choice or struct when adapting an external type."
-            )
-        }
-        Shape::DuplicateCanonicalEvidence => {
-            format!("Duplicate canonical trait evidence for '{target}'{trait_text}.")
-        }
-        Shape::BuiltinEvidenceOverride => {
-            format!(
-                "User-authored trait evidence for '{target}'{trait_text} cannot override compiler-owned builtin evidence."
-            )
-        }
-        Shape::IncompatibleTraitEvidence => {
-            format!(
-                "Type '{target}' cannot conform{trait_text} because it is incompatible with existing evidence for trait '{}'.",
-                reason_name()
-            )
-        }
         Shape::MissingMethod => format!(
             "'{target}' cannot conform{trait_text} because same-file runtime receiver method '{}' is missing.",
-            reason_name()
+            requirement
+        ),
+        Shape::MethodInsteadOfField { receiver_type } => format!(
+            "'{}' cannot conform{trait_text} because '{requirement}' is a receiver method, but the trait requires a common field.",
+            diagnostic_type_display_name(types, *receiver_type, context)
+        ),
+        Shape::FieldInsteadOfMethod { receiver_type } => format!(
+            "'{}' cannot conform{trait_text} because '{requirement}' is a common field, but the trait requires a runtime receiver method.",
+            diagnostic_type_display_name(types, *receiver_type, context)
+        ),
+        Shape::FieldTypeMismatch {
+            receiver_type,
+            expected_type,
+            found_type,
+        } => format!(
+            "'{}' cannot conform{trait_text} because common field '{requirement}' has type {}, expected {}.",
+            diagnostic_type_display_name(types, *receiver_type, context),
+            diagnostic_type_display_name(types, *found_type, context),
+            diagnostic_type_display_name(types, *expected_type, context)
         ),
         Shape::ReceiverMutabilityMismatch => format!(
             "'{target}' cannot conform{trait_text} because receiver mutability for '{}' does not match the trait requirement.",
-            reason_name()
+            requirement
         ),
         Shape::ParameterCountMismatch { expected, found } => format!(
             "'{target}' cannot conform{trait_text} because '{}' expects {expected} non-receiver parameter(s) but the method has {found}.",
-            reason_name()
+            requirement
         ),
         Shape::ParameterModeMismatch { parameter_index } => format!(
             "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' has a different value mode.",
-            reason_name()
+            requirement
         ),
         Shape::CallbackAccessMismatch { parameter_index } => format!(
             "'{target}' cannot conform{trait_text} because the callback in parameter {parameter_index} of '{}' disagrees about which inputs are `~`. Give each input the same access in both signatures.",
-            reason_name()
+            requirement
         ),
         Shape::CallbackGuaranteeMismatch { parameter_index } => format!(
             "'{target}' cannot conform{trait_text} because the callback in parameter {parameter_index} of '{}' has different guarantees. The method must accept every callback that the requirement accepts.",
-            reason_name()
+            requirement
         ),
         Shape::ParameterTypeMismatch {
             parameter_index,
@@ -595,13 +577,13 @@ fn invalid_trait_conformance_message(
             found_type,
         } => format!(
             "'{target}' cannot conform{trait_text} because parameter {parameter_index} of '{}' has type {}, expected {}.",
-            reason_name(),
+            requirement,
             diagnostic_type_display_name(types, *found_type, context),
             diagnostic_type_display_name(types, *expected_type, context)
         ),
         Shape::ReturnCountMismatch { expected, found } => format!(
             "'{target}' cannot conform{trait_text} because '{}' expects {expected} return slot(s) but the method has {found}.",
-            reason_name()
+            requirement
         ),
         Shape::ReturnTypeMismatch {
             return_index,
@@ -609,22 +591,21 @@ fn invalid_trait_conformance_message(
             found_type,
         } => format!(
             "'{target}' cannot conform{trait_text} because return {return_index} of '{}' has type {}, expected {}.",
-            reason_name(),
+            requirement,
             diagnostic_type_display_name(types, *found_type, context),
             diagnostic_type_display_name(types, *expected_type, context)
         ),
         Shape::ReturnChannelMismatch { return_index } => format!(
             "'{target}' cannot conform{trait_text} because return {return_index} of '{}' uses a different return channel.",
-            reason_name()
+            requirement
         ),
         Shape::ReturnContractMismatch => format!(
             "'{target}' cannot conform{trait_text} because the return contract of '{}' differs from the requirement; a `-> !` contract and an ordinary return contract never match.",
-            reason_name()
+            requirement
         ),
-        Shape::InferredFailureInInfallibleCast => format!(
-            "'{target}' cannot conform{trait_text} because method '{}' has escaping inferred failure, which violates the infallible cast evidence contract. Handle the failure locally or use the corresponding TRY_CASTABLE_TO_* trait with its try_to_* method and declared Error! return slot.",
-            reason_name()
-        ),
+        Shape::InferredFailureInInfallibleCast { .. } => {
+            unreachable!("the conversion effect reason has no conformance names")
+        }
     }
 }
 
@@ -635,12 +616,31 @@ pub(crate) fn render_invalid_trait_conformance(
     facts: &InvalidTraitConformanceView,
     context: DiagnosticRenderContext<'_>,
 ) -> RenderedPayload {
-    let names = decode_invalid_trait_conformance_names(facts.shape.code(), diagnostic.string_ids())
+    if let InvalidTraitConformanceShape::InferredFailureInInfallibleCast {
+        receiver_type,
+        target,
+    } = facts.shape
+    {
+        let receiver = diagnostic_type_display_name(diagnostic.types(), receiver_type, context);
+        return infallible_conversion_failure_payload(&receiver, target);
+    }
+
+    let names = decode_invalid_trait_conformance_names(diagnostic.string_ids())
         .expect("trait-conformance shape code and StringIds agree");
+    // A builtin has no nominal declaration. Its demand identifies the generic
+    // parameter and the same substitution the source label shows.
+    let applied = match diagnostic.primary_label_message() {
+        Some(DurableLabelMessage::GenericInstantiationSubstitutions(values)) => values
+            .iter()
+            .find(|value| value.parameter == names.target_name)
+            .map(|value| value.concrete),
+        _ => None,
+    };
     RenderedPayload {
         message: invalid_trait_conformance_message(
             &facts.shape,
             names,
+            applied,
             diagnostic.types(),
             context,
         ),
@@ -648,10 +648,32 @@ pub(crate) fn render_invalid_trait_conformance(
     }
 }
 
+fn infallible_conversion_failure_payload(
+    receiver: &str,
+    target: BuiltinCastTarget,
+) -> RenderedPayload {
+    let method_name = |fallibility| {
+        let method = core_cast_trait_for_target_and_fallibility(target, fallibility)
+            .expect("conversion effect reason carries a source conversion target");
+        builtin_cast_trait_metadata(method).requirement_name
+    };
+    let infallible = method_name(BuiltinCastFallibility::Infallible);
+    let fallible = method_name(BuiltinCastFallibility::Fallible);
+    let target = cast_conversion_target_name(target);
+    RenderedPayload {
+        message: format!(
+            "{receiver}.{infallible} can fail, but conversion to {target} must always succeed"
+        ),
+        guidance: vec![format!(
+            "Handle the failure locally with `catch`, or replace the method with `{fallible}` returning `{target}, Error!`."
+        )],
+    }
+}
+
 fn invalid_trait_keyword_usage_message(reason: InvalidTraitKeywordUsageReason) -> &'static str {
     match reason {
         InvalidTraitKeywordUsageReason::MustOutsideTraitSyntax => {
-            "Keyword 'must' cannot be used here. It introduces a constraint or states that a type conforms to a trait."
+            "Keyword 'must' cannot be used here. Use it to introduce an execution constraint on a function or statement."
         }
         InvalidTraitKeywordUsageReason::ThisOutsideTraitSyntax => {
             "Keyword 'This' is trait-local syntax and cannot be used here."
@@ -665,55 +687,6 @@ pub(crate) fn render_invalid_trait_keyword_usage(
 ) -> RenderedPayload {
     RenderedPayload {
         message: invalid_trait_keyword_usage_message(view.reason).to_owned(),
-        guidance: Vec::new(),
-    }
-}
-
-fn invalid_trait_incompatibility_message(
-    subject_name: StringId,
-    incompatible_trait_name: Option<StringId>,
-    reason: &InvalidTraitIncompatibilityReason,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    let string_table = context.string_table;
-    let subject = string_table.resolve(subject_name);
-    let trait_text = incompatible_trait_name
-        .map(|name| format!("'{}'", string_table.resolve(name)))
-        .unwrap_or_else(|| "a trait".to_string());
-
-    match reason {
-        InvalidTraitIncompatibilityReason::SelfIncompatible => {
-            format!("Trait '{subject}' cannot be declared incompatible with itself.")
-        }
-        InvalidTraitIncompatibilityReason::UnknownTrait => {
-            format!(
-                "Trait incompatibility declaration for '{subject}' references unknown trait {trait_text}. Both traits must be visible and declared before the relation."
-            )
-        }
-        InvalidTraitIncompatibilityReason::DuplicateRelation => {
-            format!(
-                "Duplicate incompatibility relation between '{subject}' and {trait_text}. The same pair of traits only needs to be declared incompatible once."
-            )
-        }
-        InvalidTraitIncompatibilityReason::PrivateTraitSurfaceLeak => {
-            format!(
-                "Exported trait incompatibility relation between '{subject}' and {trait_text} exposes a private trait through the public export surface. Both sides of an exported relation must be public from that surface."
-            )
-        }
-    }
-}
-pub(crate) fn render_invalid_trait_incompatibility(
-    _diagnostic: &DiagnosticView<'_>,
-    view: &InvalidTraitIncompatibilityView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: invalid_trait_incompatibility_message(
-            view.subject_name,
-            view.incompatible_trait_name,
-            &view.reason,
-            context,
-        ),
         guidance: Vec::new(),
     }
 }
@@ -774,28 +747,6 @@ pub(crate) fn render_trait_name_used_as_type(
     }
 }
 
-fn unsupported_trait_feature_message(
-    trait_name: StringId,
-    feature: StringId,
-    context: DiagnosticRenderContext<'_>,
-) -> String {
-    format!(
-        "Trait '{}' uses unsupported feature '{}'.",
-        context.string_table.resolve(trait_name),
-        context.string_table.resolve(feature)
-    )
-}
-
-pub(crate) fn render_unsupported_trait_feature(
-    _diagnostic: &DiagnosticView<'_>,
-    view: &UnsupportedTraitFeatureView,
-    context: DiagnosticRenderContext<'_>,
-) -> RenderedPayload {
-    RenderedPayload {
-        message: unsupported_trait_feature_message(view.trait_name, view.feature, context),
-        guidance: Vec::new(),
-    }
-}
 fn duplicate_public_export_message(name: StringId, context: DiagnosticRenderContext<'_>) -> String {
     format!(
         "Duplicate public export '{}' in the same public export route. Each exported name must be unique within its route.",

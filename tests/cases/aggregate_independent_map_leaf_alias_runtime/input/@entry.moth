@@ -5,7 +5,7 @@ read_scores {scores [U32 -> U64]  -> String:
     top = scores.get(4_294_967_295) catch {
         then 0
     }
-    len = scores.length
+    len = scores.length()
     return [:exact_receiver top=[top] len=[len]]
 }
 
@@ -32,7 +32,7 @@ render_independent_map_leaf_alias {  -> String:
         then 0
     }
     top_found = scores.contains(top_key)
-    len = scores.length
+    len = scores.length()
     later_text = read_scores(scores)
     return [:independent_map_leaf_alias before=[before_text] after=[after] lower=[lower] top_found=[top_found] len=[len] later=[later_text]]
 }

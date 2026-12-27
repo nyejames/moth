@@ -1,0 +1,12 @@
+$export
+Parcel type Content = (
+    shelf I32 = 4,
+    value Content,
+)
+
+$export
+make_count {
+    count I32 -> Parcel of I32
+:
+    return Parcel(value = count)
+}

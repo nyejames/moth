@@ -23,4 +23,4 @@ scores #= ["x" -- key
 ]
 
 $runtime
-[:[continued]|[trailing]|[adjacent]|[line_open]|[grouped]|[total]|[scores.length]]
+[:[continued]|[trailing]|[adjacent]|[line_open]|[grouped]|[total]|[scores.length()]]

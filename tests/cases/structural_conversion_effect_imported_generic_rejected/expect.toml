@@ -1,0 +1,18 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0073"]
+message_contains = ["Meter of @entry.moth/Pulse.to_u8 can fail, but conversion to U8 must always succeed"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0073"
+reason = "invalid_trait_conformance.inferred_failure_in_infallible_cast"
+path = "input/provider/meters.moth"
+line = 7
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/provider/meters.moth"
+line = 8

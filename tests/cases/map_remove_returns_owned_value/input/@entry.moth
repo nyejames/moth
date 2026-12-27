@@ -8,15 +8,15 @@ scores ~[String -> String] = ["Priya" -> "ten", "Grace" -> "twelve"]
 removed = ~scores.remove("Grace") catch {
     then ""
 }
-length_before = scores.length
+length_before = scores.length()
 -- The removed owned value is captured before any later mutation.
 captured = observe(removed, length_before)
 -- Later set and clear mutate the map; the removed value stays independent.
 ~scores.set("Linus", "seven") catch {
 }
-length_mid = scores.length
+length_mid = scores.length()
 ~scores.clear()
-length_after = scores.length
+length_after = scores.length()
 -- The removed owned value is still usable after set and clear.
 $runtime
 [:[captured] length_mid=[length_mid] length_after=[length_after] still=[removed]]

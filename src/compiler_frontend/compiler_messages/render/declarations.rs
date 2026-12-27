@@ -70,6 +70,12 @@ pub(crate) fn invalid_signature_member_message(reason: InvalidSignatureMemberRea
         InvalidSignatureMemberReason::TraitRequirementDefaultValue => {
             "Trait requirements cannot declare default parameter values.".to_string()
         }
+        InvalidSignatureMemberReason::TraitFieldDefaultValue => {
+            "A trait field requirement cannot set a default. Put the default on the Custom Type's field.".to_string()
+        }
+        InvalidSignatureMemberReason::TraitFieldAccessMarker => {
+            "A trait field requirement does not specify access. Remove the access marker.".to_string()
+        }
         InvalidSignatureMemberReason::GenericDefaultValue => {
             "A default can't depend on a generic parameter. Give this parameter a concrete type or remove its default.".to_string()
         }
@@ -305,9 +311,8 @@ pub(crate) fn invalid_declaration_message(
     string_table: &dyn StringTableResolver,
     cycle_ids: Option<&[StringId]>,
 ) -> String {
-    let name_text = name
-        .map(|name| format!("'{}'", string_table.resolve(name)))
-        .unwrap_or_else(|| "This declaration".to_string());
+    let name_text = name.map(|name| format!("'{}'", string_table.resolve(name)));
+    let name_text = name_text.as_deref().unwrap_or("This declaration");
 
     match reason {
         InvalidDeclarationReason::ReservedBuiltinName => {
@@ -367,21 +372,14 @@ pub(crate) fn invalid_declaration_message(
             "Generic trait declarations are outside Moth's trait design scope. Trait declarations cannot have generic parameters."
                 .to_string()
         }
-        InvalidDeclarationReason::TraitConformanceMissingTrait => {
-            "Trait conformance declarations must name at least one trait after 'must'."
-                .to_string()
+        InvalidDeclarationReason::EmptyTraitDeclaration => {
+            "Traits need at least one field or method requirement. Add a requirement or remove the empty declaration.".to_string()
         }
-        InvalidDeclarationReason::TraitConformanceSemicolon => {
-            "Trait conformance declarations are newline-terminated and must not end with ';'."
-                .to_string()
+        InvalidDeclarationReason::RemovedTraitClaim => {
+            "Trait claims are no longer supported. Members are checked automatically. Remove this claim.".to_string()
         }
-        InvalidDeclarationReason::TraitIncompatibilityMissingTrait => {
-            "Trait incompatibility declarations must name at least one trait after 'must not'."
-                .to_string()
-        }
-        InvalidDeclarationReason::TraitIncompatibilitySemicolon => {
-            "Trait incompatibility declarations are newline-terminated and must not end with ';'."
-                .to_string()
+        InvalidDeclarationReason::RemovedTraitExclusion => {
+            "User traits can overlap. Remove this exclusion.".to_string()
         }
         InvalidDeclarationReason::MissingInitializerExpression => {
             format!("Declaration {name_text} is missing an initializer expression after '='.")
@@ -559,44 +557,21 @@ pub(crate) fn render_invalid_generic_instantiation(
             )
         }
         (
-            Shape::MissingTraitEvidence {
-                concrete_type, ..
-            },
-            Extra::MissingTraitEvidence {
-                parameter_name,
-                trait_name,
-            },
+            Shape::MissingTraitEvidence { concrete_type, .. } | Shape::MissingNominalTraitEvidence { concrete_type, .. },
+            Extra::MissingTraitEvidence {parameter_name,trait_name,member_name},
         ) => {
+            let subject = if matches!(&facts.shape, Shape::MissingNominalTraitEvidence {..}) {"type"} else {"function"};
             let parameter = context.string_table.resolve(parameter_name);
             let trait_name = context.string_table.resolve(trait_name);
             let concrete_type = diagnostic.types().display_for_render(
-                *concrete_type,
-                context.string_table,
-                context.path_table(),
+                *concrete_type, context.string_table, context.path_table(),
             );
-            format!(
-                "Generic function {type_name} requires '{parameter}' to satisfy trait '{trait_name}', but {concrete_type} does not conform to that trait."
-            )
-        }
-        (
-            Shape::MissingNominalTraitEvidence {
-                concrete_type, ..
-            },
-            Extra::MissingTraitEvidence {
-                parameter_name,
-                trait_name,
-            },
-        ) => {
-            let parameter = context.string_table.resolve(parameter_name);
-            let trait_name = context.string_table.resolve(trait_name);
-            let concrete_type = diagnostic.types().display_for_render(
-                *concrete_type,
-                context.string_table,
-                context.path_table(),
-            );
-            format!(
-                "Generic type {type_name} requires '{parameter}' to satisfy trait '{trait_name}', but {concrete_type} does not conform to that trait."
-            )
+            if let Some(member) = member_name {
+                let member = context.string_table.resolve(member);
+                format!("Generic {subject} {type_name} requires '{parameter}' to satisfy trait '{trait_name}', but {concrete_type} does not conform to that trait. Required member: '{member}'.")
+            } else {
+                format!("Generic {subject} {type_name} requires '{parameter}' to satisfy trait '{trait_name}', but no builtin conversion from {concrete_type} satisfies '{trait_name}'.")
+            }
         }
         (Shape::RecursiveFunctionInstantiation { .. }, Extra::None) => format!(
             "Generic function {type_name} recursively instantiates itself, which is deferred for Alpha."
@@ -791,7 +766,7 @@ pub(crate) fn render_unknown_type_name(
             builtin_type_annotation_spellings(),
             context.string_table,
         ),
-        UnknownTypeNameSite::NamespaceMember | UnknownTypeNameSite::ConformanceTarget => {
+        UnknownTypeNameSite::NamespaceMember => {
             closest_name_suggestion(name_str, diagnostic.string_ids(), context.string_table)
         }
     };

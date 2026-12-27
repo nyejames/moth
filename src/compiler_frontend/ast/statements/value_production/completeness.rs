@@ -19,11 +19,14 @@ use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::statements::control_flow_exits::{
     ControlFlowExitScratch, ControlFlowExitSummary, analyze_control_flow_exits_in_scratch,
+    folded_bool_condition,
 };
 use crate::compiler_frontend::ast::statements::match_patterns::MatchArm;
 use crate::compiler_frontend::ast::statements::value_production::types::ProducedValues;
-use crate::compiler_frontend::compiler_messages::InvalidControlFlowStatementReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::{
+    DiagnosticDraft, InvalidControlFlowStatementReason,
+};
 use crate::compiler_frontend::source::SourceSpan;
 
 /// Validates every value-match arm and optional default against the shared contract.
@@ -33,43 +36,38 @@ pub fn validate_value_match_completeness(
     span: Option<SourceSpan>,
     expressions: &AstExpressionBuilder,
     constants: &ConstValueStore,
-) -> Result<(), ExpressionParseError> {
-    let mut combined: Option<ControlFlowExitSummary> = None;
+) -> Result<(), DiagnosticDraft> {
+    let mut has_producing_path = false;
     let mut scratch = ControlFlowExitScratch::default();
+    let expressions = expressions.store();
 
     for arm in arms {
         let arm_exits = analyze_control_flow_exits_in_scratch(
             &arm.body,
-            expressions.store(),
+            expressions,
             Some(constants),
             &mut scratch,
         );
+        // A false guard still owns an authored branch, but cannot enter it and supply a result.
         reject_fallthrough(arm_exits, span)?;
-        combined = Some(match combined {
-            Some(existing) => existing.union(arm_exits),
-            None => arm_exits,
+        let guard_is_false = arm.guard.is_some_and(|guard| {
+            folded_bool_condition(guard, expressions, Some(constants)) == Some(false)
         });
+        has_producing_path |= !guard_is_false && arm_exits.has_producing_path();
     }
 
     if let Some(default_body) = default {
         let default_exits = analyze_control_flow_exits_in_scratch(
             default_body,
-            expressions.store(),
+            expressions,
             Some(constants),
             &mut scratch,
         );
         reject_fallthrough(default_exits, span)?;
-        combined = Some(match combined {
-            Some(existing) => existing.union(default_exits),
-            None => default_exits,
-        });
+        has_producing_path |= default_exits.has_producing_path();
     }
 
-    let Some(combined) = combined else {
-        return Err(no_producing_path(span));
-    };
-
-    if combined.has_producing_path() {
+    if has_producing_path {
         Ok(())
     } else {
         Err(no_producing_path(span))
@@ -246,29 +244,27 @@ pub(crate) fn validate_closed_branch_pair(
     if then_exits.has_producing_path() || else_exits.has_producing_path() {
         Ok(())
     } else {
-        Err(no_producing_path(span))
+        Err(no_producing_path(span).into())
     }
 }
 
 fn reject_fallthrough(
     exits: ControlFlowExitSummary,
     span: Option<SourceSpan>,
-) -> Result<(), ExpressionParseError> {
+) -> Result<(), DiagnosticDraft> {
     if exits.is_value_producing_branch_complete() {
         Ok(())
     } else {
         Err(choices_control_flow::invalid_control_flow_statement(
             InvalidControlFlowStatementReason::ValueIfBranchFallsThrough,
             span,
-        )
-        .into())
+        ))
     }
 }
 
-fn no_producing_path(span: Option<SourceSpan>) -> ExpressionParseError {
+fn no_producing_path(span: Option<SourceSpan>) -> DiagnosticDraft {
     choices_control_flow::invalid_control_flow_statement(
         InvalidControlFlowStatementReason::ValueIfNoProducingPath,
         span,
     )
-    .into()
 }

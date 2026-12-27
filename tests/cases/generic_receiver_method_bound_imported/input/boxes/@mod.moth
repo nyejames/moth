@@ -1,11 +1,6 @@
 @traits HEFTS
 @traits WEIGHS
 
--- Not exported, so importers never see it.
-MEASURES = {
-    measure {This -> I32},
-}
-
 $export
 Pair type A, B is WEIGHS = (
     left A,
@@ -24,8 +19,6 @@ Crate type T is WEIGHS = (
 measure type T is WEIGHS {this Crate of T -> I32:
     return this.value.weigh()
 }
-
-Crate must MEASURES
 
 $export
 Pile type T is WEIGHS = (

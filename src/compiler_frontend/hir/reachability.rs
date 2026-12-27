@@ -10,11 +10,13 @@
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::execution_constraints::SelectedMethodConsumer;
 use crate::compiler_frontend::external_packages::{CallTarget, ExternalFunctionId};
 use crate::compiler_frontend::hir::blocks::HirBlock;
 use crate::compiler_frontend::hir::expressions::{HirExpressionKind, HirMapOp};
-use crate::compiler_frontend::hir::functions::HirFunction;
+use crate::compiler_frontend::hir::functions::{HirFunction, HirFunctionOrigin};
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, FunctionId, HirValueId};
 use crate::compiler_frontend::hir::module::HirModule;
@@ -27,6 +29,7 @@ use crate::compiler_frontend::hir::statements::{HirStatement, HirStatementKind, 
 use crate::compiler_frontend::hir::terminators::{
     HirAssertionMessageEvaluation, HirFallibleOperation, HirTerminator,
 };
+use crate::compiler_frontend::hir::utils::for_each_terminator_target;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap};
 use crate::compiler_frontend::synthetic_interface_provenance::{
@@ -146,6 +149,13 @@ struct HirBlockLinkFacts {
 pub(crate) struct HirModuleLinkFacts {
     functions: Vec<HirFunctionLinkFacts>,
     blocks: Vec<HirBlockLinkFacts>,
+    closure_bodies: FxHashSet<FunctionId>,
+}
+
+/// Executable catch edges not yet installed in the HIR control flow.
+pub(in crate::compiler_frontend) struct PendingCatchEdges<'a> {
+    pub(crate) hir: &'a HirModule,
+    pub(crate) opens_handler: &'a dyn Fn(&CallTarget) -> bool,
 }
 
 /// Closed function/block selection derived by build-owned link planning.
@@ -257,6 +267,139 @@ impl HirModuleLinkFacts {
                 .then_some(block.function_id)
             })
             .collect()
+    }
+
+    /// Visit executable generated demands without selecting a build entry. All ordinary
+    /// callables can be roots, but a closure body needs an incoming edge from executable code.
+    pub(in crate::compiler_frontend) fn for_each_executable_generated_call(
+        &self,
+        pending: Option<PendingCatchEdges<'_>>,
+        mut visit: impl FnMut(&GeneratedFunctionIdentity),
+    ) {
+        self.for_each_executable_block(pending, |_, facts| {
+            for identity in &facts.direct_generated_calls {
+                visit(identity);
+            }
+        });
+    }
+
+    /// A nominal demand in recovery belongs to the handler's own executable entry.
+    /// The same walk follows latent handler edges and closure formations for both consumers.
+    pub(in crate::compiler_frontend) fn for_each_executable_method_consumer(
+        &self,
+        pending: PendingCatchEdges<'_>,
+        mut visit: impl FnMut(SelectedMethodConsumer<(&GeneratedFunctionIdentity, Option<SourceSpan>)>),
+    ) {
+        let handlers = pending
+            .hir
+            .catch_handlers
+            .iter()
+            .filter_map(|record| record.scope.map(|scope| (record.handler.block, scope)))
+            .collect::<FxHashMap<_, _>>();
+        let hir = pending.hir;
+        self.for_each_executable_block(Some(pending), |block, facts| {
+            if let Some(&scope) = handlers.get(&block) {
+                visit(SelectedMethodConsumer::CatchHandler(scope));
+            }
+            if !facts.direct_generated_calls.is_empty() {
+                let block = hir
+                    .block(block)
+                    .expect("reachable block belongs to this HIR");
+                super::constraint_facts::analysis::visit_call_targets(
+                    hir,
+                    block,
+                    |target, span| {
+                        if let CallTarget::Generated(identity) = target {
+                            visit(SelectedMethodConsumer::Generated((identity, span)));
+                        }
+                    },
+                );
+            }
+        });
+    }
+
+    fn for_each_executable_block(
+        &self,
+        pending: Option<PendingCatchEdges<'_>>,
+        mut visit: impl FnMut(BlockId, &HirBlockRuntimeFacts),
+    ) {
+        if pending.is_none() && self.closure_bodies.is_empty() {
+            for block in &self.blocks {
+                visit(block.block_id, &block.direct_facts);
+            }
+            return;
+        }
+
+        let handlers: FxHashMap<_, _> = pending
+            .iter()
+            .flat_map(|edges| &edges.hir.catch_protected_calls)
+            .map(|record| (record.statement, record.handler.block))
+            .collect();
+        let mut worklist = self
+            .functions
+            .iter()
+            .filter(|function| !self.closure_bodies.contains(&function.function_id))
+            .map(|function| (function.function_id, function.entry_block))
+            .collect::<Vec<_>>();
+        let mut visited = FxHashSet::default();
+        let mut latent_local_calls = FxHashSet::default();
+
+        while let Some((owner, block_id)) = worklist.pop() {
+            if !visited.insert(block_id) {
+                continue;
+            }
+
+            let source_block = pending.as_ref().map(|edges| {
+                let block = edges.hir.block(block_id).unwrap_or_else(|| {
+                    crate::compiler_bug!(
+                        CompilerStage::HirConstruction,
+                        "Pending catch reachability reached unknown HIR block {block_id:?}"
+                    )
+                });
+                for statement in &block.statements {
+                    if let Some(&handler) = handlers.get(&statement.id)
+                        && let Some(target) = statement_call_target(&statement.kind)
+                        && (edges.opens_handler)(target)
+                    {
+                        worklist.push((owner, handler));
+                    }
+                }
+                (edges.hir, block)
+            });
+
+            let latent_facts;
+            let direct_facts = if let Some(block) = self.facts_for_block(block_id) {
+                worklist.extend(block.successor_blocks.iter().map(|&id| (owner, id)));
+                &block.direct_facts
+            } else if let Some((hir, block)) = source_block {
+                // A pending edge can expose a block missing from the retained graph. Use the
+                // same collector so its closure operands create the same edges as after install.
+                latent_local_calls.clear();
+                latent_facts =
+                    HirBlockLinkCollector::collect(hir, owner, block, &mut latent_local_calls);
+                for_each_terminator_target(&block.terminator, |id| worklist.push((owner, id)));
+                &latent_facts
+            } else {
+                crate::compiler_bug!(
+                    CompilerStage::HirConstruction,
+                    "Executable generated demand reached missing block link facts for {block_id:?}"
+                )
+            };
+
+            visit(block_id, direct_facts);
+            for &called in &direct_facts.direct_user_calls {
+                // Ordinary targets have already been seeded independently.
+                if self.closure_bodies.contains(&called) {
+                    let function = self.facts_for(called).unwrap_or_else(|| {
+                        crate::compiler_bug!(
+                            CompilerStage::HirConstruction,
+                            "Executable generated demand reached missing closure facts for {called:?}"
+                        )
+                    });
+                    worklist.push((called, function.entry_block));
+                }
+            }
+        }
     }
 
     /// Return retained non-external targets in block order, without an intermediate call list.
@@ -579,8 +722,14 @@ struct HirReachabilityContext<'index, 'hir> {
     block_worklist: VecDeque<BlockId>,
     visited_blocks: FxHashSet<BlockId>,
     seen_user_calls: FxHashSet<FunctionId>,
-    direct_facts: HirBlockRuntimeFacts,
     block_facts: Vec<HirBlockLinkFacts>,
+}
+
+struct HirBlockLinkCollector<'hir, 'scratch> {
+    hir: &'hir HirModule,
+    owner_function: FunctionId,
+    seen_user_calls: &'scratch mut FxHashSet<FunctionId>,
+    direct_facts: HirBlockRuntimeFacts,
 }
 
 /// Record direct CFG and call facts for every function without selecting an entry root.
@@ -600,6 +749,7 @@ pub(crate) fn collect_module_function_link_facts(
 
     let mut functions = Vec::with_capacity(function_ids.len());
     let mut blocks = Vec::new();
+    let mut closure_bodies = FxHashSet::default();
     for function_id in function_ids {
         let function = index
             .function_by_id
@@ -624,6 +774,12 @@ pub(crate) fn collect_module_function_link_facts(
             .hir_source_span_for_hir(HirLocation::Function(function_id));
         let context = HirReachabilityContext::new(&index, function_id, function.entry);
         let function_block_facts = context.collect()?;
+        if matches!(
+            hir.function_origins.get(&function_id),
+            Some(HirFunctionOrigin::Closure { .. })
+        ) {
+            closure_bodies.insert(function_id);
+        }
         functions.push(HirFunctionLinkFacts {
             function_id,
             entry_block: function.entry,
@@ -635,7 +791,11 @@ pub(crate) fn collect_module_function_link_facts(
 
     blocks.sort_by_key(|facts| facts.block_id.0);
 
-    Ok(HirModuleLinkFacts { functions, blocks })
+    Ok(HirModuleLinkFacts {
+        functions,
+        blocks,
+        closure_bodies,
+    })
 }
 
 /// Build an exact reachable union from retained per-function facts.
@@ -816,7 +976,6 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             block_worklist,
             visited_blocks: FxHashSet::default(),
             seen_user_calls: FxHashSet::default(),
-            direct_facts: HirBlockRuntimeFacts::default(),
             block_facts: Vec::new(),
         }
     }
@@ -840,22 +999,45 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             )));
         };
 
-        self.visit_block_statements(block);
-        self.collect_runtime_feature_uses_from_terminator(block);
+        let direct_facts = HirBlockLinkCollector::collect(
+            self.index.hir,
+            self.owner_function,
+            block,
+            &mut self.seen_user_calls,
+        );
         let successor_blocks = terminator_successors(&block.terminator)?;
-        let direct_facts = std::mem::take(&mut self.direct_facts);
+        for &successor in &successor_blocks {
+            if !self.visited_blocks.contains(&successor) {
+                self.block_worklist.push_back(successor);
+            }
+        }
         self.block_facts.push(HirBlockLinkFacts {
             block_id,
             function_id: self.owner_function,
-            successor_blocks: successor_blocks.clone(),
+            successor_blocks,
             direct_facts,
         });
 
-        for successor in successor_blocks {
-            self.enqueue_block(successor);
-        }
-
         Ok(())
+    }
+}
+
+impl<'hir, 'scratch> HirBlockLinkCollector<'hir, 'scratch> {
+    fn collect(
+        hir: &'hir HirModule,
+        owner_function: FunctionId,
+        block: &HirBlock,
+        seen_user_calls: &'scratch mut FxHashSet<FunctionId>,
+    ) -> HirBlockRuntimeFacts {
+        let mut collector = Self {
+            hir,
+            owner_function,
+            seen_user_calls,
+            direct_facts: HirBlockRuntimeFacts::default(),
+        };
+        collector.visit_block_statements(block);
+        collector.collect_runtime_feature_uses_from_terminator(block);
+        collector.direct_facts
     }
 
     fn visit_block_statements(&mut self, block: &HirBlock) {
@@ -866,7 +1048,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             if let Some(target) = statement_call_target(&statement.kind) {
                 let first_operand_type = match &statement.kind {
                     HirStatementKind::Call { args, .. } => {
-                        let expressions = &self.index.hir.expressions;
+                        let expressions = &self.hir.expressions;
                         expressions
                             .values(*args)
                             .first()
@@ -875,7 +1057,6 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     _ => None,
                 };
                 let generated_collection_call = self
-                    .index
                     .hir
                     .side_table
                     .is_generated_collection_call(statement.id);
@@ -951,8 +1132,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
 
     fn collect_runtime_feature_uses_from_statement(&mut self, statement: &HirStatement) {
         let span = statement.span;
-        let expression_collector =
-            RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);
+        let expression_collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
 
         match &statement.kind {
             HirStatementKind::ReserveCallOperand { .. } => {}
@@ -972,7 +1152,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             }
 
             HirStatementKind::Call { args, .. } => {
-                for arg in self.index.hir.expressions.values(*args) {
+                for arg in self.hir.expressions.values(*args) {
                     expression_collector.collect(&mut self.direct_facts, *arg, span);
                 }
             }
@@ -990,7 +1170,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     span,
                 });
                 expression_collector.collect(&mut self.direct_facts, *receiver, span);
-                for arg in self.index.hir.expressions.values(*args) {
+                for arg in self.hir.expressions.values(*args) {
                     expression_collector.collect(&mut self.direct_facts, *arg, span);
                 }
             }
@@ -1143,14 +1323,14 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     });
             }
         }
-        let collector = RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);
-        for operand in operation.operands(&self.index.hir.expressions) {
+        let collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
+        for operand in operation.operands(&self.hir.expressions) {
             collector.collect(&mut self.direct_facts, operand, span);
         }
     }
 
     fn collect_runtime_feature_uses_from_terminator(&mut self, block: &HirBlock) {
-        let fallback_span = self.index.hir.side_table.terminator_span(block.id).copied();
+        let fallback_span = self.hir.side_table.terminator_span(block.id).copied();
         if let Some(target) = terminator_call_target(&block.terminator) {
             let span = match &block.terminator {
                 HirTerminator::Invoke { span, .. } => span.or(fallback_span),
@@ -1158,8 +1338,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             };
             self.collect_call_target(target, span, None, false);
         }
-        let expression_collector =
-            RuntimeFeatureUseCollector::new(self.index.hir, self.owner_function);
+        let expression_collector = RuntimeFeatureUseCollector::new(self.hir, self.owner_function);
 
         match &block.terminator {
             // Terminators that carry a sub-expression to inspect.
@@ -1184,7 +1363,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
             }
 
             HirTerminator::Return(values) => {
-                for value in self.index.hir.expressions.values(*values) {
+                for value in self.hir.expressions.values(*values) {
                     expression_collector.collect(&mut self.direct_facts, *value, fallback_span);
                 }
             }
@@ -1194,7 +1373,7 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
 
             HirTerminator::NeverCall { args, .. } => {
                 // The terminal site still evaluates its inputs, without a receiving value.
-                for value in self.index.hir.expressions.values(*args) {
+                for value in self.hir.expressions.values(*args) {
                     expression_collector.collect(&mut self.direct_facts, *value, fallback_span);
                 }
             }
@@ -1211,7 +1390,6 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                 message_evaluation,
             } => {
                 let span = self
-                    .index
                     .hir
                     .expressions
                     .expression(*message)
@@ -1225,12 +1403,6 @@ impl<'index, 'hir> HirReachabilityContext<'index, 'hir> {
                     });
                 expression_collector.collect(&mut self.direct_facts, *message, fallback_span);
             }
-        }
-    }
-
-    fn enqueue_block(&mut self, block_id: BlockId) {
-        if !self.visited_blocks.contains(&block_id) {
-            self.block_worklist.push_back(block_id);
         }
     }
 }

@@ -1,0 +1,36 @@
+@measure count_items, read_count
+
+Readout = (total I32)
+StoredCount = (length I32)
+
+length {
+    this Readout -> I32
+:
+    return this.total
+}
+
+read_round {
+    round U64 -> U64
+:
+    return round
+}
+
+make_scores {
+    round U64 -> [String -> I32]
+:
+    if round is 11 {
+        return ["Priya" -> 10, "Rob" -> 12, "Emmy" -> 7]
+    }
+    return [->]
+}
+
+values [I32] = [1, 2, 3, 4]
+fixed [8 I32] = [5, 6]
+text = "Aé水𐐀!"
+round = 11
+
+map_count = count_items(make_scores(read_round(round)))
+direct_count = make_scores(read_round(round)).length()
+
+$runtime
+[:growable=[count_items(values)] fixed=[count_items(fixed)] string=[count_items(text)] map=[map_count]/[direct_count] method=[count_items(Readout(7))] field=[read_count(StoredCount(9))]]

@@ -18,7 +18,7 @@ The annotation on `caption` sets the target. Moth recognises the shared
 `to_string` method by its name and exact signature.
 Here the cast always succeeds and `caption` holds `"Settings"`.
 
-A conversion that can fail uses the fallible trait for its target. The
-method then returns either the converted value or a builtin `Error`. The
+Use the fallible method for a conversion that reports a recoverable error.
+The method returns either the converted value or a builtin `Error`. The
 caller still writes `cast` and can use `catch` to supply a fallback. See
 @../casts/#fallible-casts (Fallible casts).

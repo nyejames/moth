@@ -50,7 +50,7 @@ pub(crate) enum CompletedOperation<E> {
     FieldAccess {
         base: E,
         field: StringId,
-        common_index: u32,
+        common_index: Option<u32>,
     },
     NumericUnary {
         operand: E,

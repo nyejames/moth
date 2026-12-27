@@ -3,18 +3,36 @@ entry = "."
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0073", "MOTH-RULE-0083"]
+diagnostic_codes = ["MOTH-RULE-0097", "MOTH-RULE-0098"]
+message_contains = [
+    "`Token` has two conversions to `String`",
+    "`cast` needs one failure contract",
+    "Remove or rename the other method",
+]
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-RULE-0073"
-reason = "invalid_trait_conformance.incompatible_trait_evidence"
+code = "MOTH-RULE-0097"
+reason = "conversion_conflict.declaration"
 path = "input/dual/@mod.moth"
-line = 12
-column = 12
+line = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/dual/@mod.moth"
+line = 3
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/dual/@mod.moth"
+line = 9
 
 [[backends.html.diagnostic_assertions]]
-code = "MOTH-RULE-0083"
-reason = "invalid_cast.no_evidence"
+code = "MOTH-RULE-0098"
+reason = "unavailable_conversion.parameters"
 path = "input/method_shape/@entry.moth"
-line = 7
-column = 18
+line = 9
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/method_shape/@entry.moth"
+line = 3

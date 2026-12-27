@@ -1,0 +1,14 @@
+$export
+HEADING = {
+    heading {This -> String},
+}
+
+$export
+Card type Item is HEADING = (item Item)
+
+to_string type Item is HEADING {
+    this Card of Item -> String
+:
+    item = this.item
+    return item.heading()
+}

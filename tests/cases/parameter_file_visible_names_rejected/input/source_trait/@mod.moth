@@ -3,4 +3,5 @@ parameter_binding {活 I32  -> I32:
 }
 
 活 = {
+    active Bool,
 }

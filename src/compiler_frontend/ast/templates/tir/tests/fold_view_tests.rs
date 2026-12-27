@@ -643,7 +643,7 @@ fn projected_custom_loop_subject_selects_matching_payload_once_per_item() {
         .field_access(
             item,
             event_name,
-            0,
+            Some(0),
             event_type,
             None,
             ValueMode::ImmutableOwned,
@@ -667,7 +667,7 @@ fn projected_custom_loop_subject_selects_matching_payload_once_per_item() {
         .field_access(
             item_for_name,
             name,
-            1,
+            Some(1),
             builtin_type_ids::STRING,
             None,
             ValueMode::ImmutableOwned,

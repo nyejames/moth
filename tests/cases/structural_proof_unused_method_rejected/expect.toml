@@ -1,0 +1,31 @@
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0091"]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+reason = "invalid_source_constraint.trap_assertion"
+path = "input/@entry.moth"
+line = 4
+count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/provider/@mod.moth"
+line = 15
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 2
+path = "input/provider/@mod.moth"
+line = 21
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 3
+path = "input/contract/@mod.moth"
+line = 4
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 4
+path = "input/provider/@mod.moth"
+line = 12

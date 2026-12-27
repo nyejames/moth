@@ -14,11 +14,11 @@ code_snippet #= [$code "moth":
 @vendor/drawing.js render_scene, apply_filter
 
 -- nominal types
-Label = |
+Label = (
     text String,
     count I32,
     active Bool,
-|
+)
 
 Point type A = |
     x A,
@@ -48,28 +48,31 @@ Status ::
     Failed | message String, code I32, |,
 ;
 
--- traits and conformances
+-- trait requirements
 DISPLAY_TEXT = {
-    display |this Label| -> String
+    display {This -> String},
 }
 
-SERIALIZABLE = {}
+SERIALIZABLE = {
+    must NOT_FAIL,
+    text String,
+    encode {This -> String},
+}
 
 COMPARABLE = {
-    compare |this Label, other Label| -> I32
+    compare {This, other This -> I32},
 }
 
-FROZEN = {}
+FROZEN = {
+    revision I32,
+}
 
-Label must DISPLAY_TEXT
-Label must SERIALIZABLE and COMPARABLE
-Point must not FROZEN
-Color must SERIALIZABLE
-
--- generic bounds
-identity type A is SERIALIZABLE |value A| -> A:
-    return value
-;
+-- generic limits
+render_text type Item is DISPLAY_TEXT {
+    item Item -> String
+:
+    return item.display()
+}
 
 -- functions
 render |title String, lines I32| -> String:
@@ -101,9 +104,11 @@ total |values [I32]| -> I32:
 ;
 
 -- receiver methods
-display |this Label| -> String:
+display {
+    this Label -> String
+:
     return this.text
-;
+}
 
 compare |this Label, other Label| -> I32:
     if this.count is:
@@ -381,14 +386,13 @@ assert enabled
 assert count > 0
 assert name != ""
 
--- this and This
-describe |this Label| -> String:
+-- concrete receiver access
+describe {
+    must NOT_FAIL,
+    this Label -> String
+:
     return this.text
-;
-
-trait_method |This| -> String:
-    return "trait method"
-;
+}
 
 -- async and yield deferred forms
 async load |url String| -> String:
@@ -420,25 +424,24 @@ min_delay #= 0.05
 default_color #= "blue"
 config_path #= "@project/config"
 
--- trait requirements
+-- trait fields and method requirements
 SHAPE = {
-    area |this| -> F64,
-    perimeter |this| -> F64
+    name String,
+    area {This -> F64},
+    perimeter {This -> F64},
 }
 
 DRAWABLE = {
-    draw |this, canvas Canvas| -> Bool
+    must NOT_FAIL,
+    draw {This, canvas Canvas -> Bool},
 }
 
--- conformance with lists
-Circle must SHAPE and DRAWABLE
-Square must SHAPE
-Polygon must SHAPE and COMPARABLE and SERIALIZABLE
-
--- generic parameter bounds
-sort type A is COMPARABLE |values [A]| -> [A]:
-    return values
-;
+-- generic parameter limits
+describe_shape type Shape is SHAPE and DRAWABLE {
+    shape Shape -> String
+:
+    return shape.name
+}
 
 -- struct construction and fields
 label #= Label("hello", 3, true)
@@ -939,9 +942,13 @@ values.push(1)
 values.push(2)
 values.remove(0)
 values.length()
-map.insert("key", 1)
-map.get("key")
-map.remove("key")
+scores ~[String -> I32] = ["Rob" -> 12]
+must NOT_FAIL
+entries = scores.length()
+~map.set("key", 1)!
+value = map.get("key")!
+removed = ~map.remove("key")!
+map.length()
 
 -- range loops
 for index to 10:
@@ -963,8 +970,8 @@ match result:
     Empty => io.line("none")
 ;
 
--- trait method dispatch
-display_text = label.display()
+-- structural demand and ordinary method dispatch
+display_text = render_text(label)
 compare_result = label.compare(other_label)
 area_result = circle.area()
 perimeter_result = circle.perimeter()
@@ -1494,7 +1501,7 @@ FROZEN
 -- This fixture intentionally mixes complete current word groups, planned
 -- non-token words, compound operators, numeric forms, strings with escapes,
 -- unicode identifiers, function declarations, receiver methods, trait
--- declarations, conformances, generic bounds, directives, import paths,
+-- declarations, execution guarantees, generic bounds, directives, import paths,
 -- grouped imports, ALL_CAPS constants and plain identifiers so the compile-time
 -- formatter exercises every scanning branch in one deterministic workload.
 -- The body stays balanced and clean because benchmark cases require a clean

@@ -1,44 +1,32 @@
-//! Focused hidden-invariant tests for the direct trait-requirement, trait-root and
-//! trait-incompatibility projection.
+//! Focused hidden-invariant tests for direct trait-root and trait-requirement projection.
 //!
 //! WHAT: exercises the invariants of [`DirectTraitProjection`] that integration output
-//! cannot inspect: ordered trait requirements with immutable and mutable receivers,
+//! cannot inspect: ordered field and method requirements with immutable and mutable receivers,
 //! trait-local `SelfType` for direct `this_type` parameter and return occurrences,
 //! ordinary builtin and source-nominal concrete-type projection, `ValueMode` and
-//! success/error return fact retention, the trait-receiver `this_type` invariant, totality
-//! failures for missing, duplicate, unmatched, wrong-origin, builtin and wrong-name
-//! inputs, source-to-source and source-to-core incompatibility identity, stability
-//! across local `TraitId` allocation, duplicate and self-relation rejection, and the
-//! builder surfacing canonical incompatibilities on trait declaration records.
+//! success/error return fact retention, the trait-receiver `this_type` invariant and totality
+//! failures for missing, duplicate, unmatched, wrong-origin, builtin and wrong-name inputs.
 //! WHY: these are projection invariants owned by
 //! `compiler_frontend::public_interface::trait_projection`, so they own a focused test
 //! beside the module rather than an end-to-end case.
 
+use super::super::model::PublicTraitMethodRequirement;
 use super::super::{
-    DirectExportSeed, DirectTraitProjection, DirectTraitProjectionInput,
-    PublicDeclarationSemantics, PublicInterfaceDraftBuilder, PublicInterfaceDraftBuilderInput,
-    PublicTraitReceiverAccess, PublicTraitReturnContract, PublicTraitSemantics,
-    TraitSurfaceTypeIdentity,
+    DirectTraitProjection, DirectTraitProjectionInput, PublicTraitReceiverAccess,
+    PublicTraitRequirementKind, PublicTraitRequirementSurface, PublicTraitReturnContract,
+    PublicTraitSemantics, TraitSurfaceTypeIdentity,
 };
 use super::test_support::{
     empty_fields, module_origin, nominal_origins_map, path, register_struct, struct_origin,
     this_type, trait_binding, trait_origin, trait_origins_map, trait_root,
 };
+use crate::compiler_frontend::ast::ResolvedPublicTraitRoot;
 use crate::compiler_frontend::ast::statements::functions::FunctionParameter;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
-
-use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
-use crate::compiler_frontend::ast::{
-    AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, ResolvedPublicTypeRootTable,
-    ResolvedTraitSourceFact,
-};
-use crate::compiler_frontend::builtins::casts::targets::{
-    BuiltinCastFallibility, BuiltinCastTarget,
-};
 use crate::compiler_frontend::canonical_type_identity::{
-    CanonicalBuiltinType, CanonicalCoreTraitIdentity, CanonicalTraitIdentity, CanonicalTypeIdentity,
+    CanonicalBuiltinType, CanonicalTypeIdentity,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::FunctionReturnContract;
 use crate::compiler_frontend::datatypes::builtin_type_ids;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -51,11 +39,10 @@ use crate::compiler_frontend::semantic_identity::{
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::traits::definitions::{
-    ResolvedTraitRequirement, TraitReceiverRequirement,
+    ResolvedTraitRequirement, TraitMethodRequirement, TraitReceiverRequirement,
+    TraitRequirementKind,
 };
-use crate::compiler_frontend::traits::environment::{CoreTraitKind, TraitEnvironment};
-use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
-use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
+use crate::compiler_frontend::traits::ids::TraitRequirementId;
 use crate::compiler_frontend::value_mode::ValueMode;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -71,13 +58,22 @@ fn requirement(
     ResolvedTraitRequirement {
         id: TraitRequirementId(0),
         span: None,
-        constraints: Default::default(),
-        constraint_sites: Default::default(),
         name: string_table.intern(name),
-        receiver,
-        parameters,
-        return_contract,
+        kind: TraitRequirementKind::Method(TraitMethodRequirement {
+            receiver,
+            parameters,
+            return_contract,
+            constraints: Default::default(),
+            constraint_sites: Default::default(),
+        }),
     }
+}
+
+fn method(requirement: &PublicTraitRequirementSurface) -> &PublicTraitMethodRequirement {
+    let PublicTraitRequirementKind::Method(method) = &requirement.kind else {
+        panic!("expected method requirement {}", requirement.name);
+    };
+    method
 }
 
 fn receiver_immutable(this_type: TypeId) -> TraitReceiverRequirement {
@@ -114,36 +110,9 @@ fn build_traits(
     string_table: &StringTable,
     path_fork: &PathInternerFork,
 ) -> Result<Vec<PublicTraitSemantics>, InfrastructureFailure> {
-    build_traits_with_facts(
-        trait_roots,
-        bindings,
-        &FxHashMap::default(),
-        nominal_origins,
-        trait_origins,
-        env,
-        string_table,
-        path_fork,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "test builder mirrors the direct projection boundary inputs: trait roots, bindings, facts, origin tables, type environment, and string/path state"
-)]
-fn build_traits_with_facts(
-    trait_roots: &[ResolvedPublicTraitRoot],
-    bindings: Vec<ExportBinding>,
-    trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
-    nominal_origins: &FxHashMap<PathId, OriginTypeId>,
-    trait_origins: &FxHashMap<PathId, OriginTraitId>,
-    env: &TypeEnvironment,
-    string_table: &StringTable,
-    path_fork: &PathInternerFork,
-) -> Result<Vec<PublicTraitSemantics>, InfrastructureFailure> {
     let registry = ExternalPackageRegistry::new();
     let mut projection = DirectTraitProjection::new(DirectTraitProjectionInput {
         trait_roots,
-        trait_source_facts,
         public_source_nominal_type_origins: nominal_origins,
         public_source_trait_origins: trait_origins,
         type_environment: env,
@@ -175,36 +144,8 @@ fn build_traits_with_facts(
     Ok(semantics)
 }
 
-fn trait_root_with_incompatibilities(
-    name: &str,
-    this_type: TypeId,
-    incompatible_trait_ids: Vec<TraitId>,
-    string_table: &mut StringTable,
-    path_fork: &mut PathInternerFork,
-) -> ResolvedPublicTraitRoot {
-    ResolvedPublicTraitRoot {
-        canonical_path: path(name, string_table, path_fork),
-        this_type,
-        requirements: Vec::new(),
-        incompatible_trait_ids,
-    }
-}
-
-fn core_cast_fact(
-    trait_id: u32,
-    target: BuiltinCastTarget,
-    fallibility: BuiltinCastFallibility,
-) -> (TraitId, ResolvedTraitSourceFact) {
-    (
-        TraitId(trait_id),
-        ResolvedTraitSourceFact::Core(CoreTraitKind::Castable {
-            target,
-            fallibility,
-        }),
-    )
-}
 #[test]
-fn projects_trait_with_ordered_requirements_immutable_and_mutable_receivers() {
+fn projects_fields_and_methods_in_requirement_order() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut env = TypeEnvironment::new();
@@ -226,6 +167,12 @@ fn projects_trait_with_ordered_requirements_immutable_and_mutable_receivers() {
             FunctionReturnContract::from_slots([bool_id], None),
             &mut string_table,
         ),
+        ResolvedTraitRequirement {
+            id: TraitRequirementId(1),
+            name: string_table.intern("value"),
+            span: None,
+            kind: TraitRequirementKind::Field(int_id),
+        },
         requirement(
             "write",
             receiver_mutable(this_id),
@@ -260,17 +207,24 @@ fn projects_trait_with_ordered_requirements_immutable_and_mutable_receivers() {
     )
     .expect("trait projection succeeds");
 
-    assert_eq!(surfaces.len(), 1);
-    let surface = &surfaces[0];
-    assert_eq!(surface.requirements.len(), 2);
-    assert_eq!(&surface.requirements[0].name, "read");
+    let [read, field, write] = surfaces[0].requirements.as_slice() else {
+        panic!("expected three requirements");
+    };
+    assert_eq!(&read.name, "read");
     assert_eq!(
-        surface.requirements[0].receiver_access,
+        method(read).receiver_access,
         PublicTraitReceiverAccess::Immutable
     );
-    assert_eq!(&surface.requirements[1].name, "write");
+    assert_eq!(&field.name, "value");
     assert_eq!(
-        surface.requirements[1].receiver_access,
+        field.kind,
+        PublicTraitRequirementKind::Field(CanonicalTypeIdentity::Builtin(
+            CanonicalBuiltinType::FixedScalar(FixedScalar::I32)
+        ))
+    );
+    assert_eq!(&write.name, "write");
+    assert_eq!(
+        method(write).receiver_access,
         PublicTraitReceiverAccess::Mutable
     );
 }
@@ -317,7 +271,7 @@ fn projects_never_requirement_without_a_type_identity() {
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].requirements.len(), 1);
     assert_eq!(
-        surfaces[0].requirements[0].return_contract,
+        method(&surfaces[0].requirements[0]).return_contract,
         PublicTraitReturnContract::Never
     );
 }
@@ -405,7 +359,7 @@ fn projects_self_type_for_direct_this_type_parameter_and_return_occurrences() {
     )
     .expect("trait projection succeeds");
 
-    let requirement = &surfaces[0].requirements[0];
+    let requirement = method(&surfaces[0].requirements[0]);
     assert_eq!(
         requirement.parameters[0].type_identity,
         TraitSurfaceTypeIdentity::SelfType
@@ -479,7 +433,7 @@ fn projects_ordinary_builtin_and_source_nominal_types_as_concrete() {
     )
     .expect("trait projection succeeds");
 
-    let requirement = &surfaces[0].requirements[0];
+    let requirement = method(&surfaces[0].requirements[0]);
     assert_eq!(
         requirement.parameters[0].type_identity,
         TraitSurfaceTypeIdentity::Concrete(Box::new(CanonicalTypeIdentity::Builtin(
@@ -543,7 +497,7 @@ fn retains_value_mode_and_return_channel_facts() {
     )
     .expect("trait projection succeeds");
 
-    let requirement = &surfaces[0].requirements[0];
+    let requirement = method(&surfaces[0].requirements[0]);
     assert_eq!(
         requirement.parameters[0].value_mode,
         ValueMode::MutableOwned
@@ -913,487 +867,5 @@ fn rejects_trait_root_with_wrong_name_generic_parameter() {
     assert!(
         message.contains("not \"This\""),
         "expected a wrong-name this_type diagnostic, got: {message}"
-    );
-}
-
-#[test]
-fn projects_source_to_source_incompatibility_identity() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // Alpha (the direct public trait) is incompatible with Beta (another source trait). Both
-    // resolve to Source(OriginTraitId) through the public source-trait origin index.
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-    let beta_path = path("Beta", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    trait_source_facts.insert(TraitId(1), ResolvedTraitSourceFact::Source(beta_path));
-
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(1)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-    trait_origins.insert(
-        path("Beta", &mut string_table, &mut path_fork),
-        trait_origin("Beta"),
-    );
-
-    let surfaces = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &trait_source_facts,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    )
-    .expect("a source-to-source public incompatibility projects to a canonical Source identity");
-
-    assert_eq!(surfaces.len(), 1);
-    assert_eq!(
-        surfaces[0].incompatibilities,
-        vec![CanonicalTraitIdentity::Source(trait_origin("Beta"))]
-    );
-}
-
-#[test]
-fn projects_source_to_core_incompatibility_identity() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // Alpha (a direct public source trait) is incompatible with a compiler-owned core cast
-    // trait. The core trait side resolves to a stable CanonicalCoreTraitIdentity.
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-    let (core_id, core_fact) = core_cast_fact(
-        7,
-        BuiltinCastTarget::String,
-        BuiltinCastFallibility::Infallible,
-    );
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    trait_source_facts.insert(core_id, core_fact);
-
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![core_id],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-
-    let surfaces = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &trait_source_facts,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    )
-    .expect("a source-to-core public incompatibility projects to a canonical Core identity");
-
-    assert_eq!(surfaces.len(), 1);
-    assert_eq!(
-        surfaces[0].incompatibilities,
-        vec![CanonicalTraitIdentity::Core(
-            CanonicalCoreTraitIdentity::Castable {
-                target: BuiltinCastTarget::String,
-                fallibility: BuiltinCastFallibility::Infallible,
-            }
-        )]
-    );
-}
-
-#[test]
-fn incompatibility_identity_is_stable_across_local_trait_id_allocation() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // Two independent local TraitId allocations (10 and 99) for the same source trait path
-    // produce the same canonical incompatibility fact, because identity derives from the
-    // stable OriginTraitId, not from the donor-local TraitId.
-    let beta_path = path("Beta", &mut string_table, &mut path_fork);
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-
-    let mut facts_a = FxHashMap::default();
-    facts_a.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    facts_a.insert(TraitId(10), ResolvedTraitSourceFact::Source(beta_path));
-
-    let mut facts_b = FxHashMap::default();
-    facts_b.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    facts_b.insert(TraitId(99), ResolvedTraitSourceFact::Source(beta_path));
-
-    let root_a = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(10)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let root_b = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(99)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-    trait_origins.insert(
-        path("Beta", &mut string_table, &mut path_fork),
-        trait_origin("Beta"),
-    );
-
-    let surfaces_a = build_traits_with_facts(
-        &[root_a],
-        vec![trait_binding("Alpha")],
-        &facts_a,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    )
-    .expect("first allocation projects");
-    let surfaces_b = build_traits_with_facts(
-        &[root_b],
-        vec![trait_binding("Alpha")],
-        &facts_b,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    )
-    .expect("second allocation projects");
-
-    assert_eq!(
-        surfaces_a[0].incompatibilities,
-        surfaces_b[0].incompatibilities
-    );
-    assert_eq!(
-        surfaces_a[0].incompatibilities,
-        vec![CanonicalTraitIdentity::Source(trait_origin("Beta"))]
-    );
-}
-
-#[test]
-fn rejects_duplicate_canonical_incompatibility_identity() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // Two distinct local TraitIds resolve to the same source trait path, so both
-    // incompatibilities canonicalize to the same CanonicalTraitIdentity and the projection
-    // rejects the duplicate.
-    let beta_path = path("Beta", &mut string_table, &mut path_fork);
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    trait_source_facts.insert(TraitId(1), ResolvedTraitSourceFact::Source(beta_path));
-    trait_source_facts.insert(TraitId(2), ResolvedTraitSourceFact::Source(beta_path));
-
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(1), TraitId(2)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-    trait_origins.insert(
-        path("Beta", &mut string_table, &mut path_fork),
-        trait_origin("Beta"),
-    );
-
-    let result = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &trait_source_facts,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    );
-
-    let message = result
-        .expect_err("a duplicate canonical incompatibility identity must be rejected")
-        .message;
-    assert!(
-        message.contains("a duplicate must not enter the public trait surface"),
-        "expected a duplicate-identity rejection, got: {message}"
-    );
-}
-
-#[test]
-fn rejects_incompatibility_without_retained_source_fact() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // The incompatible TraitId has no entry in the trait-source-fact table, so the projection
-    // cannot classify it and fails through an InfrastructureFailure.
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(5)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-
-    let result = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &FxHashMap::default(),
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    );
-
-    let message = result
-        .expect_err("a missing trait source fact must be rejected")
-        .message;
-    assert!(
-        message.contains("has no retained trait source fact"),
-        "expected a missing-source-fact rejection, got: {message}"
-    );
-}
-
-#[test]
-fn rejects_incompatibility_source_without_public_source_trait_origin() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // The incompatible trait is a source trait, but its canonical path has no entry in the
-    // public source-trait origin index, so it is private/unexported and must not enter the
-    // public trait surface.
-    let beta_path = path("Beta", &mut string_table, &mut path_fork);
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-    trait_source_facts.insert(TraitId(1), ResolvedTraitSourceFact::Source(beta_path));
-
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(1)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-
-    let result = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &trait_source_facts,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    );
-
-    let message = result
-        .expect_err("a missing public source-trait origin must be rejected")
-        .message;
-    assert!(
-        message.contains("no retained public source-trait origin"),
-        "expected a missing-origin rejection, got: {message}"
-    );
-}
-
-#[test]
-fn rejects_internal_self_incompatibility_relation() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-
-    // The direct public trait Alpha carries an incompatibility that resolves to itself. An
-    // authored self-relation is rejected earlier by a user-facing diagnostic, so reaching
-    // this point means inconsistent resolved metadata and must fail through an InfrastructureFailure.
-    let alpha_path = path("Alpha", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(alpha_path));
-
-    let root = trait_root_with_incompatibilities(
-        "Alpha",
-        this_id,
-        vec![TraitId(0)],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let binding = trait_binding("Alpha");
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Alpha", &mut string_table, &mut path_fork),
-        trait_origin("Alpha"),
-    );
-
-    let result = build_traits_with_facts(
-        &[root],
-        vec![binding],
-        &trait_source_facts,
-        &FxHashMap::default(),
-        &trait_origins,
-        &env,
-        &string_table,
-        &path_fork,
-    );
-
-    let message = result
-        .expect_err("an internal self-relation must be rejected")
-        .message;
-    assert!(
-        message.contains("resolves to itself"),
-        "expected a self-relation rejection, got: {message}"
-    );
-}
-
-#[test]
-fn builder_carries_incompatibilities_on_trait_record() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let mut env = TypeEnvironment::new();
-    let this_id = this_type(&mut env, &mut string_table);
-    let int_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
-
-    // Build a minimal draft where the only trait (Shape) carries one public incompatibility
-    // with another source trait (Mark). The builder must surface the canonical incompatibility
-    // on the trait declaration record.
-    let shape_path = path("Shape", &mut string_table, &mut path_fork);
-    let mark_path = path("Mark", &mut string_table, &mut path_fork);
-    let mut trait_source_facts = FxHashMap::default();
-    trait_source_facts.insert(TraitId(0), ResolvedTraitSourceFact::Source(shape_path));
-    trait_source_facts.insert(TraitId(1), ResolvedTraitSourceFact::Source(mark_path));
-
-    let requirement_fact = requirement(
-        "read",
-        receiver_immutable(this_id),
-        vec![param(
-            "value",
-            ValueMode::MutableOwned,
-            int_id,
-            &mut string_table,
-            &mut path_fork,
-        )],
-        FunctionReturnContract::from_slots([env.builtins().bool], None),
-        &mut string_table,
-    );
-    let trait_root = ResolvedPublicTraitRoot {
-        canonical_path: path("Shape", &mut string_table, &mut path_fork),
-        this_type: this_id,
-        requirements: vec![requirement_fact],
-        incompatible_trait_ids: vec![TraitId(1)],
-    };
-
-    let root_table = ResolvedPublicTypeRootTable {
-        roots: vec![],
-        receiver_methods: vec![],
-        trait_source_facts,
-        ..Default::default()
-    };
-
-    let nominal_origins: FxHashMap<PathId, OriginTypeId> = FxHashMap::default();
-    let mut trait_origins = FxHashMap::default();
-    trait_origins.insert(
-        path("Shape", &mut string_table, &mut path_fork),
-        trait_origin("Shape"),
-    );
-    trait_origins.insert(
-        path("Mark", &mut string_table, &mut path_fork),
-        trait_origin("Mark"),
-    );
-
-    let export_seed = DirectExportSeed::new(
-        module_origin(),
-        vec![trait_binding("Shape")],
-        FxHashMap::default(),
-    );
-
-    let draft = PublicInterfaceDraftBuilder::new(PublicInterfaceDraftBuilderInput {
-        path_fork: &path_fork,
-        export_seed,
-        public_interface_projection_input: AstPublicInterfaceProjectionInput {
-            root_table,
-            trait_roots: vec![trait_root],
-            trait_environment: Some(std::rc::Rc::new(TraitEnvironment::new())),
-            trait_evidence_environment: Some(std::rc::Rc::new(TraitEvidenceEnvironment::new())),
-            callable_body_provenance: Default::default(),
-        },
-        public_source_nominal_type_origins: &nominal_origins,
-        public_source_trait_origins: &trait_origins,
-        type_environment: &env,
-        external_registry: &ExternalPackageRegistry::new(),
-        string_table: &string_table,
-        generic_function_templates: &FxHashMap::default(),
-        const_values: &ConstValueStore::default(),
-        module_resources: None,
-    })
-    .build()
-    .expect("a trait record with one public incompatibility builds a draft")
-    .draft;
-
-    let trait_record = draft
-        .declarations
-        .iter()
-        .find_map(|record| match &record.semantics {
-            PublicDeclarationSemantics::Trait(semantics) => Some(semantics),
-            _ => None,
-        })
-        .expect("the draft contains a trait record");
-
-    assert_eq!(
-        trait_record.incompatibilities,
-        vec![CanonicalTraitIdentity::Source(trait_origin("Mark"))]
     );
 }

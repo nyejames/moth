@@ -46,7 +46,6 @@ measure {this Point  -> F64:
     return (this.x * this.x) + (this.y * this.y)
 }
 
-Point must DESCRIBED
 
 -- Generic helpers
 identity type T {value T  -> T:
@@ -107,7 +106,7 @@ build_points {  -> [Point]:
 }
 
 score_total {scores ~[String -> I32]  -> I32:
-    map_size = scores.length
+    map_size = scores.length()
     removed = ~scores.remove("key-0") catch {
         then 0
     }

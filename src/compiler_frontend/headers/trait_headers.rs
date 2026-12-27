@@ -1,46 +1,43 @@
-//! Header-stage trait declaration and conformance syntax parsing.
+//! Header-stage parsing for trait declarations and their retained requirements.
 //!
-//! WHAT: owns parsing of trait declaration shells (`TRAIT = { ... }`) and conformance shells
-//!       (`Type must TRAIT` / `Type of Generic must TRAIT`) discovered during header parsing.
-//! WHY: extracting these helpers keeps `header_dispatch.rs` focused on top-level declaration
-//!      dispatch/orchestration, while trait-specific syntax rules live in one focused module.
-//!      This module parses syntax shells only; semantic trait resolution and evidence validation
-//!      are owned by AST.
+//! The header stage retains syntax only; AST owns trait resolution and requirement matching.
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::documentation;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical;
 use crate::compiler_frontend::compiler_messages::{
     CapacityResource, DiagnosticToken, InvalidConstraintUseReason, InvalidDeclarationReason,
     InvalidSignatureMemberReason, SourceScopeConstruct,
 };
+use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
 use crate::compiler_frontend::declaration_syntax::DeclarationCursor;
 use crate::compiler_frontend::declaration_syntax::signature_members::{
-    misplaced_constraint, parse_head_constraints, parse_trait_requirement_signature_syntax,
+    FunctionSignatureSyntax, misplaced_constraint, parse_head_constraints,
+    parse_trait_requirement_signature_syntax,
+};
+use crate::compiler_frontend::declaration_syntax::type_syntax::{
+    TypeAnnotationContext, TypeLineBreaks, parse_type_annotation_cursor,
 };
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::identifier_policy::{
     IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
 };
-use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{TokenCursor, TokenRef, TokenTag};
 use crate::compiler_frontend::traits::syntax::{
-    ConformanceTargetKind, ConformanceTargetSyntax, TraitConformanceSyntax, TraitDeclarationSyntax,
-    TraitIncompatibilitySyntax, TraitReferenceSyntax, TraitRequirementSyntax,
+    TraitDeclarationSyntax, TraitRequirementSyntax, TraitRequirementSyntaxKind,
 };
+use rustc_hash::FxHashMap;
 
 use crate::compiler_frontend::headers::types::{HeaderBuildContext, HeaderParseFailure};
 /// Two-lane result for trait-header parsing.
 ///
-/// WHAT: gives every trait declaration, requirement, conformance, specialized-target,
-///      incompatibility and trait-name validation helper one small error boundary that keeps
-///      authored-source diagnostics separate from internal compiler-state failures.
-/// WHY: the signature-member boundary already carries both lanes, so trait-header
-///      parsing propagates them directly across its delegation steps. The
-///      header-dispatch boundary also uses two lanes, so callers stay in sync.
+/// Signature parsing supplies both authored diagnostics and internal failures. Keep the
+/// two lanes distinct across the trait header and its requirements.
 type TraitHeaderResult<T> = Result<T, HeaderParseFailure>;
 
 fn cursor_span(cursor: &TokenCursor<'_>) -> Option<SourceSpan> {
@@ -104,7 +101,6 @@ pub(super) fn parse_trait_declaration(
     trait_path: PathId,
     name_span: SourceSpan,
     declaration_name: StringId,
-    source_order: usize,
     context: &mut HeaderBuildContext<'_>,
 ) -> TraitHeaderResult<TraitDeclarationSyntax> {
     let opening = cursor_span(cursor).ok_or_else(|| {
@@ -123,6 +119,8 @@ pub(super) fn parse_trait_declaration(
     *cursor = prefix_cursor.canonical_cursor();
 
     let mut requirements = Vec::new();
+    let mut member_spans = FxHashMap::default();
+    let mut has_method = false;
     let mut needs_comma = false;
     loop {
         skip_cursor_newlines(cursor);
@@ -169,12 +167,23 @@ pub(super) fn parse_trait_declaration(
                 InvalidConstraintUseReason::AfterRequirement,
             ));
         } else {
-            requirements.push(parse_trait_requirement(cursor, trait_path, context)?);
+            let requirement = parse_trait_requirement(cursor, trait_path, context)?;
+            if let Some(first_span) = member_spans.insert(requirement.name, requirement.span) {
+                return Err(generics_traits_api::duplicate_trait_requirement(
+                    declaration_name,
+                    requirement.name,
+                    Some(first_span),
+                    Some(requirement.span),
+                )
+                .into());
+            }
+            has_method |= matches!(requirement.kind, TraitRequirementSyntaxKind::Method(_));
+            requirements.push(requirement);
         }
         needs_comma = !needs_comma;
     }
 
-    if requirements.is_empty() && !constraints.is_empty() {
+    if !has_method && !constraints.is_empty() {
         return Err(misplaced_constraint(
             &mut first_constraint,
             context.string_table,
@@ -182,10 +191,25 @@ pub(super) fn parse_trait_declaration(
         ));
     }
 
+    if requirements.is_empty() {
+        return Err(names_declarations::invalid_declaration(
+            InvalidDeclarationReason::EmptyTraitDeclaration,
+            Some(declaration_name),
+            Some(name_span),
+        )
+        .into());
+    }
+    ensure_bindable_name(declaration_name, Some(name_span), context.string_table)?;
+    validate_identifier_naming(
+        declaration_name,
+        Some(name_span),
+        IdentifierNamingKind::Trait,
+        context.string_table,
+    )?;
+
     Ok(TraitDeclarationSyntax {
         name: declaration_name,
         name_span,
-        source_order,
         constraints,
         requirements,
         span: name_span,
@@ -197,33 +221,93 @@ fn parse_trait_requirement(
     trait_path: PathId,
     context: &mut HeaderBuildContext<'_>,
 ) -> TraitHeaderResult<TraitRequirementSyntax> {
-    let Some(first) = cursor
-        .current()
-        .filter(|token| token.tag() == TokenTag::SYMBOL)
-    else {
+    let Some(first) = cursor.current() else {
         return Err(unexpected_trait_token(cursor));
     };
-    let name_span = first.source_span();
-    let method_name = checked_symbol_id(first, context.string_table)?;
-    ensure_bindable_name(method_name, Some(name_span), context.string_table)?;
-    validate_identifier_naming(
-        method_name,
-        Some(name_span),
-        IdentifierNamingKind::ValueLike,
-        context.string_table,
-    )?;
-    let _ = cursor.advance();
-
-    if cursor
-        .current()
-        .is_none_or(|token| token.tag() != TokenTag::OPEN_CURLY)
-    {
+    if matches!(first.tag(), TokenTag::MUTABLE | TokenTag::HASH) {
+        return Err(names_declarations::invalid_signature_member(
+            InvalidSignatureMemberReason::TraitFieldAccessMarker,
+            Some(first.source_span()),
+        )
+        .into());
+    }
+    if first.tag() != TokenTag::SYMBOL {
         return Err(unexpected_trait_token(cursor));
     }
 
-    // Requirement-member identifiers are retained declaration syntax, so they must live below
-    // the same source-owned prefix as every other header path. The trait and method suffixes
-    // keep members from distinct requirements distinct without inventing a parallel namespace.
+    let span = first.source_span();
+    let name = checked_symbol_id(first, context.string_table)?;
+    cursor.advance();
+    skip_cursor_newlines(cursor);
+
+    // A braced head is always a method, even when it lacks its receiver. Never retry it as a
+    // callback field. Choose the grammar before validating the spelling of the member name.
+    let kind = if cursor
+        .current()
+        .is_some_and(|token| token.tag() == TokenTag::OPEN_CURLY)
+    {
+        TraitRequirementSyntaxKind::Method(parse_trait_method(
+            cursor, trait_path, name, span, context,
+        )?)
+    } else {
+        TraitRequirementSyntaxKind::Field(parse_trait_field(cursor, context.string_table)?)
+    };
+
+    ensure_bindable_name(name, Some(span), context.string_table)?;
+    validate_identifier_naming(
+        name,
+        Some(span),
+        IdentifierNamingKind::ValueLike,
+        context.string_table,
+    )?;
+    Ok(TraitRequirementSyntax { name, span, kind })
+}
+
+fn parse_trait_field(
+    cursor: &mut TokenCursor<'_>,
+    string_table: &mut StringTable,
+) -> TraitHeaderResult<ParsedTypeRef> {
+    let mut declaration_cursor = DeclarationCursor::new(*cursor);
+    reject_trait_field_modifier(&mut declaration_cursor, string_table)?;
+    let field_type = parse_type_annotation_cursor(
+        &mut declaration_cursor,
+        TypeAnnotationContext::TraitField,
+        string_table,
+        TypeLineBreaks::Whitespace,
+    )?;
+    declaration_cursor.skip_newlines();
+    reject_trait_field_modifier(&mut declaration_cursor, string_table)?;
+    *cursor = declaration_cursor.canonical_cursor();
+    Ok(field_type)
+}
+
+fn reject_trait_field_modifier(
+    cursor: &mut DeclarationCursor<'_>,
+    string_table: &mut StringTable,
+) -> TraitHeaderResult<()> {
+    let reason = match cursor.current_tag() {
+        TokenTag::ASSIGN => InvalidSignatureMemberReason::TraitFieldDefaultValue,
+        TokenTag::MUTABLE | TokenTag::HASH => InvalidSignatureMemberReason::TraitFieldAccessMarker,
+        TokenTag::MUST => {
+            return Err(misplaced_constraint(
+                cursor,
+                string_table,
+                InvalidConstraintUseReason::TraitField,
+            ));
+        }
+        _ => return Ok(()),
+    };
+    Err(names_declarations::invalid_signature_member(reason, cursor.current_span()).into())
+}
+
+fn parse_trait_method(
+    cursor: &mut TokenCursor<'_>,
+    trait_path: PathId,
+    method_name: StringId,
+    name_span: SourceSpan,
+    context: &mut HeaderBuildContext<'_>,
+) -> TraitHeaderResult<FunctionSignatureSyntax> {
+    // Parameter paths remain under their retained declaration's source-owned prefix.
     let method_path = context
         .path_fork
         .try_intern_child(trait_path, method_name)
@@ -268,232 +352,5 @@ fn parse_trait_requirement(
         ));
     }
 
-    Ok(TraitRequirementSyntax {
-        name: method_name,
-        name_span,
-        signature,
-        span: name_span,
-    })
-}
-
-// ------------------------
-//  Trait conformance parsing
-// ------------------------
-
-pub(super) fn parse_trait_conformance(
-    cursor: &mut TokenCursor<'_>,
-    target: ConformanceTargetSyntax,
-    context: &mut HeaderBuildContext<'_>,
-) -> TraitHeaderResult<TraitConformanceSyntax> {
-    let mut traits = Vec::new();
-
-    loop {
-        let Some(current) = cursor.current() else {
-            return Err(HeaderParseFailure::Diagnostic(
-                names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::TraitConformanceMissingTrait,
-                    Some(target.name),
-                    None,
-                ),
-            ));
-        };
-        if current.tag() != TokenTag::SYMBOL {
-            if traits.is_empty() {
-                return Err(HeaderParseFailure::Diagnostic(
-                    names_declarations::invalid_declaration(
-                        InvalidDeclarationReason::TraitConformanceMissingTrait,
-                        Some(target.name),
-                        Some(current.source_span()),
-                    ),
-                ));
-            }
-            return Err(unexpected_trait_token(cursor));
-        }
-        let trait_name = checked_symbol_id(current, context.string_table)?;
-        let trait_span = current.source_span();
-
-        traits.push(TraitReferenceSyntax {
-            name: trait_name,
-            span: trait_span,
-        });
-        let _ = cursor.advance();
-
-        match cursor.current().map(TokenRef::tag).unwrap_or(TokenTag::EOF) {
-            TokenTag::COMMA => {
-                let comma_span = cursor_span(cursor);
-                let _ = cursor.advance();
-                skip_cursor_newlines(cursor);
-
-                // A comma may continue across newlines, but it must still be followed by a trait.
-                if cursor
-                    .current()
-                    .is_none_or(|token| matches!(token.tag(), TokenTag::END | TokenTag::EOF))
-                {
-                    return Err(HeaderParseFailure::Diagnostic(
-                        token_lexical::unexpected_trailing_comma(comma_span),
-                    ));
-                }
-            }
-
-            TokenTag::NEWLINE | TokenTag::EOF => break,
-
-            TokenTag::END => {
-                return Err(HeaderParseFailure::Diagnostic(
-                    names_declarations::invalid_declaration(
-                        InvalidDeclarationReason::TraitConformanceSemicolon,
-                        Some(target.name),
-                        cursor_span(cursor),
-                    ),
-                ));
-            }
-
-            _ => {
-                return Err(unexpected_trait_token(cursor));
-            }
-        }
-    }
-
-    Ok(TraitConformanceSyntax { target, traits })
-}
-
-pub(super) fn parse_specialized_conformance_target(
-    cursor: &mut TokenCursor<'_>,
-    target_name: StringId,
-    target_span: SourceSpan,
-) -> TraitHeaderResult<ConformanceTargetSyntax> {
-    let _ = cursor.advance(); // past `of`
-
-    loop {
-        match cursor.current().map(TokenRef::tag).unwrap_or(TokenTag::EOF) {
-            TokenTag::MUST => {
-                return Ok(ConformanceTargetSyntax {
-                    name: target_name,
-                    kind: ConformanceTargetKind::SpecializedGenericInstance,
-                    span: target_span,
-                });
-            }
-
-            TokenTag::NEWLINE | TokenTag::END | TokenTag::EOF => {
-                return Err(unexpected_trait_token(cursor));
-            }
-
-            _ => {
-                let _ = cursor.advance();
-            }
-        }
-    }
-}
-
-pub(super) fn parse_trait_incompatibility(
-    cursor: &mut TokenCursor<'_>,
-    subject: TraitReferenceSyntax,
-    source_order: usize,
-    context: &mut HeaderBuildContext<'_>,
-) -> TraitHeaderResult<TraitIncompatibilitySyntax> {
-    let mut incompatible_traits = Vec::new();
-
-    loop {
-        let Some(current) = cursor.current() else {
-            return Err(HeaderParseFailure::Diagnostic(
-                names_declarations::invalid_declaration(
-                    InvalidDeclarationReason::TraitIncompatibilityMissingTrait,
-                    Some(subject.name),
-                    None,
-                ),
-            ));
-        };
-        if current.tag() != TokenTag::SYMBOL {
-            if incompatible_traits.is_empty() {
-                return Err(HeaderParseFailure::Diagnostic(
-                    names_declarations::invalid_declaration(
-                        InvalidDeclarationReason::TraitIncompatibilityMissingTrait,
-                        Some(subject.name),
-                        Some(current.source_span()),
-                    ),
-                ));
-            }
-            return Err(unexpected_trait_token(cursor));
-        }
-        let trait_name = checked_symbol_id(current, context.string_table)?;
-        let trait_span = current.source_span();
-
-        incompatible_traits.push(TraitReferenceSyntax {
-            name: trait_name,
-            span: trait_span,
-        });
-        let _ = cursor.advance();
-
-        match cursor.current().map(TokenRef::tag).unwrap_or(TokenTag::EOF) {
-            TokenTag::COMMA => {
-                let comma_span = cursor_span(cursor);
-                let _ = cursor.advance();
-                skip_cursor_newlines(cursor);
-
-                if cursor
-                    .current()
-                    .is_none_or(|token| matches!(token.tag(), TokenTag::END | TokenTag::EOF))
-                {
-                    return Err(HeaderParseFailure::Diagnostic(
-                        token_lexical::unexpected_trailing_comma(comma_span),
-                    ));
-                }
-            }
-
-            TokenTag::NEWLINE | TokenTag::EOF => break,
-
-            TokenTag::END => {
-                return Err(HeaderParseFailure::Diagnostic(
-                    names_declarations::invalid_declaration(
-                        InvalidDeclarationReason::TraitIncompatibilitySemicolon,
-                        Some(subject.name),
-                        cursor_span(cursor),
-                    ),
-                ));
-            }
-
-            _ => {
-                return Err(unexpected_trait_token(cursor));
-            }
-        }
-    }
-
-    Ok(TraitIncompatibilitySyntax {
-        subject,
-        source_order,
-        incompatible_traits,
-    })
-}
-
-pub(super) fn conformance_header_path(
-    target_path: PathId,
-    span: SourceSpan,
-    path_fork: &mut PathInternerFork,
-    string_table: &mut StringTable,
-) -> Result<PathId, HeaderParseFailure> {
-    let name = string_table.intern(&format!("__trait_conformance_{:?}", span.local()));
-    path_fork
-        .try_intern_child(target_path, name)
-        .ok_or_else(|| {
-            HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
-                CapacityResource::PathNodes,
-                Some(span),
-            ))
-        })
-}
-
-pub(super) fn incompatibility_header_path(
-    subject_path: PathId,
-    span: SourceSpan,
-    path_fork: &mut PathInternerFork,
-    string_table: &mut StringTable,
-) -> Result<PathId, HeaderParseFailure> {
-    let name = string_table.intern(&format!("__trait_incompatibility_{:?}", span.local()));
-    path_fork
-        .try_intern_child(subject_path, name)
-        .ok_or_else(|| {
-            HeaderParseFailure::Diagnostic(token_lexical::compiler_capacity_exceeded(
-                CapacityResource::PathNodes,
-                Some(span),
-            ))
-        })
+    Ok(signature)
 }

@@ -1,0 +1,20 @@
+$export
+@carrier Envelope
+
+RELABELS = {
+    relabel {This, label String -> This},
+}
+
+relabel_contents type Contents is RELABELS {
+    contents Contents, new_label String -> Contents
+:
+    return contents.relabel(label = new_label)
+}
+
+$export
+route_delivery type Item {
+    delivery Envelope of Item, destination String -> Item, String
+:
+    rerouted = relabel_contents(delivery.contents, destination)
+    return rerouted.payload, rerouted.label
+}

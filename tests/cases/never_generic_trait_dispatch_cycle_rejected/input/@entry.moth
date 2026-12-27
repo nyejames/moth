@@ -15,5 +15,3 @@ Thing = (
 stop {this Thing  -> !:
     abort(this)
 }
-
-Thing must STOPPABLE

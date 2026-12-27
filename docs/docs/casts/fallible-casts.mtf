@@ -16,9 +16,10 @@ failure route. A compatible builtin `Error!` slot can return it. A custom
     }
 ]
 
-A source-authored fallible evidence method exposes its declared `Error!`
-result. The caller still writes plain `cast`. Postfix `!` remains for ordinary
-fallible calls and does not attach to a cast.
+A source-authored fallible conversion method exposes its declared `Error!`
+result through plain `cast`. Calling the same method by name is an ordinary
+fallible call, which can take postfix `!`. That marker does not attach to
+a cast.
 
 `$fast_math` changes arithmetic mode only. An explicit `cast` keeps its
 ordinary failure policy and evidence class. Fast operand arithmetic can still

@@ -26,7 +26,7 @@ mapped_label_to_i32 {label Label, mapped_code ~U32  -> I32, DomainError!:
 try_to_i32 {this Label  -> I32, Error!:
     return cast this.text
 }
-Label must TRY_CASTABLE_TO_I32
+
 
 private_label_to_i32 {label Label  -> I32:
     return cast label

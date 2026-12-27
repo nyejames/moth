@@ -1,0 +1,9 @@
+Count = (value U8)
+
+to_u8 {
+    must NOT_FAIL,
+    this Count -> U8
+:
+    assert(this.value < 100)
+    return this.value
+}

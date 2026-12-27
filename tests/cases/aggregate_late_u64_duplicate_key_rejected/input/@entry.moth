@@ -1,7 +1,7 @@
 -- Raw U64 map keys that materialise to the same exact value are duplicates.
 
 read_scores {scores [U64 -> U64]  -> I32:
-    return scores.length
+    return scores.length()
 }
 
 render_duplicate_late_u64_key {  -> I32:

@@ -227,7 +227,7 @@ impl SiteLabel {
     pub(crate) fn apply(
         self,
         draft: DiagnosticDraft,
-        message: LabelDraftMessage,
+        message: LabelDraftMessage<'_>,
     ) -> DiagnosticDraft {
         // A builder destination has no authored site to point at.
         let Some(span) = self.span else {

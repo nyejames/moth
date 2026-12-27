@@ -36,9 +36,11 @@ A trailing comma is optional.
 ### What has to match?
 
 A requirement ends after its signature. It has no body. Moth compares
-the receiver, parameter types and access, ordered results and error
-channel. A Never contract (`-> !`) matches only Never. Names for named
-arguments come from the requirement, even if the method uses other names.
+receiver and parameter access, exact parameter types and the whole return
+contract. A method returning `String, I32` doesn't match `I32, String`,
+and an error slot doesn't stand in for a success of the same type. A Never
+contract (`-> !`) matches only Never. Names for named arguments come from
+the requirement, even if the method uses other names.
 
 A callback parameter has a nested signature with its own access,
 retention and guarantee rules. A callback stored in a field can't

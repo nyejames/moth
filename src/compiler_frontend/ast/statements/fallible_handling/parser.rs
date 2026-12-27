@@ -63,9 +63,9 @@ use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 use super::call_success_is_optional;
 use super::catch_handler::{
-    CatchFallibleHandler, CatchFallibleHandlerSite, CatchHandlerBody, DeferredCatchHandler,
-    FallibleSuccessContract, ParsedCatchHandler, ReadyCatchSite, RetainedCatchHandler,
-    parse_catch_handler,
+    CatchFallibleHandler, CatchFallibleHandlerSite, CatchHandlerBody, CatchHandlerHead,
+    DeferredCatchHandler, FallibleSuccessContract, ParsedCatchHandler, ReadyCatchSite,
+    RetainedCatchHandler, parse_catch_handler,
 };
 
 pub(crate) struct HandledFallibleCall {
@@ -336,9 +336,9 @@ pub(crate) fn retain_pending_catch_handler(
 ) -> Option<DeferredCatchHandler> {
     let handler = match suffix {
         ParsedFallibleSuffix::Ready(FallibleHandling::Propagate) => return None,
-        ParsedFallibleSuffix::Ready(FallibleHandling::Handler { error, body }) => {
+        ParsedFallibleSuffix::Ready(FallibleHandling::Handler { scope, error, body }) => {
             RetainedCatchHandler {
-                error,
+                head: CatchHandlerHead { scope, error },
                 body: CatchHandlerBody::Ready(body),
             }
         }
@@ -1163,8 +1163,8 @@ fn parse_catch_handling_suffix(
     )?;
 
     Ok(match handler {
-        ParsedCatchHandler::Ready(CatchFallibleHandler { error, body }) => {
-            ParsedFallibleSuffix::Ready(FallibleHandling::Handler { error, body })
+        ParsedCatchHandler::Ready(CatchFallibleHandler { head, body }) => {
+            ParsedFallibleSuffix::Ready(head.with_body(body))
         }
         ParsedCatchHandler::Retained(handler) => ParsedFallibleSuffix::Retained(handler),
     })

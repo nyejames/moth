@@ -6,7 +6,8 @@
 
 use super::facts::{FactCapacityError, IdRemap};
 use super::foreign::{ForeignSiteDraft, ForeignSlot};
-use super::labels::{DraftLabel, DraftSubstitution, LabelWord};
+use super::labels::{DraftLabel, DraftLabelType, LabelWord};
+use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use std::num::NonZeroU32;
@@ -106,8 +107,10 @@ pub(super) struct DiagnosticExtraDraft {
     pub(super) local_span_ends: Vec<(ForeignSlot, SourceSpan)>,
     /// Owners retained when a capacity fault drops the diagnostic's foreign-site rows.
     pub(super) owner_handles: Vec<FrozenIdentityHandle>,
-    /// Entries of generic substitution labels. Each such label's data names a run of these entries.
-    pub(super) substitutions: Vec<DraftSubstitution>,
+    /// Variable type lists in labels, such as generic substitutions and candidate signatures.
+    pub(super) substitutions: Vec<DraftLabelType>,
+    /// Applied receiver bindings used only until the diagnostic captures its type snapshot.
+    pub(super) display_substitutions: Box<[(TypeId, TypeId)]>,
     pub(super) data: ExtraDataDraft,
 }
 

@@ -8,8 +8,6 @@ display {this Label  -> String:
     return this.text
 }
 
-Label must PUBLIC_DISPLAY
-
 label = identity(Label("public"))
 $runtime
 [:public_generic_bound_public_trait_success [label.text]]

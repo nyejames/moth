@@ -358,9 +358,9 @@ impl<'source> CodeScanner<'source> {
                         return;
                     }
 
-                    // Commas continue conformance lists but end a generic bound list.
+                    // A comma ends a generic bound list so the next word can be a new parameter.
                     if byte == b',' {
-                        self.transition_after_comma();
+                        self.contract_state = ContractState::None;
                         self.continue_dependency_after_comma();
                         self.expected_word_role = None;
                         self.index += 1;
@@ -395,9 +395,7 @@ impl<'source> CodeScanner<'source> {
                     return;
                 }
 
-                // Structural Moth boundaries end declaration context. Newlines
-                // reset everything except a conformance continuation that a
-                // comma explicitly armed.
+                // Structural Moth boundaries and newlines end declaration context.
                 if self.language == CodeLanguage::Moth {
                     if byte == b'\n' {
                         self.reset_after_newline();

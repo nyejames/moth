@@ -1,7 +1,5 @@
 @sub PUBLIC_TRAIT
 
-Widget = (
-    name String,
-)
-
-Widget must PUBLIC_TRAIT
+identity type T is PUBLIC_TRAIT {value T -> T:
+    return value
+}

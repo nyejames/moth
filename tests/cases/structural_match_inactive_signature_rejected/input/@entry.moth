@@ -1,0 +1,22 @@
+READS = {read {must NOT_FAIL, This -> I32}}
+Text = (value String)
+
+read {
+    this Text -> String
+:
+    return this.value
+}
+
+Box type T is READS = (value T)
+
+make_text {build {-> String} -> String:
+    return build()
+}
+
+if false {
+    discarded = make_text({:
+        held = Box(Text("unformed"))
+        return held.value.value
+    })
+    io.line(discarded)
+}

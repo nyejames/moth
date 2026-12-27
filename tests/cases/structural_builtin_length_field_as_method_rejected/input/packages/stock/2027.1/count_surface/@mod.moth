@@ -1,0 +1,12 @@
+$export
+StoredCount type Item = (
+    payload Item,
+    length I32,
+)
+
+$export
+make_count {
+    label String, initial I32 -> StoredCount of String
+:
+    return StoredCount(label, initial)
+}

@@ -1,0 +1,10 @@
+@catalog READER, read_secondary
+
+$export
+Parcel type T is READER = (value T)
+
+total type T is READER {
+    this Parcel of T -> I32
+:
+    return read_secondary(true, this.value)
+}

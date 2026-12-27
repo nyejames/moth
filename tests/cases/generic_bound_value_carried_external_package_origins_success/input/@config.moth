@@ -1,0 +1,4 @@
+@provider::2027.1 as labels
+@contract::2027.1 as renderer
+
+[in project_name:test_project]

@@ -10,7 +10,6 @@
 mod declaration_record_tests;
 mod dependency_bindings_tests;
 mod direct_projection_tests;
-mod evidence_projection_tests;
 mod export_projection_tests;
 mod folded_value_tests;
 mod interface_closure_tests;

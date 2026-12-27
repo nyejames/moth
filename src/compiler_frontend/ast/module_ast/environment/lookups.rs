@@ -33,9 +33,7 @@ use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
-use crate::compiler_frontend::traits::evidence::{
-    ConformanceConstraints, TraitEvidenceEnvironment,
-};
+use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -138,19 +136,9 @@ pub(crate) struct AstModuleLookups {
     // Receiver method catalog built from visible declarations and dependencies.
     pub(crate) receiver_methods: Rc<ReceiverMethodCatalog>,
 
-    // Resolved trait metadata.
-    // WHY: conformance validation, generic bounds, and bound-provided receiver calls need stable
-    // trait IDs and requirement TypeIds without querying raw headers.
     pub(crate) trait_environment: Rc<TraitEnvironment>,
-
-    // Validated canonical conformance evidence.
-    // WHY: trait-bound checks and bound-provided receiver calls need indexed evidence instead of
-    // scanning conformance headers or receiver methods repeatedly.
+    /// Intrinsic casts and exact requester selections installed for generated bodies.
     pub(crate) trait_evidence_environment: Rc<TraitEvidenceEnvironment>,
-
-    /// The guarantees conformances add to this module's concrete methods. Generic methods carry
-    /// theirs on their template.
-    pub(crate) conformance_constraints: ConformanceConstraints,
 
     // Environment-wide immutable services copied from AstPhaseContext so ScopeShared can
     // reference everything through one Rc<AstModuleEnvironment>.

@@ -28,8 +28,9 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
 use crate::compiler_frontend::datatypes::number::NumberValue;
 use crate::compiler_frontend::folded_template::{
-    ConstTemplatePattern, LocalLeaves, PublicLeaves, PublicTemplateSites, SlotReceiver, SlotValue,
-    TemplatePatternKind, TemplatePiece, TemplateReceiverSite, TemplateSites, TemplateSlot,
+    BindingRead, ConstTemplatePattern, LocalBindingField, LocalLeaves, PublicLeaves,
+    PublicTemplateSites, SlotReceiver, SlotValue, TemplatePatternKind, TemplatePiece,
+    TemplateReceiverSite, TemplateSites, TemplateSlot,
 };
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
@@ -1050,6 +1051,22 @@ impl TemplateExport<'_, '_, '_> {
         pieces.iter().map(|piece| self.piece(piece)).collect()
     }
 
+    fn binding_read(
+        &self,
+        read: &BindingRead<LocalLeaves>,
+    ) -> Result<BindingRead<PublicLeaves>, InfrastructureFailure> {
+        read.try_map(
+            |id| self.type_identity(*id),
+            |field| match field {
+                LocalBindingField::Common(index) => Ok(*index),
+                LocalBindingField::Promised { .. } => Err(InfrastructureFailure::internal(
+                    CompilerStage::ConstantEvaluation,
+                    "A symbolic field reached template publication",
+                )),
+            },
+        )
+    }
+
     fn piece(
         &mut self,
         piece: &TemplatePiece<LocalLeaves>,
@@ -1132,7 +1149,7 @@ impl TemplateExport<'_, '_, '_> {
             },
             TemplatePiece::LoopAggregate => TemplatePiece::LoopAggregate,
             TemplatePiece::BindingTest { read, test, body } => TemplatePiece::BindingTest {
-                read: read.try_map(|type_id| self.type_identity(*type_id))?,
+                read: self.binding_read(read)?,
                 test: match test {
                     BindingTest::Is(value) => BindingTest::Is(*value),
                     BindingTest::Present(type_id) => {
@@ -1147,7 +1164,7 @@ impl TemplateExport<'_, '_, '_> {
             },
             TemplatePiece::LoopItem { role, read } => TemplatePiece::LoopItem {
                 role: *role,
-                read: read.try_map(|type_id| self.type_identity(*type_id))?,
+                read: self.binding_read(read)?,
             },
             TemplatePiece::LoopIndex {
                 role,

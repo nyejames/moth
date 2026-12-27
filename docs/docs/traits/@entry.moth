@@ -33,6 +33,10 @@ listed = sync_navigation(sidebar_id)!
 [section, $md:
     # Traits
 
+    The first examples use the accepted direct-input syntax. For code
+    you can try now, see the @#alpha-structural-example (Alpha example).
+    @../progress/ (Compiler Progress) tracks current support.
+
     Suppose you want to move a unit or a camera to a new position.
     The unit has a speed and the camera has a zoom level. Moving either
     one needs just one field.
@@ -85,6 +89,44 @@ listed = sync_navigation(sidebar_id)!
     See @#conformance (Conformance) for builtin methods and generic
     instances or @#conversion-conflicts (Conversion conflicts) if two
     methods match a single cast.
+
+    ## Try structural matching in Alpha @#alpha-structural-example
+
+    Introduce the type parameter on the function with `type`, then give it
+    a trait limit with `is`. This example uses both a common field and a
+    public builtin method. Run it as the entry to an HTML project.
+
+    [codeblock, $code "moth":
+        SIZED = {
+            length {This -> I32},
+        }
+
+        MEASURED = {
+            size I32,
+        }
+
+        Parcel = (size I32)
+
+        count_items type Item is SIZED {
+            items Item -> I32
+        :
+            return items.length()
+        }
+
+        read_size type Item is MEASURED {
+            item Item -> I32
+        :
+            return item.size
+        }
+
+        $runtime
+        [:[count_items("Moth")] items, size [read_size(Parcel(7))]]
+    ]
+
+    The page shows `4 items, size 7`. The `String` builtin `length()`
+    matches `SIZED`. The common field matches `MEASURED` even though
+    `Parcel` doesn't name the trait. A field called `length` wouldn't
+    match `SIZED`.
 
 ]
 

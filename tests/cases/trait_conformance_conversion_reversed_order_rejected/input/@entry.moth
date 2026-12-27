@@ -1,0 +1,13 @@
+Wrapper = (value String)
+
+try_to_string {
+    this Wrapper -> String, Error!
+:
+    return this.value
+}
+
+to_string {
+    this Wrapper -> String
+:
+    return this.value
+}

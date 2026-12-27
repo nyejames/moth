@@ -1,0 +1,8 @@
+@publication catalogue, preview
+@stock make_folder, make_packet
+
+packet = make_packet("Emmy")
+folder = make_folder("archive", "Huw")
+
+$runtime
+[:preview=[preview(packet)] | catalogue=[catalogue(folder)]]

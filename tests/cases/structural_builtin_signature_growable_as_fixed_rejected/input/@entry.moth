@@ -1,0 +1,12 @@
+FIXED_PUSH = {
+    push {~This, value I32 -> Error!},
+}
+
+append type Items is FIXED_PUSH {
+    items ~Items, value I32 -> Error!
+:
+    ~items.push(value)!
+}
+
+growable ~[I32] = [1]
+append(~growable, 2)!

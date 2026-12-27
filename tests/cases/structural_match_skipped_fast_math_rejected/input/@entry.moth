@@ -1,0 +1,28 @@
+READ_ONLY = {read {This -> I32}}
+Status = (: Ready, Busy)
+
+pruned type T is READ_ONLY {must NOT_USE_FAST_MATH, value T -> I32:
+    if false {
+        return value.read()
+    }
+    return 0
+}
+
+observe type T is READ_ONLY {value T, status Status -> I32:
+    return if status {
+        case Ready if false:
+            then value.read()
+        case Ready:
+            then 1
+        case Busy:
+            then 2
+    }
+}
+
+dormant type T is READ_ONLY {must NOT_USE_FAST_MATH, value T, status Status -> I32:
+    loop false {
+        ignored = observe(value, status)
+        io.line([:[ignored]])
+    }
+    return 0
+}

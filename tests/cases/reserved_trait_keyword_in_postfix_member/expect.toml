@@ -2,3 +2,4 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0076"]
+message_contains = ["Use it to introduce an execution constraint on a function or statement."]

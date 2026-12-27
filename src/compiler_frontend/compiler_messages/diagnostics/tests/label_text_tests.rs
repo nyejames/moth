@@ -64,7 +64,7 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
         LabelMessageCode::VALUE_MOVED_HERE,
         LabelMessageCode::CONFIG_INPUT_ORIGIN,
         LabelMessageCode::TRAIT_REQUIREMENT_SITE,
-        LabelMessageCode::RECEIVER_METHOD_SITE,
+        LabelMessageCode::COMMON_FIELD_SITE,
         LabelMessageCode::EARLIER_SLOT_VALUE,
         LabelMessageCode::EARLIER_TEMPLATE_HEAD_ITEM,
         LabelMessageCode::CONFLICTS_WITH_EARLIER_HEAD_ITEM,
@@ -91,10 +91,12 @@ static ALL_LABEL_ROLES_FAMILY: FamilyRow = FamilyRow {
 fn label_cases(
     string_table: &mut StringTable,
     type_environment: &TypeEnvironment,
-) -> Vec<(LabelDraftMessage, String)> {
+) -> Vec<(LabelDraftMessage<'static>, String)> {
     let input_name = string_table.intern("max_length");
     let parameter = string_table.intern("T");
     let second_parameter = string_table.intern("U");
+    let trait_name = string_table.intern("BOTH");
+    let requirement_name = string_table.intern("first");
     let i32_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let string_type = type_environment.builtins().string;
 
@@ -141,6 +143,17 @@ fn label_cases(
         (
             LabelDraftMessage::ReceiverMethodSite,
             "receiver method".to_owned(),
+        ),
+        (
+            LabelDraftMessage::CommonFieldSite,
+            "common field declared here".to_owned(),
+        ),
+        (
+            LabelDraftMessage::ReceiverLimitRequirement {
+                trait_name,
+                requirement_name,
+            },
+            "method 'first' required by trait 'BOTH'".to_owned(),
         ),
         (
             LabelDraftMessage::EarlierSlotValue,

@@ -1,0 +1,10 @@
+SIZED = {length {This -> I32}}
+
+count type T is SIZED {items T -> I32:
+    return items.length()
+}
+
+items [I32] = [1, 2, 3]
+
+$runtime
+[:[count(items)]]

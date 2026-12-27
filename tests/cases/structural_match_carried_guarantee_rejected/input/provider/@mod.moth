@@ -1,0 +1,12 @@
+$export
+Number = (value I32)
+
+read {this Number -> I32:
+    assert(this.value > 0)
+    return this.value
+}
+
+$export
+number {value I32 -> Number:
+    return Number(value)
+}

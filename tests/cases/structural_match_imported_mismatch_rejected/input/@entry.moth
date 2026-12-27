@@ -1,0 +1,8 @@
+@labels make_label
+@facade show_label
+
+label = make_label(42)
+text = show_label(label)
+
+$runtime
+[:[text]]

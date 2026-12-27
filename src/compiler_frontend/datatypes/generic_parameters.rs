@@ -12,7 +12,7 @@ use crate::compiler_frontend::datatypes::ids::{
     GenericParameterId, GenericParameterListId, TypeId,
 };
 use crate::compiler_frontend::source::{SourceId, SourceSpan};
-use crate::compiler_frontend::symbols::path_interner::PathId;
+
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringIdRemap, StringTable};
 use crate::compiler_frontend::traits::ids::TraitId;
 use moth_lexical::identifier::is_reserved_dec_family_name;
@@ -145,7 +145,6 @@ pub(crate) struct ActiveGenericTypeContext {
     pub(crate) parameter_list_id: GenericParameterListId,
     pub(crate) parameter_scope: GenericParameterScope,
     pub(crate) substitutions: Option<FxHashMap<GenericParameterId, TypeId>>,
-    pub(crate) source_parameter_by_rebased_path: FxHashMap<PathId, GenericParameterId>,
 }
 
 impl ActiveGenericTypeContext {

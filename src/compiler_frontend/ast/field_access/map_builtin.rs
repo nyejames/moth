@@ -6,8 +6,7 @@
 use super::MemberStepContext;
 use super::ParsedBuiltinMemberCall;
 use super::builtin_call_args::{
-    BuiltinCallSite, builtin_argument_expectations, builtin_argument_shapes,
-    builtin_argument_slots, builtin_result_type_ids, intern_concrete_shape,
+    BuiltinCallSite, builtin_argument_expectations, builtin_result_type_ids, intern_concrete_shape,
     resolve_builtin_member_arguments,
 };
 use super::parse_chain::expression_from_postfix_node;
@@ -21,7 +20,7 @@ use crate::compiler_frontend::ast::ast_nodes::{AstNode, NodeKind};
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::call_arguments::{
-    CallArgumentSyntax, ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
+    ParsedCallArguments, parse_call_arguments_typed_with_numeric_retention,
 };
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
@@ -30,6 +29,7 @@ use crate::compiler_frontend::ast::numeric_known_shape::{KnownShape, KnownShapeI
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::builtins::error_type::resolve_builtin_error_type_typed;
 use crate::compiler_frontend::builtins::maps::MapBuiltinOp;
+use crate::compiler_frontend::builtins::member_rules::BuiltinArgumentSlots;
 use crate::compiler_frontend::compiler_messages::InvalidAssignmentTargetReason;
 use crate::compiler_frontend::compiler_messages::InvalidBuiltinCallReason;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
@@ -54,7 +54,7 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 ///      member through this one rule.
 pub(super) struct MapBuiltinMemberRule {
     /// The authored argument slots in order: the key, then the value for `set`.
-    pub(super) expected_argument_shapes: Vec<KnownShapeId>,
+    pub(super) expected_argument_shapes: BuiltinArgumentSlots<KnownShapeId>,
     /// The separate success slot an authored `!` propagates. `None` when the operation
     /// produces no value.
     pub(super) success_shape: Option<KnownShapeId>,
@@ -133,12 +133,22 @@ pub(super) fn resolve_map_builtin_member(
         None
     };
     let rule = MapBuiltinMemberRule {
-        expected_argument_shapes: builtin_argument_shapes(semantic_rule.arguments),
+        expected_argument_shapes: semantic_rule.arguments,
         success_shape: semantic_rule.success,
         error_return_type_id,
     };
 
     Ok(Some(MapBuiltinMember { op, rule }))
+}
+
+pub(super) fn map_builtin_assignment_reason(
+    op: MapBuiltinOp,
+) -> Option<InvalidAssignmentTargetReason> {
+    match op {
+        MapBuiltinOp::Get => Some(InvalidAssignmentTargetReason::MapGetTargetNotWritable),
+        MapBuiltinOp::Length => Some(InvalidAssignmentTargetReason::TemporaryNotAssignable),
+        _ => None,
+    }
 }
 
 /// Parse one map builtin member step on a completed receiver node.
@@ -180,67 +190,6 @@ pub(super) fn parse_map_builtin_member_typed(
         return Ok(None);
     };
 
-    // Property-style `length` requires no parentheses.
-    if member.op.is_property() {
-        if token_stream.peek_next_tag() == Some(TokenTag::OPEN_PARENTHESIS) {
-            return Err(calls_data::invalid_builtin_call(
-                InvalidBuiltinCallReason::MapLengthIsProperty,
-                Some(member_name),
-                member_span,
-            )
-            .into());
-        }
-
-        validate_receiver_access(
-            receiver_node,
-            expression_builder,
-            path_fork,
-            receiver_access_mode,
-            member_span,
-            authored_marker_span,
-            ReceiverAccessRequirement {
-                requires_mutable: false,
-                diagnostic: ReceiverAccessDiagnostic::MapBuiltin {
-                    method_name: member_name,
-                },
-            },
-        )?;
-
-        token_stream.advance();
-
-        // `length` is a property, not a call, so there are no arguments to parse.
-        // Reject assignment through `map.length`.
-        if token_stream.current_tag().is_assignment_operator() {
-            return Err(names_declarations::invalid_assignment_target(
-                InvalidAssignmentTargetReason::ReadOnlyMapProperty,
-                None,
-                None,
-                None,
-                Some(token_stream.current_span()),
-            )
-            .into());
-        }
-
-        let result_type_ids =
-            builtin_result_type_ids(member.rule.success_shape, scope_context, type_interner)?;
-        let receiver_expression = expression_from_postfix_node(receiver_node)?;
-        let builtin_expression = expression_builder.map_builtin_call_with_typed_arguments(
-            expression_builder.own(receiver_expression),
-            member.op,
-            false,
-            Vec::new(),
-            result_type_ids,
-            member_span,
-        )?;
-
-        return Ok(Some(ParsedBuiltinMemberCall::Completed(AstNode {
-            kind: NodeKind::ExpressionStatement(builtin_expression.id()),
-            scope: scope_context.scope.to_owned(),
-            span: member_span,
-        })));
-    }
-
-    // All other map builtins require parentheses.
     if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
         return Err(calls_data::invalid_builtin_call(
             InvalidBuiltinCallReason::MissingParentheses,
@@ -269,10 +218,14 @@ pub(super) fn parse_map_builtin_member_typed(
 
     token_stream.advance();
 
-    let expectations = builtin_argument_expectations(builtin_argument_slots(
+    let (mut expectations, argument_syntax) = builtin_argument_expectations(
         scope_context,
-        &member.rule.expected_argument_shapes,
-    ));
+        type_interner.environment(),
+        path_fork,
+        member_name,
+        member_span,
+        member.rule.expected_argument_shapes,
+    )?;
     let parsed_arguments = parse_call_arguments_typed_with_numeric_retention(
         token_stream,
         scope_context,
@@ -281,14 +234,10 @@ pub(super) fn parse_map_builtin_member_typed(
         const_values,
         string_table,
         &expectations,
-        CallArgumentSyntax::UnsupportedBuiltinMember {
-            member_name: Some(member_name),
-            takes_no_arguments: member.rule.expected_argument_shapes.is_empty(),
-        },
+        argument_syntax,
         path_fork,
     )?;
 
-    // Reject assignment through `map.get(...)`.
     // The completed lane validates the parsed arguments through the same shared owner the
     // retained lane resumes at completion, so no lane skips the operation's arity, access-mode or
     // type-compatibility contract, and the validation keeps its authored order before the
@@ -301,7 +250,7 @@ pub(super) fn parse_map_builtin_member_typed(
                     member_span,
                 },
                 arguments,
-                &expectations,
+                &mut expectations,
                 scope_context,
                 type_interner,
                 expression_builder,
@@ -313,10 +262,11 @@ pub(super) fn parse_map_builtin_member_typed(
         retained => retained,
     };
 
-    if matches!(member.op, MapBuiltinOp::Get) && token_stream.current_tag().is_assignment_operator()
+    if token_stream.current_tag().is_assignment_operator()
+        && let Some(reason) = map_builtin_assignment_reason(member.op)
     {
         return Err(names_declarations::invalid_assignment_target(
-            InvalidAssignmentTargetReason::MapGetTargetNotWritable,
+            reason,
             None,
             None,
             None,
@@ -338,7 +288,7 @@ pub(super) fn parse_map_builtin_member_typed(
                         member_name,
                         member_span,
                         arguments: ParsedCallArguments::Retained(arguments),
-                        expected_argument_shapes: member.rule.expected_argument_shapes,
+                        argument_expectations: expectations,
                         success_shape: member.rule.success_shape,
                         error_return_type_id: member.rule.error_return_type_id,
                         authored_handling: DeferredCallHandling::Unhandled,

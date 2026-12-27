@@ -1,0 +1,11 @@
+LABELLED = {
+    label String,
+}
+
+INDEXED = {
+    label I32,
+}
+
+read_label type Item is LABELLED and INDEXED {item Item -> String:
+    return item.label
+}

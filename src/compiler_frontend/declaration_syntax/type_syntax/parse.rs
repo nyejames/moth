@@ -285,11 +285,22 @@ fn parse_type_atom(
         )),
 
         TokenTag::MUST | TokenTag::TRAIT_THIS => {
-            if matches!(context, TypeAnnotationContext::TraitRequirement)
-                && token_stream.current_tag() == TokenTag::TRAIT_THIS
-            {
-                token_stream.advance();
-                return Ok(ParsedTypeRef::This { span });
+            if token_stream.current_tag() == TokenTag::TRAIT_THIS {
+                match context {
+                    TypeAnnotationContext::TraitRequirement => {
+                        token_stream.advance();
+                        return Ok(ParsedTypeRef::This { span });
+                    }
+                    TypeAnnotationContext::TraitField => {
+                        return Err(names_declarations::invalid_type_annotation(
+                            context,
+                            InvalidTypeAnnotationReason::TraitThisInField,
+                            span,
+                        )
+                        .into());
+                    }
+                    _ => {}
+                }
             }
             let _keyword = reserved_trait_keyword_or_dispatch_mismatch_for_tag(
                 token_stream.current_tag(),
@@ -1034,6 +1045,7 @@ fn comma_separates_signature_member(
         TypeAnnotationContext::SignatureParameter
             | TypeAnnotationContext::SignatureReturn
             | TypeAnnotationContext::TraitRequirement
+            | TypeAnnotationContext::TraitField
     ) {
         return false;
     }
@@ -1099,7 +1111,7 @@ fn comma_separates_signature_member(
         following.advance();
         return crate::compiler_frontend::headers::starts_custom_members(following, true);
     }
-    // Leave a brace with the member parser so it can report the invalid annotation there.
+    // Leave a braced head with the member parser, not the preceding generic application.
     next == TokenTag::OPEN_CURLY || token_can_start_type_specification(next)
 }
 

@@ -1,0 +1,23 @@
+Box type Item = (value Item)
+
+to_string type Item {
+    this ~Box of Item -> String
+:
+    return "mutable lookalike"
+}
+
+try_to_string type Item {
+    this Box of Item -> Item, Error!
+:
+    return this.value
+}
+
+render type Item is CASTABLE_TO_STRING {
+    item Item -> String
+:
+    return cast item
+}
+
+box Box of String = Box("fallible only")
+preview String = cast box catch then "invalid"
+caption = render(box)

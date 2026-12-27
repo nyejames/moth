@@ -6,18 +6,30 @@
 use super::{
     DiagnosticRenderContext, RenderedPayload, closest_name_suggestion, named_value_or_default,
 };
-use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::builtins::casts::targets::{
+    BuiltinCastFallibility, BuiltinCastTarget,
+};
+use crate::compiler_frontend::builtins::casts::traits::{
+    CoreCastTrait, builtin_cast_trait_metadata,
+};
+use crate::compiler_frontend::compiler_messages::diagnostic_types::TypeDisplayId;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
-    InvalidBuiltinCallView, InvalidCallShapeView, InvalidCastView, InvalidCopyTargetView,
-    InvalidFieldAccessView, InvalidMultiBindView, InvalidReceiverCallView, InvalidReturnShapeView,
+    self, ConversionConflictCode, ConversionConflictView, InvalidBuiltinCallView,
+    InvalidCallShapeView, InvalidCastView, InvalidCopyTargetView, InvalidFieldAccessView,
+    InvalidMultiBindView, InvalidReceiverCallView, InvalidReturnShapeView,
+    UnavailableConversionCode, UnavailableConversionView, cast_conversion_method,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::InvalidAssignmentTargetView;
+use crate::compiler_frontend::compiler_messages::diagnostics::labels::{
+    ConversionCandidateSignature, ConversionSignatureSlot,
+};
 use crate::compiler_frontend::compiler_messages::diagnostics::view::DiagnosticView;
 use crate::compiler_frontend::compiler_messages::{
-    InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidCallShapeReason,
+    CompilerStage, InvalidAssignmentTargetReason, InvalidBuiltinCallReason, InvalidCallShapeReason,
     InvalidCastReason, InvalidCopyTargetReason, InvalidFieldAccessReason, InvalidMultiBindReason,
     InvalidReceiverCallReason, InvalidReturnShapeReason, ReceiverCallKind,
 };
+use crate::compiler_frontend::datatypes::display::{TypeDisplayShape, TypeDisplayView};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
 
 /// Build a "call context" prefix that names the function being called when available.
@@ -315,9 +327,7 @@ pub(crate) fn invalid_assignment_target_message(
         InvalidAssignmentTargetReason::MapGetTargetNotWritable => {
             "Cannot assign through map `get(...)`. Call `set(key, value)` with explicit `~` access on the map instead, then recover with `catch` or propagate with `!` inside a compatible `Error!` function.".to_string()
         }
-        InvalidAssignmentTargetReason::ReadOnlyMapProperty => {
-            "Map `length` is a read-only property and cannot be assigned.".to_string()
-        }
+
         InvalidAssignmentTargetReason::ExpectedAssignmentOperator => {
             format!("Expected assignment operator after binding {target_text}.")
         }
@@ -432,6 +442,11 @@ pub(crate) fn invalid_builtin_call_message(
     let builtin_text = named_value_or_default(builtin_name, string_table, "This builtin");
 
     match reason {
+        InvalidBuiltinCallReason::MissingParentheses
+            if builtin_name.is_some_and(|name| string_table.resolve(name) == "length") =>
+        {
+            "`length` is a method. Use `length()` to get the number of elements.".to_string()
+        }
         InvalidBuiltinCallReason::MissingParentheses => {
             format!("{builtin_text} method call is missing '(' before the argument list.")
         }
@@ -470,10 +485,7 @@ pub(crate) fn invalid_builtin_call_message(
         InvalidBuiltinCallReason::ExpressionPositionNotAllowed => {
             format!("{builtin_text} is a statement and cannot be used in expression position.")
         }
-        InvalidBuiltinCallReason::MapLengthIsProperty => {
-            "Map `length` is a property, not a method. Use `map.length` without parentheses."
-                .to_string()
-        }
+
         InvalidBuiltinCallReason::ScalarTypeCalledAsFunction => {
             let type_name = builtin_name
                 .map(|name| format!("`{}`", string_table.resolve(name)))
@@ -534,7 +546,12 @@ pub(crate) fn invalid_cast_message(
                 .to_owned()
         }
         InvalidCastReason::NoEvidence => {
-            format!("No cast evidence exists from '{source}' to '{target}'.")
+            format!("No cast is available from `{source}` to `{target}`.")
+        }
+        InvalidCastReason::BuiltinOnlyTarget => {
+            format!(
+                "Cannot cast `{source}` to `{target}`: `{target}` accepts only builtin conversions, not receiver methods."
+            )
         }
         InvalidCastReason::BuiltinEvidenceNotConstFoldable => {
             "This builtin cast cannot be fully evaluated at compile time yet.".to_owned()
@@ -573,6 +590,272 @@ pub(crate) fn render_invalid_cast(
         message: invalid_cast_message(view.reason, source_type_name, target_type_name),
         guidance: Vec::new(),
     }
+}
+
+pub(crate) fn cast_conversion_target_name(target: BuiltinCastTarget) -> &'static str {
+    match target {
+        BuiltinCastTarget::Bool => "Bool",
+        BuiltinCastTarget::Char => "Char",
+        BuiltinCastTarget::String => "String",
+        BuiltinCastTarget::Error => "Error",
+        BuiltinCastTarget::Fixed(scalar) => scalar.name(),
+        BuiltinCastTarget::Number(_) => crate::compiler_bug!(
+            CompilerStage::DiagnosticReporting,
+            "decimal casts do not have source conversion methods"
+        ),
+    }
+}
+
+pub(crate) fn cast_conversion_signature(method: CoreCastTrait, receiver: &str) -> String {
+    let metadata = builtin_cast_trait_metadata(method);
+    let name = metadata.requirement_name;
+    let target = cast_conversion_target_name(metadata.target);
+    let error_slot = match metadata.fallibility {
+        BuiltinCastFallibility::Infallible => "",
+        BuiltinCastFallibility::Fallible => ", Error!",
+    };
+    format!("{name} {{this {receiver} -> {target}{error_slot}}}")
+}
+
+pub(crate) fn render_conversion_method_label(method: CoreCastTrait, receiver: &str) -> String {
+    format!("`{}`", cast_conversion_signature(method, receiver))
+}
+
+pub(crate) fn render_conversion_candidate_label(
+    candidate: ConversionCandidateSignature<'_>,
+    type_text: impl Fn(TypeDisplayId) -> String,
+) -> String {
+    let name = builtin_cast_trait_metadata(candidate.method).requirement_name;
+    let const_marker = if candidate.evaluation.has_runtime_body() {
+        ""
+    } else {
+        "#"
+    };
+    let receiver_access = if candidate.receiver_mutable { "~" } else { "" };
+    let receiver = type_text(candidate.receiver_type);
+    let mut label = format!("`{name} {const_marker}{{this {receiver_access}{receiver}");
+    let mut return_separator = " -> ";
+    for slot in candidate.slots() {
+        match slot {
+            ConversionSignatureSlot::Parameter { type_id, mutable } => {
+                label.push_str(if mutable { ", ~" } else { ", " });
+                label.push_str(&type_text(type_id));
+            }
+            ConversionSignatureSlot::Success(type_id) => {
+                label.push_str(return_separator);
+                label.push_str(&type_text(type_id));
+                return_separator = ", ";
+            }
+            ConversionSignatureSlot::Error(type_id) => {
+                label.push_str(return_separator);
+                label.push_str(&type_text(type_id));
+                label.push('!');
+            }
+        }
+    }
+    if candidate.never_returns {
+        label.push_str(" -> !");
+    }
+    label.push_str("}`");
+    label
+}
+
+pub(crate) fn render_conversion_conflict(
+    diagnostic: &DiagnosticView<'_>,
+    view: &ConversionConflictView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    let source = conversion_type_text(diagnostic, context, view.source);
+    let target = cast_conversion_target_name(view.target);
+    let fallible = builtin_cast_trait_metadata(cast_conversion_method(
+        view.target,
+        BuiltinCastFallibility::Fallible,
+    ))
+    .requirement_name;
+    let mut guidance = vec![format!(
+        "`cast` needs one failure contract. Keep `{fallible}` if the conversion can fail, or keep the infallible method if it always succeeds. Remove or rename the other method."
+    )];
+    if view.reason == ConversionConflictCode::Application {
+        guidance.push(format!(
+            "Substituting the type arguments in `{source}` makes both signatures match. Change a method on the defining type or use a non-conflicting application."
+        ));
+    }
+    RenderedPayload {
+        message: format!("`{source}` has two conversions to `{target}`."),
+        guidance,
+    }
+}
+
+pub(crate) fn render_unavailable_conversion(
+    diagnostic: &DiagnosticView<'_>,
+    view: &UnavailableConversionView,
+    context: DiagnosticRenderContext<'_>,
+) -> RenderedPayload {
+    use UnavailableConversionCode as Reason;
+
+    let source = conversion_type_text(diagnostic, context, view.source);
+    let target = cast_conversion_target_name(view.target);
+    let requested = view
+        .attempt
+        .requested
+        .map(|fallibility| cast_conversion_method(view.target, fallibility));
+    let candidate = view
+        .attempt
+        .candidate
+        .map(|fallibility| cast_conversion_method(view.target, fallibility));
+    let (definition_site, alignment) = if matches!(
+        diagnostic.types().shape(view.source),
+        TypeDisplayShape::GenericInstance { .. }
+    ) {
+        (
+            "on the generic type in its defining file",
+            " Use the type's generic parameters in the receiver. The signature must match after substituting the type arguments.",
+        )
+    } else {
+        ("in the type's defining file", "")
+    };
+
+    let Some(candidate) = candidate else {
+        let (message, help) = match requested {
+            Some(requested) => {
+                let method = builtin_cast_trait_metadata(requested).requirement_name;
+                let signature = cast_conversion_signature(requested, &source);
+                (
+                    format!("`{source}` has no `{method}` conversion to `{target}`."),
+                    format!(
+                        "Declare the shared runtime method {definition_site}.{alignment} Expected shared runtime form: `{signature}`."
+                    ),
+                )
+            }
+            None => {
+                let infallible =
+                    cast_conversion_method(view.target, BuiltinCastFallibility::Infallible);
+                let fallible =
+                    cast_conversion_method(view.target, BuiltinCastFallibility::Fallible);
+                let infallible_signature = cast_conversion_signature(infallible, &source);
+                let fallible_signature = cast_conversion_signature(fallible, &source);
+                (
+                    format!("`{source}` has no conversion to `{target}`."),
+                    format!(
+                        "Declare one shared runtime method {definition_site}.{alignment} Expected shared runtime forms: `{infallible_signature}` if it always succeeds, or `{fallible_signature}` if it can fail."
+                    ),
+                )
+            }
+        };
+        return RenderedPayload {
+            message,
+            guidance: vec![help],
+        };
+    };
+
+    let expected = requested.unwrap_or(candidate);
+    let signature = cast_conversion_signature(expected, &source);
+    let candidate_metadata = builtin_cast_trait_metadata(candidate);
+    let method = candidate_metadata.requirement_name;
+    let qualified = format!("`{source}.{method}`");
+    if view.attempt.reason == Reason::Opposite {
+        let expected_method = builtin_cast_trait_metadata(expected).requirement_name;
+        let existing_limit = candidate_metadata.trait_name;
+        return RenderedPayload {
+            message: format!(
+                "Conversion of `{source}` to `{target}` requires `{expected_method}`, but only `{method}` has a matching signature."
+            ),
+            guidance: vec![
+                format!(
+                    "Use a `{existing_limit}` limit if that failure contract suits the caller."
+                ),
+                format!(
+                    "To supply the requested conversion, remove or rename `{method}` and declare or correct `{expected_method}` {definition_site}.{alignment} Expected shared runtime form: `{signature}`."
+                ),
+            ],
+        };
+    }
+
+    let found = view
+        .found_type
+        .map(|type_id| conversion_type_text(diagnostic, context, type_id));
+
+    let (message, repair) = match view.attempt.reason {
+        Reason::Access => (
+            format!(
+                "{qualified} requires mutable access, but conversion to `{target}` requires a shared receiver."
+            ),
+            "Declare `this` shared (without `~`) and avoid mutating the receiver.",
+        ),
+        Reason::Constant => (
+            format!(
+                "{qualified} is a const method, but conversion to `{target}` requires a runtime method."
+            ),
+            "Declare the conversion as a runtime method without `#`.",
+        ),
+        Reason::Parameters => (
+            format!(
+                "{qualified} does not take only its receiver, as required for conversion to `{target}`."
+            ),
+            "Remove the additional inputs from the conversion method.",
+        ),
+        Reason::Returns => {
+            let message = match found {
+                Some(found) => format!(
+                    "{qualified} returns `{found}`, but conversion to `{target}` requires exactly one `{target}` success value."
+                ),
+                None => format!(
+                    "{qualified} does not return the single `{target}` success value required by the conversion."
+                ),
+            };
+            (
+                message,
+                "Change the success results to a single value of the required type.",
+            )
+        }
+        Reason::ErrorType if candidate_metadata.fallibility == BuiltinCastFallibility::Fallible => {
+            match found {
+                Some(found) => (
+                    format!(
+                        "{qualified} returns `{found}!`, but conversion to `{target}` requires `Error!`."
+                    ),
+                    "Replace the custom error slot with `Error!` and explicitly map custom errors to `Error`.",
+                ),
+                None => (
+                    format!(
+                        "{qualified} has no error slot, but conversion to `{target}` requires `Error!`."
+                    ),
+                    "Declare the builtin `Error!` slot.",
+                ),
+            }
+        }
+        Reason::ErrorType => {
+            let message = match found {
+                Some(found) => format!(
+                    "{qualified} declares `{found}!`, but its conversion to `{target}` must always succeed."
+                ),
+                None => format!(
+                    "{qualified} has an error slot, but its conversion to `{target}` must always succeed."
+                ),
+            };
+            (message, "Handle failure locally and remove the error slot.")
+        }
+        Reason::Missing | Reason::Opposite => crate::compiler_bug!(
+            CompilerStage::DiagnosticReporting,
+            "near-match rendering requires a mismatching candidate"
+        ),
+    };
+    RenderedPayload {
+        message,
+        guidance: vec![format!(
+            "{repair}{alignment} Expected shared runtime form: `{signature}`."
+        )],
+    }
+}
+
+fn conversion_type_text(
+    diagnostic: &DiagnosticView<'_>,
+    context: DiagnosticRenderContext<'_>,
+    type_id: TypeDisplayId,
+) -> String {
+    diagnostic
+        .types()
+        .display_for_render(type_id, context.string_table, context.path_table())
 }
 
 pub(crate) fn invalid_receiver_call_message(
@@ -665,6 +948,11 @@ pub(crate) fn invalid_receiver_call_message(
         InvalidReceiverCallReason::AmbiguousGenericBoundMethod => {
             format!(
                 "{method_text} is provided by more than one generic bound for {receiver_type_text}. Add a more specific bound or rename one of the trait requirements."
+            )
+        }
+        InvalidReceiverCallReason::CoreCastBoundIsNotCallable => {
+            format!(
+                "A core cast bound permits conversion, not a call to `{method_text}`. Use `cast` with a concrete receiving type, such as a typed local declaration."
             )
         }
     }
@@ -867,6 +1155,9 @@ pub(crate) fn invalid_field_access_message(
             // The optional field-name fallback is intentionally unused here: the access ended
             // at the dot, so there is no authored member name to echo back to the user.
             "Expected a field or method name after '.', but this access ends here.".to_owned()
+        }
+        InvalidFieldAccessReason::AmbiguousGenericBoundField => {
+            format!("More than one limit requires the field {field_text}. Keep one limit that specifies its type.")
         }
         InvalidFieldAccessReason::FieldNotMethod => {
             format!(

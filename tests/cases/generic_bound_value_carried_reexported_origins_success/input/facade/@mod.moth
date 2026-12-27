@@ -1,0 +1,11 @@
+$export @labels
+@provider make_label as make_card
+
+$export @labels
+@contract show as show_card
+
+$export @alternate
+@contract show as view_card
+
+$export @alternate
+@provider make_label as read_card

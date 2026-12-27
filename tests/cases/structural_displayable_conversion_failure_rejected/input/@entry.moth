@@ -1,0 +1,26 @@
+Label type Tag = (tag Tag, number U8)
+Box type Item = (item Item)
+
+to_string type Tag {
+    this Label of Tag -> String
+:
+    doubled = this.number + this.number
+    return [:number=[doubled]]
+}
+
+display type Item is CASTABLE_TO_STRING {
+    this Box of Item -> String
+:
+    return "uninvoked"
+}
+
+inspect type T is DISPLAYABLE {
+    candidate T -> I32
+:
+    return 42
+}
+
+NumberLabel as Label of Bool
+boxed Box of NumberLabel = Box(Label(true, 200))
+$runtime
+[:inspection=[inspect(boxed)]]

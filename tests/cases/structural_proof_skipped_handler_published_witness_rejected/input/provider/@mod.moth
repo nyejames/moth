@@ -1,0 +1,15 @@
+$export
+fast_generic type Item {
+    value Item -> I32
+:
+    $fast_math
+    doubled I32 = 1 + 1
+    return doubled
+}
+
+$export
+seed {
+    -> I32
+:
+    return fast_generic("publish this instance first")
+}

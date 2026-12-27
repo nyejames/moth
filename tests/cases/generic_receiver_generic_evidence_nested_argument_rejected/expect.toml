@@ -7,4 +7,17 @@ diagnostic_codes = ["MOTH-RULE-0057"]
 message_contains = [
     "Generic type 'Box' requires 'T' to satisfy trait 'DISPLAY_TEXT'",
     "Plain does not conform to that trait",
+    "Required member: 'display'.",
 ]
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0057"
+reason = "invalid_generic_instantiation.missing_nominal_trait_evidence"
+path = "input/@entry.moth"
+line = 7
+count = 1
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/provider/@mod.moth"
+line = 3

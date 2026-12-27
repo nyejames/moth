@@ -1,6 +1,6 @@
-A core cast trait connects a source type to one builtin target. Choose the
-infallible trait when every value of your type can convert. Choose the
-fallible trait when the conversion can reject a value.
+A core cast trait connects a source type to one builtin target. Use the
+infallible form for a conversion with no recoverable failure. Use the
+fallible form when the conversion can report an `Error` to its caller.
 
 ### Two targets for one type
 
@@ -66,16 +66,14 @@ Moth supplies the core trait names for generic limits and direct inputs.
 They cannot be declared, imported, exported, aliased or shadowed.
 Moth checks builtin pairs against its fixed conversion table. For a named
 Custom Type the exact runtime method supplies the conversion automatically.
-Each applied type is checked separately. Use `cast` in a generic body
-that requires a core conversion. A builtin conversion does not make a
-method named `to_string` available on every source. A user trait with
-that method name promises only the declared method.
-See @#conversion-conflicts
-(Conversion conflicts).
+Each applied type is checked separately. A core limit lets a generic body
+use `cast` to its concrete target, not call the method by name. An ordinary
+trait listing `to_string` promises only that method, not a conversion.
+See @#conversion-conflicts (Conversion conflicts).
 
-An infallible method must handle any operation that could let failure
-escape, including inferred failure. A fallible method reports a builtin
-`Error`. A custom error needs an explicit mapping to that type. The cast
-uses ordinary error handling. Only an ordinary fallible call takes the
-postfix propagation marker. Moth resolves cast evidence during type
-checking. These traits can't introduce new cast targets.
+An infallible method must discharge recoverable failure, including inferred
+failure. This isn't a `must NOT_FAIL` guarantee: an assertion can still trap.
+A fallible method reports a builtin `Error`. A custom error needs an explicit
+mapping to that type. The cast uses ordinary error handling. Only an ordinary
+fallible call takes the postfix propagation marker. Moth resolves cast
+evidence during type checking. These traits can't introduce new cast targets.

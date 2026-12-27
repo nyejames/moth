@@ -1051,6 +1051,74 @@ fn project_consumers_blocked_by_diagnosed_source_package_are_not_infrastructure_
 }
 
 #[test]
+fn dormant_imported_fast_guarantee_checks_only_live_typed_catch_boundaries() {
+    let provider = "\
+$export
+READER = {
+    read {This -> I32},
+}
+
+$export
+read_second type A, B is READER {
+    first A, second B -> I32
+:
+    return second.read()
+}
+";
+    for (guarantee, enclosing_constraint, addition, rejects) in [
+        ("must NOT_FAIL, ", false, "", false),
+        ("", false, "", true),
+        ("must NOT_FAIL, ", false, " + amount", true),
+        ("must NOT_FAIL, ", true, "", true),
+    ] {
+        let (outer_prefix, handler_prefix) = if enclosing_constraint {
+            ("    must NOT_USE_FAST_MATH\n", "")
+        } else {
+            ("", "        must NOT_USE_FAST_MATH\n")
+        };
+        let entry = format!(
+            "\
+@provider READER, read_second
+
+GATE = {{
+    capped {{must NOT_USE_FAST_MATH, {guarantee}This -> I32, Error!}},
+}}
+
+probe type T is READER, G is GATE {{
+    item T, gate G, amount I32 -> I32
+:
+{outer_prefix}    return gate.capped(){addition} catch {{
+{handler_prefix}        fallback = read_second(true, item)
+        then fallback
+    }}
+}}
+"
+        );
+        let result = compile_fixture_result(
+            &[("@entry.moth", &entry), ("provider/@mod.moth", provider)],
+            false,
+        );
+        if rejects {
+            let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+            let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+            let (report, diagnostic) = errors
+                .next()
+                .expect("the selected reader lacks a guarantee");
+            assert!(errors.next().is_none());
+            assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0096");
+            let witness = DiagnosticRenderContext::for_report(report)
+                .site_position(diagnostic.primary_site())
+                .expect("the diagnostic must retain the provider's call site");
+            assert_eq!(witness.path, PathBuf::from("provider/@mod.moth"));
+            assert!(witness.line.contains("second.read()"));
+        } else {
+            let frontend = successful_compilation_value(result);
+            assert!(frontend.project.generated.sidecars().next().is_none());
+        }
+    }
+}
+
+#[test]
 fn same_module_generated_sidecars_rebuild_const_templates_in_their_fresh_store() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let _temp = tempfile::tempdir().expect("should create temp dir");
@@ -1689,10 +1757,10 @@ fn published_runtime_demand(
 fn pruned_fallback_map_leaves_no_runtime_map_demand() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     // `1 + 2` cannot fail, so the catch fallback is unreachable and is removed before
-    // publication. Its map literal and `.length` must leave no map demand in the link facts.
+    // publication. Its map literal and `.length()` must leave no map demand in the link facts.
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
-            "value = 1 + 2 catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length\n}\n$runtime\n[: value=[value]]\n",
+            "value = 1 + 2 catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length()\n}\n$runtime\n[: value=[value]]\n",
         ),
     );
 
@@ -1720,7 +1788,7 @@ fn live_fallback_map_demand_is_visible_to_the_published_probe() {
     let frontend = super::super::create_project_modules_tests::successful_compilation_value(
         compile_single_page_project(
             "risky {value I32  -> I32, Error!:\n    return value\n}\n\n\
-         value = risky(1) catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length\n}\n\
+         value = risky(1) catch {\n    fallback_map = [1 -> 2]\n    then fallback_map.length()\n}\n\
          $runtime\n[: value=[value]]\n",
         ),
     );
@@ -2699,7 +2767,7 @@ combine type T is FIRST_TEXT and SECOND_TEXT {value T  -> String:
     .expect("should write two-bound generic provider");
     fs::write(
         source_root.join("impl.moth"),
-        r#"@provider LEFT_TEXT, RIGHT_TEXT, FIRST_TEXT, SECOND_TEXT
+        r#"@provider LEFT_TEXT, RIGHT_TEXT
 
 Label = (text String)
 Box type T = (value T)
@@ -2710,7 +2778,7 @@ left_text {this Label  -> String:
 right_text {this Label  -> String:
     return [:right=[this.text]]
 }
-Label must LEFT_TEXT, RIGHT_TEXT
+
 
 first_text type T is LEFT_TEXT {this Box of T  -> String:
     return this.value.left_text()
@@ -2718,7 +2786,7 @@ first_text type T is LEFT_TEXT {this Box of T  -> String:
 second_text type T is RIGHT_TEXT {this Box of T  -> String:
     return this.value.right_text()
 }
-Box must FIRST_TEXT, SECOND_TEXT
+
 "#,
     )
     .expect("should write requester-owned public generic declarations");
@@ -2729,7 +2797,7 @@ Box must FIRST_TEXT, SECOND_TEXT
     .expect("should write the API facade");
     fs::write(
         source_root.join("@entry.moth"),
-        r#"@provider LEFT_TEXT, RIGHT_TEXT, FIRST_TEXT, SECOND_TEXT, combine
+        r#"@provider combine
 @impl Label, Box
 
 result = combine(Box(Label("payload")))
@@ -2770,11 +2838,11 @@ $runtime
     };
     assert_eq!(base.defining_name(), "Box");
     for evidence in combine.identity.evidence() {
-        // Aligned generic conformance is declared on Box, not separately on Box of Label.
-        let CanonicalTypeIdentity::SourceNominal(target) = evidence.target_type_identity() else {
-            panic!("selected generic conformance must target the actual Box constructor");
-        };
-        assert_eq!(target, base);
+        assert_eq!(
+            evidence.target_type_identity(),
+            box_identity,
+            "each selection must retain the applied Box of Label, not its bare constructor"
+        );
     }
     assert_ne!(
         combine.identity.evidence()[0].trait_identity(),

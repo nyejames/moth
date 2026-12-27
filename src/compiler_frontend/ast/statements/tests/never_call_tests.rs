@@ -213,6 +213,13 @@ fn retained_receiver_never_call_cannot_be_a_multi_bind_value() {
         source,
         "a retained receiver Never call as a multi-bind right-hand side",
     );
+
+    let chain =
+        format!("{RETAINED_METHOD}run {{ :\n    count = 1\n    a, b = make(count).stop()\n}}\n");
+    assert_value_use(
+        &chain,
+        "a terminal Never method on a retained receiver chain",
+    );
 }
 
 fn assert_single_never_statement(source: &str, function: &str, context: &str) {

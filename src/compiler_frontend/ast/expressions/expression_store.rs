@@ -293,7 +293,8 @@ pub(crate) struct HandlingRecord {
 pub(crate) enum PlaceProjection<E = ExprId> {
     Field {
         field: StringId,
-        common_index: u32,
+        /// Absent only while validating a generic body against a declared field requirement.
+        common_index: Option<u32>,
         result_type: TypeId,
     },
     Index {
@@ -328,7 +329,8 @@ pub(crate) enum ExpressionOp<E = ExprId> {
     FieldAccess {
         base: E,
         field: StringId,
-        common_index: u32,
+        /// Absent only while validating a generic body against a declared field requirement.
+        common_index: Option<u32>,
     },
     NumericUnary {
         operand: E,

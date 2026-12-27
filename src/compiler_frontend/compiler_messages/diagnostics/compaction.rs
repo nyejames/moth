@@ -13,14 +13,10 @@ use super::extras::{
     ExtraDataDraft, ExtraDataKind, ExtraDataRef,
 };
 use super::foreign::{ForeignSiteDraft, ForeignSiteRecord, ForeignSlot, HOST_PATH_DISPLAY_FLAG};
-use super::labels::{
-    DraftLabel, DraftType, GenericSubstitutionRecord, LabelMessageCode, LabelWord,
-    SecondaryDiagnosticLabel,
-};
+use super::labels::{DraftLabel, DraftType, LabelWord, SecondaryDiagnosticLabel};
 use super::reasons::{CapacityResource, DiagnosticCapacityResource};
 use super::record::DiagnosticRecord;
 use super::store::{DiagnosticId, DiagnosticStore, PRIMARY_SELECTOR};
-use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::source::{
     FrozenIdentityContext, FrozenIdentityHandle, FrozenSitePathDisplay,
 };
@@ -85,8 +81,8 @@ fn assert_captured(draft: &DiagnosticDraft) {
         extra
             .substitutions
             .iter()
-            .all(|entry| matches!(entry.concrete, DraftType::Captured(_))),
-        "compaction needs `capture_types` to run first: a substitution still holds a raw type"
+            .all(|entry| matches!(entry.type_word, DraftType::Captured(_))),
+        "compaction needs `capture_types` to run first: a label list still holds a raw type"
     );
 }
 
@@ -253,13 +249,13 @@ fn same_context(
 
 impl DiagnosticStore {
     /// Appends the shared label payload; the primary and secondary words keep separate owners.
-    fn push_label_data_row(&mut self, label: &DraftLabel, substitution_base: u32) -> u32 {
+    fn push_label_data_row(&mut self, label: &DraftLabel, label_type_base: u32) -> u32 {
         if !label.message.carries_data() {
             return 0;
         }
         let mut row = label.data;
-        if label.message == LabelMessageCode::GENERIC_INSTANTIATION_SUBSTITUTIONS {
-            row[0] += substitution_base;
+        if label.message.carries_type_list() {
+            row[0] += label_type_base;
         }
         let index = u32::try_from(self.label_data.len())
             .expect("the label data limit keeps every index inside 24 bits");
@@ -280,38 +276,29 @@ impl DiagnosticStore {
             foreign_sites,
             local_span_ends: _,
             owner_handles: _owner_handles,
+            display_substitutions: _,
             substitutions,
             data,
         } = extra.map_or_else(DiagnosticExtraDraft::default, |boxed| *boxed);
 
-        let substitution_base = u32::try_from(self.substitutions.len())
-            .expect("the substitution limit keeps every index inside u32");
-        for entry in substitutions {
-            let DraftType::Captured(type_word) = entry.concrete else {
-                crate::compiler_bug!(
-                    CompilerStage::DiagnosticReporting,
-                    "`assert_captured` runs before the write phase"
-                )
-            };
-            self.substitutions.push(GenericSubstitutionRecord {
-                parameter: entry.parameter,
-                type_word,
-            });
-        }
+        let label_type_base = u32::try_from(self.substitutions.len())
+            .expect("the label type limit keeps every index inside u32");
+        self.substitutions
+            .extend(substitutions.into_iter().map(|entry| entry.compact()));
 
         let label_start = self.labels.len();
         let label_count = labels.len();
 
         let primary_label = match primary_label {
             Some(label) => {
-                let data_index = self.push_label_data_row(&label, substitution_base);
+                let data_index = self.push_label_data_row(&label, label_type_base);
                 LabelWord::pack(label.message, data_index)
             }
             None => LabelWord::NONE,
         };
 
         for label in labels {
-            let data_index = self.push_label_data_row(&label, substitution_base);
+            let data_index = self.push_label_data_row(&label, label_type_base);
             self.labels.push(SecondaryDiagnosticLabel::pack(
                 label.span,
                 label.message,

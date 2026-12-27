@@ -182,6 +182,30 @@ fn late_generated_duplicate_leaves_existing_owners_unchanged() {
     assert_eq!(store.sidecars().count(), sidecars_before);
     assert!(store.known_generated().summary(&existing).is_some());
     assert!(store.by_identity.len() == 1);
+
+    // Reuse the rejected identity against the same boundary. A partially published
+    // row would make this valid retry look like another duplicate.
+    store
+        .publish(GeneratedFunctionDelta::from_records(vec![
+            CompletedGeneratedFunction {
+                identity: late_duplicate.clone(),
+                summary: summary(),
+                sidecar: test_sidecar(late_duplicate.clone(), summary()),
+            },
+        ]))
+        .expect("an atomic failure leaves the identity available");
+    assert_eq!(
+        store.known_generated().summary(&late_duplicate),
+        Some(&summary())
+    );
+    assert_eq!(store.known_generated().summary(&existing), Some(&summary()));
+    assert_eq!(
+        store
+            .sidecars()
+            .filter(|item| item.identity == late_duplicate)
+            .count(),
+        1
+    );
 }
 
 #[test]

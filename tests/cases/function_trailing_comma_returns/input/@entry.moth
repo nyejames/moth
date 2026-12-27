@@ -53,7 +53,7 @@ sizes {
         I32
     ]
     -> I32:
-    return fixed.length() + mapped.length + wrapped.item.length()
+    return fixed.length() + mapped.length() + wrapped.item.length()
 }
 
 noop()

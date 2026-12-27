@@ -382,7 +382,7 @@ pub(crate) fn project_receiver_method_signatures(
 
         // WHY: a generic method's parameters are its own list rather than the nominal's, so its
         // bounds are projected from that list. The template is the one that classified the seed.
-        let generic_parameters = if seed.generic_template {
+        let generic_template = if seed.generic_template {
             let template = context
                 .generic_function_templates
                 .get(&entry.function_path)
@@ -393,7 +393,7 @@ pub(crate) fn project_receiver_method_signatures(
                         seed.origin
                     ))
                 })?;
-            project_exported_generic_parameter_surfaces(
+            let generic_parameters = project_exported_generic_parameter_surfaces(
                 Some(template.generic_parameter_list_id),
                 type_environment,
                 canonical_context.generic_parameter_origins(),
@@ -401,19 +401,24 @@ pub(crate) fn project_receiver_method_signatures(
                 &context.root_table.trait_source_facts,
                 context.public_source_trait_origins,
                 template.declaration_span,
-            )?
+            )?;
+            Some(PublicGenericTemplateDescriptor {
+                generic_parameters,
+                symbolic_guarantee_dependencies: template.symbolic_guarantee_dependencies.clone(),
+            })
         } else {
-            Vec::new()
+            None
         };
 
         if signatures
             .insert(
                 *method_index,
                 ProjectedReceiverMethodSignature {
+                    declaration_span: entry.declaration_span,
                     parameters,
                     return_contract,
                     default_provenance,
-                    generic_parameters,
+                    generic_template,
                     constraints: context
                         .root_table
                         .declared_constraints_for(&entry.function_path),
@@ -474,14 +479,12 @@ pub(super) fn receiver_method_semantics_from_seed(
         })?;
     Ok(PublicReceiverMethodSemantics {
         method_origin: seed.origin.clone(),
+        declaration_span: signature.declaration_span,
         evaluation: seed.evaluation,
-        category: if seed.generic_template {
-            PublicReceiverMethodCategory::GenericTemplate(PublicGenericTemplateDescriptor {
-                generic_parameters: signature.generic_parameters.clone(),
-            })
-        } else {
-            PublicReceiverMethodCategory::ConcreteLocal
-        },
+        category: signature.generic_template.clone().map_or(
+            PublicReceiverMethodCategory::ConcreteLocal,
+            PublicReceiverMethodCategory::GenericTemplate,
+        ),
         parameters: signature.parameters.clone(),
         return_contract: signature.return_contract.clone(),
         constraints: signature.constraints,

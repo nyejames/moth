@@ -14,4 +14,4 @@ run({:
     name ~= if model.count > 0 then model.title else copy model.title
     ~name.push('!')
 })
-io.line([:[table.length]])
+io.line([:[table.length()]])

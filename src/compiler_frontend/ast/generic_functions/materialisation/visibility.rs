@@ -13,7 +13,7 @@ use crate::compiler_frontend::headers::binding_environment::{
 };
 use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -94,6 +94,8 @@ pub(super) struct StableReceiverMethod {
     pub(super) signature: StableFunctionSignature,
     pub(super) summary: Option<PublicCallSummary>,
     pub(super) generic_parameters: Box<[StableGenericParameter]>,
+    /// Definition owner, independent of the local name's visibility site.
+    pub(super) declaration: Option<(SourceSpan, FrozenIdentityHandle)>,
     pub(super) span: Option<SourceSpan>,
 }
 impl StableFileVisibility {

@@ -1,0 +1,15 @@
+LENGTH_FIELD = {
+    length I32,
+}
+
+read_count type Item is LENGTH_FIELD {
+    item Item -> I32
+:
+    return item.length
+}
+
+scores [String -> I32] = ["Emmy" -> 7]
+count = read_count(scores)
+
+$runtime
+[:[count]]

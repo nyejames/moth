@@ -1,0 +1,26 @@
+SHOUTS = {
+    shout {This -> String},
+}
+
+Box type Item = (value Item)
+
+to_string type Item is SHOUTS {
+    this Box of Item -> String
+:
+    return this.value.shout()
+}
+
+try_to_string type Item {
+    this Box of Item -> String, Error!
+:
+    return! Error("unavailable")
+}
+
+$export
+wrap type Item {
+    value Item -> String
+:
+    hidden Box of Item = Box(value)
+    display String = cast hidden catch then "fallible"
+    return display
+}

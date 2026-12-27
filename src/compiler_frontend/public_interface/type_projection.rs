@@ -94,12 +94,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// projection owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProjectedReceiverMethodSignature {
+    pub(super) declaration_span: Option<SourceSpan>,
     pub(super) parameters: Vec<PublicParameterTypeSlot>,
     pub(super) return_contract: PublicCallableReturnContract,
     pub(super) default_provenance: SyntheticInterfaceProvenance,
-    /// The generic parameter surfaces (with bounds) of a generic-template method; empty for a
-    /// concrete-local method.
-    pub(super) generic_parameters: Vec<PublicGenericParameterSurface>,
+    pub(super) generic_template: Option<PublicGenericTemplateDescriptor>,
     pub(super) constraints: ConstraintSet,
 }
 
@@ -703,14 +702,9 @@ fn alias_aligned_generic_parameters(
 /// carries; a core trait ([`ResolvedTraitSourceFact::Core`]) resolves to its stable
 /// [`CanonicalCoreTraitIdentity`]. A local source trait whose canonical path has no retained
 /// public source-trait origin is an `InfrastructureFailure`.
-/// WHY: this is the single source/core mapping owner shared by generic-bound projection,
-/// direct public trait incompatibility projection and evidence projection, so every path
-/// resolves a retained trait source fact to the same canonical identity through one
-/// implementation. Extracting it keeps the source/core classification logic in the type
-/// projection owner rather than duplicating it. An imported trait's canonical path is
-/// synthesised in the consumer and never enters the header-derived index, so its origin is
-/// carried by the fact.
-pub(super) fn project_trait_source_fact_to_canonical_identity(
+/// An imported trait's canonical path is synthesised in the consumer and never enters the
+/// header-derived index, so its origin is carried by the fact.
+fn project_trait_source_fact_to_canonical_identity(
     source_fact: &ResolvedTraitSourceFact,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
 ) -> Result<CanonicalTraitIdentity, InfrastructureFailure> {
@@ -878,7 +872,7 @@ pub(super) fn project_free_function_semantics(
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
     string_table: &StringTable,
     folded_value_context: &FoldedValueJoinContext<'_>,
-    diagnostic_span: Option<SourceSpan>,
+    template: Option<&GenericFunctionTemplate>,
 ) -> Result<PublicFunctionSemantics, PublicInterfaceDraftBuildFailure> {
     let expected_origin = GenericDeclarationOrigin::free_function(function_origin.clone())?;
 
@@ -889,7 +883,7 @@ pub(super) fn project_free_function_semantics(
         &expected_origin,
         trait_source_facts,
         public_source_trait_origins,
-        diagnostic_span,
+        template.and_then(|template| template.declaration_span),
     )?;
 
     let parameters = project_parameter_slots(
@@ -906,8 +900,15 @@ pub(super) fn project_free_function_semantics(
     let category = if generic_parameters.is_empty() {
         PublicFunctionCategory::ConcreteLocal
     } else {
+        let template = template.ok_or_else(|| {
+            InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A public generic free function has no resolved template",
+            )
+        })?;
         PublicFunctionCategory::GenericTemplate(PublicGenericTemplateDescriptor {
             generic_parameters,
+            symbolic_guarantee_dependencies: template.symbolic_guarantee_dependencies.clone(),
         })
     };
 

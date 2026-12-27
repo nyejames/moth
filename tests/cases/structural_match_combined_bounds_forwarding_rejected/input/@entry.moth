@@ -1,0 +1,15 @@
+BASIC_LABEL = { title {This -> String} }
+COMPLETE_LABEL = {
+    title {This -> String},
+    category {This -> String},
+}
+
+compose type Item is COMPLETE_LABEL {item Item -> String:
+    return [:[item.title()] ([item.category()])]
+}
+
+CATEGORIZED = { category {This -> String} }
+
+unused type Item is BASIC_LABEL and CATEGORIZED {item Item -> String:
+    return compose(item)
+}

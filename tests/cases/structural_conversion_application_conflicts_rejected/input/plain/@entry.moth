@@ -1,0 +1,3 @@
+@model/typing make_box
+
+unused = make_box("bare")

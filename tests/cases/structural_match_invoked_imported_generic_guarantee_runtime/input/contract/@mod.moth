@@ -1,0 +1,9 @@
+$export
+READS = {
+    read {must NOT_FAIL, This -> I32},
+}
+
+$export
+inspect type Item is READS {item Item -> I32:
+    return item.read()
+}

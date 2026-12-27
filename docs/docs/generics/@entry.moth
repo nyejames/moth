@@ -40,6 +40,9 @@ listed = sync_navigation(sidebar_id)!
     function gets its own parameter. Calls infer the type from arguments
     and context. Give a constructor a receiving type such as `Box of String`.
 
+    This guide uses the accepted reusable declaration syntax. See the
+    @../traits/#alpha-structural-example (Alpha structural matching example)
+    for declaration-local syntax.
 ]
 
 [section:

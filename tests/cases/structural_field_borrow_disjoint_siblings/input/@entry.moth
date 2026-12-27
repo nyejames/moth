@@ -1,0 +1,43 @@
+Counter = (total I32)
+Pair = (left Counter, right Counter)
+
+HAS_RIGHT = {
+    right Counter,
+}
+
+right_view type T is HAS_RIGHT {
+    pair T -> Counter
+:
+    return pair.right
+}
+
+direct_right_view {
+    pair Pair -> Counter
+:
+    return pair.right
+}
+
+through_limit {
+    -> String
+:
+    pair ~= Pair(Counter(1), Counter(2))
+    view = right_view(pair)
+    ~pair.left.total = 9
+    snapshot = view.total
+    ~pair.right = Counter(12)
+    return [:[pair.left.total]/[snapshot]/[pair.right.total]]
+}
+
+through_concrete {
+    -> String
+:
+    pair ~= Pair(Counter(3), Counter(4))
+    view = direct_right_view(pair)
+    ~pair.left.total = 7
+    snapshot = view.total
+    ~pair.right = Counter(11)
+    return [:[pair.left.total]/[snapshot]/[pair.right.total]]
+}
+
+$runtime
+[:[through_limit()]; [through_concrete()]]

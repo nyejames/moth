@@ -449,7 +449,6 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                 }),
             },
         ],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -591,7 +590,6 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                 }),
             },
         ],
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
@@ -622,7 +620,6 @@ fn package_export_join_rejects_export_without_public_declaration() {
         export_diagnostic_provenance: Vec::new(),
         binding_exports: Vec::new(),
         declarations: Vec::new(),
-        reusable_evidence: Vec::new(),
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };

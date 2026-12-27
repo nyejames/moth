@@ -6,8 +6,8 @@
 use super::reasons::*;
 
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::{
-    InvalidCallShapeCode, InvalidCollectionTypeCode, InvalidMapTypeCode, InvalidMultiBindCode,
-    InvalidReturnShapeCode,
+    ConversionAttempt, ConversionConflictCode, InvalidCallShapeCode, InvalidCollectionTypeCode,
+    InvalidMapTypeCode, InvalidMultiBindCode, InvalidReturnShapeCode, UnavailableConversionCode,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow::{
     InvalidFallibleHandlingCode, InvalidLoopHeaderCode,
@@ -52,6 +52,12 @@ pub(crate) trait OptionalStableReasonKey {
 impl<T: StableReasonKey> OptionalStableReasonKey for T {
     fn optional_stable_reason_key(&self) -> Option<&'static str> {
         Some(StableReasonKey::stable_reason_key(self))
+    }
+}
+
+impl StableReasonKey for ConversionAttempt {
+    fn stable_reason_key(&self) -> &'static str {
+        self.reason.stable_reason_key()
     }
 }
 
@@ -118,8 +124,6 @@ define_stable_reason_keys! {
         &InvalidConfigCode::DuplicateKey => "invalid_config.duplicate_key",
         &InvalidConfigCode::FunctionUnsupported => "invalid_config.function_unsupported",
         &InvalidConfigCode::TraitDeclarationUnsupported => "invalid_config.trait_declaration_unsupported",
-        &InvalidConfigCode::TraitConformanceUnsupported => "invalid_config.trait_conformance_unsupported",
-        &InvalidConfigCode::TraitIncompatibilityUnsupported => "invalid_config.trait_incompatibility_unsupported",
         &InvalidConfigCode::NamedTypeUnsupported => "invalid_config.named_type_unsupported",
         &InvalidConfigCode::MutableBindingUnsupported => "invalid_config.mutable_binding_unsupported",
         &InvalidConfigCode::PlainBindingUnsupported => "invalid_config.plain_binding_unsupported",
@@ -388,6 +392,7 @@ define_stable_reason_keys! {
     &InvalidTypeAnnotationCode::NoneNotAllowed => "invalid_type_annotation.none_not_allowed",
     &InvalidTypeAnnotationCode::ReservedTraitKeyword => "invalid_type_annotation.reserved_trait_keyword",
     &InvalidTypeAnnotationCode::TraitThisMustBeDirect => "invalid_type_annotation.trait_this_must_be_direct",
+    &InvalidTypeAnnotationCode::TraitThisInField => "invalid_type_annotation.trait_this_in_field",
     &InvalidTypeAnnotationCode::AsNotValidHere => "invalid_type_annotation.as_not_valid_here",
     &InvalidTypeAnnotationCode::UnexpectedColon => "invalid_type_annotation.unexpected_colon",
     &InvalidTypeAnnotationCode::InvalidTokenAfterName => "invalid_type_annotation.invalid_token_after_name",
@@ -607,6 +612,8 @@ define_stable_reason_keys! {
     &InvalidSignatureMemberReason::TraitMutableThisOnlyFirstParameter => "invalid_signature_member.trait_mutable_this_only_first_parameter",
     &InvalidSignatureMemberReason::TraitBareThisOnlyReceiver => "invalid_signature_member.trait_bare_this_only_receiver",
     &InvalidSignatureMemberReason::TraitRequirementDefaultValue => "invalid_signature_member.trait_requirement_default_value",
+    &InvalidSignatureMemberReason::TraitFieldDefaultValue => "invalid_signature_member.trait_field_default_value",
+    &InvalidSignatureMemberReason::TraitFieldAccessMarker => "invalid_signature_member.trait_field_access_marker",
     &InvalidSignatureMemberReason::GenericDefaultValue => "invalid_signature_member.generic_default_value",
     &InvalidSignatureMemberReason::MissingDefaultValue => "invalid_signature_member.missing_default_value",
     &InvalidSignatureMemberReason::ExpectedParameter => "invalid_signature_member.expected_parameter",
@@ -762,10 +769,9 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::GenericParameterNameCollision => "invalid_declaration.generic_parameter_name_collision",
         &InvalidDeclarationCode::ReservedGenericParameterName => "invalid_declaration.reserved_generic_parameter_name",
         &InvalidDeclarationCode::GenericTraitsUnsupported => "invalid_declaration.generic_traits_unsupported",
-        &InvalidDeclarationCode::TraitConformanceMissingTrait => "invalid_declaration.trait_conformance_missing_trait",
-        &InvalidDeclarationCode::TraitConformanceSemicolon => "invalid_declaration.trait_conformance_semicolon",
-        &InvalidDeclarationCode::TraitIncompatibilityMissingTrait => "invalid_declaration.trait_incompatibility_missing_trait",
-        &InvalidDeclarationCode::TraitIncompatibilitySemicolon => "invalid_declaration.trait_incompatibility_semicolon",
+        &InvalidDeclarationCode::EmptyTraitDeclaration => "invalid_declaration.empty_trait_declaration",
+        &InvalidDeclarationCode::RemovedTraitClaim => "invalid_declaration.removed_trait_claim",
+        &InvalidDeclarationCode::RemovedTraitExclusion => "invalid_declaration.removed_trait_exclusion",
         &InvalidDeclarationCode::MissingInitializerExpression => "invalid_declaration.missing_initializer_expression",
         &InvalidDeclarationCode::ConstFunctionCannotBeGeneric => "invalid_declaration.const_function_cannot_be_generic",
         &InvalidDeclarationCode::ConstFunctionUnsupportedParameter => "invalid_declaration.const_function_unsupported_parameter",
@@ -773,27 +779,18 @@ define_stable_reason_keys! {
         &InvalidDeclarationCode::ConstFunctionCannotReturnNever => "invalid_declaration.const_function_cannot_return_never",
     },
 
-    InvalidTraitIncompatibilityReason => {
-    &InvalidTraitIncompatibilityReason::SelfIncompatible => "invalid_trait_incompatibility.self_incompatible",
-    &InvalidTraitIncompatibilityReason::UnknownTrait => "invalid_trait_incompatibility.unknown_trait",
-    &InvalidTraitIncompatibilityReason::DuplicateRelation => "invalid_trait_incompatibility.duplicate_relation",
-    &InvalidTraitIncompatibilityReason::PrivateTraitSurfaceLeak => "invalid_trait_incompatibility.private_trait_surface_leak",
-    },
+
 
     InvalidTraitConformanceReason => {
         @delegate(reason => InvalidTraitConformanceCode::of(reason).stable_reason_key());
     },
 
     InvalidTraitConformanceCode => {
-        &InvalidTraitConformanceCode::AliasTarget => "invalid_trait_conformance.alias_target",
-        &InvalidTraitConformanceCode::NonCanonicalTarget => "invalid_trait_conformance.non_canonical_target",
-        &InvalidTraitConformanceCode::NonlocalSourceTarget => "invalid_trait_conformance.nonlocal_source_target",
-        &InvalidTraitConformanceCode::BuiltinTarget => "invalid_trait_conformance.builtin_target",
-        &InvalidTraitConformanceCode::ExternalOpaqueTarget => "invalid_trait_conformance.external_opaque_target",
-        &InvalidTraitConformanceCode::DuplicateCanonicalEvidence => "invalid_trait_conformance.duplicate_canonical_evidence",
-        &InvalidTraitConformanceCode::BuiltinEvidenceOverride => "invalid_trait_conformance.builtin_evidence_override",
-        &InvalidTraitConformanceCode::IncompatibleTraitEvidence => "invalid_trait_conformance.incompatible_trait_evidence",
+
         &InvalidTraitConformanceCode::MissingMethod => "invalid_trait_conformance.missing_method",
+        &InvalidTraitConformanceCode::MethodInsteadOfField => "invalid_trait_conformance.method_instead_of_field",
+        &InvalidTraitConformanceCode::FieldInsteadOfMethod => "invalid_trait_conformance.field_instead_of_method",
+        &InvalidTraitConformanceCode::FieldTypeMismatch => "invalid_trait_conformance.field_type_mismatch",
         &InvalidTraitConformanceCode::ReceiverMutabilityMismatch => "invalid_trait_conformance.receiver_mutability_mismatch",
         &InvalidTraitConformanceCode::ParameterCountMismatch => "invalid_trait_conformance.parameter_count_mismatch",
         &InvalidTraitConformanceCode::ParameterModeMismatch => "invalid_trait_conformance.parameter_mode_mismatch",
@@ -814,7 +811,7 @@ define_stable_reason_keys! {
     &InvalidAssignmentTargetReason::UnavailableInCatchRecovery => "invalid_assignment_target.unavailable_in_catch_recovery",
     &InvalidAssignmentTargetReason::CollectionGetTargetNotWritable => "invalid_assignment_target.collection_get_target_not_writable",
     &InvalidAssignmentTargetReason::MapGetTargetNotWritable => "invalid_assignment_target.map_get_target_not_writable",
-    &InvalidAssignmentTargetReason::ReadOnlyMapProperty => "invalid_assignment_target.read_only_map_property",
+
     &InvalidAssignmentTargetReason::ExpectedAssignmentOperator => "invalid_assignment_target.expected_assignment_operator",
     &InvalidAssignmentTargetReason::MissingWritePrefix { .. } => "invalid_assignment_target.missing_write_prefix",
     &InvalidAssignmentTargetReason::MutableMarkerRequiresExistingPlace => "invalid_assignment_target.mutable_marker_requires_existing_place",
@@ -857,7 +854,7 @@ define_stable_reason_keys! {
     &InvalidBuiltinCallReason::MissingArgument => "invalid_builtin_call.missing_argument",
     &InvalidBuiltinCallReason::TooManyArguments => "invalid_builtin_call.too_many_arguments",
     &InvalidBuiltinCallReason::ExpressionPositionNotAllowed => "invalid_builtin_call.expression_position_not_allowed",
-    &InvalidBuiltinCallReason::MapLengthIsProperty => "invalid_builtin_call.map_length_is_property",
+
     &InvalidBuiltinCallReason::ScalarTypeCalledAsFunction => "invalid_builtin_call.scalar_type_called_as_function",
     },
 
@@ -871,10 +868,26 @@ define_stable_reason_keys! {
     &InvalidCastReason::TargetArityMismatch => "invalid_cast.target_arity_mismatch",
     &InvalidCastReason::CastPropagationRemoved => "invalid_cast.cast_propagation_removed",
     &InvalidCastReason::NoEvidence => "invalid_cast.no_evidence",
+    &InvalidCastReason::BuiltinOnlyTarget => "invalid_cast.builtin_only_target",
     &InvalidCastReason::BuiltinEvidenceNotConstFoldable => "invalid_cast.builtin_evidence_not_const_foldable",
     &InvalidCastReason::UserDefinedEvidenceNotConstFoldable => "invalid_cast.user_defined_evidence_not_const_foldable",
     &InvalidCastReason::GenericBoundEvidenceNotConstFoldable => "invalid_cast.generic_bound_evidence_not_const_foldable",
     &InvalidCastReason::BuiltinCastFailedInConst => "invalid_cast.builtin_cast_failed_in_const",
+    },
+
+    ConversionConflictCode => {
+    &ConversionConflictCode::Declaration => "conversion_conflict.declaration",
+    &ConversionConflictCode::Application => "conversion_conflict.application",
+    },
+
+    UnavailableConversionCode => {
+    &UnavailableConversionCode::Missing => "unavailable_conversion.missing",
+    &UnavailableConversionCode::Access => "unavailable_conversion.access",
+    &UnavailableConversionCode::Constant => "unavailable_conversion.constant",
+    &UnavailableConversionCode::Parameters => "unavailable_conversion.parameters",
+    &UnavailableConversionCode::Returns => "unavailable_conversion.returns",
+    &UnavailableConversionCode::ErrorType => "unavailable_conversion.error_type",
+    &UnavailableConversionCode::Opposite => "unavailable_conversion.opposite",
     },
 
     InvalidReceiverCallReason => {
@@ -888,6 +901,7 @@ define_stable_reason_keys! {
     &InvalidReceiverCallReason::UnneededMutableAccessMarker => "invalid_receiver_call.unneeded_mutable_access_marker",
     &InvalidReceiverCallReason::MutableMarkerOnNonReceiverCall => "invalid_receiver_call.mutable_marker_on_non_receiver_call",
     &InvalidReceiverCallReason::AmbiguousGenericBoundMethod => "invalid_receiver_call.ambiguous_generic_bound_method",
+    &InvalidReceiverCallReason::CoreCastBoundIsNotCallable => "invalid_receiver_call.core_cast_bound_is_not_callable",
     },
 
     InvalidCopyTargetReason => {
@@ -906,6 +920,7 @@ define_stable_reason_keys! {
     &InvalidFieldAccessReason::ChoicePayloadProjection => "invalid_field_access.choice_payload_projection",
     &InvalidFieldAccessReason::UnknownExternalMember => "invalid_field_access.unknown_external_member",
     &InvalidFieldAccessReason::UnknownMember => "invalid_field_access.unknown_member",
+    &InvalidFieldAccessReason::AmbiguousGenericBoundField => "invalid_field_access.ambiguous_generic_bound_field",
     },
 
     InvalidMatchPatternReason => {
@@ -1285,6 +1300,7 @@ define_stable_reason_keys! {
         &InvalidConstraintUseReason::NameUsedAsTrait => "invalid_constraint_use.name_used_as_trait",
         &InvalidConstraintUseReason::AfterRequirement => "invalid_constraint_use.after_requirement",
         &InvalidConstraintUseReason::TraitWithoutRequirement => "invalid_constraint_use.trait_without_requirement",
+        &InvalidConstraintUseReason::TraitField => "invalid_constraint_use.trait_field",
     },
 
     InvalidDocumentationReason => {

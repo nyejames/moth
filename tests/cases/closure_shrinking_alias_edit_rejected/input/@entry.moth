@@ -14,4 +14,4 @@ run({:
     holder ~= Holder(model.title)
     removed = ~holder.title.remove(0) catch then 'z'
 })
-io.line([:[table.length]])
+io.line([:[table.length()]])

@@ -4,7 +4,9 @@
 //! WHY: Stage 0 discovery and header preparation need the same clause-owned semantic
 //!      facts; neither stage should expand a clause into provider bindings.
 
-use super::top_level_classifier::classify_symbol_statement_start_at_scanned;
+use super::top_level_classifier::{
+    classify_symbol_statement_start_at_scanned, removed_trait_relation_diagnostic,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -330,6 +332,15 @@ pub(crate) fn parse_dependency_clause_scanned(
                 Some(path_span),
             ));
         };
+        if selection_continuation_comma.is_some()
+            && (selection_token.tag == TokenTag::SYMBOL
+                || selection_token.tag.is_builtin_scalar_type_name())
+            && let Some(diagnostic) = removed_trait_relation_diagnostic(
+                tokens.cursor_at(checked_next_clause_index(index)?)?,
+            )
+        {
+            return Err(diagnostic.into());
+        }
         let Some(source_name) = selection_token
             .symbol
             .filter(|_| selection_token.tag == TokenTag::SYMBOL)
@@ -433,13 +444,13 @@ pub(crate) fn parse_dependency_clause_scanned(
             }
             Some(TokenTag::NEWLINE) | Some(TokenTag::END) | Some(TokenTag::EOF) | None => break,
             _ => {
-                if let Some(comma_span) = &selection_continuation_comma
+                if let Some(comma_span) = selection_continuation_comma
                     && classify_symbol_statement_start_at_scanned(tokens, index)
                         .starts_statement_after_dependency_selection()
                 {
                     return Err(continuation_entered_statement_error(
                         source_span,
-                        *comma_span,
+                        comma_span,
                     ));
                 }
                 let Some(unexpected) = tokens.get(index) else {
