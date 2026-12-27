@@ -107,6 +107,7 @@ pub(crate) fn append_payload_graph<'p>(
         }),
     )))?;
     let dynamic = || OwnedRuntimeTemplateNode::Sequence {
+        escape_html: false,
         children: vec![OwnedRuntimeTemplateNode::DynamicExpression {
             expression: original.id(),
             span: None,

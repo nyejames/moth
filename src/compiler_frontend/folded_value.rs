@@ -108,10 +108,10 @@ pub(crate) struct PublicFoldedField {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OwnedFoldedStringPiece {
     Text(String),
-    Resource(StableResourceOriginId),
-    SiteRoot,
+    Resource(StableResourceOriginId, u32),
+    SiteRoot(u32),
     /// The canonical target of a generated output, such as `/blog::hello`.
-    GeneratedLink(String),
+    GeneratedLink(String, u32),
 }
 
 /// One owned folded string.
@@ -142,9 +142,9 @@ impl OwnedFoldedString {
                 for piece in pieces {
                     match piece {
                         OwnedFoldedStringPiece::Text(part) => text.push_str(&part),
-                        OwnedFoldedStringPiece::Resource(_)
-                        | OwnedFoldedStringPiece::SiteRoot
-                        | OwnedFoldedStringPiece::GeneratedLink(_) => {
+                        OwnedFoldedStringPiece::Resource(..)
+                        | OwnedFoldedStringPiece::SiteRoot(_)
+                        | OwnedFoldedStringPiece::GeneratedLink(..) => {
                             return None;
                         }
                     }
@@ -193,12 +193,16 @@ fn owned_folded_string_from_pieces(
             ConstStringPiece::Text(text) => {
                 OwnedFoldedStringPiece::Text(string_table.resolve(*text).to_owned())
             }
-            ConstStringPiece::Resource(resource) => {
-                OwnedFoldedStringPiece::Resource(resources.try_origin(*resource)?.origin.clone())
-            }
-            ConstStringPiece::SiteRoot => OwnedFoldedStringPiece::SiteRoot,
-            ConstStringPiece::GeneratedLink(target) => {
-                OwnedFoldedStringPiece::GeneratedLink(string_table.resolve(*target).to_owned())
+            ConstStringPiece::Resource(resource, depth) => OwnedFoldedStringPiece::Resource(
+                resources.try_origin(*resource)?.origin.clone(),
+                *depth,
+            ),
+            ConstStringPiece::SiteRoot(depth) => OwnedFoldedStringPiece::SiteRoot(*depth),
+            ConstStringPiece::GeneratedLink(target, depth) => {
+                OwnedFoldedStringPiece::GeneratedLink(
+                    string_table.resolve(*target).to_owned(),
+                    *depth,
+                )
             }
         };
         public_pieces.push(public_piece);
@@ -1091,8 +1095,13 @@ impl TemplateExport<'_, '_, '_> {
                 inline: *inline,
                 body: self.pieces(body)?,
             },
-            TemplatePiece::Group { output, body } => TemplatePiece::Group {
+            TemplatePiece::Group {
+                output,
+                escape_html,
+                body,
+            } => TemplatePiece::Group {
                 output: output.try_map(|type_id| self.type_identity(*type_id))?,
+                escape_html: *escape_html,
                 body: self.pieces(body)?,
             },
             TemplatePiece::SlotLoop {

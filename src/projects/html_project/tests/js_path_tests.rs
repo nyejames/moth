@@ -237,7 +237,7 @@ fn render_entry_fragments_renders_resource_piece_at_builder_boundary() {
         span: None,
         value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text(String::from("before")),
-            OwnedFoldedStringPiece::Resource(origin),
+            OwnedFoldedStringPiece::Resource(origin, 0),
             OwnedFoldedStringPiece::Text(String::from("after")),
         ])),
     }];
@@ -260,7 +260,7 @@ fn render_entry_fragments_renders_site_root_piece_at_builder_boundary() {
         span: None,
         value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text(String::from("before")),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::SiteRoot(0),
             OwnedFoldedStringPiece::Text(String::from("after")),
         ])),
     }];

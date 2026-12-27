@@ -2510,6 +2510,67 @@ fn validator_rejects_string_append_with_non_text_left_operand() {
     );
 }
 
+#[test]
+fn validator_rejects_non_string_escape_html_operand_or_result() {
+    for (operand_is_string, result_is_string) in [(false, true), (true, false)] {
+        let (string_table, mut module, type_environment) = minimal_lowered_hir_module();
+        let entry = start_entry_block_index(&module);
+        let region = module.blocks[entry].region;
+        let string_type = type_environment.builtins().string;
+        let int_type = builtin_type_ids::fixed_scalar(FixedScalar::I32);
+        let operand = if operand_is_string {
+            let text = append_hir_expression(
+                &mut module,
+                HirExpressionKind::StringLiteral("<".to_owned()),
+                string_type,
+                region,
+                ValueKind::Const,
+            );
+            module.side_table.map_value(None, text);
+            text
+        } else {
+            int_expression(7, int_type, region, &None, &mut module)
+        };
+        let result_type = if result_is_string {
+            string_type
+        } else {
+            int_type
+        };
+        let escaped = append_hir_expression(
+            &mut module,
+            HirExpressionKind::UnaryOp {
+                op: HirUnaryOp::EscapeHtml,
+                operand,
+            },
+            result_type,
+            region,
+            ValueKind::RValue,
+        );
+        module.side_table.map_value(None, escaped);
+        let statement = HirStatement {
+            id: HirNodeId(9016),
+            kind: HirStatementKind::Expr(escaped),
+            span: None,
+        };
+        module.side_table.map_statement(None, &statement);
+        module.blocks[entry].statements.push(statement);
+
+        let error = validate_module_for_tests(
+            &module,
+            &string_table,
+            &type_environment,
+            &ExternalPackageRegistry::new(),
+        )
+        .expect_err("EscapeHtml must reject a non-String operand or result");
+        assert_eq!(error.kind, InfrastructureFailureKind::HirTransformation);
+        assert!(
+            error
+                .message
+                .contains("EscapeHtml requires a String operand and result")
+        );
+    }
+}
+
 fn inject_float_statement(
     module: &mut HirModule,
     span: &Option<SourceSpan>,

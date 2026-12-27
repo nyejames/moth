@@ -116,7 +116,7 @@ fn boracle_source_service_accepts_stage0_resource_structural_strings() {
                 .string_pieces(*pieces)
                 .iter()
                 .find_map(|piece| match piece {
-                    ConstStringPiece::Resource(resource_id) => Some(*resource_id),
+                    ConstStringPiece::Resource(resource_id, _) => Some(*resource_id),
                     _ => None,
                 })
         });

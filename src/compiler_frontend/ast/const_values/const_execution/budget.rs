@@ -1037,10 +1037,10 @@ pub(super) fn string_bytes(string: &ConstStringValue, string_table: &StringTable
         ConstStringValue::Pieces(pieces) => pieces
             .iter()
             .map(|piece| match piece {
-                ConstStringPiece::Text(text) | ConstStringPiece::GeneratedLink(text) => {
+                ConstStringPiece::Text(text) | ConstStringPiece::GeneratedLink(text, _) => {
                     string_table.resolve(*text).len()
                 }
-                ConstStringPiece::Resource(_) | ConstStringPiece::SiteRoot => 0,
+                ConstStringPiece::Resource(..) | ConstStringPiece::SiteRoot(_) => 0,
             })
             .sum(),
     }

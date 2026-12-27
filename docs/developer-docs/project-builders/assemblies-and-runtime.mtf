@@ -63,6 +63,11 @@ templates use their normal const/runtime semantics. A folded value may still
 contain structural resource or site-root pieces whose final characters depend
 on output placement. Inspect `StructuralText::pieces` before treating a value
 as plain text. Only `TextPiece::Text` contains finished characters.
+Resource, site-root and generated-link pieces carry an escape depth. Resolve
+the URL in the consuming output's context, then call
+`TextPiece::append_placed_url(&mut output, url, depth)` with the depth from
+that occurrence. This applies `$escape_html` once per level. A depth of zero
+leaves the URL unchanged.
 
 ### Read a static catalogue
 
@@ -181,7 +186,7 @@ or emitted. The build system deduplicates compatible resource origins and
 rejects conflicting output owners. Runtime assets, source resources and builder
 artefacts use the same ownership rules.
 
-For a `TextPiece::Resource(origin)`, call
+For a `TextPiece::Resource(origin, depth)`, call
 `artifacts.add_resource("assets/badge.svg", origin)?` to choose a destination.
 Use the origin from the current project, not a reconstructed source path.
 Repeating the same origin at the same destination reserves one file. Another

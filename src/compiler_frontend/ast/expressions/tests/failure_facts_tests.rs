@@ -2016,6 +2016,7 @@ fn collection_loop_template_handoff(
                 step,
             },
             body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+                escape_html: false,
                 children: Vec::new(),
                 span: None,
             }),

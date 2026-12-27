@@ -8,7 +8,7 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 use crate::compiler_frontend::ast::templates::styles::code::{
     CodeLanguage, code_formatter, highlight_code_html,
 };
-use crate::compiler_frontend::ast::templates::styles::escape_html::escape_html_formatter;
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_escaped_html_text;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -944,28 +944,9 @@ fn highlighted_output_preserves_every_source_byte_exactly_once() {
 }
 
 #[test]
-fn escape_html_formatter_covers_all_special_chars_and_unicode() {
-    let mut string_table = StringTable::new();
-    let formatter = escape_html_formatter();
-
-    let id = string_table.intern("<tag>&\"quoted\" 'single' héllo π");
-    let input = FormatterInput {
-        pieces: vec![FormatterInputPiece::Text(FormatterTextPiece {
-            text: id,
-            span: None,
-        })],
-    };
-
-    let mut diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
-    let output = formatter
-        .formatter
-        .format(input, &mut diagnostic_strings)
-        .expect("escape formatter should succeed");
-    let content = match &output.output.pieces[0] {
-        FormatterOutputPiece::Text(text) => text,
-        _ => panic!("Expected text output"),
-    };
-
+fn escape_html_covers_all_special_chars_and_unicode() {
+    let mut content = String::new();
+    push_escaped_html_text(&mut content, "<tag>&\"quoted\" 'single' héllo π");
     assert_eq!(
         content,
         "&lt;tag&gt;&amp;&quot;quoted&quot; &#39;single&#39; héllo π"

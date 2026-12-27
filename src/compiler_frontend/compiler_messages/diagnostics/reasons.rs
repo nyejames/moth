@@ -346,6 +346,7 @@ pub enum UnsupportedBackendFeatureReason {
     CustomTypeCopy,
     CustomTypeEquality,
     ReverseTextIteration,
+    RuntimeHtmlEscaping,
 }
 
 impl UnsupportedBackendFeatureReason {
@@ -384,6 +385,7 @@ impl UnsupportedBackendFeatureReason {
             Self::CustomTypeCopy => "copying Custom Type values",
             Self::CustomTypeEquality => "comparing Custom Type values for equality",
             Self::ReverseTextIteration => "reverse text iteration",
+            Self::RuntimeHtmlEscaping => "runtime `$escape_html`",
         }
     }
 }

@@ -12,6 +12,7 @@
 //! union.
 
 use crate::backends::structural_string::StructuralStringUrlMap;
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_html_text_at_depth;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
@@ -60,14 +61,17 @@ impl<'a> StructuralUrlRenderer<'a> {
                 for piece in pieces {
                     match piece {
                         OwnedFoldedStringPiece::Text(text) => rendered.push_str(text),
-                        OwnedFoldedStringPiece::Resource(origin) => {
-                            rendered.push_str(&self.render_resource_origin(origin)?)
+                        OwnedFoldedStringPiece::Resource(origin, depth) => {
+                            let url = self.render_resource_origin(origin)?;
+                            push_html_text_at_depth(&mut rendered, &url, *depth);
                         }
-                        OwnedFoldedStringPiece::SiteRoot => {
-                            rendered.push_str(&origin_root_url(self.site_origin))
+                        OwnedFoldedStringPiece::SiteRoot(depth) => {
+                            let url = origin_root_url(self.site_origin);
+                            push_html_text_at_depth(&mut rendered, &url, *depth);
                         }
-                        OwnedFoldedStringPiece::GeneratedLink(target) => {
-                            rendered.push_str(&self.render_generated_link(target)?)
+                        OwnedFoldedStringPiece::GeneratedLink(target, depth) => {
+                            let url = self.render_generated_link(target)?;
+                            push_html_text_at_depth(&mut rendered, &url, *depth);
                         }
                     }
                 }
@@ -90,9 +94,10 @@ impl<'a> StructuralUrlRenderer<'a> {
     ) -> Result<Arc<StructuralStringUrlMap>, InfrastructureFailure> {
         let mut resource_urls = HashMap::with_capacity(reachability.reachable_resource_uses.len());
         for resource_use in &reachability.reachable_resource_uses {
-            let origin = &resources.try_origin(resource_use.resource_id)?.origin;
-            let rendered_url = self.render_resource_origin(origin)?;
-            resource_urls.insert(resource_use.resource_id, rendered_url);
+            if let Entry::Vacant(url) = resource_urls.entry(resource_use.resource_id) {
+                let origin = &resources.try_origin(resource_use.resource_id)?.origin;
+                url.insert(self.render_resource_origin(origin)?);
+            }
         }
 
         let site_root_url = if reachability.reachable_site_root_uses.is_empty() {

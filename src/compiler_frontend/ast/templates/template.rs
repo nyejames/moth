@@ -226,9 +226,16 @@ impl std::fmt::Debug for dyn TemplateFormatter {
     }
 }
 
-/// Bundles a core formatter with pre- and post-format whitespace passes.
+/// Run formatters see authored text and opaque children. Escaping instead consumes
+/// the body after its children, slot reads and control flow have rendered.
 #[derive(Clone, Debug)]
-pub struct Formatter {
+pub enum Formatter {
+    Runs(RunFormatter),
+    EscapeHtml,
+}
+
+#[derive(Clone, Debug)]
+pub struct RunFormatter {
     /// Pre-format whitespace passes are run before parser-specific formatting.
     /// This allows directive-owned formatters (for example, `$md`) to opt into
     /// shared dedent/trim behavior while still operating over raw template body text.

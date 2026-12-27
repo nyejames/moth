@@ -1,12 +1,31 @@
 @ui button as action, link as anchor, img as picture
 
+local_anchor #String = [$html:<a href="[$escape_html:[from 1 String]]"[if from title String? is |caption|: title="[$escape_html:[caption]]"][if from style: style="[$escape_html:[from style]]"][from attributes]>[from]</a>]
 heavy #= [in style:font-weight:700;]
-red #= [in style:color:red;]
+family #= [in style:font-family:"München & Sons";]
+trusted_attrs #= [in attributes: data-trusted="x&amp;y"]
+query #= "/guide?a=1&b=2"
 
 [action:[in disabled, true]Save]
 [action:[in disabled, false]Save]
 [action:Plain]
-[anchor, "/docs":[in title:Read the guide]Docs]
+[anchor, query, heavy, family, trusted_attrs:[in title:'Résumé' &lt;][$html:<em>Docs</em>]]
+[local_anchor, query, heavy, family, trusted_attrs:[in title:'Résumé' &lt;][$html:<em>Docs</em>]]
 [anchor, "/docs":[in title, none]Docs]
+[local_anchor, "/docs":Docs]
 [anchor, "/docs":[in title:]Docs]
-[picture, @assets/logo.svg, heavy, red:Moth logo]
+[local_anchor, "/docs":[in title:]Docs]
+[picture, @assets/logo.svg:O'Reilly & Co. <logo>]
+[picture, @assets/logo.svg, ""]
+
+[$html:
+    <p id="moth-text">[$escape_html:<é>**literal**[@form_data sample][$md:**A & B**][$raw:  "<raw>"  ][$html:<em>H</em>][$escape_html:[@form_data sample]][""]]</p>
+    <select id="moth-select">[@form_data choice_row, @form_data sample, "<em>Choose & go</em>"][@form_data choice_row, "", ""]</select>
+    <textarea id="moth-notes">[$escape_html:[@form_data sample]]</textarea>
+    <input id="moth-value" value="[$escape_html:[@form_data sample]]">
+]
+
+[:[@formatters.mtf::Content]]
+
+frame #String = [:<div>[from 1]|[from note]|[from]</div>]
+[frame, "<hr>", $escape_html:[in note:<title>]A & B]

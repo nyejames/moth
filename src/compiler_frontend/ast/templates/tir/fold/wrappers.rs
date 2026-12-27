@@ -63,9 +63,7 @@ pub(super) fn reject_guard_across_skipped_wrapper(
             | FoldedConstTemplatePiece::Member { inline: false, .. }
             | FoldedConstTemplatePiece::Text(_)
             | FoldedConstTemplatePiece::Provenance(_)
-            | FoldedConstTemplatePiece::Resource(_)
-            | FoldedConstTemplatePiece::SiteRoot
-            | FoldedConstTemplatePiece::GeneratedLink(_)
+            | FoldedConstTemplatePiece::Anchor(_)
             | FoldedConstTemplatePiece::Slot { .. }
             | FoldedConstTemplatePiece::InsertControl { .. }
             | FoldedConstTemplatePiece::InsertValue { .. }
@@ -224,9 +222,9 @@ fn const_string_value_text_len(value: &ConstStringValue, string_table: &StringTa
             .iter()
             .map(|piece| match piece {
                 ConstStringPiece::Text(text) => string_table.resolve(*text).len(),
-                ConstStringPiece::Resource(_)
-                | ConstStringPiece::SiteRoot
-                | ConstStringPiece::GeneratedLink(_) => 0,
+                ConstStringPiece::Resource(..)
+                | ConstStringPiece::SiteRoot(_)
+                | ConstStringPiece::GeneratedLink(..) => 0,
             })
             .sum(),
     }

@@ -10,7 +10,8 @@ use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use std::collections::HashMap;
 
-/// Concrete text for structural strings in one selected output variant.
+/// Raw URLs for structural strings in one selected output variant. Each HIR occurrence
+/// supplies its own escape depth when the lowerer materialises the string.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StructuralStringUrlMap {
     /// URL text keyed by the module-local resource handle carried in HIR.

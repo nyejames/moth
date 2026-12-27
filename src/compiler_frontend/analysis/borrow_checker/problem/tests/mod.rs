@@ -1811,7 +1811,7 @@ fn borrow_problem_hir_extractor_imports_call_access_and_result_alias_facts() {
     let mut expressions = HirExpressionStore::default();
     let value_type = builtin_type_ids::STRING;
     let pieces = expressions
-        .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        .append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
         .expect("string piece should fit the expression store");
     let initial_value = hir_expression(
         &mut expressions,
@@ -3024,7 +3024,7 @@ fn hir_structural_string_return_fixture(value_kind: ValueKind) -> (HirModule, Hi
     let region = RegionId(0);
     let mut expressions = HirExpressionStore::default();
     let pieces = expressions
-        .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        .append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
         .expect("structural-string piece should fit the expression store");
     let expression = hir_expression(
         &mut expressions,

@@ -34,7 +34,7 @@ use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId, LocalId};
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{HirNumericOperands, NumericFailureMode};
-use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::patterns::HirPattern;
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::reachability::{
@@ -1390,11 +1390,12 @@ fn search_expression(
                 };
                 search.record(reason, expression.span);
             }
-            HirExpressionKind::UnaryOp { .. } => {
-                search.record(
-                    UnsupportedBackendFeatureReason::UnaryOperators,
-                    expression.span,
-                );
+            HirExpressionKind::UnaryOp { op, .. } => {
+                let reason = match op {
+                    HirUnaryOp::Not => UnsupportedBackendFeatureReason::UnaryOperators,
+                    HirUnaryOp::EscapeHtml => UnsupportedBackendFeatureReason::RuntimeHtmlEscaping,
+                };
+                search.record(reason, expression.span);
             }
             HirExpressionKind::Collection(items) => {
                 let element = type_environment.collection_element_type(expression.ty);

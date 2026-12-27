@@ -66,7 +66,7 @@ fn a_resource_bearing_generated_sidecar_publishes_and_preserves_origin() {
         &mut sidecar.module.executable.hir.expressions,
         &[
             ConstStringPiece::Text(label),
-            ConstStringPiece::Resource(logo),
+            ConstStringPiece::Resource(logo, 0),
         ],
     );
     sidecar.module.executable.hir.blocks.push(HirBlock {
@@ -101,7 +101,7 @@ fn a_resource_bearing_generated_sidecar_publishes_and_preserves_origin() {
     };
     let [
         ConstStringPiece::Text(_),
-        ConstStringPiece::Resource(published_resource),
+        ConstStringPiece::Resource(published_resource, 0),
     ] = store.string_pieces(*pieces)
     else {
         panic!("expected one text piece followed by one resource piece");

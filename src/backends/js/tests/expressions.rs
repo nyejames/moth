@@ -575,7 +575,7 @@ fn empty_map_literal_lowers_to_map_new_with_empty_array() {
     );
 }
 
-/// Verifies that builder-rendered structural strings become escaped JS string literals.
+/// JS literal quoting must preserve raw URLs and never replace authored HTML escape depth.
 #[test]
 fn lowers_structural_string_with_url_map_as_escaped_literal() {
     let mut expressions = HirExpressionStore::default();
@@ -583,15 +583,17 @@ fn lowers_structural_string_with_url_map_as_escaped_literal() {
     let mut string_table = StringTable::new();
     let (type_environment, types) = build_type_environment();
     let region = RegionId(0);
-    let prefix = string_table.intern("before");
-    let suffix = string_table.intern("after");
+    let separator = string_table.intern("|");
+    let target = string_table.intern("/posts::guide");
     let structural_expression = expression(
         HirExpressionKind::StructuralString {
             pieces: append_string_pieces(
                 &[
-                    ConstStringPiece::Text(prefix),
-                    ConstStringPiece::SiteRoot,
-                    ConstStringPiece::Text(suffix),
+                    ConstStringPiece::SiteRoot(0),
+                    ConstStringPiece::Text(separator),
+                    ConstStringPiece::SiteRoot(1),
+                    ConstStringPiece::Text(separator),
+                    ConstStringPiece::GeneratedLink(target, 2),
                 ],
                 &mut expressions,
             ),
@@ -632,7 +634,8 @@ fn lowers_structural_string_with_url_map_as_escaped_literal() {
     );
 
     let url_map = StructuralStringUrlMap {
-        site_root_url: Some("quote\"line\n".to_owned()),
+        site_root_url: Some("/web&docs/\"line\n".to_owned()),
+        generated_urls: [(target, "/posts/guide?q=1&v=2".to_owned())].into(),
         ..Default::default()
     };
     let output = lower_hir_to_js(
@@ -646,9 +649,11 @@ fn lowers_structural_string_with_url_map_as_escaped_literal() {
     .expect("JS lowering should render structural strings");
 
     assert!(
-        output
-            .source
-            .contains("return \"beforequote\\\"line\\nafter\";"),
+        output.source.contains(concat!(
+            "return \"/web&docs/\\\"line\\n|",
+            "/web&amp;docs/&quot;line\\n|",
+            "/posts/guide?q=1&amp;amp;v=2\";"
+        )),
         "structural string should be rendered and escaped as one JS literal:\n{}",
         output.source
     );

@@ -377,8 +377,8 @@ fn const_template_fold_keeps_resource_as_text_run_boundary() -> Result<(), Templ
         &mut expressions,
         &mut const_values,
         vec![
-            ConstStringPiece::Resource(resource),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::Resource(resource, 0),
+            ConstStringPiece::SiteRoot(0),
         ],
         ValueMode::ImmutableOwned,
     );
@@ -430,8 +430,8 @@ fn const_template_fold_keeps_resource_as_text_run_boundary() -> Result<(), Templ
         pattern.pieces,
         vec![
             FoldedConstTemplatePiece::Text("before".to_owned()),
-            FoldedConstTemplatePiece::Resource(resource),
-            FoldedConstTemplatePiece::SiteRoot,
+            FoldedConstTemplatePiece::Anchor(ConstStringPiece::Resource(resource, 0)),
+            FoldedConstTemplatePiece::Anchor(ConstStringPiece::SiteRoot(0)),
             FoldedConstTemplatePiece::Text("after".to_owned()),
         ],
         "resource anchors must preserve authored order and prevent text-run coalescing",
@@ -440,8 +440,8 @@ fn const_template_fold_keeps_resource_as_text_run_boundary() -> Result<(), Templ
         pattern.emission,
         TemplateEmission::Output(ConstStringValue::Pieces(vec![
             ConstStringPiece::Text(before),
-            ConstStringPiece::Resource(resource),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::Resource(resource, 0),
+            ConstStringPiece::SiteRoot(0),
             ConstStringPiece::Text(after),
         ])),
         "emission must flush text after the final structural anchor",
@@ -688,8 +688,8 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
-                ConstStringPiece::Resource(resource),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::Resource(resource, 0),
+                ConstStringPiece::SiteRoot(0),
             ])),
             None,
         )
@@ -737,8 +737,8 @@ fn occurrence_default_preserves_structural_pieces_in_projection() -> Result<(), 
     assert_eq!(
         pattern.emission,
         TemplateEmission::Output(ConstStringValue::Pieces(vec![
-            ConstStringPiece::Resource(resource),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::Resource(resource, 0),
+            ConstStringPiece::SiteRoot(0),
         ])),
         "the fallback emission must preserve resource and site-root identity"
     );

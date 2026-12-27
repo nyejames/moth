@@ -1721,8 +1721,8 @@ fn public_structural_string_preserves_resource_identity_and_piece_order() {
     let prefix = string_table.intern("assets/");
     let folded = ConstStringValue::Pieces(vec![
         ConstStringPiece::Text(prefix),
-        ConstStringPiece::Resource(resource),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(resource, 0),
+        ConstStringPiece::SiteRoot(0),
     ]);
 
     let projected = owned_folded_string_from_const_string(&folded, &resources, &string_table)
@@ -1733,8 +1733,8 @@ fn public_structural_string_preserves_resource_identity_and_piece_order() {
             crate::compiler_frontend::folded_value::OwnedFoldedStringPiece::Text(
                 "assets/".to_owned(),
             ),
-            crate::compiler_frontend::folded_value::OwnedFoldedStringPiece::Resource(origin),
-            crate::compiler_frontend::folded_value::OwnedFoldedStringPiece::SiteRoot,
+            crate::compiler_frontend::folded_value::OwnedFoldedStringPiece::Resource(origin, 0),
+            crate::compiler_frontend::folded_value::OwnedFoldedStringPiece::SiteRoot(0),
         ])
     );
     assert_eq!(projected.into_text(), None);

@@ -1314,7 +1314,7 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
                 for piece in self.hir.expressions.string_pieces(*pieces) {
                     match piece {
                         ConstStringPiece::Text(_) => {}
-                        ConstStringPiece::Resource(resource_id) => {
+                        ConstStringPiece::Resource(resource_id, _) => {
                             direct_facts
                                 .reachable_resource_uses
                                 .push(ReachableResourceUse {
@@ -1323,7 +1323,7 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
                                     span: expression_span,
                                 });
                         }
-                        ConstStringPiece::SiteRoot => {
+                        ConstStringPiece::SiteRoot(_) => {
                             direct_facts
                                 .reachable_site_root_uses
                                 .push(ReachableSiteRootUse {
@@ -1331,7 +1331,7 @@ impl<'hir> RuntimeFeatureUseCollector<'hir> {
                                     span: expression_span,
                                 });
                         }
-                        ConstStringPiece::GeneratedLink(target) => direct_facts
+                        ConstStringPiece::GeneratedLink(target, _) => direct_facts
                             .reachable_generated_links
                             .push(ReachableGeneratedLink {
                                 target: *target,

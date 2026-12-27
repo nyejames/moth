@@ -154,7 +154,7 @@ fn typed_ranges_read_empty_and_nonempty_payloads() {
         .append_string_pieces(
             &[
                 ConstStringPiece::Text(StringId::from_index(5)),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::SiteRoot(0),
             ],
             None,
         )
@@ -179,7 +179,7 @@ fn typed_ranges_read_empty_and_nonempty_payloads() {
         store.string_pieces(piece_range),
         &[
             ConstStringPiece::Text(StringId::from_index(5)),
-            ConstStringPiece::SiteRoot
+            ConstStringPiece::SiteRoot(0)
         ]
     );
     assert_eq!(
@@ -343,7 +343,7 @@ fn test_limits_reject_each_append_without_mutating_the_store() {
         )
         .expect("first map entry should fit below the test limit");
     store
-        .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        .append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
         .expect("first string piece should fit below the test limit");
     store
         .extend_projections(
@@ -395,7 +395,7 @@ fn test_limits_reject_each_append_without_mutating_the_store() {
         span,
     );
     assert_capacity_diagnostic(
-        store.append_string_pieces(&[ConstStringPiece::SiteRoot], Some(span)),
+        store.append_string_pieces(&[ConstStringPiece::SiteRoot(0)], Some(span)),
         HirCapacityResource::StringPieces,
         span,
     );
@@ -473,7 +473,7 @@ fn checked_range_accessors_reject_out_of_bounds_and_overflowing_ranges() {
         .append_map_entries(&[HirMapEntry { key: value, value }], None)
         .expect("map entry range should fit");
     let string_pieces = store
-        .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        .append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
         .expect("string piece range should fit");
     let projections = store
         .extend_projections(
@@ -794,7 +794,7 @@ fn freeze_keeps_exact_capacity_and_rejects_every_append_family() {
         .append_map_entries(&[HirMapEntry { key: value, value }], None)
         .expect("map entry range should fit");
     let piece_range = store
-        .append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        .append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
         .expect("string piece range should fit");
     let projection_range = store
         .extend_projections(
@@ -824,7 +824,7 @@ fn freeze_keeps_exact_capacity_and_rejects_every_append_family() {
     assert_eq!(store.map_entries(entry_range)[0].value, value);
     assert_eq!(
         store.string_pieces(piece_range),
-        &[ConstStringPiece::SiteRoot]
+        &[ConstStringPiece::SiteRoot(0)]
     );
     assert_eq!(
         store.projections(projection_range),
@@ -846,7 +846,7 @@ fn freeze_keeps_exact_capacity_and_rejects_every_append_family() {
         store.append_map_entries(&[HirMapEntry { key: value, value }], None)
     ));
     assert!(is_infrastructure(
-        store.append_string_pieces(&[ConstStringPiece::SiteRoot], None)
+        store.append_string_pieces(&[ConstStringPiece::SiteRoot(0)], None)
     ));
     assert!(is_infrastructure(store.extend_projections(
         HirProjectionRange::empty(),

@@ -247,7 +247,8 @@ pub(crate) enum ConstStringValue {
     Pieces(Vec<ConstStringPiece>),
 }
 
-/// One structural piece of a folded `String`.
+/// One structural piece of a folded `String`. An anchor's depth counts HTML text escapes
+/// to apply once its URL is known, without changing the anchor's identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ConstStringPiece {
     /// A literal text run inside a piece-bearing value.
@@ -258,13 +259,13 @@ pub(crate) enum ConstStringPiece {
     Text(StringId),
 
     /// One resource origin interned in the module resource table.
-    Resource(ResourceId),
+    Resource(ResourceId, u32),
 
     /// A checked link to a generated output, as its canonical target such as `/blog::hello`.
-    GeneratedLink(StringId),
+    GeneratedLink(StringId, u32),
 
     /// The site root, rendered with the consuming artefact's project-origin policy.
-    SiteRoot,
+    SiteRoot(u32),
 }
 
 /// Byte position in a compact text value. Resource pieces have no observable character width.
@@ -295,9 +296,9 @@ impl ConstTextCursor {
                 ConstStringValue::Pieces(parts) => match parts.get(self.piece) {
                     Some(ConstStringPiece::Text(text)) => *text,
                     Some(
-                        ConstStringPiece::Resource(_)
-                        | ConstStringPiece::SiteRoot
-                        | ConstStringPiece::GeneratedLink(_),
+                        ConstStringPiece::Resource(..)
+                        | ConstStringPiece::SiteRoot(_)
+                        | ConstStringPiece::GeneratedLink(..),
                     ) => {
                         return Err(DeferredTextPiece);
                     }

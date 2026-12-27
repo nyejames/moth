@@ -412,7 +412,7 @@ fn shared_resource_origin_defers_one_output_file_across_pages() {
             destination: ConstFragmentDestination::Body,
             span: None,
             value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
+                OwnedFoldedStringPiece::Resource(resource_origin.clone(), 0),
             ])),
         }];
     }
@@ -478,7 +478,7 @@ fn resource_destination_collision_preflights_before_read() {
         destination: ConstFragmentDestination::Body,
         span: None,
         value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(origin.clone()),
+            OwnedFoldedStringPiece::Resource(origin.clone(), 0),
         ])),
     }];
 

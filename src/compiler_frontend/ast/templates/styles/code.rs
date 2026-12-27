@@ -28,7 +28,7 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 use crate::compiler_frontend::ast::templates::styles::escape_html::push_escaped_html_text;
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::template::{
-    Formatter, FormatterResult, TemplateFormatter,
+    Formatter, FormatterResult, RunFormatter, TemplateFormatter,
 };
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
@@ -115,7 +115,7 @@ pub(crate) fn code_formatter_factory(
         None => CodeLanguage::Generic,
     };
 
-    Ok(code_formatter(language))
+    Ok(Formatter::Runs(code_formatter(language)))
 }
 
 #[derive(Debug)]
@@ -173,8 +173,8 @@ impl TemplateFormatter for CodeTemplateFormatter {
     }
 }
 
-pub(crate) fn code_formatter(language: CodeLanguage) -> Formatter {
-    Formatter {
+pub(crate) fn code_formatter(language: CodeLanguage) -> RunFormatter {
+    RunFormatter {
         pre_format_whitespace_passes: vec![TemplateWhitespacePassProfile::default_template_body()],
         formatter: Arc::new(CodeTemplateFormatter { language }),
         post_format_whitespace_passes: Vec::new(),

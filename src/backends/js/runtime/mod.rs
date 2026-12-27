@@ -8,8 +8,8 @@
 //! [`collection_javascript_helpers`] is consumed by both runtime emission and first-party
 //! dependency validation. The remaining prelude groups — binding, alias, computed-place, clone,
 //! error, map, string, cast and numeric — provide compiler-runtime infrastructure. The emitter
-//! writes choice and assertion helpers on demand after user functions, alongside Core package
-//! helpers. JavaScript hoists their function declarations. Package-facing JS added here must
+//! writes choice, assertion and HTML escaping helpers on demand after user functions, alongside
+//! Core package helpers. JavaScript hoists their function declarations. Package-facing JS must
 //! have an inventory source.
 //!
 //! The top-level [`JsEmitter::emit_runtime_prelude`] only owns:

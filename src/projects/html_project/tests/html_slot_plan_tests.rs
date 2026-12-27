@@ -136,12 +136,12 @@ fn metadata_concatenates_in_fragment_order_and_keeps_explicit_empty() {
 #[test]
 fn structural_metadata_renders_resources_in_page_url_context() {
     let favicon = test_origin("static/favicon.png");
-    let context = page_context();
+    let context = DocumentBase::Origin("/web&docs".to_owned());
     let output_plan = plan_with_origins(std::slice::from_ref(&favicon));
-    let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/");
+    let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/web&docs");
     let fragments = vec![named_fragment(
         "favicon",
-        OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(favicon)]),
+        OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(favicon, 2)]),
     )];
     let mut string_table = StringTable::new();
     let mut diagnostic_strings = DiagnosticStringBuilder::new(&mut string_table);
@@ -151,7 +151,7 @@ fn structural_metadata_renders_resources_in_page_url_context() {
 
     assert_eq!(
         plan.metadata.favicon.as_deref(),
-        Some("./static/favicon.png")
+        Some("/web&amp;amp;docs/static/favicon.png")
     );
 }
 
@@ -159,25 +159,25 @@ fn structural_metadata_renders_resources_in_page_url_context() {
 fn stylesheets_render_once_per_stable_origin_in_first_contribution_order() {
     let first = test_origin("styles/first.css");
     let second = test_origin("styles/second.css");
-    let context = page_context();
+    let context = DocumentBase::Origin("/web&docs".to_owned());
     let output_plan = plan_with_origins(&[first.clone(), second.clone()]);
-    let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/");
+    let renderer = StructuralUrlRenderer::new(&output_plan, &context, "/web&docs");
     let fragments = vec![
         named_fragment(
             "stylesheets",
             OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Text(String::from("  ")),
-                OwnedFoldedStringPiece::Resource(first.clone()),
+                OwnedFoldedStringPiece::Resource(first.clone(), 2),
                 OwnedFoldedStringPiece::Text(String::from("\n")),
             ]),
         ),
         named_fragment(
             "stylesheets",
-            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(second.clone())]),
+            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(second.clone(), 0)]),
         ),
         named_fragment(
             "stylesheets",
-            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(first.clone())]),
+            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(first.clone(), 0)]),
         ),
     ];
     let mut string_table = StringTable::new();
@@ -189,8 +189,8 @@ fn stylesheets_render_once_per_stable_origin_in_first_contribution_order() {
     assert_eq!(
         plan.stylesheet_hrefs,
         vec![
-            String::from("./styles/first.css"),
-            String::from("./styles/second.css")
+            String::from("/web&amp;amp;docs/styles/first.css"),
+            String::from("/web&docs/styles/second.css")
         ]
     );
 }
@@ -213,15 +213,15 @@ fn stylesheet_classification_rejects_every_invalid_contribution_shape() {
         Err(InvalidHtmlSlotContributionReason::MissingResource)
     );
 
-    let site_root = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::SiteRoot]);
+    let site_root = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::SiteRoot(0)]);
     assert_eq!(
         classify_stylesheet_contribution(&site_root),
         Err(InvalidHtmlSlotContributionReason::SiteRoot)
     );
 
     let multiple = OwnedFoldedString::Pieces(vec![
-        OwnedFoldedStringPiece::Resource(css.clone()),
-        OwnedFoldedStringPiece::Resource(other_css),
+        OwnedFoldedStringPiece::Resource(css.clone(), 0),
+        OwnedFoldedStringPiece::Resource(other_css, 0),
     ]);
     assert_eq!(
         classify_stylesheet_contribution(&multiple),
@@ -230,14 +230,14 @@ fn stylesheet_classification_rejects_every_invalid_contribution_shape() {
 
     let combined = OwnedFoldedString::Pieces(vec![
         OwnedFoldedStringPiece::Text(String::from("prefix")),
-        OwnedFoldedStringPiece::Resource(css.clone()),
+        OwnedFoldedStringPiece::Resource(css.clone(), 0),
     ]);
     assert_eq!(
         classify_stylesheet_contribution(&combined),
         Err(InvalidHtmlSlotContributionReason::NotAStaticResource)
     );
 
-    let non_css = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(image)]);
+    let non_css = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(image, 0)]);
     assert_eq!(
         classify_stylesheet_contribution(&non_css),
         Err(InvalidHtmlSlotContributionReason::NonCssResource)
@@ -245,13 +245,13 @@ fn stylesheet_classification_rejects_every_invalid_contribution_shape() {
 
     let padded = OwnedFoldedString::Pieces(vec![
         OwnedFoldedStringPiece::Text(String::from(" \n")),
-        OwnedFoldedStringPiece::Resource(css),
+        OwnedFoldedStringPiece::Resource(css, 0),
         OwnedFoldedStringPiece::Text(String::from("\t")),
     ]);
     assert_eq!(
         classify_stylesheet_contribution(&padded)
             .expect("formatting whitespace around one CSS origin is valid"),
-        &test_origin("styles/site.css")
+        (&test_origin("styles/site.css"), 0)
     );
 }
 
@@ -289,7 +289,7 @@ fn head_deduplicates_after_structural_url_resolution_in_nested_route() {
     let fragments = vec![
         named_fragment(
             "head",
-            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(stylesheet)]),
+            OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(stylesheet, 0)]),
         ),
         named_fragment(
             "head",

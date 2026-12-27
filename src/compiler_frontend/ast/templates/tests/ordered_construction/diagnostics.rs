@@ -106,6 +106,16 @@ fn ordered_restrictions_label_the_authored_directive() {
     for (source, directive, reason) in [
         ("items #[I32] = [$code \"moth\":[1]]\n", "$code", ordered),
         (
+            "choices #String = [:[loop from [String] |s|:([s])]]\n[choices, $escape_html:[\"<\"]]\n",
+            "$escape_html",
+            ordered,
+        ),
+        (
+            "choices #String = [:[loop from [String] |s|:([s])]]\n[choices, $escape_html, loop 0 to 1:[\"<\"]]\n",
+            "$escape_html",
+            ordered,
+        ),
+        (
             "items #[I32] = [from]\n",
             "from",
             "invalid_template_structure.slot_in_head",

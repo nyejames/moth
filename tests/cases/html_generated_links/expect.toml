@@ -9,6 +9,7 @@ warnings = "forbid"
 rendered_output_contains_exactly_once = [
     "<p class=\"runtime\">/site/blog/hello-world/</p>",
     "<p class=\"generic\">/site/blog/second/</p>",
+    '<a href="./source.txt?feed=/site/blog/feed.xml&amp;amp;home=/site/&amp;name=A&amp;B">Nested</a>',
 ]
 
 [[backends.html.artifact_assertions]]
@@ -19,7 +20,12 @@ must_contain = [
     "<a class=\"helper\" href=\"/site/blog/hello-world/\">",
     "<a class=\"constant\" href=\"/site/blog/feed.xml\">",
     "<p>@blog::missing</p>",
+    '<a href="./source.txt?feed=/site/blog/feed.xml&amp;home=/site/">Source</a>',
 ]
+
+[[backends.html.artifact_assertions]]
+path = "source.txt"
+kind = "binary"
 
 [[backends.html.artifact_assertions]]
 path = "blog/index.html"

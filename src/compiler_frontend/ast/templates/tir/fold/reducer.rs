@@ -29,6 +29,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 };
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::styles::escape_html::{
+    html_expansion, push_escaped_html_text,
+};
 use crate::compiler_frontend::ast::templates::template::{SlotKey, TemplateType};
 use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBindingValue;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -65,10 +68,8 @@ use crate::compiler_frontend::folded_value::resolve_const_value;
 use crate::compiler_frontend::instrumentation::{
     AstCounter, add_ast_counter, increment_ast_counter,
 };
-use crate::compiler_frontend::paths::module_resources::ResourceId;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 use crate::compiler_frontend::type_coercion::string::{
@@ -219,10 +220,10 @@ pub(crate) enum FoldedConstTemplatePiece {
     /// A selected ordered run, including a selected empty splice. Replay shares
     /// the charged membership until local TIR takes ownership of the run.
     Members(Rc<FoldedOrderedMembers>),
-    /// Preserve a splice boundary when its own fixed capacity must survive
-    /// local projection.
+    /// Keep a boundary whose capacity or escaping still applies after replay.
     Group {
         output: ConstructionOutput,
+        escape_html: bool,
         span: Option<SourceSpan>,
         body: Vec<FoldedConstTemplatePiece>,
     },
@@ -235,9 +236,7 @@ pub(crate) enum FoldedConstTemplatePiece {
     },
     Text(String),
     Provenance(SyntheticInterfaceProvenance),
-    Resource(ResourceId),
-    SiteRoot,
-    GeneratedLink(StringId),
+    Anchor(ConstStringPiece),
     Slot {
         source: TemplateIrNodeId,
         selected_default: bool,
@@ -333,9 +332,7 @@ impl ProjectedOutput {
                 | Piece::Member { inline: false, .. }
                 | Piece::Members(_)
                 | Piece::Text(_)
-                | Piece::Resource(_)
-                | Piece::SiteRoot
-                | Piece::GeneratedLink(_)
+                | Piece::Anchor(_)
                 | Piece::InsertValue { .. }
                 | Piece::LoopIndex { .. } => Self::Settled,
             });
@@ -372,7 +369,12 @@ pub(super) fn project_group(
     body: Vec<FoldedConstTemplatePiece>,
 ) -> Result<Vec<FoldedConstTemplatePiece>, TemplateError> {
     charge_projection_pieces(limits, 1)?;
-    Ok(vec![FoldedConstTemplatePiece::Group { output, span, body }])
+    Ok(vec![FoldedConstTemplatePiece::Group {
+        output,
+        escape_html: false,
+        span,
+        body,
+    }])
 }
 
 /// Charge one executed template loop iteration to the shared const-execution meter.
@@ -813,13 +815,7 @@ impl FoldOutputState {
                 ConstStringPiece::Text(text) => {
                     FoldedConstTemplatePiece::Text(string_table.resolve(*text).to_owned())
                 }
-                ConstStringPiece::Resource(resource) => {
-                    FoldedConstTemplatePiece::Resource(*resource)
-                }
-                ConstStringPiece::SiteRoot => FoldedConstTemplatePiece::SiteRoot,
-                ConstStringPiece::GeneratedLink(target) => {
-                    FoldedConstTemplatePiece::GeneratedLink(*target)
-                }
+                anchor => FoldedConstTemplatePiece::Anchor(anchor.clone()),
             };
             if let FoldedConstTemplatePiece::Text(text) = &projected {
                 self.charge_text(text.len())?;
@@ -854,9 +850,9 @@ impl FoldOutputState {
                         ConstStringPiece::Text(text) => {
                             self.output_buffer.push_str(string_table.resolve(*text));
                         }
-                        ConstStringPiece::Resource(_)
-                        | ConstStringPiece::SiteRoot
-                        | ConstStringPiece::GeneratedLink(_) => {
+                        ConstStringPiece::Resource(..)
+                        | ConstStringPiece::SiteRoot(_)
+                        | ConstStringPiece::GeneratedLink(..) => {
                             self.start_structural_output(string_table);
                             self.flush_structural_text(string_table);
                             if let Some(structural_pieces) = &mut self.structural_pieces {
@@ -867,6 +863,60 @@ impl FoldOutputState {
                 }
             }
         }
+    }
+
+    /// The body already paid for its text and anchors. Transfer that charge and
+    /// account for the extra bytes before writing the longer encoded text.
+    fn append_escaped_text(&mut self, text: &str) -> Result<(), TemplateError> {
+        if self.limits.is_some() {
+            self.charge_text(html_expansion(text).0)?;
+        }
+        push_escaped_html_text(&mut self.output_buffer, text);
+        Ok(())
+    }
+
+    /// Keep the unencoded pattern for the next application, independently of the
+    /// selected companion value. In particular, never encode a shared supply.
+    fn append_escaped_body(
+        &mut self,
+        body: Self,
+        span: Option<SourceSpan>,
+        strings: &mut StringTable,
+    ) -> Result<(), TemplateError> {
+        self.merge_provenance(&body.provenance)?;
+        if body.refusal.is_some() {
+            self.refusal = body.refusal;
+            return Ok(());
+        }
+        if let Some(pieces) = body.projection_pieces {
+            self.charge_piece()?;
+            self.projection_pieces
+                .as_mut()
+                .ok_or_else(Self::missing_projection)?
+                .push(FoldedConstTemplatePiece::Group {
+                    output: ConstructionOutput::Text,
+                    escape_html: true,
+                    span,
+                    body: pieces,
+                });
+        }
+        self.emitted_output |= body.emitted_output;
+        for mut piece in body.structural_pieces.into_iter().flatten() {
+            match &mut piece {
+                ConstStringPiece::Text(text) => self.append_escaped_text(strings.resolve(*text))?,
+                ConstStringPiece::Resource(_, depth)
+                | ConstStringPiece::SiteRoot(depth)
+                | ConstStringPiece::GeneratedLink(_, depth) => {
+                    *depth += 1;
+                    self.start_structural_output(strings);
+                    self.flush_structural_text(strings);
+                    if let Some(pieces) = &mut self.structural_pieces {
+                        pieces.push(piece);
+                    }
+                }
+            }
+        }
+        self.append_escaped_text(&body.output_buffer)
     }
 
     /// Merge an already selected dependency set without adding a projection position.
@@ -1893,19 +1943,9 @@ fn append_const_value_projection_pieces(
                     ConstStringPiece::Text(text) => {
                         output_state.append_projection_text(string_table.resolve(*text));
                     }
-                    ConstStringPiece::Resource(resource) => {
+                    anchor => {
                         if let Some(pieces) = &mut output_state.projection_pieces {
-                            pieces.push(FoldedConstTemplatePiece::Resource(*resource));
-                        }
-                    }
-                    ConstStringPiece::SiteRoot => {
-                        if let Some(pieces) = &mut output_state.projection_pieces {
-                            pieces.push(FoldedConstTemplatePiece::SiteRoot);
-                        }
-                    }
-                    ConstStringPiece::GeneratedLink(target) => {
-                        if let Some(pieces) = &mut output_state.projection_pieces {
-                            pieces.push(FoldedConstTemplatePiece::GeneratedLink(*target));
+                            pieces.push(FoldedConstTemplatePiece::Anchor(anchor.clone()));
                         }
                     }
                 }
@@ -1993,6 +2033,11 @@ pub(super) fn fold_tir_node_into_buffer(
     add_ast_counter(AstCounter::TirFoldNodesVisited, 1);
 
     match &node.kind {
+        TemplateIrNodeKind::Sequence { children } if node.escape_html => {
+            let mut body = FoldOutputState::bounded(0, fold_context, fold_input);
+            fold_tir_sequence(children, &mut body, fold_context, fold_input, insertion)?;
+            Ok(output_state.append_escaped_body(body, node.span, fold_context.string_table)?)
+        }
         TemplateIrNodeKind::Sequence { children } => fold_tir_sequence(
             children,
             output_state,
@@ -2584,9 +2629,9 @@ fn fold_tir_dynamic_expression(
                 ConstStringPiece::Text(text) => {
                     output_state.append_text(fold_context.string_table.resolve(*text))?;
                 }
-                ConstStringPiece::Resource(_)
-                | ConstStringPiece::SiteRoot
-                | ConstStringPiece::GeneratedLink(_) => {
+                ConstStringPiece::Resource(..)
+                | ConstStringPiece::SiteRoot(_)
+                | ConstStringPiece::GeneratedLink(..) => {
                     output_state.append_structural_piece(piece, fold_context.string_table)?;
                 }
             }

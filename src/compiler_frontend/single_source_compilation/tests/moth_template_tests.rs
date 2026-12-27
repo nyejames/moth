@@ -443,23 +443,24 @@ fn bundle_request_folds_resource_site_root_and_nested_content_structurally() {
     };
     assert!(
         pieces.contains(&OwnedFoldedStringPiece::Resource(
-            expected_resource_origin.clone()
+            expected_resource_origin.clone(),
+            0,
         )),
         "resource file value must keep its stable origin as a piece: {pieces:?}"
     );
     assert!(
-        pieces.contains(&OwnedFoldedStringPiece::SiteRoot),
+        pieces.contains(&OwnedFoldedStringPiece::SiteRoot(0)),
         "bare site root must stay a structural piece: {pieces:?}"
     );
     let resource_index = pieces
         .iter()
         .position(|piece| {
-            piece == &OwnedFoldedStringPiece::Resource(expected_resource_origin.clone())
+            piece == &OwnedFoldedStringPiece::Resource(expected_resource_origin.clone(), 0)
         })
         .expect("the returned content retains its resource");
     let site_root_index = pieces
         .iter()
-        .position(|piece| piece == &OwnedFoldedStringPiece::SiteRoot)
+        .position(|piece| piece == &OwnedFoldedStringPiece::SiteRoot(0))
         .expect("the returned content retains its site-root use");
     assert!(resource_index < site_root_index);
     let text = pieces

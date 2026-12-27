@@ -6,6 +6,7 @@
 //! without copying a value tree or using a graph-local index in another contribution.
 
 use super::{CompiledProject, Error, FixedScalarValue, NumberScale, SourceSite, StaticType};
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_html_text_at_depth;
 use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::number::NumberValue;
@@ -423,13 +424,22 @@ enum TextSource<'view> {
     Value(StaticValue<'view>),
 }
 
-/// One structural string piece. A URL is not inferred from a resource's path.
+/// One structural string piece. URL anchors carry the number of HTML text escapes
+/// to apply to their final URLs, not to their source paths or targets.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TextPiece<'view> {
     Text(&'view str),
-    Resource(ResourceOrigin<'view>),
-    SiteRoot,
-    GeneratedLink(&'view str),
+    Resource(ResourceOrigin<'view>, u32),
+    SiteRoot(u32),
+    GeneratedLink(&'view str, u32),
+}
+
+impl TextPiece<'_> {
+    /// Append a resource, site-root or generated-link URL after placement.
+    /// Use the depth from this occurrence, not from a cached URL or origin.
+    pub fn append_placed_url(output: &mut String, url: &str, depth: u32) {
+        push_html_text_at_depth(output, url, depth);
+    }
 }
 
 impl<'view> StructuralText<'view> {
@@ -443,17 +453,19 @@ impl<'view> StructuralText<'view> {
             OwnedFoldedString::Text(text) => TextPiece::Text(text),
             OwnedFoldedString::Pieces(pieces) => match &pieces[index] {
                 OwnedFoldedStringPiece::Text(text) => TextPiece::Text(text),
-                OwnedFoldedStringPiece::Resource(origin) => {
+                OwnedFoldedStringPiece::Resource(origin, depth) => {
                     let (project, site) = match self.1 {
                         TextSource::Fragment(project, span) => {
                             (project, SourceSite::new(project, None, span))
                         }
                         TextSource::Value(value) => (value.project, value.site()),
                     };
-                    TextPiece::Resource(ResourceOrigin(origin, project, site))
+                    TextPiece::Resource(ResourceOrigin(origin, project, site), *depth)
                 }
-                OwnedFoldedStringPiece::SiteRoot => TextPiece::SiteRoot,
-                OwnedFoldedStringPiece::GeneratedLink(target) => TextPiece::GeneratedLink(target),
+                OwnedFoldedStringPiece::SiteRoot(depth) => TextPiece::SiteRoot(*depth),
+                OwnedFoldedStringPiece::GeneratedLink(target, depth) => {
+                    TextPiece::GeneratedLink(target, *depth)
+                }
             },
         })
     }

@@ -366,9 +366,9 @@ pub(crate) fn concrete_payload_text(
             for piece in pieces {
                 match piece {
                     ConstStringPiece::Text(part) => text.push_str(strings.resolve(*part)),
-                    ConstStringPiece::Resource(_)
-                    | ConstStringPiece::SiteRoot
-                    | ConstStringPiece::GeneratedLink(_) => {
+                    ConstStringPiece::Resource(..)
+                    | ConstStringPiece::SiteRoot(_)
+                    | ConstStringPiece::GeneratedLink(..) => {
                         return Err(unavailable_text_diagnostic(requirement, span, strings));
                     }
                 }
@@ -1296,7 +1296,7 @@ impl<F: FnMut(PathId, &ConstValueStore) -> Option<ConstValueId>> FoldContext<'_,
                 .into());
             }
             let target = generated_link_target(self.strings.resolve(family), key);
-            let link = ConstStringPiece::GeneratedLink(self.strings.get_or_intern(target));
+            let link = ConstStringPiece::GeneratedLink(self.strings.get_or_intern(target), 0);
             return self.publish_cast(
                 original,
                 facts,

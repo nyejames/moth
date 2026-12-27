@@ -21,14 +21,17 @@ use crate::compiler_frontend::ast::templates::runtime_handoff::{
     OwnedRuntimeSlotLoopSource, OwnedRuntimeSlotSite, OwnedRuntimeTemplateBody,
     OwnedRuntimeTemplateHandoff, OwnedRuntimeTemplateNode,
 };
+use crate::compiler_frontend::ast::templates::styles::escape_html::{
+    html_expansion, push_escaped_html_text,
+};
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
 use crate::compiler_frontend::ast::templates::tir::preparation::{
     TemplatePreparation, TemplatePreparationOutcome,
 };
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::folded_value::{
-    OwnedFoldedString, owned_folded_string_from_const_string, owned_folded_string_from_const_value,
-    resolve_const_value,
+    OwnedFoldedString, OwnedFoldedStringPiece, owned_folded_string_from_const_string,
+    owned_folded_string_from_const_value, resolve_const_value,
 };
 use crate::compiler_frontend::type_coercion::string::{
     fold_constant_to_string, fold_lane_to_string, lane_string_member,
@@ -127,6 +130,71 @@ fn ordered_slot_root(
             body: Box::new(root),
         },
         _ => root,
+    }
+}
+
+/// A mixed runtime render can still contain a completed text body. Specialise that
+/// body without another fold so targets that already support the text need no unary op.
+fn escape_completed_text_children(children: &mut [OwnedRuntimeTemplateNode]) -> bool {
+    fn visit_text(
+        node: &mut OwnedRuntimeTemplateNode,
+        visit: &mut impl FnMut(&mut OwnedFoldedString),
+    ) -> bool {
+        match node {
+            OwnedRuntimeTemplateNode::Text { text } => {
+                visit(text);
+                true
+            }
+            OwnedRuntimeTemplateNode::Provenance(_) => true,
+            OwnedRuntimeTemplateNode::Sequence {
+                children,
+                escape_html: false,
+                ..
+            } => children.iter_mut().all(|child| visit_text(child, visit)),
+            OwnedRuntimeTemplateNode::ChildTemplate { template, .. } => match &mut template.body {
+                OwnedRuntimeTemplateBody::Render(body) => visit_text(body, visit),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    // First prove the whole sequence is completed before modifying any part of it.
+    // A runtime value or a slot replay must remain inside the single runtime operation.
+    if !children
+        .iter_mut()
+        .all(|child| visit_text(child, &mut |_| {}))
+    {
+        return false;
+    }
+    for child in children {
+        visit_text(child, &mut escape_completed_text);
+    }
+    true
+}
+
+fn escape_completed_text(text: &mut OwnedFoldedString) {
+    fn encode(text: &mut String) {
+        let (expansion, _) = html_expansion(text);
+        if expansion != 0 {
+            let mut escaped = String::with_capacity(text.len() + expansion);
+            push_escaped_html_text(&mut escaped, text);
+            *text = escaped;
+        }
+    }
+
+    match text {
+        OwnedFoldedString::Text(text) => encode(text),
+        OwnedFoldedString::Pieces(pieces) => {
+            for piece in pieces {
+                match piece {
+                    OwnedFoldedStringPiece::Text(text) => encode(text),
+                    OwnedFoldedStringPiece::Resource(_, depth)
+                    | OwnedFoldedStringPiece::SiteRoot(depth)
+                    | OwnedFoldedStringPiece::GeneratedLink(_, depth) => *depth += 1,
+                }
+            }
+        }
     }
 }
 
@@ -565,8 +633,11 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     owned_children.push(self.materialize_node(view, *child, active_slot_plan)?);
                 }
 
+                let escape_html =
+                    node.escape_html && !escape_completed_text_children(&mut owned_children);
                 Ok(OwnedRuntimeTemplateNode::Sequence {
                     children: owned_children,
+                    escape_html,
                     span: node.span,
                 })
             }
@@ -599,6 +670,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     }
                     Ok(OwnedRuntimeTemplateNode::Sequence {
                         children: Vec::new(),
+                        escape_html: false,
                         span: node.span,
                     })
                 } else if inline
@@ -687,6 +759,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 let body = if selector.skips_body(self.expressions, self.const_values)? {
                     OwnedRuntimeTemplateNode::Sequence {
                         children: Vec::new(),
+                        escape_html: false,
                         span: node.span,
                     }
                 } else {
@@ -736,6 +809,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                 let body_node = if inactive {
                     OwnedRuntimeTemplateNode::Sequence {
                         children: Vec::new(),
+                        escape_html: false,
                         span: node.span,
                     }
                 } else {
@@ -766,6 +840,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                             OwnedRuntimeTemplateNode::Provenance(provenance),
                             owned_loop,
                         ],
+                        escape_html: false,
                         span: node.span,
                     },
                     None => owned_loop,
@@ -838,6 +913,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             // reaching this materializer can only mean the absent case.
             TemplateIrNodeKind::SuppliedGuard { .. } => Ok(OwnedRuntimeTemplateNode::Sequence {
                 children: Vec::new(),
+                escape_html: false,
                 span: node.span,
             }),
 
@@ -1011,6 +1087,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
                     .copied()
                     .map(materialize)
                     .collect::<Result<_, _>>()?,
+                escape_html: false,
                 span,
             }),
         }
@@ -1030,6 +1107,7 @@ impl<'a> RuntimeHandoffMaterializer<'a> {
             } else {
                 OwnedRuntimeTemplateNode::Sequence {
                     children: vec![OwnedRuntimeTemplateNode::Provenance(provenance), node],
+                    escape_html: false,
                     span,
                 }
             }

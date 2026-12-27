@@ -52,7 +52,7 @@ pub(super) fn render_structural_content(
         OwnedFoldedString::Text(_) => false,
         OwnedFoldedString::Pieces(pieces) => pieces
             .iter()
-            .any(|piece| matches!(piece, OwnedFoldedStringPiece::Resource(_))),
+            .any(|piece| matches!(piece, OwnedFoldedStringPiece::Resource(..))),
     };
     if needs_document_url_context {
         validate_document_url_context(document_path, source_path)?;
@@ -62,8 +62,8 @@ pub(super) fn render_structural_content(
     if let OwnedFoldedString::Pieces(pieces) = content {
         for piece in pieces {
             let origin = match piece {
-                OwnedFoldedStringPiece::Resource(origin) => origin,
-                OwnedFoldedStringPiece::GeneratedLink(target) => {
+                OwnedFoldedStringPiece::Resource(origin, _) => origin,
+                OwnedFoldedStringPiece::GeneratedLink(target, _) => {
                     // One document belongs to no site, so no output can answer its link.
                     let diagnostic = unresolved_link_diagnostic(
                         GeneratedLinkReason::NoSite,
@@ -82,7 +82,7 @@ pub(super) fn render_structural_content(
                         || None,
                     ));
                 }
-                OwnedFoldedStringPiece::Text(_) | OwnedFoldedStringPiece::SiteRoot => continue,
+                OwnedFoldedStringPiece::Text(_) | OwnedFoldedStringPiece::SiteRoot(_) => continue,
             };
             let Some(interned) = resources
                 .origins()

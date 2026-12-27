@@ -1,7 +1,9 @@
 use super::*;
-use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
-use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
+use crate::compiler_frontend::hir::ids::FunctionId;
+use crate::compiler_frontend::hir::reachability::{
+    ReachableGeneratedLink, ReachableResourceUse, ReachableSiteRootUse,
+};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
@@ -14,32 +16,6 @@ use crate::projects::html_project::resource_output_plan::{
     HtmlResourceOutputPlan, ResourceUseKind,
 };
 use std::path::Path;
-
-impl<'a> StructuralUrlRenderer<'a> {
-    /// Render HIR structural pieces, resolving module-local resource IDs through their owner table.
-    pub(crate) fn render_hir_pieces(
-        &self,
-        pieces: &[ConstStringPiece],
-        resources: &ModuleResourceTable,
-        string_table: &StringTable,
-    ) -> Result<String, InfrastructureFailure> {
-        let mut rendered = String::new();
-        for piece in pieces {
-            match piece {
-                ConstStringPiece::Text(text) => rendered.push_str(string_table.resolve(*text)),
-                ConstStringPiece::Resource(resource_id) => {
-                    let origin = &resources.try_origin(*resource_id)?.origin;
-                    rendered.push_str(&self.render_resource_origin(origin)?)
-                }
-                ConstStringPiece::GeneratedLink(target) => {
-                    rendered.push_str(&self.render_generated_link(string_table.resolve(*target))?)
-                }
-                ConstStringPiece::SiteRoot => rendered.push_str(&origin_root_url(self.site_origin)),
-            }
-        }
-        Ok(rendered)
-    }
-}
 
 fn origin(module_path: &str, resource_path: &str) -> StableResourceOriginId {
     StableResourceOriginId::module_owned(
@@ -85,7 +61,7 @@ fn nested_route_resource_is_relative_to_context_parent() {
 
     let rendered = renderer(&plan, &context, "/moth")
         .render_owned(&OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
         ]))
         .expect("resource URL should render");
 
@@ -101,7 +77,7 @@ fn mixed_case_prefixes_follow_output_identity_and_preserve_url_spelling() {
 
     let rendered = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
         ]))
         .expect("resource URL should render");
 
@@ -117,7 +93,7 @@ fn parent_relative_resource_retains_parent_segments() {
 
     let rendered = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
         ]))
         .expect("resource URL should render");
 
@@ -133,7 +109,7 @@ fn resource_segments_are_percent_encoded_as_utf8() {
 
     let rendered = renderer(&plan, &context, "/docs")
         .render_owned(&OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
         ]))
         .expect("resource URL should render");
 
@@ -150,7 +126,8 @@ fn one_planned_origin_renders_relative_to_each_consuming_page() {
     let mut string_table = StringTable::new();
     plan_origin_for(&mut plan, resource_origin.clone(), &mut string_table);
     plan_origin_for(&mut plan, resource_origin.clone(), &mut string_table);
-    let value = OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(resource_origin)]);
+    let value =
+        OwnedFoldedString::Pieces(vec![OwnedFoldedStringPiece::Resource(resource_origin, 0)]);
 
     assert_eq!(
         renderer(&plan, &first_context, "/docs")
@@ -171,7 +148,7 @@ fn site_root_uses_consuming_origin_policy() {
     let plan = HtmlResourceOutputPlan::new("renderer-tests");
     let context = DocumentBase::of_file(Path::new("docs/index.html"));
     let value = OwnedFoldedString::Pieces(vec![
-        OwnedFoldedStringPiece::SiteRoot,
+        OwnedFoldedStringPiece::SiteRoot(0),
         OwnedFoldedStringPiece::Text(String::from("docs/")),
     ]);
 
@@ -188,24 +165,79 @@ fn site_root_uses_consuming_origin_policy() {
 }
 
 #[test]
-fn hir_resource_id_renders_through_its_module_table() {
+fn final_url_escaping_applies_each_anchor_depth_after_placement() {
+    let resource_origin = origin("docs", "assets/a&b.svg");
+    let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
+    let target = "/posts::guide";
+    plan.register_generated_route(target.to_owned(), "/posts/guide?q=1&v=2".to_owned());
+    plan_origin_for(&mut plan, resource_origin.clone(), &mut StringTable::new());
+
+    // Supply an already chosen public origin with a legal URL sub-delimiter. The asset segment
+    // still comes through path percent encoding, independently of the HTML escape depth.
+    let site_origin = "/web&docs";
+    let context = DocumentBase::Origin(site_origin.to_owned());
+    for (depth, ampersand) in [(0, "&"), (1, "&amp;"), (2, "&amp;amp;")] {
+        let expected = format!(
+            "/web{ampersand}docs/docs/assets/a%26b.svg|/web{ampersand}docs/|\
+             /web{ampersand}docs/posts/guide?q=1{ampersand}v=2"
+        );
+        let value = OwnedFoldedString::Pieces(vec![
+            OwnedFoldedStringPiece::Resource(resource_origin.clone(), depth),
+            OwnedFoldedStringPiece::Text("|".to_owned()),
+            OwnedFoldedStringPiece::SiteRoot(depth),
+            OwnedFoldedStringPiece::Text("|".to_owned()),
+            OwnedFoldedStringPiece::GeneratedLink(target.to_owned(), depth),
+        ]);
+        assert_eq!(
+            renderer(&plan, &context, site_origin)
+                .render_owned(&value)
+                .unwrap(),
+            expected,
+            "escape depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn lowering_map_preserves_raw_urls_for_each_anchor_identity() {
     let resource_origin = origin("docs", "assets/logo.svg");
     let mut resources = ModuleResourceTable::new();
     let resource_id = resources.intern_origin(resource_origin.clone(), None);
     let mut plan = HtmlResourceOutputPlan::new("renderer-tests");
-    let context = DocumentBase::of_file(Path::new("docs/index.html"));
+    let context = DocumentBase::Origin("/web&docs".to_owned());
     let mut string_table = StringTable::new();
+    let target = string_table.intern("/posts::guide");
+    plan.register_generated_route("/posts::guide".to_owned(), "/posts/guide/".to_owned());
     plan_origin_for(&mut plan, resource_origin, &mut string_table);
 
-    let rendered = renderer(&plan, &context, "/")
-        .render_hir_pieces(
-            &[ConstStringPiece::Resource(resource_id)],
-            &resources,
-            &string_table,
-        )
-        .expect("HIR resource piece should render");
+    let mut reachability = HirReachability::default();
+    reachability
+        .reachable_resource_uses
+        .push(ReachableResourceUse {
+            resource_id,
+            owner: FunctionId(0),
+            span: None,
+        });
+    reachability
+        .reachable_site_root_uses
+        .push(ReachableSiteRootUse {
+            owner: FunctionId(0),
+            span: None,
+        });
+    reachability
+        .reachable_generated_links
+        .push(ReachableGeneratedLink { target, span: None });
 
-    assert_eq!(rendered, "./assets/logo.svg");
+    let urls = renderer(&plan, &context, "/web&docs")
+        .lowering_map(&resources, &reachability, &string_table)
+        .expect("the reachable anchors resolve through the module and output plan");
+
+    assert_eq!(
+        urls.resource_urls[&resource_id],
+        "/web&docs/docs/assets/logo.svg"
+    );
+    assert_eq!(urls.site_root_url.as_deref(), Some("/web&docs/"));
+    assert_eq!(urls.generated_urls[&target], "/web&docs/posts/guide/");
 }
 
 #[cfg(unix)]
@@ -221,7 +253,7 @@ fn literal_backslash_context_component_is_rejected_not_re_split() {
 
     let error = renderer(&plan, &context, "/")
         .render_owned(&OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
         ]))
         .expect_err("a literal backslash context component must not be re-split");
 

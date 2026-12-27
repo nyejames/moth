@@ -910,15 +910,15 @@ fn reachability_records_ordered_resource_and_site_root_uses_per_owner() {
                         &mut expressions,
                         10,
                         vec![
-                            ConstStringPiece::Resource(resource_id),
-                            ConstStringPiece::SiteRoot,
+                            ConstStringPiece::Resource(resource_id, 0),
+                            ConstStringPiece::SiteRoot(0),
                         ],
                         first_location,
                     ),
                     structural_string_statement(
                         &mut expressions,
                         11,
-                        vec![ConstStringPiece::Resource(resource_id)],
+                        vec![ConstStringPiece::Resource(resource_id, 0)],
                         second_location,
                     ),
                 ],
@@ -929,7 +929,7 @@ fn reachability_records_ordered_resource_and_site_root_uses_per_owner() {
                 vec![structural_string_statement(
                     &mut expressions,
                     12,
-                    vec![ConstStringPiece::Resource(resource_id)],
+                    vec![ConstStringPiece::Resource(resource_id, 0)],
                     unreachable_location,
                 )],
                 HirTerminator::Return(HirValueRange::empty()),
@@ -1003,9 +1003,9 @@ fn reachability_records_ordered_resource_and_site_root_uses_across_blocks() {
                     &mut expressions,
                     10,
                     vec![
-                        ConstStringPiece::Resource(resource_id),
-                        ConstStringPiece::SiteRoot,
-                        ConstStringPiece::Resource(resource_id),
+                        ConstStringPiece::Resource(resource_id, 0),
+                        ConstStringPiece::SiteRoot(0),
+                        ConstStringPiece::Resource(resource_id, 0),
                     ],
                     outer_location,
                 )],
@@ -1021,8 +1021,8 @@ fn reachability_records_ordered_resource_and_site_root_uses_across_blocks() {
                     &mut expressions,
                     11,
                     vec![
-                        ConstStringPiece::Resource(resource_id),
-                        ConstStringPiece::SiteRoot,
+                        ConstStringPiece::Resource(resource_id, 0),
+                        ConstStringPiece::SiteRoot(0),
                     ],
                     sibling_branch_location,
                 )],
@@ -1037,9 +1037,9 @@ fn reachability_records_ordered_resource_and_site_root_uses_across_blocks() {
                     &mut expressions,
                     12,
                     vec![
-                        ConstStringPiece::Resource(resource_id),
-                        ConstStringPiece::SiteRoot,
-                        ConstStringPiece::Resource(resource_id),
+                        ConstStringPiece::Resource(resource_id, 0),
+                        ConstStringPiece::SiteRoot(0),
+                        ConstStringPiece::Resource(resource_id, 0),
                     ],
                     nested_branch_location,
                 )],
@@ -1054,9 +1054,9 @@ fn reachability_records_ordered_resource_and_site_root_uses_across_blocks() {
                     &mut expressions,
                     13,
                     vec![
-                        ConstStringPiece::Resource(resource_id),
-                        ConstStringPiece::SiteRoot,
-                        ConstStringPiece::Resource(resource_id),
+                        ConstStringPiece::Resource(resource_id, 0),
+                        ConstStringPiece::SiteRoot(0),
+                        ConstStringPiece::Resource(resource_id, 0),
                     ],
                     after_branch_location,
                 )],
@@ -2127,8 +2127,12 @@ fn invoke_numeric_facts_preserve_exact_domain_and_recoverable_delivery() {
 fn invoke_map_operations_retain_map_facts_and_operand_uses() {
     let span = Some(call_site_span(45, 3));
     let mut expressions = test_expression_store();
-    let receiver_statement =
-        structural_string_statement(&mut expressions, 0, vec![ConstStringPiece::SiteRoot], span);
+    let receiver_statement = structural_string_statement(
+        &mut expressions,
+        0,
+        vec![ConstStringPiece::SiteRoot(0)],
+        span,
+    );
     let HirStatementKind::Expr(receiver) = receiver_statement.kind else {
         unreachable!("structural string fixture produces an expression");
     };

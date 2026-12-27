@@ -183,6 +183,8 @@ fn first_authored_span(store: &TemplateIrStore, root: TemplateIrNodeId) -> Optio
 pub(crate) struct TirSlotContributions {
     authored_nodes: Vec<RoutedPayload>,
     presence: FxHashMap<SlotKey, SlotPresence>,
+    /// First routed body supply and formatter site, excluding head arguments.
+    escaped_body: Option<(usize, Option<SourceSpan>)>,
     pub(super) leaves_open_occurrences: bool,
     pub(super) check_required_calls: bool,
     /// Locates a supply which has no source of its own, such as a loop aggregate.
@@ -298,6 +300,12 @@ impl TirSlotContributions {
         strings: &StringTable,
         pending_loop_body: Option<&mut TemplateIrNodeId>,
     ) -> ContributionResult<Option<(TemplateIrNodeId, super::super::ConstructionOutput)>> {
+        if let Some((start, span)) = self.escaped_body.take() {
+            for payload in &mut self.authored_nodes[start..] {
+                payload.node =
+                    store.push_node(TemplateIrNode::escaped_body(vec![payload.node], span));
+            }
+        }
         self.join_text_bodies(store);
         let application_span = self.application_span;
         let mut typing = RoutedPayloadTyping {
@@ -492,6 +500,15 @@ impl RoutedPayloadTyping<'_> {
         };
         self.leaves_open_occurrences |= has_open_occurrences;
         let node = self.node(id)?;
+        if node.escape_html && argument.output().is_ordered() {
+            return Err(templates::invalid_template_structure(
+                InvalidTemplateStructureReason::OrderedConstruction {
+                    restriction: OrderedConstructionRestriction::Formatter,
+                },
+                node.span.or(self.application_span),
+            )
+            .into());
+        }
         if argument.exact_type().is_some() {
             let reason = match &node.kind {
                 TemplateIrNodeKind::Text { text, origin, .. }
@@ -983,7 +1000,26 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
     // (either as `InsertContribution` nodes or as `ChildTemplate` references to
     // a `SlotInsert` helper) are bucketed by target key; everything else becomes
     // loose content that flows into positional or default slots.
-    for &child_id in fill_children {
+    // A formatter sharing the receiver's head must not turn the whole body
+    // into one loose argument. Route the original children first, then carry
+    // the escape onto each resulting text supply, never onto head arguments.
+    let (head, body, directive) = if let Some((&last, head)) = fill_children.split_last()
+        && let Some(TemplateIrNode {
+            escape_html: true,
+            kind: TemplateIrNodeKind::Sequence { children },
+            span,
+            ..
+        }) = store.get_node(last)
+    {
+        (head, children.as_slice(), *span)
+    } else {
+        (fill_children, &[][..], None)
+    };
+    let mut body_start = None;
+    for (index, &child_id) in head.iter().chain(body).enumerate() {
+        if index == head.len() {
+            body_start = Some(contributions.authored_nodes.len());
+        }
         let Some(child_node) = store.get_node(child_id) else {
             return Err(internal_infrastructure_failure(
                 "TIR slot routing: fill template child node ID was not present in the store.",
@@ -1148,6 +1184,13 @@ pub(crate) fn route_tir_fill_nodes_against_schema(
             string_table,
         )
         .into());
+    }
+    if let Some(start) = body_start {
+        let retained_head = contributions.authored_nodes[..start]
+            .iter()
+            .filter(|payload| payload.target.is_some())
+            .count();
+        contributions.escaped_body = Some((retained_head, directive));
     }
     contributions
         .authored_nodes

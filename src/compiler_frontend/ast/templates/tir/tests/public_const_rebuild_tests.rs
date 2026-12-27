@@ -582,8 +582,8 @@ fn rebuilt_structural_default_preserves_piece_identity() {
     let value = ImportFixture::new().import(
         public_slot_default(Some(OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text("open".to_owned()),
-            OwnedFoldedStringPiece::Resource(origin.clone()),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(origin.clone(), 0),
+            OwnedFoldedStringPiece::SiteRoot(0),
         ]))),
         &mut const_values,
         &mut string_table,
@@ -612,8 +612,8 @@ fn rebuilt_structural_default_preserves_piece_identity() {
         pieces.as_slice(),
         [
             ConstStringPiece::Text(_),
-            ConstStringPiece::Resource(_),
-            ConstStringPiece::SiteRoot
+            ConstStringPiece::Resource(_, 0),
+            ConstStringPiece::SiteRoot(0)
         ]
     ));
 }

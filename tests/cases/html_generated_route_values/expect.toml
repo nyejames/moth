@@ -79,10 +79,18 @@ path = "robots.txt"
 kind = "binary"
 
 [[backends.html.artifact_assertions]]
+path = "nested/index.html"
+kind = "html"
+must_contain_exactly_once = [
+    '<img srcset="./img/photo.svg?w=1&amp;h=2 1x, ./img/photo.svg?w=2&amp;h=4 2x">',
+    '<a href="/nested/gallery/?a=1&amp;b=2">Gallery</a>',
+]
+
+[[backends.html.artifact_assertions]]
 path = "nested/gallery/index.html"
 kind = "html"
 must_contain = [
-    "<img src=\"../img/photo.svg\"><p>unused</p>",
+    '<img src="../img/photo.svg"><p>unused</p><img srcset="../img/photo.svg?w=1&amp;h=2 1x, ../img/photo.svg?w=2&amp;h=4 2x">',
 ]
 
 [[backends.html.artifact_assertions]]
@@ -168,10 +176,18 @@ path = "robots.txt"
 kind = "binary"
 
 [[backends.html_wasm.artifact_assertions]]
+path = "nested/index.html"
+kind = "html"
+must_contain_exactly_once = [
+    '<img srcset="./img/photo.svg?w=1&amp;h=2 1x, ./img/photo.svg?w=2&amp;h=4 2x">',
+    '<a href="/nested/gallery/?a=1&amp;b=2">Gallery</a>',
+]
+
+[[backends.html_wasm.artifact_assertions]]
 path = "nested/gallery/index.html"
 kind = "html"
 must_contain = [
-    "<img src=\"../img/photo.svg\"><p>unused</p>",
+    '<img src="../img/photo.svg"><p>unused</p><img srcset="../img/photo.svg?w=1&amp;h=2 1x, ../img/photo.svg?w=2&amp;h=4 2x">',
 ]
 
 [[backends.html_wasm.artifact_assertions]]

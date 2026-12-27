@@ -145,9 +145,10 @@ fn retained_text_guarantees_output_regardless_of_characters_or_anchors() {
         ]),
         piece_bearing_text_node(vec![OwnedFoldedStringPiece::Resource(
             fixture_resource_origin("assets/logo.svg"),
+            0,
         )]),
         piece_bearing_text_node(vec![
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::SiteRoot(0),
             OwnedFoldedStringPiece::Text("   ".to_owned()),
         ]),
     ] {
@@ -213,6 +214,7 @@ fn unresolved_default_slot_site_guarantees_its_fallback_output() {
     let (expressions, _, anchor) = expression_fixture();
     let site = RuntimeSlotSiteId(0);
     let wrapper = OwnedRuntimeTemplateNode::Sequence {
+        escape_html: false,
         children: vec![OwnedRuntimeTemplateNode::RuntimeSlotSite { site, span: None }],
         span: None,
     };
@@ -237,6 +239,7 @@ fn routed_contribution_slot_site_stays_unproven() {
     let (expressions, _, anchor) = expression_fixture();
     let site = RuntimeSlotSiteId(0);
     let wrapper = OwnedRuntimeTemplateNode::Sequence {
+        escape_html: false,
         children: vec![OwnedRuntimeTemplateNode::RuntimeSlotSite { site, span: None }],
         span: None,
     };
@@ -324,6 +327,7 @@ fn nested_slot_application_distinguishes_selected_text_from_absence() {
         (OwnedRuntimeTemplateNode::Slot { span: None }, false),
         (
             OwnedRuntimeTemplateNode::Sequence {
+                escape_html: false,
                 children: Vec::new(),
                 span: None,
             },

@@ -17,3 +17,9 @@ $runtime
 $runtime
 [escaped]
 ]
+
+display {name String -> String:
+    return [$escape_html:[name]]
+}
+$runtime
+[:<p>[display("Priya & Rob")]</p>]

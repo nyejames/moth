@@ -64,6 +64,7 @@ called_local #String = [bounded_local, loop pair_of(1) |n|:x]
 
 kept {n I32 -> I32: return n}
 letter {c Char -> Char: return c}
+escaped_letter {c Char -> [6 Char]: return [$escape_html:[c]]}
 
 -- A body builds the value inside the option, at compile time or at runtime.
 maybe_pair_local #[I32] = [:[from row [2 I32]?]]
@@ -146,7 +147,7 @@ $runtime
 [:notes [show_notes([notes:a[-- x]b])][show_notes([notes:])]|[show_notes([notes_local:a[-- x]b])][show_notes([notes_local:])]
 ]
 $runtime
-[:bounded [bounded:ab[-- x]c][bounded:a[in t:T]b]|[bounded_local:ab[-- x]c][bounded_local:a[in t:T]b]
+[:bounded [bounded:ab[-- x]c][bounded:a[in t:T]b]|[bounded_local:ab[-- x]c][bounded_local:a[in t:T]b]|[escaped_letter('"')]
 ]
 -- A loop fills a bounded value slot. A guard keeps none of its loose content, so nothing bounds it.
 $runtime

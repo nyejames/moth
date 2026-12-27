@@ -3,9 +3,9 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<p>&lt;b&gt;hi&lt;/b&gt;</p>|<p></p>"
+rendered_output_exact = "<p>&lt;b&gt;hi&lt;/b&gt;</p>|<p></p>|&lt;|&lt;||"
 
 [backends.html_wasm]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "<p>&lt;b&gt;hi&lt;/b&gt;</p>|<p></p>"
+rendered_output_exact = "<p>&lt;b&gt;hi&lt;/b&gt;</p>|<p></p>|&lt;|&lt;||"

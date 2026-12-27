@@ -3,8 +3,21 @@ entry = "."
 [backends.html]
 mode = "success"
 warnings = "forbid"
+rendered_output_contains_exactly_once = ["<p>Priya &amp; Rob</p>"]
 
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
 must_contain = ["<div id=\"raw\"><span>raw</span></div>", ".button { color: red; }", "&lt;div id=&quot;escaped&quot;&gt;x &amp; y&lt;/div&gt;"]
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0064"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0064"
+reason = "unsupported_backend_feature.runtime_html_escaping"
+path = "input/@entry.moth"
+line = 22
+column = 13

@@ -389,7 +389,7 @@ fn owned_handoff_text_uses_interned_text_without_a_narrowed_byte_len() {
 }
 
 #[test]
-fn owned_handoff_preserves_structural_string_pieces() {
+fn owned_handoff_keeps_escaped_structural_string_pieces_deferred() {
     let mut expressions = AstExpressionBuilder::new().unwrap();
     let mut const_values = ConstValueStore::default();
     let store = Rc::new(RefCell::new(TemplateIrStore::new()));
@@ -406,15 +406,15 @@ fn owned_handoff_preserves_structural_string_pieces() {
     let resource_origin = StableResourceOriginId::module_owned(module_origin, resource_path);
     let mut resources = ModuleResourceTable::new();
     let resource_id = resources.intern_origin(resource_origin.clone(), None);
-    let before = strings.intern("before");
-    let after = strings.intern("after");
+    let before = strings.intern("<before>");
+    let after = strings.intern("&after");
     let structural_expression = structural_string_expression(
         &mut expressions,
         &mut const_values,
         vec![
             ConstStringPiece::Text(before),
-            ConstStringPiece::Resource(resource_id),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::Resource(resource_id, 1),
+            ConstStringPiece::SiteRoot(0),
             ConstStringPiece::Text(after),
         ],
         ValueMode::ImmutableOwned,
@@ -428,7 +428,15 @@ fn owned_handoff_preserves_structural_string_pieces() {
         },
         None,
     ));
-    let template_id = finish_text_template(&mut store.borrow_mut(), dynamic_node);
+    let mut body = TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence {
+            children: vec![dynamic_node],
+        },
+        None,
+    );
+    body.escape_html = true;
+    let body_id = store.borrow_mut().push_node(body);
+    let template_id = finish_text_template(&mut store.borrow_mut(), body_id);
 
     let handoff = {
         let store_ref = store.borrow();
@@ -450,18 +458,24 @@ fn owned_handoff_preserves_structural_string_pieces() {
             }
         }
     };
-    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Text { text, .. }) =
-        handoff.body
+    let OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
+        children,
+        escape_html: false,
+        ..
+    }) = handoff.body
     else {
-        panic!("structural dynamic expression should become an owned string node");
+        panic!("a completed body should need no runtime escape operation");
+    };
+    let [OwnedRuntimeTemplateNode::Text { text }] = children.as_slice() else {
+        panic!("the escaped body must keep its structural string node");
     };
     assert_eq!(
-        text,
+        *text,
         OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Text("before".to_owned()),
-            OwnedFoldedStringPiece::Resource(resource_origin),
-            OwnedFoldedStringPiece::SiteRoot,
-            OwnedFoldedStringPiece::Text("after".to_owned()),
+            OwnedFoldedStringPiece::Text("&lt;before&gt;".to_owned()),
+            OwnedFoldedStringPiece::Resource(resource_origin, 2),
+            OwnedFoldedStringPiece::SiteRoot(1),
+            OwnedFoldedStringPiece::Text("&amp;after".to_owned()),
         ])
     );
 }
@@ -1340,9 +1354,14 @@ fn conditional_handoff_materializes_the_effective_selector_overlay() {
         TemplateBranchSelector::Bool(expression)
             if bool_literal_value(&expressions, &const_values, *expression) == Some(false)
     ));
-    assert!(
-        matches!(body.as_ref(), OwnedRuntimeTemplateNode::Sequence { children, .. } if children.is_empty())
-    );
+    assert!(matches!(
+        body.as_ref(),
+        OwnedRuntimeTemplateNode::Sequence {
+            children,
+            escape_html: false,
+            ..
+        } if children.is_empty()
+    ));
 }
 
 // ---------------------------------------------------------------------------

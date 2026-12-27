@@ -12,7 +12,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::FormatterInput;
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::template::{
-    Formatter, FormatterResult, TemplateFormatter,
+    Formatter, FormatterResult, RunFormatter, TemplateFormatter,
 };
 use crate::compiler_frontend::compiler_messages::{CssTemplateWarning, MalformedTemplateReason};
 
@@ -34,8 +34,8 @@ struct CssValidationTemplateFormatter {
     mode: CssFormatterMode,
 }
 
-pub(crate) fn css_validation_formatter(mode: CssFormatterMode) -> Formatter {
-    Formatter {
+pub(crate) fn css_validation_formatter(mode: CssFormatterMode) -> RunFormatter {
+    RunFormatter {
         pre_format_whitespace_passes: vec![TemplateWhitespacePassProfile::default_template_body()],
         formatter: Arc::new(CssValidationTemplateFormatter { mode }),
         post_format_whitespace_passes: Vec::new(),
@@ -57,7 +57,7 @@ pub(crate) fn css_formatter_factory(
         }
     };
 
-    Ok(css_validation_formatter(mode))
+    Ok(Formatter::Runs(css_validation_formatter(mode)))
 }
 
 impl TemplateFormatter for CssValidationTemplateFormatter {

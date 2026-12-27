@@ -180,6 +180,7 @@ fn text_aggregate_wrapper_node(
     span: &Option<SourceSpan>,
 ) -> OwnedRuntimeTemplateNode {
     OwnedRuntimeTemplateNode::Sequence {
+        escape_html: false,
         children: vec![
             OwnedRuntimeTemplateNode::Text {
                 text: OwnedFoldedString::Text(string_table.resolve(prefix).to_owned()),
@@ -442,6 +443,7 @@ fn runtime_template_slot_placeholder_materializes_as_no_output_owned_node() {
 
     let handoff = OwnedRuntimeTemplateHandoff {
         body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: vec![
                 OwnedRuntimeTemplateNode::Text {
                     text: OwnedFoldedString::Text(string_table.resolve(before).to_owned()),

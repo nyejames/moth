@@ -526,17 +526,16 @@ fn donor_slot_loop_step_edits_change_the_interface() {
     );
 }
 
-/// WHAT: changing only an exported wrapper's predicate, or only a resource its predicate body
-///       holds, changes the provider interface and the consumer's folded output.
-/// WHY:  consumers rebuild only when the provider public-interface fingerprint changes, so the
-///       published test and the body's resource origin must both take part in it.
+/// Changing an exported wrapper's predicate, a resource that it uses or the resource's
+/// escape depth changes both the provider's interface and the consumer's folded output.
 #[test]
-fn donor_predicate_or_resource_edits_change_the_interface_and_consumer_output() {
+fn donor_predicate_resource_or_escape_depth_edits_change_the_public_interface() {
     use crate::compiler_frontend::folded_value::{OwnedFoldedString, OwnedFoldedStringPiece};
 
-    let compile = |expected: bool, asset: &str| {
+    let compile = |expected: bool, asset: &str, formatter: &str| {
         let child = format!(
-            "$export\nicon #String = [:<[if from on Bool? is {expected}: [@assets/{asset}]]>]\n"
+            "logo #String = [{formatter}:[@assets/{asset}]]\n\
+             $export\nicon #String = [:<[if from on Bool? is {expected}: [logo]]>]\n"
         );
         compile_template_fixture(&[
             ("src/@entry.moth", "@child icon\n[:[icon:[in on, true]]]\n"),
@@ -558,34 +557,42 @@ fn donor_predicate_or_resource_edits_change_the_interface_and_consumer_output() 
                 continue;
             };
             for piece in pieces {
-                if let OwnedFoldedStringPiece::Resource(origin) = piece {
-                    resources.push(origin.logical_path().as_str().to_owned());
+                if let OwnedFoldedStringPiece::Resource(origin, depth) = piece {
+                    resources.push((origin.logical_path().as_str().to_owned(), *depth));
                 }
             }
         }
         resources
     };
 
-    let base = compile(true, "first.svg");
-    let predicate_changed = compile(false, "first.svg");
-    let resource_changed = compile(true, "second.svg");
+    let base = compile(true, "first.svg", "");
+    let predicate_changed = compile(false, "first.svg", "");
+    let resource_changed = compile(true, "second.svg", "");
+    let escape_depth_changed = compile(true, "first.svg", "$escape_html");
 
     let base_resources = consumed_resources(&base);
     assert!(
-        matches!(base_resources.as_slice(), [path] if path.ends_with("first.svg")),
+        matches!(base_resources.as_slice(), [(path, 0)] if path.ends_with("first.svg")),
         "{base_resources:?}"
     );
     assert_entry_folded_output(&predicate_changed, "<>");
     let changed_resources = consumed_resources(&resource_changed);
     assert!(
-        matches!(changed_resources.as_slice(), [path] if path.ends_with("second.svg")),
+        matches!(changed_resources.as_slice(), [(path, 0)] if path.ends_with("second.svg")),
         "{changed_resources:?}"
+    );
+
+    assert_eq!(
+        consumed_resources(&escape_depth_changed),
+        vec![(base_resources[0].0.clone(), 1)],
+        "escaping the resource does not change its origin"
     );
 
     let base_interface = interface_fingerprint_content(normal_interface_for(&base, "child"));
     for (changed, what) in [
         (&predicate_changed, "predicate"),
         (&resource_changed, "resource"),
+        (&escape_depth_changed, "escape depth"),
     ] {
         assert_ne!(
             base_interface,
@@ -1304,7 +1311,7 @@ fn exported_ordered_asset_collection_keeps_member_origins_across_modules() {
         let PublicFoldedValue::String(OwnedFoldedString::Pieces(pieces)) = value else {
             panic!("resource membership must not publish as a template or plain text");
         };
-        let [OwnedFoldedStringPiece::Resource(origin)] = pieces.as_slice() else {
+        let [OwnedFoldedStringPiece::Resource(origin, 0)] = pieces.as_slice() else {
             panic!("each string must retain exactly one resource origin");
         };
         origin
@@ -1463,8 +1470,8 @@ fn anchored_template_runs_ignore_redundant_empty_text_in_public_identity() {
     assert!(matches!(
         pieces.as_slice(),
         [
-            OwnedFoldedStringPiece::SiteRoot,
-            OwnedFoldedStringPiece::Resource(_)
+            OwnedFoldedStringPiece::SiteRoot(0),
+            OwnedFoldedStringPiece::Resource(_, 0)
         ]
     ));
 }

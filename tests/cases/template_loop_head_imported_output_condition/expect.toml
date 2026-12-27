@@ -18,8 +18,8 @@ must_contain_exactly_once = [
     'imported={}|{(T|<>)}|{(T|<AA>)}|/{}/|/{<AA>}/|<p>a  b</p>|<p>a <AA> b</p>.',
     'local=|(L)()()(R)|(L)(A)(A)(R).',
     'imported=|(L)()()(R)|(L)(A)(A)(R).',
-    'local=&lt;i&gt; {}{}{<>}{<&&>}|{<&lt;b&gt;&lt;b&gt;>}.',
-    'imported=&lt;i&gt; {}{}{<>}{<&&>}|{<&lt;b&gt;&lt;b&gt;>}.',
+    'local=&lt;i&gt; {}{}{&lt;&gt;}{&lt;&amp;&amp;&gt;}|{<&lt;b&gt;&lt;b&gt;>}.',
+    'imported=&lt;i&gt; {}{}{&lt;&gt;}{&lt;&amp;&amp;&gt;}|{<&lt;b&gt;&lt;b&gt;>}.',
     'local={}|{}|{(T|AA)}.',
     'imported={}|{}|{(T|AA)}.',
 ]

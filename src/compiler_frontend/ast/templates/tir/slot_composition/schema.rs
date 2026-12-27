@@ -197,6 +197,7 @@ fn rewrite_slot_sequence(
                 if let Some(TemplateIrNode {
                     kind: TemplateIrNodeKind::Sequence { children: nested },
                     ordered_slot_capture: None,
+                    escape_html: false,
                     ..
                 }) = store.get_node(changed)
                 {

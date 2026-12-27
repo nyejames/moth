@@ -1437,6 +1437,7 @@ impl Display for HirUnaryOp {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             HirUnaryOp::Not => write!(f, "!"),
+            HirUnaryOp::EscapeHtml => write!(f, "escape_html "),
         }
     }
 }

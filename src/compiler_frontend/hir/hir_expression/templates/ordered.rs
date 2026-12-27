@@ -256,7 +256,11 @@ impl HirBuilder<'_> {
         span: &Option<SourceSpan>,
     ) -> Result<(), HirConstructionFailure> {
         match node {
-            OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+            OwnedRuntimeTemplateNode::Sequence {
+                children,
+                escape_html: false,
+                ..
+            } => {
                 for child in children {
                     self.lower_direct_member_sequence(child, anchor, items, prelude, parent, span)?;
                 }
@@ -323,7 +327,18 @@ impl HirBuilder<'_> {
     ) -> Result<(), HirConstructionFailure> {
         let anchor = context.anchor;
         match node {
-            OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+            OwnedRuntimeTemplateNode::Sequence {
+                escape_html: true,
+                span,
+                ..
+            } if accumulator.element_type == builtin_type_ids::CHAR => self
+                .append_owned_runtime_template_node_to_accumulator(node, context, None, span)
+                .map(|_| ()),
+            OwnedRuntimeTemplateNode::Sequence {
+                children,
+                escape_html: false,
+                ..
+            } => {
                 for child in children {
                     self.append_ordered_template_node(child, accumulator, context)?;
                     let current = self.current_block_id_or_error()?;
@@ -721,7 +736,11 @@ pub(super) fn sole_ordered_contribution(
 ) -> &OwnedRuntimeTemplateNode {
     loop {
         node = match node {
-            OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+            OwnedRuntimeTemplateNode::Sequence {
+                children,
+                escape_html: false,
+                ..
+            } => {
                 let [child] = children.as_slice() else {
                     return node;
                 };
@@ -744,7 +763,11 @@ fn is_direct_member_sequence(
     anchor: ExpressionView<'_>,
 ) -> Result<bool, HirConstructionFailure> {
     Ok(match node {
-        OwnedRuntimeTemplateNode::Sequence { children, .. } => {
+        OwnedRuntimeTemplateNode::Sequence {
+            children,
+            escape_html: false,
+            ..
+        } => {
             for child in children {
                 if !is_direct_member_sequence(child, anchor)? {
                     return Ok(false);

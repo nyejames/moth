@@ -80,6 +80,7 @@ pub(crate) struct JsEmitter<'hir> {
     pub(crate) used_choice_equality: bool,
     /// Whether an emitted assertion terminator needs the structural fault helper.
     pub(crate) used_assertions: bool,
+    pub(crate) used_escape_html: bool,
     /// Builtin cast policies collected pre-emission by `collect_used_cast_policies`.
     /// Used to conditionally emit the matching runtime helpers.
     pub(crate) used_cast_policies: HashSet<BuiltinCastPolicyId>,
@@ -125,6 +126,7 @@ impl<'hir> JsEmitter<'hir> {
             used_collection_text_length: false,
             used_choice_equality: false,
             used_assertions: false,
+            used_escape_html: false,
             used_cast_policies: HashSet::new(),
         }
     }
@@ -179,6 +181,10 @@ impl<'hir> JsEmitter<'hir> {
 
         if self.used_assertions {
             self.emit_runtime_assertion_helper();
+        }
+
+        if self.used_escape_html {
+            self.emit_runtime_escape_html_helper();
         }
 
         if self.config.auto_invoke_start {

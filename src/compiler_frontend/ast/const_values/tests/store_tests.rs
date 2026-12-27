@@ -392,8 +392,8 @@ fn pieces_round_trip_through_the_visitor_in_order() {
     let mut resources = ModuleResourceTable::new();
     let resource = resource_id(&mut resources, "assets/logo.svg");
     let pieces = vec![
-        ConstStringPiece::Resource(resource),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(resource, 0),
+        ConstStringPiece::SiteRoot(0),
     ];
     let mut store = ConstValueStore::default();
     let id = store
@@ -412,8 +412,8 @@ fn mixed_pieces_keep_authored_order() {
     let mut resources = ModuleResourceTable::new();
     let pieces = vec![
         ConstStringPiece::Text(strings.intern("prefix/")),
-        ConstStringPiece::Resource(resource_id(&mut resources, "assets/logo.svg")),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(resource_id(&mut resources, "assets/logo.svg"), 0),
+        ConstStringPiece::SiteRoot(0),
         ConstStringPiece::Text(strings.intern("/suffix")),
     ];
     let mut store = ConstValueStore::default();
@@ -486,8 +486,8 @@ fn a_piece_bearing_template_fold_round_trips_its_pieces_in_order() {
     let mut resources = ModuleResourceTable::new();
     let pieces = vec![
         ConstStringPiece::Text(strings.intern("docs/")),
-        ConstStringPiece::Resource(resource_id(&mut resources, "assets/logo.svg")),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(resource_id(&mut resources, "assets/logo.svg"), 0),
+        ConstStringPiece::SiteRoot(0),
     ];
     let (store, id) = ingest_template(ConstStringValue::Pieces(pieces.clone()));
     assert_eq!(visit_string(&store, id), ConstStringValue::Pieces(pieces));
@@ -500,7 +500,9 @@ fn the_text_only_accessor_refuses_pieces() {
     let id = store
         .insert_resolved(
             builtin_type_ids::STRING,
-            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot(
+                0,
+            )])),
             None,
         )
         .expect("pieces");

@@ -1,12 +1,15 @@
 entry = "."
 
-# The same facade with arguments known only at runtime. HTML-Wasm refuses the shape.
+# Runtime arguments, including repeated reads and style contributions. The trace
+# excludes the guard-only payload and unselected branch, even inside an escape.
+# HTML-Wasm still rejects the runtime typed predicates.
 
 [backends.html]
 mode = "success"
 warnings = "forbid"
 rendered_output_exact = '''
-<button disabled>Save</button>|<a href="/docs" title="Read the guide">Docs</a>|<button>Save</button>|<a href="/docs">Docs</a>|<a href="/docs" title="">Docs</a>|<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="Moth logo">'''
+<button disabled>Save</button>|<a href="/docs" data-url="/docs" title="Read the guide" data-title="Read the guide">Docs</a>|<button>Save</button>|<a href="/docs" data-url="/docs">Docs</a>|<a href="/docs" data-url="/docs" title="" data-title="">Docs</a>|<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="O&#39;Reilly &amp; Co. &lt;logo&gt;">
+<a href="/guide?a=1&amp;b=2" data-url="/guide?a=1&amp;b=2&amp;preview" title="&#39;Résumé&#39; &amp;lt;" data-title="&#39;Résumé&#39; &amp;lt;" style="font-family:&quot;München &amp; Sons&quot;;font-weight:700;"><em>Docs</em></a>|&lt;&lt;b&gt;&quot;&#39;&lt;/b&gt;雪&amp;&lt;&gt;&amp;amp;lt;&gt;|<select><option>雪&amp;</option><option>&lt;&gt;</option><option></option></select>/USTWBIIIN'''
 
 [backends.html_wasm]
 mode = "failure"

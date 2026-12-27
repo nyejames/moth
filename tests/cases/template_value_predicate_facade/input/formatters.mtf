@@ -1,0 +1,6 @@
+[$html:
+    <p id="mtf-text">[$escape_html:<é>**literal**[@form_data sample][$md:**A & B**][$raw:  "<raw>"  ][$html:<em>H</em>][$escape_html:[@form_data sample]][""]]</p>
+    <select id="mtf-select">[@form_data choice_row, @form_data sample, "<em>Choose & go</em>"][@form_data choice_row, "", ""]</select>
+    <textarea id="mtf-notes">[$escape_html:[@form_data sample]]</textarea>
+    <input id="mtf-value" value="[$escape_html:[@form_data sample]]">
+]

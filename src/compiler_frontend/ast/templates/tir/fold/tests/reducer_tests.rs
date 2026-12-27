@@ -213,6 +213,44 @@ fn bounded_output_charges_projection_text_and_structural_pieces() {
 }
 
 #[test]
+fn escape_charges_expansion_before_writing_and_keeps_deferred_occurrences_distinct() {
+    let mut strings = StringTable::new();
+    let limits = limits(4, 2);
+    let mut body = output_state_from(limits.clone());
+    body.append_text("&").unwrap();
+    let mut result = output_state_from(limits);
+    assert!(matches!(
+        result.append_escaped_body(body, None, &mut strings),
+        Err(TemplateError::Budget(_))
+    ));
+    assert!(result.output_buffer.is_empty());
+
+    let mut body = output_state(32, 2);
+    let target = strings.intern("/blog::post");
+    body.append_structural_piece(&ConstStringPiece::GeneratedLink(target, 1), &mut strings)
+        .unwrap();
+    body.append_text("<").unwrap();
+    body.append_structural_piece(&ConstStringPiece::SiteRoot(0), &mut strings)
+        .unwrap();
+    let mut result = output_state(32, 3);
+    result
+        .append_structural_piece(&ConstStringPiece::GeneratedLink(target, 0), &mut strings)
+        .unwrap();
+    result
+        .append_escaped_body(body, None, &mut strings)
+        .unwrap();
+    assert_eq!(
+        result.into_const_string_value(&mut strings),
+        ConstStringValue::Pieces(vec![
+            ConstStringPiece::GeneratedLink(target, 0),
+            ConstStringPiece::GeneratedLink(target, 2),
+            ConstStringPiece::Text(strings.intern("&lt;")),
+            ConstStringPiece::SiteRoot(1),
+        ])
+    );
+}
+
+#[test]
 fn originated_slots_charge_pieces_but_received_slots_do_not() {
     let source = TemplateIrNodeId::new(0);
 

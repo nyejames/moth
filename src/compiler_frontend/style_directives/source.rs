@@ -1253,8 +1253,8 @@ fn flatten_documentation_text(
             for piece in pieces {
                 match piece {
                     ConstStringPiece::Text(value) => output.push_str(string_table.resolve(*value)),
-                    ConstStringPiece::SiteRoot => output.push_str("@/"),
-                    ConstStringPiece::Resource(_) | ConstStringPiece::GeneratedLink(_) => {
+                    ConstStringPiece::SiteRoot(_) => output.push_str("@/"),
+                    ConstStringPiece::Resource(..) | ConstStringPiece::GeneratedLink(..) => {
                         return None;
                     }
                 }

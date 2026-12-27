@@ -284,8 +284,8 @@ fn const_template_projection_keeps_structural_default_resource_identity() {
         .insert_resolved(
             builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
-                ConstStringPiece::Resource(resource_id),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::Resource(resource_id, 0),
+                ConstStringPiece::SiteRoot(0),
             ])),
             location,
         )
@@ -337,8 +337,8 @@ fn const_template_projection_keeps_structural_default_resource_identity() {
     assert_eq!(
         slot.default.as_ref().map(|default| &default.value),
         Some(&PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource_origin),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
+            OwnedFoldedStringPiece::SiteRoot(0),
         ]))),
         "the occurrence fallback must keep its structural resource identity"
     );
@@ -369,8 +369,8 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
             builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
                 ConstStringPiece::Text(before),
-                ConstStringPiece::Resource(resource_id),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::Resource(resource_id, 0),
+                ConstStringPiece::SiteRoot(0),
                 ConstStringPiece::Text(after),
             ])),
             None,
@@ -436,8 +436,8 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
         vec![
             PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Text("before".to_owned()),
-                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
-                OwnedFoldedStringPiece::SiteRoot,
+                OwnedFoldedStringPiece::Resource(resource_origin.clone(), 0),
+                OwnedFoldedStringPiece::SiteRoot(0),
                 OwnedFoldedStringPiece::Text("after".to_owned()),
             ])),
             PublicConstTemplatePiece::Slot(
@@ -481,8 +481,8 @@ fn const_template_projection_round_trips_structural_resource_and_site_root() {
     };
     let [
         ConstStringPiece::Text(consumer_before),
-        ConstStringPiece::Resource(consumer_resource),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(consumer_resource, 0),
+        ConstStringPiece::SiteRoot(0),
         ConstStringPiece::Text(consumer_after),
     ] = pieces.as_slice()
     else {

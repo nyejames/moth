@@ -77,7 +77,8 @@ pub(crate) enum OwnedRuntimeTemplateNode {
 
     Sequence {
         children: Vec<OwnedRuntimeTemplateNode>,
-        #[allow(dead_code)] // Retained for deferred source-aware handoff diagnostics.
+        /// Escape the composed body, not the individual contributions.
+        escape_html: bool,
         span: Option<SourceSpan>,
     },
 

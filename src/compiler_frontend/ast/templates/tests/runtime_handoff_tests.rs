@@ -48,6 +48,7 @@ fn retained_handoff_edges_include_nested_values_selectors_headers_and_slot_roots
     };
     let mut handoff = OwnedRuntimeTemplateHandoff {
         body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: vec![
                 OwnedRuntimeTemplateNode::Conditional {
                     selector: Box::new(TemplateBranchSelector::Bool(original)),

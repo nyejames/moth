@@ -226,13 +226,15 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
     let producer_resource_id =
         producer_resources.intern_origin(producer_resource_origin.clone(), None);
     let prefix = producer_string_table.intern("assets/");
+    let target = producer_string_table.intern("/docs::guide");
     let constant_path = path_fork
         .try_intern_portable_path("logo", &mut producer_string_table)
         .expect("test path fits");
     let producer_pieces = vec![
         ConstStringPiece::Text(prefix),
-        ConstStringPiece::Resource(producer_resource_id),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(producer_resource_id, 1),
+        ConstStringPiece::SiteRoot(2),
+        ConstStringPiece::GeneratedLink(target, 2),
     ];
     let mut const_values = ConstValueStore::default();
     let structural_id = const_values
@@ -306,8 +308,9 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
         projected_pieces,
         &vec![
             OwnedFoldedStringPiece::Text("assets/".to_owned()),
-            OwnedFoldedStringPiece::Resource(producer_resource_origin.clone()),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(producer_resource_origin.clone(), 1),
+            OwnedFoldedStringPiece::SiteRoot(2),
+            OwnedFoldedStringPiece::GeneratedLink("/docs::guide".to_owned(), 2),
         ]
     );
 
@@ -341,13 +344,18 @@ fn structural_string_round_trips_through_public_projection_and_import_materialis
     };
     let [
         ConstStringPiece::Text(consumer_text),
-        ConstStringPiece::Resource(consumer_resource),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(consumer_resource, 1),
+        ConstStringPiece::SiteRoot(2),
+        ConstStringPiece::GeneratedLink(consumer_target, 2),
     ] = consumer_pieces.as_slice()
     else {
         panic!("consumer materialisation changed structural string piece order");
     };
     assert_eq!(consumer_string_table.resolve(*consumer_text), "assets/");
+    assert_eq!(
+        consumer_string_table.resolve(*consumer_target),
+        "/docs::guide"
+    );
     assert_ne!(*consumer_resource, producer_resource_id);
     let consumer_origin = consumer_materialiser
         .module_resources

@@ -152,7 +152,7 @@ pub(crate) fn append_const_fragment_resources(
         return;
     };
     for_each_fragment_piece(&entry.const_top_level_fragments, &mut |piece, span| {
-        if let OwnedFoldedStringPiece::Resource(origin) = piece {
+        if let OwnedFoldedStringPiece::Resource(origin, _) = piece {
             union.record_occurrence(origin, span, source_domain, false);
             union.insert(origin.clone());
         }
@@ -322,7 +322,7 @@ pub(crate) fn append_public_folded_value(
     value: &PublicFoldedValue,
 ) {
     for_each_root_piece(value, &mut |piece| {
-        if let OwnedFoldedStringPiece::Resource(origin) = piece {
+        if let OwnedFoldedStringPiece::Resource(origin, _) = piece {
             union.insert(origin.clone());
         }
     });

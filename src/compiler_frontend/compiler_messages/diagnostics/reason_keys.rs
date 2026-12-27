@@ -246,6 +246,7 @@ define_stable_reason_keys! {
     &UnsupportedBackendFeatureReason::CustomTypeCopy => "unsupported_backend_feature.custom_type_copy",
     &UnsupportedBackendFeatureReason::CustomTypeEquality => "unsupported_backend_feature.custom_type_equality",
     &UnsupportedBackendFeatureReason::ReverseTextIteration => "unsupported_backend_feature.reverse_text_iteration",
+    &UnsupportedBackendFeatureReason::RuntimeHtmlEscaping => "unsupported_backend_feature.runtime_html_escaping",
     &UnsupportedBackendFeatureReason::PayloadFreeVariantValues => "unsupported_backend_feature.payload_free_variant_values",
     },
 

@@ -130,7 +130,7 @@ fn entry_union_includes_named_const_fragment_resource_without_executable_use() {
             destination: ConstFragmentDestination::Named(BuilderRootSlotName::new("stylesheets")),
             span: None,
             value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(fragment_resource.clone()),
+                OwnedFoldedStringPiece::Resource(fragment_resource.clone(), 0),
             ])),
         });
 
@@ -147,7 +147,7 @@ fn typed_const_fragment_elements_keep_one_occurrence_per_use_and_site() {
     let nested = origin("assets/nested.svg");
     let text = |origin: &StableResourceOriginId| {
         PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(origin.clone()),
+            OwnedFoldedStringPiece::Resource(origin.clone(), 0),
         ]))
     };
     let reference = || PublicFoldedValue::AllocationReference {
@@ -258,8 +258,8 @@ fn site_root_piece_is_not_a_resource_union_member() {
     append_public_folded_value(
         &mut union,
         &PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::SiteRoot,
-            OwnedFoldedStringPiece::Resource(live.clone()),
+            OwnedFoldedStringPiece::SiteRoot(0),
+            OwnedFoldedStringPiece::Resource(live.clone(), 0),
         ])),
     );
 
@@ -272,8 +272,8 @@ fn shared_folded_definition_contributes_its_structural_resources_in_authored_ord
     let second = origin("assets/next.svg");
     let string = |origin| {
         PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::SiteRoot,
-            OwnedFoldedStringPiece::Resource(origin),
+            OwnedFoldedStringPiece::SiteRoot(0),
+            OwnedFoldedStringPiece::Resource(origin, 0),
         ]))
     };
     let folded = PublicFoldedValue::Collection(vec![
@@ -314,7 +314,7 @@ fn an_imported_insert_child_keeps_its_resource_live() {
                 receivers: Vec::new(),
                 pieces: vec![PublicConstTemplatePiece::InsertChild {
                     body: vec![PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(
-                        vec![OwnedFoldedStringPiece::Resource(resource.clone())],
+                        vec![OwnedFoldedStringPiece::Resource(resource.clone(), 0)],
                     ))],
                 }],
                 formatted_insert: false,
@@ -332,7 +332,7 @@ fn an_imported_loop_head_keeps_the_resources_of_both_parts() {
     let wrapper = origin("assets/frame.svg");
     let text = |resource: &StableResourceOriginId| {
         PublicConstTemplatePiece::Text(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource.clone()),
+            OwnedFoldedStringPiece::Resource(resource.clone(), 0),
         ]))
     };
     let mut union = ResourceOriginUnion::new();
@@ -378,7 +378,7 @@ fn occurrence_default_resource_is_selected_from_a_public_const_template() {
                     fixed_capacity: None,
                 },
                 value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-                    OwnedFoldedStringPiece::Resource(default_resource.clone()),
+                    OwnedFoldedStringPiece::Resource(default_resource.clone(), 0),
                 ])),
                 provenance: SyntheticInterfaceProvenance::empty(),
             }),
@@ -431,7 +431,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                     sites: Default::default(),
                     type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-                        OwnedFoldedStringPiece::Resource(exported_resource.clone()),
+                        OwnedFoldedStringPiece::Resource(exported_resource.clone(), 0),
                     ])),
                     template_sites: Vec::new(),
                 }),
@@ -443,7 +443,7 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
                     sites: Default::default(),
                     type_identity: CanonicalTypeIdentity::string(),
                     folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-                        OwnedFoldedStringPiece::Resource(private_resource.clone()),
+                        OwnedFoldedStringPiece::Resource(private_resource.clone(), 0),
                     ])),
                     template_sites: Vec::new(),
                 }),
@@ -499,7 +499,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
         name: name.to_owned(),
         type_identity: CanonicalTypeIdentity::string(),
         folded_default: Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(resource.clone()),
+            OwnedFoldedStringPiece::Resource(resource.clone(), 0),
         ]))),
     };
     let interface = PublicSemanticInterface {

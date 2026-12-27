@@ -205,6 +205,8 @@ pub(crate) struct TemplateIrNode {
     pub(crate) is_head_receiver_application: bool,
     /// A control or guard body owns its scratch, but its slots receive into the parent's output.
     pub(crate) inherits_slot_contract: bool,
+    /// A sequence whose selected text is encoded after composition, not at supply sites.
+    pub(crate) escape_html: bool,
     /// One authored ordered payload, independent of the node versions that replay it.
     pub(crate) ordered_slot_capture: Option<(TemplateIrNodeId, ConstructionOutput)>,
     /// Set on the expression of a direct interpolation: the hidden capture its present
@@ -216,6 +218,12 @@ pub(crate) struct TemplateIrNode {
 const _: () = assert!(size_of::<TemplateIrNode>() <= 128);
 
 impl TemplateIrNode {
+    pub(super) fn escaped_body(children: Vec<TemplateIrNodeId>, span: Option<SourceSpan>) -> Self {
+        let mut node = Self::new(TemplateIrNodeKind::Sequence { children }, span);
+        node.escape_html = true;
+        node
+    }
+
     /// Creates a TIR node with the given structural kind and source span.
     pub(crate) fn new(kind: TemplateIrNodeKind, span: Option<SourceSpan>) -> Self {
         Self {
@@ -227,6 +235,7 @@ impl TemplateIrNode {
             is_head_text_operand: false,
             is_head_receiver_application: false,
             inherits_slot_contract: false,
+            escape_html: false,
             ordered_slot_capture: None,
             present_payload_binding: None,
         }

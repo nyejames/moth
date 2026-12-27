@@ -16,6 +16,7 @@ use crate::compiler_frontend::value_mode::ValueMode;
 fn empty_runtime_template_handoff() -> OwnedRuntimeTemplateHandoff {
     OwnedRuntimeTemplateHandoff {
         body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: Vec::new(),
             span: None,
         }),
@@ -25,6 +26,7 @@ fn empty_runtime_template_handoff() -> OwnedRuntimeTemplateHandoff {
 fn empty_runtime_slot_application_handoff() -> OwnedRuntimeSlotApplicationHandoff {
     OwnedRuntimeSlotApplicationHandoff {
         wrapper: OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: Vec::new(),
             span: None,
         },

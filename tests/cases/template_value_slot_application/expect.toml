@@ -21,7 +21,7 @@ stored <5><5>|<5><5>
 guarded <P>|<P>
 noted <hi><ab><>|<hi><ab><>
 notes <ab><>|<ab><>
-bounded <abc|><ab|T>|<abc|><ab|T>
+bounded <abc|><ab|T>|<abc|><ab|T>|&quot;
 filled <xxx|><1>|<xxx|><1>
 optional <1><2><3><4>|<1><2><3><4>
 optional_text <abc><>|<abc><>

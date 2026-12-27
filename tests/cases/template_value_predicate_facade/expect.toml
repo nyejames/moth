@@ -1,8 +1,7 @@
 entry = "."
 
-# Predicates, an optional attribute, one tracked resource and several collecting style
-# contributions, re-exported through a second module and renamed on import. The static page
-# is exact on both HTML lanes.
+# Local and re-exported attributes escape the same text without escaping trusted markup.
+# The explicit formatter and form cases agree in .moth and .mtf on both static HTML lanes.
 
 [backends.html]
 mode = "success"
@@ -11,15 +10,28 @@ warnings = "forbid"
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    """
+must_contain_exactly_once = [
+    '''
 <button disabled>Save</button>
 <button>Save</button>
 <button>Plain</button>
-<a href="/docs" title="Read the guide">Docs</a>
+<a href="/guide?a=1&amp;b=2" title="&#39;Résumé&#39; &amp;lt;" style="font-weight:700;font-family:&quot;München &amp; Sons&quot;;" data-trusted="x&amp;y"><em>Docs</em></a>
+<a href="/guide?a=1&amp;b=2" title="&#39;Résumé&#39; &amp;lt;" style="font-weight:700;font-family:&quot;München &amp; Sons&quot;;" data-trusted="x&amp;y"><em>Docs</em></a>
+<a href="/docs">Docs</a>
 <a href="/docs">Docs</a>
 <a href="/docs" title="">Docs</a>
-<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="Moth logo">""",
+<a href="/docs" title="">Docs</a>
+<img src="./assets/logo.svg" alt="O&#39;Reilly &amp; Co. &lt;logo&gt;">
+<img src="./assets/logo.svg" alt="">''',
+    '<p id="moth-text">&lt;é&gt;**literal**🦋 &amp;lt; &quot;&#39; &lt; &gt;&lt;p&gt;&lt;strong&gt;A &amp;amp; B&lt;/strong&gt;&lt;/p&gt;  &quot;&lt;raw&gt;&quot;  &lt;em&gt;H&lt;/em&gt;🦋 &amp;amp;lt; &amp;quot;&amp;#39; &amp;lt; &amp;gt;</p>',
+    '<p id="mtf-text">&lt;é&gt;**literal**🦋 &amp;lt; &quot;&#39; &lt; &gt;&lt;p&gt;&lt;strong&gt;A &amp;amp; B&lt;/strong&gt;&lt;/p&gt;  &quot;&lt;raw&gt;&quot;  &lt;em&gt;H&lt;/em&gt;🦋 &amp;amp;lt; &amp;quot;&amp;#39; &amp;lt; &amp;gt;</p>',
+    '<select id="moth-select"><option value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">&lt;em&gt;Choose &amp; go&lt;/em&gt;</option><option value=""></option></select>',
+    '<select id="mtf-select"><option value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">&lt;em&gt;Choose &amp; go&lt;/em&gt;</option><option value=""></option></select>',
+    '<textarea id="moth-notes">🦋 &amp;lt; &quot;&#39; &lt; &gt;</textarea>',
+    '<textarea id="mtf-notes">🦋 &amp;lt; &quot;&#39; &lt; &gt;</textarea>',
+    '<input id="moth-value" value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">',
+    '<input id="mtf-value" value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">',
+    '<div><hr>|&lt;title&gt;|A &amp; B</div>',
 ]
 
 [backends.html_wasm]
@@ -29,13 +41,26 @@ warnings = "forbid"
 [[backends.html_wasm.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    """
+must_contain_exactly_once = [
+    '''
 <button disabled>Save</button>
 <button>Save</button>
 <button>Plain</button>
-<a href="/docs" title="Read the guide">Docs</a>
+<a href="/guide?a=1&amp;b=2" title="&#39;Résumé&#39; &amp;lt;" style="font-weight:700;font-family:&quot;München &amp; Sons&quot;;" data-trusted="x&amp;y"><em>Docs</em></a>
+<a href="/guide?a=1&amp;b=2" title="&#39;Résumé&#39; &amp;lt;" style="font-weight:700;font-family:&quot;München &amp; Sons&quot;;" data-trusted="x&amp;y"><em>Docs</em></a>
+<a href="/docs">Docs</a>
 <a href="/docs">Docs</a>
 <a href="/docs" title="">Docs</a>
-<img src="./assets/logo.svg" style="font-weight:700;color:red;" alt="Moth logo">""",
+<a href="/docs" title="">Docs</a>
+<img src="./assets/logo.svg" alt="O&#39;Reilly &amp; Co. &lt;logo&gt;">
+<img src="./assets/logo.svg" alt="">''',
+    '<p id="moth-text">&lt;é&gt;**literal**🦋 &amp;lt; &quot;&#39; &lt; &gt;&lt;p&gt;&lt;strong&gt;A &amp;amp; B&lt;/strong&gt;&lt;/p&gt;  &quot;&lt;raw&gt;&quot;  &lt;em&gt;H&lt;/em&gt;🦋 &amp;amp;lt; &amp;quot;&amp;#39; &amp;lt; &amp;gt;</p>',
+    '<p id="mtf-text">&lt;é&gt;**literal**🦋 &amp;lt; &quot;&#39; &lt; &gt;&lt;p&gt;&lt;strong&gt;A &amp;amp; B&lt;/strong&gt;&lt;/p&gt;  &quot;&lt;raw&gt;&quot;  &lt;em&gt;H&lt;/em&gt;🦋 &amp;amp;lt; &amp;quot;&amp;#39; &amp;lt; &amp;gt;</p>',
+    '<select id="moth-select"><option value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">&lt;em&gt;Choose &amp; go&lt;/em&gt;</option><option value=""></option></select>',
+    '<select id="mtf-select"><option value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">&lt;em&gt;Choose &amp; go&lt;/em&gt;</option><option value=""></option></select>',
+    '<textarea id="moth-notes">🦋 &amp;lt; &quot;&#39; &lt; &gt;</textarea>',
+    '<textarea id="mtf-notes">🦋 &amp;lt; &quot;&#39; &lt; &gt;</textarea>',
+    '<input id="moth-value" value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">',
+    '<input id="mtf-value" value="🦋 &amp;lt; &quot;&#39; &lt; &gt;">',
+    '<div><hr>|&lt;title&gt;|A &amp; B</div>',
 ]

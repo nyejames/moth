@@ -31,7 +31,7 @@ use crate::compiler_frontend::ast::templates::styles::whitespace::{
     apply_whitespace_passes_to_input_preserving_spans,
 };
 use crate::compiler_frontend::ast::templates::template::{
-    BodyWhitespacePolicy, Style, TemplateSegmentOrigin,
+    BodyWhitespacePolicy, Formatter, RunFormatter, Style, TemplateSegmentOrigin,
 };
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrId, TemplateIrNodeId};
 use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
@@ -251,21 +251,78 @@ fn format_tir_formatter_store(
     style: &Style,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
-    let root_node_id = formatter_store.root_node_id;
+    let result = match &style.formatter {
+        Some(Formatter::EscapeHtml) => escape_body(
+            formatter_store,
+            style.ordered_directive_site.map(|(_, span)| span),
+        )?,
+        Some(Formatter::Runs(formatter)) => {
+            format_runs(formatter_store, style, Some(formatter), string_table)?
+        }
+        None if style.body_whitespace_policy == BodyWhitespacePolicy::StyleDirectiveControlled => {
+            return Ok(TirFormatterResult {
+                root: formatter_store.root_node_id,
+                warnings: DiagnosticBag::new(),
+            });
+        }
+        None => format_runs(formatter_store, style, None, string_table)?,
+    };
 
-    let formatter = style.formatter.as_ref();
+    // A child renders with its own style, even inside a deferred escape.
+    let mut formatted_templates = HashMap::new();
+    format_child_templates_in_subtree(
+        formatter_store,
+        result.root,
+        &mut formatted_templates,
+        string_table,
+    )?;
+    Ok(result)
+}
+
+/// Keep the head available to ordinary receiver routing. The nested sequence
+/// survives lifting an insert's children and composing a conditional head.
+fn escape_body(
+    store: &mut FormatterStore<'_>,
+    directive: Option<SourceSpan>,
+) -> Result<TirFormatterResult, TemplateError> {
+    let root = store.effective_node(store.root_node_id)?;
+    let span = root.span;
+    let (mut prefix, body) = match &root.kind {
+        TemplateIrNodeKind::Sequence { children } => {
+            let (head, body) = children.split_at(store.head_node_count);
+            let mut prefix = Vec::with_capacity(head.len() + 1);
+            prefix.extend_from_slice(head);
+            (prefix, body.to_vec())
+        }
+        _ => (Vec::new(), vec![store.root_node_id]),
+    };
+    prefix.push(
+        store
+            .store
+            .push_node(TemplateIrNode::escaped_body(body, directive.or(span))),
+    );
+    let root = store.store.push_node(TemplateIrNode::new(
+        TemplateIrNodeKind::Sequence { children: prefix },
+        span,
+    ));
+    Ok(TirFormatterResult {
+        root,
+        warnings: DiagnosticBag::new(),
+    })
+}
+
+fn format_runs(
+    formatter_store: &mut FormatterStore<'_>,
+    style: &Style,
+    formatter: Option<&RunFormatter>,
+    string_table: &mut StringTable,
+) -> Result<TirFormatterResult, TemplateError> {
+    let root_node_id = formatter_store.root_node_id;
 
     let implicit_default_whitespace_pass = (style.body_whitespace_policy
         == BodyWhitespacePolicy::DefaultTemplateBehavior
         && formatter.is_none())
     .then_some(TemplateWhitespacePassProfile::default_template_body());
-
-    if implicit_default_whitespace_pass.is_none() && formatter.is_none() {
-        return Ok(TirFormatterResult {
-            root: root_node_id,
-            warnings: DiagnosticBag::new(),
-        });
-    }
 
     let pre_format_passes = formatter
         .map(|f| f.pre_format_whitespace_passes.as_slice())
@@ -281,32 +338,14 @@ fn format_tir_formatter_store(
         .map(|f| f.post_format_whitespace_passes.as_slice())
         .unwrap_or(&[]);
 
-    let root_node_ref = root_node_id;
-    let result = format_tir_node(
+    format_tir_node(
         formatter_store,
-        root_node_ref,
+        root_node_id,
         pre_format_passes,
         post_format_passes,
         formatter,
         string_table,
-    )?;
-
-    // Child templates are opaque to the parent formatter, but they still need
-    // their own formatter applied before folding. Recursively format every
-    // reachable child template so the fold path sees formatted bodies.
-    // This root-keyed map is mutation deduplication only: format each shared
-    // stored root once. It is not semantic cycle identity; named TirView
-    // transitions still determine every recursive view below.
-    let mut formatted_templates = HashMap::new();
-    let formatted_root_ref = result.root;
-    format_child_templates_in_subtree(
-        &mut *formatter_store,
-        formatted_root_ref,
-        &mut formatted_templates,
-        string_table,
-    )?;
-
-    Ok(result)
+    )
 }
 
 /// Cheap structural facts extracted from a TIR node for child-template
@@ -579,7 +618,7 @@ fn format_tir_node(
     node_ref: TemplateIrNodeId,
     pre_format_passes: &[TemplateWhitespacePassProfile],
     post_format_passes: &[TemplateWhitespacePassProfile],
-    formatter: Option<&crate::compiler_frontend::ast::templates::template::Formatter>,
+    formatter: Option<&RunFormatter>,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
     let fact = {
@@ -677,7 +716,7 @@ fn format_tir_sequence(
     head_node_count: usize,
     pre_format_passes: &[TemplateWhitespacePassProfile],
     post_format_passes: &[TemplateWhitespacePassProfile],
-    formatter: Option<&crate::compiler_frontend::ast::templates::template::Formatter>,
+    formatter: Option<&RunFormatter>,
     string_table: &mut StringTable,
 ) -> Result<TirFormatterResult, TemplateError> {
     let mut new_children: Vec<TemplateIrNodeId> = Vec::with_capacity(children.len());
@@ -780,7 +819,7 @@ fn classify_inline_slot_anchors(
     formatter_store: &FormatterStore<'_>,
     children: &[TemplateIrNodeId],
     head_node_count: usize,
-    formatter: Option<&crate::compiler_frontend::ast::templates::template::Formatter>,
+    formatter: Option<&RunFormatter>,
     string_table: &StringTable,
 ) -> Result<Vec<bool>, TemplateError> {
     let Some(formatter) = formatter.filter(|formatter| {
@@ -981,7 +1020,7 @@ fn process_formatter_run(
     run_position: TemplateBodyRunPosition,
     pre_format_passes: &[TemplateWhitespacePassProfile],
     post_format_passes: &[TemplateWhitespacePassProfile],
-    formatter: Option<&crate::compiler_frontend::ast::templates::template::Formatter>,
+    formatter: Option<&RunFormatter>,
     string_table: &mut StringTable,
 ) -> Result<(Vec<TemplateIrNodeId>, DiagnosticBag, bool), TemplateError> {
     if run.is_empty() {
@@ -1148,7 +1187,7 @@ fn output_to_tir_nodes(
                 if anchor.kind == FormatterOpaqueKind::SiteRoot {
                     nodes.push(push_structural_node(
                         formatter_store,
-                        ConstStringPiece::SiteRoot,
+                        ConstStringPiece::SiteRoot(0),
                         segment_span,
                     )?);
                     content_changed = true;
@@ -1189,7 +1228,7 @@ fn output_to_tir_nodes(
                 let target = string_table.get_or_intern(generated_link_target(&family, &link.key));
                 nodes.push(push_structural_node(
                     formatter_store,
-                    ConstStringPiece::GeneratedLink(target),
+                    ConstStringPiece::GeneratedLink(target, 0),
                     link.span.or(segment_span),
                 )?);
                 content_changed = true;

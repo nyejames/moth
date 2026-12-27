@@ -24,6 +24,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::fixed_capacity::CapacityBound;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::runtime_handoff::OrderedContributionRole;
+use crate::compiler_frontend::ast::templates::styles::escape_html::html_expansion;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
     TemplateLoopHeader, constant_range_count, find_in_expression_templates,
 };
@@ -142,6 +143,7 @@ struct Proof<'a> {
 struct Input<'a> {
     receiver_span: Option<SourceSpan>,
     aggregate: Option<&'a AggregateBound<'a>>,
+    measure_escape: bool,
 }
 
 struct AggregateBound<'a> {
@@ -154,6 +156,7 @@ struct AggregateBound<'a> {
 /// length. Resolve the same sequence without counting a string just to test emptiness.
 pub(super) enum KnownSequence<'a> {
     Items(usize),
+    Members(&'a [ConstValueId]),
     Text(&'a ConstStringValue),
 }
 
@@ -175,7 +178,7 @@ impl<'a> KnownSequence<'a> {
     fn from_constant(mut id: ConstValueId, constants: &'a ConstValueStore) -> Option<Self> {
         loop {
             match constants.payload(id)? {
-                ConstValuePayload::Collection(items) => return Some(Self::Items(items.len())),
+                ConstValuePayload::Collection(items) => return Some(Self::Members(items)),
                 ConstValuePayload::Coerced(inner) => id = *inner,
                 ConstValuePayload::String(value)
                 | ConstValuePayload::Template {
@@ -190,14 +193,27 @@ impl<'a> KnownSequence<'a> {
     pub(super) fn is_empty(&self, strings: &StringTable) -> bool {
         match self {
             Self::Items(length) => *length == 0,
+            Self::Members(items) => items.is_empty(),
             Self::Text(text) => matches!(ConstTextCursor::default().next(text, strings), Ok(None)),
         }
     }
 
-    fn bound(self, strings: &StringTable, span: Option<SourceSpan>) -> Bound {
+    fn bound(self, proof: &Proof<'_>, span: Option<SourceSpan>, measure_escape: bool) -> Bound {
         match self {
             Self::Items(length) => Bound::known(length, span),
-            Self::Text(text) => Bound::text(text, strings, span),
+            Self::Members(items) if measure_escape => {
+                items.iter().fold(Bound::known(0, span), |total, &id| {
+                    let member = match proof.constants.payload(id) {
+                        Some(ConstValuePayload::Char(ch)) => {
+                            Bound::literal(ch.encode_utf8(&mut [0; 4]), span)
+                        }
+                        _ => Bound::known(1, span),
+                    };
+                    total.add(member, span)
+                })
+            }
+            Self::Members(items) => Bound::known(items.len(), span),
+            Self::Text(text) => Bound::text(text, proof.strings, span),
         }
     }
 }
@@ -205,6 +221,11 @@ impl<'a> KnownSequence<'a> {
 #[derive(Clone, Copy)]
 struct Bound {
     maximum: CapacityBound,
+    /// Additional scalars on the next escape and on each later escape.
+    /// Keeping these with the length preserves exact bounds across child
+    /// templates, captures and loops without traversing their inputs again.
+    escape_growth: usize,
+    entities: usize,
     span: Option<SourceSpan>,
     // Selected empty text still counts as an emitted member; absent output does not.
     can_emit: bool,
@@ -214,7 +235,7 @@ struct Bound {
 
 impl Bound {
     fn text(value: &ConstStringValue, strings: &StringTable, span: Option<SourceSpan>) -> Self {
-        let run = |text| Self::known(strings.resolve(text).chars().count(), span);
+        let run = |text| Self::literal(strings.resolve(text), span);
         match value {
             ConstStringValue::Text(text) => run(*text),
             ConstStringValue::Pieces(pieces) => {
@@ -230,9 +251,31 @@ impl Bound {
         }
     }
 
+    fn literal(text: &str, span: Option<SourceSpan>) -> Self {
+        let (escape_growth, entities) = html_expansion(text);
+        Self {
+            escape_growth,
+            entities,
+            ..Self::known(text.chars().count(), span)
+        }
+    }
+
+    fn escaped(mut self) -> Self {
+        if let CapacityBound::Known(length) = self.maximum {
+            self.maximum = length
+                .checked_add(self.escape_growth)
+                .map_or(CapacityBound::Overflow, CapacityBound::Known);
+            self.escape_growth = self.entities.saturating_mul(4);
+        }
+        self
+    }
+
     fn known(length: usize, span: Option<SourceSpan>) -> Self {
         Self {
             maximum: CapacityBound::Known(length),
+            // Unknown characters may all be double quotes.
+            escape_growth: length.saturating_mul(5),
+            entities: length,
             span,
             can_emit: length != 0,
             awaits_call: false,
@@ -242,6 +285,8 @@ impl Bound {
     fn unknown(span: Option<SourceSpan>) -> Self {
         Self {
             maximum: CapacityBound::Unknown,
+            escape_growth: 0,
+            entities: 0,
             span,
             can_emit: true,
             awaits_call: false,
@@ -264,6 +309,8 @@ impl Bound {
             (_, Overflow | Unknown) => other,
             (Known(left), Known(right)) => Self {
                 maximum: left.checked_add(right).map_or(Overflow, Known),
+                escape_growth: self.escape_growth.saturating_add(other.escape_growth),
+                entities: self.entities.saturating_add(other.entities),
                 span,
                 can_emit: false,
                 awaits_call: false,
@@ -286,6 +333,12 @@ impl Bound {
                     .map_or(Overflow, Known),
                 span,
                 can_emit: self.can_emit && count != 0,
+                escape_growth: self
+                    .escape_growth
+                    .saturating_mul(count.try_into().unwrap_or(usize::MAX)),
+                entities: self
+                    .entities
+                    .saturating_mul(count.try_into().unwrap_or(usize::MAX)),
                 awaits_call: self.awaits_call,
             },
             _ => self,
@@ -388,7 +441,14 @@ impl<'a> Proof<'a> {
         let sources =
             application_sources(view, view.store().retained_slot_sources(view.root_ref()))?;
         for source in sources.clone() {
-            let bound = self.node(view, source, input)?;
+            let bound = self.node(
+                view,
+                source,
+                Input {
+                    measure_escape: true,
+                    ..input
+                },
+            )?;
             self.captures.insert(source, bound);
         }
         let output = self.node(view, template.root, input)?;
@@ -441,17 +501,29 @@ impl<'a> Proof<'a> {
             TemplateIrNodeKind::Sequence { children } => {
                 let span = view.root_template()?.span.or(span);
                 let mut total = Bound::known(0, span);
+                let input = Input {
+                    measure_escape: input.measure_escape || node.escape_html,
+                    ..input
+                };
                 for &child in children {
                     total = total.add(self.node(view, child, input)?, span);
                 }
-                total
+                if node.escape_html {
+                    total.escaped()
+                } else {
+                    total
+                }
             }
             TemplateIrNodeKind::Text { text, .. } => {
                 let text = self.strings.resolve(*text);
                 Bound {
                     // The const reducer counts every retained text node as selected output.
                     can_emit: true,
-                    ..Bound::known(text.chars().count(), span)
+                    ..if input.measure_escape {
+                        Bound::literal(text, span)
+                    } else {
+                        Bound::known(text.chars().count(), span)
+                    }
                 }
             }
             TemplateIrNodeKind::Provenance(_) => Bound::known(0, span),
@@ -495,7 +567,7 @@ impl<'a> Proof<'a> {
                     } else {
                         Bound {
                             can_emit: true,
-                            ..self.sequence(view, value)?
+                            ..self.sequence(view, value, input.measure_escape)?
                         }
                     };
                     Bound {
@@ -604,7 +676,14 @@ impl<'a> Proof<'a> {
                     self.node(view, *body, input)?;
                     return Ok(Bound::known(0, span));
                 }
-                let body = self.node(view, *body, input)?;
+                let body = self.node(
+                    view,
+                    *body,
+                    Input {
+                        measure_escape: input.measure_escape || aggregate_wrapper.is_some(),
+                        ..input
+                    },
+                )?;
                 let aggregate = match count {
                     Some(count) => body.repeat(count, span),
                     None => Bound {
@@ -669,8 +748,10 @@ impl<'a> Proof<'a> {
                     || Bound::known(0, span),
                     |value| Bound {
                         can_emit: true,
-                        ..KnownSequence::from_constant(value, self.constants)
-                            .map_or_else(|| Bound::unknown(span), |s| s.bound(self.strings, span))
+                        ..KnownSequence::from_constant(value, self.constants).map_or_else(
+                            || Bound::unknown(span),
+                            |s| s.bound(self, span, input.measure_escape),
+                        )
                     },
                 )
             }
@@ -737,7 +818,7 @@ impl<'a> Proof<'a> {
                         &view.nested_template_value(template.tir_reference)?,
                         Input::default(),
                     )?,
-                    _ => self.sequence(view, value)?,
+                    _ => self.sequence(view, value, false)?,
                 };
                 Ok(match bound.maximum {
                     CapacityBound::Known(length) => Some(length as u128),
@@ -766,10 +847,17 @@ impl<'a> Proof<'a> {
         let bound = if type_id == self.types.builtins().string
             || self.types.collection_element_type(type_id) == Some(self.types.builtins().char)
         {
-            self.sequence(view, value)?
+            self.sequence(view, value, input.measure_escape)?
         } else {
             match maximum_scalar_format_width(type_id, self.types) {
-                Some(width) => Bound::known(width, value.span()),
+                Some(_) if type_id == self.types.builtins().char && input.measure_escape => {
+                    self.character(view, value)?
+                }
+                Some(width) => Bound {
+                    escape_growth: 0,
+                    entities: 0,
+                    ..Bound::known(width, value.span())
+                },
                 None => self.unknown_value(view, value)?,
             }
         };
@@ -780,19 +868,55 @@ impl<'a> Proof<'a> {
         })
     }
 
-    fn sequence(
+    /// A known character has an exact replacement width. Only a required call
+    /// can refine an unknown character before the capacity proof is due.
+    fn character(
         &self,
         view: &TirView<'_>,
         value: ExpressionView<'_>,
     ) -> Result<Bound, TemplateError> {
+        let known = match uncoerced(value).operation() {
+            ExpressionOperationView::Constant(id) => Some(id),
+            ExpressionOperationView::Reference(path) => self.constants.value_for_path(&path),
+            _ => None,
+        };
+        if let Some(ConstValuePayload::Char(ch)) = known.and_then(|id| self.constants.payload(id)) {
+            return Ok(Bound::literal(ch.encode_utf8(&mut [0; 4]), value.span()));
+        }
+        let pending = self.unknown_value(view, value)?;
+        Ok(if pending.awaits_call {
+            pending
+        } else {
+            Bound::known(1, value.span())
+        })
+    }
+
+    fn sequence(
+        &self,
+        view: &TirView<'_>,
+        value: ExpressionView<'_>,
+        measure_escape: bool,
+    ) -> Result<Bound, TemplateError> {
         let value = match value.operation() {
-            ExpressionOperationView::Coerce { value, .. } => return self.sequence(view, value),
+            ExpressionOperationView::Coerce { value, .. } => {
+                return self.sequence(view, value, measure_escape);
+            }
             _ => value,
         };
         let type_id = value.value_type_id()?;
         let span = value.span();
+        if measure_escape
+            && let ExpressionOperationView::Collection(items) = value.operation()
+            && self.types.collection_element_type(type_id) == Some(self.types.builtins().char)
+        {
+            let mut bound = Bound::known(0, span);
+            for item in items.iter() {
+                bound = bound.add(self.character(view, item)?, span);
+            }
+            return Ok(bound);
+        }
         if let Some(sequence) = KnownSequence::from_expression(value, self.constants) {
-            return Ok(sequence.bound(self.strings, span));
+            return Ok(sequence.bound(self, span, measure_escape));
         }
         if let Some(length) = self.types.collection_fixed_capacity(type_id)
             && !(matches!(self.mode, CapacityProofMode::Retained)

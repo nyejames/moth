@@ -218,12 +218,14 @@ pub(super) fn rebuild_root_sequence(
         internal_infrastructure_failure("Head receiver application referenced an absent sequence.")
     })?;
 
-    Ok(store.push_node(TemplateIrNode::new(
+    let mut sequence = TemplateIrNode::new(
         TemplateIrNodeKind::Sequence {
             children: resolved_children,
         },
         original_root_node.span,
-    )))
+    );
+    sequence.escape_html = original_root_node.escape_html;
+    Ok(store.push_node(sequence))
 }
 
 /// Composes one wrapper from its immediate, typed arguments.

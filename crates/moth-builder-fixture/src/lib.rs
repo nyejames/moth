@@ -61,7 +61,7 @@ fn actor_icon(
         return Err(Error::build("Expected an actor icon URL."));
     };
     let mut pieces = text.pieces();
-    let (Some(TextPiece::Resource(origin)), None) = (pieces.next(), pieces.next()) else {
+    let (Some(TextPiece::Resource(origin, _)), None) = (pieces.next(), pieces.next()) else {
         return Err(catalogue_error(
             "An actor icon needs one tracked resource.".into(),
             icon.site().or_else(|| value.site()),

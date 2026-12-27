@@ -6,7 +6,7 @@ gaps before the package expansion starts.
 
 | Status | Current slice | Blockers | Next action |
 | --- | --- | --- | --- |
-| Queued | None | Complete escaping, template correctness, reserved `type`, resource and route placement and HTML-JS support | Establish the current qualification baseline |
+| Paused for integration | Phase 1 complete | Template correctness, reserved `type`, resource and route qualification and HTML-JS support | Resume at Phase 2 when scheduled |
 
 This is a compiler and builder prerequisite, not a package implementation
 plan. The [package inventory](packages/html.md) supplies the intended
@@ -54,11 +54,9 @@ runtime HTML-Wasm support.
 
 ## Phase 1 - complete HTML escaping
 
-**Hard activation gate.** Fully implement `$escape_html` before beginning the
-Core HTML/CSS package migration. Today the formatter applies to authored
-literal text while nested output and interpolated runtime values remain
-separate contributions. Wrapping a slot read in the current formatter is
-not sufficient to encode its resolved value.
+**Hard activation gate.** The formatter now encodes composed output on both
+static HTML targets and at runtime on HTML-JS. This closes the escaping
+prerequisite only. The package migration remains paused.
 
 ### Contract
 
@@ -98,28 +96,28 @@ owner before continuing.
 
 ### Acceptance checks
 
-- [ ] Assert exact encoded text for every sensitive character, including
+- [x] Assert exact encoded text for every sensitive character, including
   empty text, Unicode, strings resembling HTML entities and a deliberately
   nested escape application. Use mixed literal/interpolated text and child
   output, not five disconnected tests that only cover literal text.
-- [ ] Compare a local const wrapper with an imported/re-exported wrapper
+- [x] Compare a local const wrapper with an imported/re-exported wrapper
   containing an escaped typed positional value, typed optional value capture
   and a collecting class/style value. Verify absent and present-empty
   attributes and repeated style contributions. Check literal versus
   runtime values and side-effectful supplies without duplicated evaluation.
-- [ ] Cover ordinary text bodies, image alternatives, option labels,
+- [x] Cover ordinary text bodies, image alternatives, option labels,
   textarea bodies, form values, and CSS containing quoted strings.
   Verify that the HTML-decoded value matches the original text and trusted
   markup bodies remain markup.
-- [ ] Use the same deferred resource in an escaped URL on two page depths,
+- [x] Use the same deferred resource in an escaped URL on two page depths,
   with multiple anchors in a composed `srcset` and a site-root/generated
   route URL. Assert resolved, correctly encoded URLs, correct resource
   artifacts and no double encoding. Check both constant output and
   resource-bearing runtime text.
-- [ ] Verify the same plain-text cases in `.moth` and `.mtf`, including
+- [x] Verify the same plain-text cases in `.moth` and `.mtf`, including
   explicit `$md`, `$raw`, `$html` and nested formatters. Separate the
   implicit Markdown issue in Phase 2 from the escape transformation.
-- [ ] Publish the delivered contract in the formatter reference and report
+- [x] Publish the delivered contract in the formatter reference and report
   exact target support in the compiler progress matrix. The hard gate
   remains open if complete escaping is unavailable for static composition
   or HTML-JS runtime output. Missing experimental runtime lowering is

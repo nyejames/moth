@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
-use crate::compiler_frontend::ast::templates::template::Style;
+use crate::compiler_frontend::ast::templates::template::{Formatter, Style};
 use crate::compiler_frontend::ast::templates::tir::{
     ControlFlowBodyKind, RetainedControlFlowRenderUnit, RetainedNumericIntakeRole,
     TemplateConstructionContext, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore,
@@ -23,7 +23,8 @@ use crate::compiler_frontend::ast::templates::tir::{
     prepare_rebuilt_slot_loop_aggregate_wrapper, run_tir_formatter_with_warnings,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::templates;
+use crate::compiler_frontend::compiler_messages::{CompilerStage, InvalidTemplateStructureReason};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
@@ -192,6 +193,22 @@ fn prepare_loop_render_unit_roots(
         string_table,
         environment,
     } = request;
+    // A settled loop receiver bypasses late payload typing. Its aggregate,
+    // not the outer wrapper's return type, determines whether the body is text.
+    if matches!(style.formatter, Some(Formatter::EscapeHtml))
+        && construction_context
+            .head_receiver
+            .as_ref()
+            .and_then(|receiver| receiver.loop_aggregate)
+            .is_some_and(|output| output.is_ordered())
+        && let Some((restriction, span)) = style.ordered_directive_restriction()
+    {
+        return Err(templates::invalid_template_structure(
+            InvalidTemplateStructureReason::OrderedConstruction { restriction },
+            span,
+        )
+        .into());
+    }
     let mut body = format_tir_body_root(
         body,
         style,

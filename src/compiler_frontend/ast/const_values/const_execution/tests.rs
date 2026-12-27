@@ -1267,8 +1267,8 @@ fn structural_piece_growth_consumes_the_shared_value_allowance() {
     let text = strings.intern("resource");
     let pieces = vec![
         ConstStringPiece::Text(text),
-        ConstStringPiece::SiteRoot,
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::SiteRoot(0),
+        ConstStringPiece::SiteRoot(1),
     ];
     constants
         .insert_resolved(
@@ -1293,8 +1293,8 @@ fn structural_piece_vectors_are_charged_as_bytes() {
     let text = strings.intern("resource");
     let pieces = vec![
         ConstStringPiece::Text(text),
-        ConstStringPiece::SiteRoot,
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::SiteRoot(0),
+        ConstStringPiece::SiteRoot(1),
     ];
     let string = constants
         .insert_resolved(

@@ -2567,9 +2567,46 @@ fn logo_origins(project: &CompiledProject) -> impl Iterator<Item = ResourceOrigi
         .fragments()
         .flat_map(|fragment| fragment.text().unwrap().pieces())
         .filter_map(|piece| match piece {
-            TextPiece::Resource(origin) => Some(origin),
+            TextPiece::Resource(origin, _) => Some(origin),
             _ => None,
         })
+}
+
+#[test]
+fn placed_urls_use_the_escape_depth_of_each_occurrence() {
+    let project = tempfile::tempdir().unwrap();
+    write_project(
+        project.path(),
+        "[:[@logo.svg]|[$escape_html:[@logo.svg]]|[$escape_html:[$escape_html:[@logo.svg]]]]\n",
+        false,
+    );
+    fs::write(project.path().join("logo.svg"), b"original").unwrap();
+    let builder = ContentBuilder(|project: &CompiledProject| {
+        let mut rendered = String::new();
+        let mut outputs = BuildArtifacts::new();
+        let first = logo_origins(project).next().unwrap();
+        for fragment in project.entries().next().unwrap().fragments() {
+            for piece in fragment.text().unwrap().pieces() {
+                match piece {
+                    TextPiece::Text(text) => rendered.push_str(text),
+                    TextPiece::Resource(origin, depth) => {
+                        assert!(origin == first);
+                        TextPiece::append_placed_url(&mut rendered, "a&b.svg", depth);
+                    }
+                    _ => panic!("unexpected URL kind"),
+                }
+            }
+        }
+        assert_eq!(rendered, "a&b.svg|a&amp;b.svg|a&amp;amp;b.svg");
+        outputs.add_resource("a&b.svg", first).unwrap();
+        outputs
+    });
+    let built = build_project(&builder, BuildRequest::new(project.path())).unwrap();
+    let output = built.write_outputs().unwrap();
+    assert_eq!(
+        fs::read(output.output_root().join("a&b.svg")).unwrap(),
+        b"original"
+    );
 }
 
 #[test]

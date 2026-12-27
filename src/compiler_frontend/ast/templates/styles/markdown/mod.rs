@@ -24,7 +24,7 @@ use crate::compiler_frontend::ast::templates::formatter_contract::{
 };
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::template::{
-    Formatter, FormatterResult, TemplateFormatter,
+    Formatter, FormatterResult, RunFormatter, TemplateFormatter,
 };
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
@@ -132,12 +132,12 @@ impl TemplateFormatter for MarkdownTemplateFormatter {
 }
 
 pub(crate) fn markdown_formatter() -> Formatter {
-    Formatter {
+    Formatter::Runs(RunFormatter {
         // `$md` opts into the shared default body dedent/trim pass explicitly.
         pre_format_whitespace_passes: vec![TemplateWhitespacePassProfile::default_template_body()],
         formatter: Arc::new(MarkdownTemplateFormatter),
         post_format_whitespace_passes: Vec::new(),
-    }
+    })
 }
 
 pub(crate) fn markdown_formatter_factory(

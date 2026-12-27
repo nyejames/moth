@@ -24,11 +24,32 @@ The outer template supplies a paragraph. The child supplies its own HTML.
 ### HTML, escaped text and CSS
 
 `$html` takes no operand. It keeps authored markup and can warn about constructs
-such as a script tag or inline event handler. `$escape_html` also takes no
-operand. It replaces ampersands, angle brackets and both kinds of quotes in
-authored text with HTML entities. Nested templates and dynamic expressions
-pass through as separate contributions. A surrounding escape directive cannot
-escape a child's output after the child has rendered.
+such as a script tag or inline event handler.
+
+`$escape_html` takes no operand. Use it for text or a quoted HTML attribute.
+It encodes the whole body in order, including interpolations, slot values,
+optional captures and the output of selected branches and loops. A child
+such as `$md` or `$html` renders first. Its tags become text inside the
+escape, but stay markup outside it.
+
+[codeblock, $code "moth":
+    link #String = [$html:<a href="[$escape_html:[from 1 String]]">[from]</a>]
+    [link, "/search?q=red&sort=name":[$html:<em>Results</em>]]
+]
+
+The URL contains `&amp;` in the HTML source. The link text stays italic.
+A resource, site root or generated link keeps its identity until the builder
+places it. The escape applies to the URL for the page that uses it.
+
+Each application replaces `&`, `<`, `>`, `"` and `'` with `&amp;`, `&lt;`,
+`&gt;`, `&quot;` and `&#39;` respectively. All other characters stay unchanged.
+An existing `&lt;` becomes `&amp;lt;`. Nesting two escapes deliberately encodes
+twice. Escaping doesn't repeat an argument's evaluation or evaluate unused
+guard-only arguments.
+
+Escaping doesn't validate a URL, sanitise HTML or make text safe for JavaScript
+or CSS. Validate CSS separately before encoding it for a quoted attribute.
+Keep trusted attribute fragments outside the escape.
 
 `$css` checks CSS block syntax. The optional compile-time text operand
 `"inline"` selects declaration syntax. The checker can warn about malformed

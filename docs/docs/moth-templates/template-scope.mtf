@@ -122,7 +122,9 @@ Selecting `::Content` produces one completed string. It cannot expose its own sl
 
 ### Child-template formatting boundary
 
-Child templates are opaque barriers to the parent formatter. A child template's output is not inspected by the parent `$md` formatter. Template delimiters cannot pair across child boundaries.
+Child templates are opaque to the parent `$md` formatter. Template delimiters
+cannot pair across child boundaries. An enclosing `$escape_html` encodes the
+child's rendered text, including any markup the child produced.
 
 ### Literal delimiter output
 

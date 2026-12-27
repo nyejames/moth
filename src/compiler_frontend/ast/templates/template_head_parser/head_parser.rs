@@ -63,7 +63,7 @@ use crate::compiler_frontend::ast::templates::styles::whitespace::{
     TemplateWhitespacePassProfile, is_template_body_boundary_layout,
 };
 use crate::compiler_frontend::ast::templates::template::{
-    BodyWhitespacePolicy, SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
+    BodyWhitespacePolicy, Formatter, SlotKey, Style, Template, TemplateSegmentOrigin, TemplateType,
 };
 use crate::compiler_frontend::ast::templates::template_build_state::TemplateBuildState;
 use crate::compiler_frontend::ast::templates::template_control_flow::{
@@ -459,13 +459,14 @@ fn body_is_empty_after_layout(
             TemplateWhitespacePassProfile::default_template_body(),
         ));
     }
-    Ok(style.formatter.as_ref().is_some_and(|formatter| {
-        formatter
-            .pre_format_whitespace_passes
-            .iter()
-            .chain(&formatter.post_format_whitespace_passes)
-            .any(|&profile| is_template_body_boundary_layout(text, profile))
-    }))
+    let Some(Formatter::Runs(formatter)) = &style.formatter else {
+        return Ok(false);
+    };
+    Ok(formatter
+        .pre_format_whitespace_passes
+        .iter()
+        .chain(&formatter.post_format_whitespace_passes)
+        .any(|&profile| is_template_body_boundary_layout(text, profile)))
 }
 
 /// Only head roles that use the colon structurally can omit body content.

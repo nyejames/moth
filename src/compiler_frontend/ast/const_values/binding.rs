@@ -899,12 +899,7 @@ impl PatternProjection<'_, '_, '_, '_> {
         let mut run_has_structural = false;
 
         for piece in pieces {
-            if !string_run.is_empty()
-                && !matches!(
-                    piece,
-                    Piece::Text(_) | Piece::Resource(_) | Piece::SiteRoot | Piece::GeneratedLink(_)
-                )
-            {
+            if !string_run.is_empty() && !matches!(piece, Piece::Text(_) | Piece::Anchor(_)) {
                 projected.push(TemplatePiece::Text(
                     self.string_run(&mut string_run, run_has_structural),
                 ));
@@ -916,16 +911,8 @@ impl PatternProjection<'_, '_, '_, '_> {
                         self.fold_context.string_table.intern(text.as_str()),
                     ));
                 }
-                Piece::Resource(resource) => {
-                    string_run.push(ConstStringPiece::Resource(*resource));
-                    run_has_structural = true;
-                }
-                Piece::SiteRoot => {
-                    string_run.push(ConstStringPiece::SiteRoot);
-                    run_has_structural = true;
-                }
-                Piece::GeneratedLink(target) => {
-                    string_run.push(ConstStringPiece::GeneratedLink(*target));
+                Piece::Anchor(anchor) => {
+                    string_run.push(anchor.clone());
                     run_has_structural = true;
                 }
                 Piece::Provenance(provenance) => {
@@ -997,10 +984,16 @@ impl PatternProjection<'_, '_, '_, '_> {
                         body: self.pieces(body, output, None)?,
                     });
                 }
-                Piece::Group { output, body, .. } => {
+                Piece::Group {
+                    output,
+                    escape_html,
+                    body,
+                    ..
+                } => {
                     let output = *output;
                     projected.push(TemplatePiece::Group {
                         output: output.pattern_output(),
+                        escape_html: *escape_html,
                         body: self.pieces(body, output, folded_provenance.as_deref_mut())?,
                     });
                 }

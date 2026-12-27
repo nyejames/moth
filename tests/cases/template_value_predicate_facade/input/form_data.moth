@@ -1,0 +1,2 @@
+sample #= "🦋 &lt; \"' < >"
+choice_row #String = [$html:<option value="[$escape_html:[from 1 String]]">[$escape_html:[from, String]]</option>]

@@ -189,6 +189,7 @@ fn owned_runtime_handoff_checks_dynamic_selectors_and_loop_headers() {
     let selector_node = OwnedRuntimeTemplateNode::Conditional {
         selector: Box::new(TemplateBranchSelector::Bool(selector_condition)),
         body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: vec![],
             span: None,
         }),
@@ -207,6 +208,7 @@ fn owned_runtime_handoff_checks_dynamic_selectors_and_loop_headers() {
             condition: header_condition,
         },
         body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: vec![],
             span: None,
         }),

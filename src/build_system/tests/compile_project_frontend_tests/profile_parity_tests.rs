@@ -925,8 +925,8 @@ fn const_calls_preserve_structural_resources_and_project_config_provenance() {
             panic!("the const fragment must keep the URLs structural");
         };
         let [
-            OwnedFoldedStringPiece::Resource(origin),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(origin, 0),
+            OwnedFoldedStringPiece::SiteRoot(0),
         ] = pieces.as_slice()
         else {
             panic!("expected the original resource followed by the site root: {pieces:?}");

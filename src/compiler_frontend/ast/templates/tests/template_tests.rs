@@ -338,8 +338,8 @@ fn collects_piece_bearing_and_plain_const_top_level_fragments_unchanged() {
     let resource = fixture_resource_id();
     let piece_value = ConstStringValue::Pieces(vec![
         ConstStringPiece::Text(prefix),
-        ConstStringPiece::Resource(resource),
-        ConstStringPiece::SiteRoot,
+        ConstStringPiece::Resource(resource, 0),
+        ConstStringPiece::SiteRoot(0),
         ConstStringPiece::Text(suffix),
     ]);
     let all_text_value = ConstStringValue::Pieces(vec![

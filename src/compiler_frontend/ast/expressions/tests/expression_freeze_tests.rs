@@ -455,6 +455,7 @@ fn runtime_handoff_leaves_and_multiple_result_ranges_survive_remap() {
         .expect("multiple producer");
     let payload = OwnedRuntimeTemplateHandoff {
         body: OwnedRuntimeTemplateBody::Render(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: vec![
                 OwnedRuntimeTemplateNode::DynamicExpression {
                     expression: multiple.id(),

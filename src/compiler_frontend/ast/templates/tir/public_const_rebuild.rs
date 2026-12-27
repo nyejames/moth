@@ -32,9 +32,7 @@ use super::view::TemplateTirPhase;
 use crate::compiler_frontend::ast::ast_nodes::{
     Declaration, DeclarationValue, LoopBindings, RangeEndKind, RangeLoopSpec,
 };
-use crate::compiler_frontend::ast::const_values::store::{
-    ConstStringPiece, ConstStringValue, StoredConstTemplate,
-};
+use crate::compiler_frontend::ast::const_values::store::{ConstStringValue, StoredConstTemplate};
 use crate::compiler_frontend::ast::const_values::{
     ConstValueId, ConstValuePayload, ConstValueStore,
 };
@@ -633,7 +631,22 @@ impl Rebuild<'_> {
                     completed,
                     published_runs,
                 )?,
-                Piece::Group { body, output, span } => self.local_child(
+                Piece::Group {
+                    body,
+                    output,
+                    escape_html: true,
+                    ..
+                } => {
+                    let root = self.local_root(body, output, completed, published_runs)?;
+                    self.store.node_mut(root)?.escape_html = true;
+                    root
+                }
+                Piece::Group {
+                    body,
+                    output,
+                    span,
+                    escape_html: false,
+                } => self.local_child(
                     body,
                     output,
                     span.or(self.span),
@@ -754,12 +767,7 @@ impl Rebuild<'_> {
                         span,
                     ))
                 }
-                Piece::Resource(_) | Piece::SiteRoot | Piece::GeneratedLink(_) => {
-                    let anchor = match piece {
-                        Piece::Resource(resource) => ConstStringPiece::Resource(resource),
-                        Piece::GeneratedLink(target) => ConstStringPiece::GeneratedLink(target),
-                        _ => ConstStringPiece::SiteRoot,
-                    };
+                Piece::Anchor(anchor) => {
                     let expression = structural_string(
                         self.expression_builder,
                         self.const_values,
@@ -1240,9 +1248,17 @@ impl Rebuild<'_> {
                     None,
                 ))
             }
-            TemplatePiece::Group { output, body } => {
+            TemplatePiece::Group {
+                output,
+                body,
+                escape_html,
+            } => {
                 let output = ConstructionOutput::from_pattern_output(output);
                 let root = self.pieces_root(body, output)?;
+                if *escape_html {
+                    self.store.node_mut(root)?.escape_html = true;
+                    return Ok(root);
+                }
                 let summary = summarize_existing_root(self.store, root)?;
                 Ok(self.child_edge(root, summary, output, self.span, LocalChild::Group, None))
             }

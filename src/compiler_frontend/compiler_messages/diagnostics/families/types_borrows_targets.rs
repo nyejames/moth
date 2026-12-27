@@ -157,6 +157,7 @@ unit_code! {
         CustomTypeCopy = 28,
         CustomTypeEquality = 29,
         ReverseTextIteration = 30,
+        RuntimeHtmlEscaping = 31,
     }
 }
 

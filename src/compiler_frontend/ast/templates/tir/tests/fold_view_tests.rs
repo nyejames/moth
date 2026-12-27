@@ -798,7 +798,9 @@ fn custom_selector_preserves_refusal_from_unchanged_constructor_operand() {
     let value = constants
         .insert_resolved(
             builtin_type_ids::STRING,
-            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot(
+                0,
+            )])),
             None,
         )
         .expect("structural string");
@@ -908,7 +910,9 @@ fn custom_selector_preserves_refusal_from_loop_binding_substitution() {
     let structural = constants
         .insert_resolved(
             builtin_type_ids::STRING,
-            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot(
+                0,
+            )])),
             None,
         )
         .expect("structural string");

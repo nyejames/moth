@@ -946,7 +946,7 @@ fn fragment_and_metadata_uses_keep_authored_spans_with_hir_use() {
         destination: ConstFragmentDestination::Body,
         span: Some(fragment_span),
         value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
-            OwnedFoldedStringPiece::Resource(origin.clone()),
+            OwnedFoldedStringPiece::Resource(origin.clone(), 0),
         ])),
     }];
 

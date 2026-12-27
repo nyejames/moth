@@ -201,7 +201,9 @@ fn structural_site_root_operand(
     let constant = constants
         .insert_value(
             ConstValueMetadata::resolved(builtin_type_ids::STRING, None, ValueMode::ImmutableOwned),
-            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot])),
+            ConstValuePayload::String(ConstStringValue::Pieces(vec![ConstStringPiece::SiteRoot(
+                0,
+            )])),
         )
         .expect("structural string constant should insert");
     expressions

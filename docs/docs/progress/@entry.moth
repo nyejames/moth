@@ -95,6 +95,10 @@ listed = sync_navigation(sidebar_id)!
       local packages, runtime values, types and root-locals excluded). See @../templates/ (Templates),
       @../template-directives/ (Template directives) and @../moth-templates/
       (Moth template files).
+      `$escape_html` encodes composed text, including imported slots and
+      placed URLs, in static HTML on both targets and at runtime on HTML-JS.
+      Experimental HTML-Wasm supports folded escapes and rejects runtime
+      encoding with `MOTH-RULE-0064`.
     - **Project model, modules and directives:** selected-directory project
       roots (hidden `_` excluded), flat `@config.moth` settings and `$config`
       contracts, fixed root roles (`@mod.moth`, `@package.moth`, `@entry.moth`

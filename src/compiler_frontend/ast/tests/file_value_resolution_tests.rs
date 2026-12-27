@@ -150,7 +150,7 @@ fn ordered_asset_interpolations_remain_distinct_resource_strings() {
         else {
             panic!("an ordered string must retain its resource anchor");
         };
-        let [ConstStringPiece::Resource(resource)] = pieces.as_slice() else {
+        let [ConstStringPiece::Resource(resource, 0)] = pieces.as_slice() else {
             panic!("expected exactly one resource piece per constituent");
         };
         resource
@@ -193,7 +193,7 @@ fn resource_file_value_folds_to_one_resource_piece_with_owner_relative_origin() 
     .expect("resource value should resolve");
 
     let pieces = structural_string_pieces(expression, &expressions, &constants);
-    let [ConstStringPiece::Resource(resource)] = pieces.as_slice() else {
+    let [ConstStringPiece::Resource(resource, 0)] = pieces.as_slice() else {
         panic!("resource value should fold to exactly one Resource piece: {pieces:?}");
     };
     let expected_origin = StableResourceOriginId::module_owned(module_origin, owner_relative_path);
@@ -218,7 +218,7 @@ fn bare_site_root_file_value_folds_to_one_site_root_piece() {
 
     assert_eq!(
         structural_string_pieces(expression, &expressions, &constants),
-        [ConstStringPiece::SiteRoot],
+        [ConstStringPiece::SiteRoot(0)],
     );
     assert!(
         module_resources.borrow().origins().is_empty(),
@@ -329,7 +329,7 @@ fn resource_file_value_in_struct_field_default_resolves_to_one_resource_piece() 
         panic!("resource field default should fold to a structural string");
     };
     assert!(
-        matches!(pieces.as_slice(), [ConstStringPiece::Resource(_)]),
+        matches!(pieces.as_slice(), [ConstStringPiece::Resource(_, 0)]),
         "struct field default should fold to exactly one Resource piece: {pieces:?}",
     );
 }
@@ -375,7 +375,7 @@ fn resource_file_value_in_function_parameter_default_resolves_through_stage_zero
         panic!("function parameter default should fold to a structural string");
     };
     assert!(
-        matches!(pieces.as_slice(), [ConstStringPiece::Resource(_)]),
+        matches!(pieces.as_slice(), [ConstStringPiece::Resource(_, 0)]),
         "function parameter default should fold to exactly one Resource piece: {pieces:?}",
     );
 }

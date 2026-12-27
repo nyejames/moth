@@ -7,6 +7,7 @@ use crate::backends::wasm::lir::instructions::{
 };
 use crate::backends::wasm::lir::types::{WasmAbiType, WasmLirLocalId, WasmLocalRole};
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_html_text_at_depth;
 use crate::compiler_frontend::builtins::casts::evidence::numeric_conversion_fallibility;
 use crate::compiler_frontend::builtins::casts::targets::{
     BuiltinCastFallibility, BuiltinCastPolicyId,
@@ -199,8 +200,7 @@ pub(crate) fn lower_expression(
         HirExpressionKind::BinOp { left, op, right } => {
             lower_binary_expression(context, expression_id, *left, *op, *right, statements)
         }
-        // Unreachable: `validate_wasm_unsupported_shapes` rejects reachable unary operators
-        // (`UnaryOperators`) before lowering.
+        // `validate_wasm_unsupported_shapes` rejects each reachable unary operation.
         HirExpressionKind::UnaryOp { op, .. } => crate::compiler_bug!(
             CompilerStage::BackendLowering,
             "Wasm lowering does not yet support unary operator {op:?}"
@@ -550,29 +550,29 @@ fn render_structural_string(
             ConstStringPiece::Text(text) => {
                 rendered.push_str(context.module_context.string_table.resolve(*text))
             }
-            ConstStringPiece::Resource(resource_id) => {
+            ConstStringPiece::Resource(resource_id, depth) => {
                 let Some(url) = url_map.resource_urls.get(resource_id) else {
                     return Err(InfrastructureFailure::lir_transformation(format!(
                         "Wasm lowering has no rendered URL for structural resource {resource_id:?}"
                     )));
                 };
-                rendered.push_str(url);
+                push_html_text_at_depth(&mut rendered, url, *depth);
             }
-            ConstStringPiece::SiteRoot => {
+            ConstStringPiece::SiteRoot(depth) => {
                 let Some(url) = url_map.site_root_url.as_deref() else {
                     return Err(InfrastructureFailure::lir_transformation(
                         "Wasm lowering has no rendered URL for a structural site root",
                     ));
                 };
-                rendered.push_str(url);
+                push_html_text_at_depth(&mut rendered, url, *depth);
             }
-            ConstStringPiece::GeneratedLink(target) => {
+            ConstStringPiece::GeneratedLink(target, depth) => {
                 let Some(url) = url_map.generated_urls.get(target) else {
                     return Err(InfrastructureFailure::lir_transformation(
                         "Wasm lowering has no rendered URL for a generated link",
                     ));
                 };
-                rendered.push_str(url);
+                push_html_text_at_depth(&mut rendered, url, *depth);
             }
         }
     }

@@ -226,6 +226,7 @@ fn owned_runtime_conditional_selector_type_ids_are_validated_before_inactive_eli
             OwnedRuntimeTemplateNode::Conditional {
                 selector: Box::new(selector),
                 body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+                    escape_html: false,
                     children: Vec::new(),
                     span: None,
                 }),
@@ -254,6 +255,7 @@ fn orphan_declaration(expressions: &mut AstExpressionBuilder) -> Declaration {
 
 fn empty_loop_body() -> Box<OwnedRuntimeTemplateNode> {
     Box::new(OwnedRuntimeTemplateNode::Sequence {
+        escape_html: false,
         children: Vec::new(),
         span: None,
     })
@@ -276,6 +278,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
         OwnedRuntimeSlotApplicationHandoff {
             inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
+                escape_html: false,
                 children: Vec::new(),
                 span: None,
             },
@@ -286,6 +289,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
                         &mut expressions,
                     ))),
                     body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+                        escape_html: false,
                         children: Vec::new(),
                         span: None,
                     }),
@@ -297,6 +301,7 @@ fn owned_runtime_slot_handoff_validates_all_expression_payload_routes() {
         OwnedRuntimeSlotApplicationHandoff {
             inherits_slot_plan: false,
             wrapper: OwnedRuntimeTemplateNode::Sequence {
+                escape_html: false,
                 children: Vec::new(),
                 span: None,
             },
@@ -359,6 +364,7 @@ fn static_true_assertion_owned_handoff_is_validated_before_message_elision() {
             &mut expressions,
         ))),
         body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+            escape_html: false,
             children: Vec::new(),
             span: None,
         }),
@@ -560,6 +566,7 @@ fn owned_runtime_loop_header_type_ids_are_validated_before_inactive_elision() {
                 slot_source: None,
                 header,
                 body: Box::new(OwnedRuntimeTemplateNode::Sequence {
+                    escape_html: false,
                     children: Vec::new(),
                     span: None,
                 }),

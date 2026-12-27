@@ -196,7 +196,7 @@ fn synthetic_module(
         }
         if let Some(resource_id) = resource_id {
             let pieces = hir.expressions.append_string_pieces(&[
-                crate::compiler_frontend::ast::const_values::store::ConstStringPiece::Resource(*resource_id),
+                crate::compiler_frontend::ast::const_values::store::ConstStringPiece::Resource(*resource_id, 0),
             ], None).expect("fixture string pieces fit");
             let value = hir
                 .expressions
@@ -280,7 +280,7 @@ fn synthetic_module(
                         destination: ConstFragmentDestination::Body,
                         span: None,
                         value: ResolvedConstFragmentValue::Text(OwnedFoldedString::Pieces(vec![
-                            OwnedFoldedStringPiece::Resource(origin),
+                            OwnedFoldedStringPiece::Resource(origin, 0),
                         ])),
                     })
                     .collect(),
@@ -398,7 +398,7 @@ fn const_declaration(
             sites: Default::default(),
             type_identity: CanonicalTypeIdentity::string(),
             folded_value: PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
-                OwnedFoldedStringPiece::Resource(resource_origin),
+                OwnedFoldedStringPiece::Resource(resource_origin, 0),
             ])),
             template_sites: Vec::new(),
         }),

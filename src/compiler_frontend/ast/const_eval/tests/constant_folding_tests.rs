@@ -917,7 +917,7 @@ fn structural_string_requirement_has_stable_rule_identity() {
 
     for (requirement, operation_name) in requirements {
         let mut f = FoldFixture::new();
-        let value = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+        let value = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
         let view = f
             .builder
             .view(value)
@@ -972,7 +972,7 @@ fn all_text_structural_string_requirement_concatenates_in_order() {
 #[test]
 fn structural_string_equality_reports_text_unavailable_outcome() {
     let mut f = FoldFixture::new();
-    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
     let rhs = f.string_literal("plain");
     let root = f.binary(lhs, rhs, Operator::Equality, None);
 
@@ -1006,7 +1006,7 @@ fn structural_string_equality_reports_text_unavailable_outcome() {
 #[test]
 fn constant_fold_propagates_structural_string_text_unavailable_outcome() {
     let mut f = FoldFixture::new();
-    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
     let rhs = f.string_literal("plain");
     let root = f.resolve_rpn(vec![
         ExpressionRpnItem::Operand(lhs),
@@ -1049,7 +1049,7 @@ fn text_unavailable_refusal_keeps_the_items_that_follow_it() {
     // Returning early on the refusal would drop `flag and` and silently miscompile
     // `(@/ == "plain") and flag` into a comparison alone.
     let mut f = FoldFixture::new();
-    let structural = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let structural = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
     let plain = f.string_literal("plain");
     let flag = f.reference(
         "flag",
@@ -3452,7 +3452,7 @@ fn fold_cast_infallible_int_to_string_folds_to_string_literal() {
 #[test]
 fn fold_structural_string_cast_reports_text_unavailable_rule() {
     let mut f = FoldFixture::new();
-    let source = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let source = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
     let target_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
     let policy = BuiltinCastPolicyId::StringToNumeric(NumericScalar::Fixed(FixedScalar::I32));
     let cast = f.cast_expr(
@@ -3884,7 +3884,7 @@ fn speculative_substitution_reports_the_refusal_it_recorded() {
     );
     let plain = f.string_literal("plain");
     let root = f.binary(slot, plain, Operator::Equality, None);
-    let structural = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let structural = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
 
     let result = fold_expression_with_bindings(
         root,
@@ -4585,7 +4585,7 @@ fn value_fold_reads_a_local_binding_without_writing_expression_rows() {
 #[test]
 fn refused_value_fold_publishes_no_value_and_leaves_rows_untouched() {
     let mut f = FoldFixture::new();
-    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot]);
+    let lhs = f.structural_string(vec![ConstStringPiece::SiteRoot(0)]);
     let rhs = f.string_literal("plain");
     let root = f.binary(lhs, rhs, Operator::Equality, None);
     let rows = f.builder.len();

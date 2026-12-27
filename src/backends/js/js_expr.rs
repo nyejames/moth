@@ -10,6 +10,7 @@ use crate::backends::js::numeric_carrier::{
 use crate::backends::js::symbols::build_field_symbol_raw;
 use crate::backends::js::value_use::JsValueUse;
 use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_html_text_at_depth;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
@@ -177,7 +178,7 @@ impl<'hir> JsEmitter<'hir> {
         for piece in pieces {
             match piece {
                 ConstStringPiece::Text(text) => rendered.push_str(self.string_table.resolve(*text)),
-                ConstStringPiece::Resource(resource_id) => {
+                ConstStringPiece::Resource(resource_id, depth) => {
                     let Some(url) = url_map.resource_urls.get(resource_id) else {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
@@ -186,25 +187,25 @@ impl<'hir> JsEmitter<'hir> {
                             ),
                         ));
                     };
-                    rendered.push_str(url);
+                    push_html_text_at_depth(&mut rendered, url, *depth);
                 }
-                ConstStringPiece::SiteRoot => {
+                ConstStringPiece::SiteRoot(depth) => {
                     let Some(url) = url_map.site_root_url.as_deref() else {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
                             "JavaScript lowering has no rendered URL for a structural site root",
                         ));
                     };
-                    rendered.push_str(url);
+                    push_html_text_at_depth(&mut rendered, url, *depth);
                 }
-                ConstStringPiece::GeneratedLink(target) => {
+                ConstStringPiece::GeneratedLink(target, depth) => {
                     let Some(url) = url_map.generated_urls.get(target) else {
                         return Err(InfrastructureFailure::internal(
                             CompilerStage::BackendLowering,
                             "JavaScript lowering has no rendered URL for a generated link",
                         ));
                     };
-                    rendered.push_str(url);
+                    push_html_text_at_depth(&mut rendered, url, *depth);
                 }
             }
         }
@@ -607,6 +608,10 @@ impl<'hir> JsEmitter<'hir> {
         loop {
             rendered.push_str(match operator {
                 HirUnaryOp::Not => "(!",
+                HirUnaryOp::EscapeHtml => {
+                    self.used_escape_html = true;
+                    "__moth_escape_html("
+                }
             });
             closing_parentheses += 1;
 

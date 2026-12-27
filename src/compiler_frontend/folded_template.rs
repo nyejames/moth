@@ -277,9 +277,10 @@ pub(crate) enum TemplatePiece<L: TemplateLeaves> {
         inline: bool,
         body: Vec<TemplatePiece<L>>,
     },
-    /// A splice boundary that keeps its own fixed capacity.
+    /// A boundary that keeps its own fixed capacity or escapes its composed text.
     Group {
         output: TemplateOutput<L::Type>,
+        escape_html: bool,
         body: Vec<TemplatePiece<L>>,
     },
     /// A structural slot loop retaining its source construction and one loop body.
@@ -467,7 +468,8 @@ fn visit_piece_types(
             | TemplatePiece::SuppliedGuard { body, .. } => {
                 visit_piece_types(body, visitor);
             }
-            TemplatePiece::Member { output, body, .. } | TemplatePiece::Group { output, body } => {
+            TemplatePiece::Member { output, body, .. }
+            | TemplatePiece::Group { output, body, .. } => {
                 output.visit(&mut |identity| identity.visit(visitor));
                 visit_piece_types(body, visitor);
             }

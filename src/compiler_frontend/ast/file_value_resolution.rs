@@ -386,7 +386,7 @@ pub(crate) fn resolve_file_value(
             return structural_string(
                 expression_builder,
                 const_values,
-                vec![ConstStringPiece::SiteRoot],
+                vec![ConstStringPiece::SiteRoot(0)],
                 span,
                 value_mode,
             );
@@ -406,6 +406,7 @@ pub(crate) fn resolve_file_value(
                 const_values,
                 vec![ConstStringPiece::GeneratedLink(
                     string_table.get_or_intern(target),
+                    0,
                 )],
                 span,
                 value_mode,
@@ -859,7 +860,7 @@ impl FileRows<'_, '_> {
         match view {
             FileView::Url => {
                 let resource = facts.url.ok_or_else(missing)?;
-                let value = ConstStringValue::Pieces(vec![ConstStringPiece::Resource(resource)]);
+                let value = ConstStringValue::Pieces(vec![ConstStringPiece::Resource(resource, 0)]);
                 self.budget.retain_text_value(
                     &value,
                     self.strings,

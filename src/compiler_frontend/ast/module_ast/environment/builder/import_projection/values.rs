@@ -403,12 +403,12 @@ pub(in crate::compiler_frontend::ast) fn materialize_owned_folded_string(
                     OwnedFoldedStringPiece::Text(text) => {
                         ConstStringPiece::Text(string_table.intern(text))
                     }
-                    OwnedFoldedStringPiece::Resource(origin) => {
-                        ConstStringPiece::Resource(intern_resource_origin(origin)?)
+                    OwnedFoldedStringPiece::Resource(origin, depth) => {
+                        ConstStringPiece::Resource(intern_resource_origin(origin)?, *depth)
                     }
-                    OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
-                    OwnedFoldedStringPiece::GeneratedLink(target) => {
-                        ConstStringPiece::GeneratedLink(string_table.intern(target))
+                    OwnedFoldedStringPiece::SiteRoot(depth) => ConstStringPiece::SiteRoot(*depth),
+                    OwnedFoldedStringPiece::GeneratedLink(target, depth) => {
+                        ConstStringPiece::GeneratedLink(string_table.intern(target), *depth)
                     }
                 });
             }
@@ -1891,8 +1891,13 @@ impl<'input, M: FoldedValueMaterialiser> FoldedImport<'_, '_, 'input, M> {
                 inline: *inline,
                 body: pieces,
             },
-            TemplatePiece::Group { output, .. } => TemplatePiece::Group {
+            TemplatePiece::Group {
+                output,
+                escape_html,
+                ..
+            } => TemplatePiece::Group {
                 output: self.output(output)?,
+                escape_html: *escape_html,
                 body: pieces,
             },
             TemplatePiece::SlotLoop { body: second, .. }
@@ -2045,8 +2050,8 @@ fn charge_imported_string(
             |bytes, piece| {
                 bytes.saturating_add(match piece {
                     OwnedFoldedStringPiece::Text(text)
-                    | OwnedFoldedStringPiece::GeneratedLink(text) => text.len(),
-                    OwnedFoldedStringPiece::Resource(_) | OwnedFoldedStringPiece::SiteRoot => 0,
+                    | OwnedFoldedStringPiece::GeneratedLink(text, _) => text.len(),
+                    OwnedFoldedStringPiece::Resource(..) | OwnedFoldedStringPiece::SiteRoot(_) => 0,
                 })
             },
         ),

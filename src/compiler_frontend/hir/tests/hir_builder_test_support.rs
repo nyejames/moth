@@ -484,6 +484,7 @@ pub(crate) fn expressions_to_owned_render_node_with_resources(
 
     OwnedRuntimeTemplateNode::Sequence {
         children,
+        escape_html: false,
         span: None,
     }
 }
@@ -571,8 +572,8 @@ fn structural_string_fixture_materializes_a_piece_bearing_text_node() {
             crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
                 ConstStringPiece::Text(before),
-                ConstStringPiece::Resource(resource_id),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::Resource(resource_id, 0),
+                ConstStringPiece::SiteRoot(0),
                 ConstStringPiece::Text(after),
             ])),
             None,
@@ -610,8 +611,8 @@ fn structural_string_fixture_materializes_a_piece_bearing_text_node() {
         text,
         &OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text("before".to_owned()),
-            OwnedFoldedStringPiece::Resource(resource_origin),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::Resource(resource_origin, 0),
+            OwnedFoldedStringPiece::SiteRoot(0),
             OwnedFoldedStringPiece::Text("after".to_owned()),
         ])
     );
@@ -628,7 +629,7 @@ fn all_text_structural_fixture_keeps_pieces_without_a_resource_table() {
             crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
                 ConstStringPiece::Text(head),
-                ConstStringPiece::SiteRoot,
+                ConstStringPiece::SiteRoot(0),
             ])),
             None,
         )
@@ -660,7 +661,7 @@ fn all_text_structural_fixture_keeps_pieces_without_a_resource_table() {
         text,
         &OwnedFoldedString::Pieces(vec![
             OwnedFoldedStringPiece::Text("docs/".to_owned()),
-            OwnedFoldedStringPiece::SiteRoot,
+            OwnedFoldedStringPiece::SiteRoot(0),
         ])
     );
 }
@@ -680,7 +681,7 @@ fn resource_piece_without_its_table_fails_instead_of_rerouting() {
             crate::compiler_frontend::datatypes::ids::builtin_type_ids::STRING,
             ConstValuePayload::String(ConstStringValue::Pieces(vec![
                 ConstStringPiece::Text(head),
-                ConstStringPiece::Resource(phantom_resource),
+                ConstStringPiece::Resource(phantom_resource, 0),
             ])),
             None,
         )

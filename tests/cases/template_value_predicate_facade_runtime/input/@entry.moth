@@ -10,9 +10,29 @@ titled { title String -> String :
     return [anchor, "/docs":[in title:[title]]Docs]
 }
 image { alt String -> String :
-    return [picture, @assets/logo.svg, heavy, red:[alt]]
+    return [picture, @assets/logo.svg, heavy, red, alt]
+}
+
+note { trace ~String, event String, value String -> String :
+    ~trace = [..trace, ..event]
+    return value
+}
+
+choice_list #String = [$html:<select>[loop from [String] |label|:<option>[$escape_html:[label]]</option>]</select>]
+
+probe { target String, heading String, show Bool, labels [String] -> String :
+    trace ~= ""
+    link_text = [anchor, note(~trace, "U", target):
+        [in style:[note(~trace, "S", "font-family:\"München & Sons\";")]]
+        [in title, note(~trace, "T", heading)]
+        [in preview:[note(~trace, "!", "<guard only>")]]
+        [in style:[note(~trace, "W", "font-weight:700;")]][$html:<em>Docs</em>]]
+    escaped = [$escape_html:<[if show:[$html:<b>[note(~trace, "B", "\"'")]</b>]][if not show:[note(~trace, "!", "<unselected>")]][loop labels |item|:[note(~trace, "I", item)]][$escape_html:[note(~trace, "N", "&lt;")]]>]
+    return [:[link_text]|[escaped]|[choice_list:[labels]]/[trace]]
 }
 
 $runtime
-[:[controls(true, "Read the guide")]|[controls(false, none)]|[titled("")]|[image("Moth logo")]
+[:[controls(true, "Read the guide")]|[controls(false, none)]|[titled("")]|[image("O'Reilly & Co. <logo>")]
 ]
+$runtime
+[:[probe("/guide?a=1&b=2", "'Résumé' &lt;", true, ["雪&", "<>", ""])]]

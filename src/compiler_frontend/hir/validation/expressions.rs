@@ -21,7 +21,7 @@ use crate::compiler_frontend::hir::expressions::{
 };
 use crate::compiler_frontend::hir::hir_side_table::HirLocation;
 use crate::compiler_frontend::hir::ids::{BlockId, HirValueId};
-use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::patterns::{HirMatchArm, HirPattern};
 use crate::compiler_frontend::hir::places::HirPlace;
 
@@ -688,8 +688,7 @@ impl<'a> HirValidator<'a> {
                 self.map_entries(*entry_range)?;
             }
 
-            // Payload and cast checks read validated sources after the walk; ranges and
-            // logical unary expressions need no additional pre-walk checks.
+            // Unary, payload and cast checks can read validated sources after the walk.
             HirExpressionKind::Range { .. }
             | HirExpressionKind::UnaryOp { .. }
             | HirExpressionKind::OptionPayloadGet { .. }
@@ -721,6 +720,19 @@ impl<'a> HirValidator<'a> {
                 if expression.ty != place_type {
                     return Err(
                         self.error_with_hir("Copy expression type does not match its place type")
+                    );
+                }
+            }
+
+            HirExpressionKind::UnaryOp {
+                op: HirUnaryOp::EscapeHtml,
+                operand,
+            } => {
+                let string_type = self.type_environment.builtins().string;
+                if expression.ty != string_type || self.expression_row(*operand)?.ty != string_type
+                {
+                    return Err(
+                        self.error_with_hir("EscapeHtml requires a String operand and result")
                     );
                 }
             }

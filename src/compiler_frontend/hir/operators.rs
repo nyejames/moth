@@ -20,4 +20,6 @@ pub enum HirBinOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HirUnaryOp {
     Not,
+    /// Encode HTML-sensitive characters in an already composed String.
+    EscapeHtml,
 }

@@ -39,7 +39,7 @@ use crate::compiler_frontend::hir::hir_statement::loop_lowering::{
     LoopBodyEmitter, LoopFirstEntry,
 };
 use crate::compiler_frontend::hir::ids::{HirValueId, LocalId, RegionId};
-use crate::compiler_frontend::hir::operators::HirBinOp;
+use crate::compiler_frontend::hir::operators::{HirBinOp, HirUnaryOp};
 use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::source::SourceSpan;
@@ -204,37 +204,24 @@ impl<'a> HirBuilder<'a> {
         span_ref: &Option<SourceSpan>,
     ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
         match node {
-            OwnedRuntimeTemplateNode::Sequence { children, .. } => {
-                let mut emitted_output = false;
+            OwnedRuntimeTemplateNode::Sequence {
+                children,
+                escape_html: true,
+                span,
+            } => self.append_html_escaped_sequence_to_accumulator(
+                children,
+                append_context,
+                aggregate_local,
+                &span.or(*span_ref),
+            ),
 
-                for child in children {
-                    let emission = self.append_owned_runtime_template_node_to_accumulator(
-                        child,
-                        append_context,
-                        aggregate_local,
-                        span_ref,
-                    )?;
-
-                    match emission {
-                        RuntimeTemplateEmission::NoOutput => {}
-
-                        RuntimeTemplateEmission::Output => {
-                            emitted_output = true;
-                        }
-                    }
-
-                    let current_block = self.current_block_id_or_error()?;
-                    if self.block_has_explicit_terminator(current_block)? {
-                        break;
-                    }
-                }
-
-                Ok(if emitted_output {
-                    RuntimeTemplateEmission::Output
-                } else {
-                    RuntimeTemplateEmission::NoOutput
-                })
-            }
+            OwnedRuntimeTemplateNode::Sequence { children, .. } => self
+                .append_runtime_template_sequence(
+                    children,
+                    append_context,
+                    aggregate_local,
+                    span_ref,
+                ),
 
             OwnedRuntimeTemplateNode::Provenance(provenance) => {
                 self.accumulate_block_provenance(provenance);
@@ -409,6 +396,79 @@ impl<'a> HirBuilder<'a> {
         }
     }
 
+    fn append_runtime_template_sequence(
+        &mut self,
+        children: &[OwnedRuntimeTemplateNode],
+        append_context: RuntimeTemplateAppendContext<'_>,
+        aggregate_local: Option<LocalId>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
+        let mut emission = RuntimeTemplateEmission::NoOutput;
+        for child in children {
+            if self.append_owned_runtime_template_node_to_accumulator(
+                child,
+                append_context,
+                aggregate_local,
+                span_ref,
+            )? == RuntimeTemplateEmission::Output
+            {
+                emission = RuntimeTemplateEmission::Output;
+            }
+
+            let current_block = self.current_block_id_or_error()?;
+            if self.block_has_explicit_terminator(current_block)? {
+                break;
+            }
+        }
+        Ok(emission)
+    }
+
+    fn append_html_escaped_sequence_to_accumulator(
+        &mut self,
+        children: &[OwnedRuntimeTemplateNode],
+        append_context: RuntimeTemplateAppendContext<'_>,
+        aggregate_local: Option<LocalId>,
+        span_ref: &Option<SourceSpan>,
+    ) -> Result<RuntimeTemplateEmission, HirConstructionFailure> {
+        // Only the text destination changes. Children still update the same output flag
+        // and replay the same captures, so an absent body does not become selected output.
+        let scratch = self.initialize_runtime_template_accumulator(span_ref)?;
+        let emission = self.append_runtime_template_sequence(
+            children,
+            append_context.with_target_accumulator(scratch),
+            aggregate_local,
+            span_ref,
+        )?;
+
+        let current_block = self.current_block_id_or_error()?;
+        if self.block_has_explicit_terminator(current_block)?
+            || (emission == RuntimeTemplateEmission::NoOutput
+                && append_context.emitted_output().is_none())
+        {
+            return Ok(emission);
+        }
+
+        let string_type = builtin_type_ids::STRING;
+        let region = self.current_region_or_error()?;
+        let operand = self.make_local_load_expression(scratch, string_type, span_ref, region)?;
+        let escaped = self.make_expression(
+            span_ref,
+            HirExpressionKind::UnaryOp {
+                op: HirUnaryOp::EscapeHtml,
+                operand,
+            },
+            string_type,
+            ValueKind::RValue,
+            region,
+        )?;
+        self.append_template_chunk_to_accumulator(
+            escaped,
+            append_context.target_accumulator(),
+            span_ref,
+        )?;
+        Ok(emission)
+    }
+
     fn mark_owned_runtime_template_output_if_needed(
         &mut self,
         emission: RuntimeTemplateEmission,
@@ -528,7 +588,11 @@ impl<'a> HirBuilder<'a> {
                     body,
                     ..
                 } => body,
-                OwnedRuntimeTemplateNode::Sequence { children, .. } => match children.as_slice() {
+                OwnedRuntimeTemplateNode::Sequence {
+                    children,
+                    escape_html: false,
+                    ..
+                } => match children.as_slice() {
                     [node] => node,
                     _ => return Ok(None),
                 },
@@ -1221,14 +1285,18 @@ impl<'a> HirBuilder<'a> {
                     ConstStringPiece::Text(self.string_table.intern(text.as_str()))
                 }
 
-                OwnedFoldedStringPiece::Resource(origin) => ConstStringPiece::Resource(
+                OwnedFoldedStringPiece::Resource(origin, depth) => ConstStringPiece::Resource(
                     self.intern_handoff_resource_origin(origin, span_ref)?,
+                    *depth,
                 ),
 
-                OwnedFoldedStringPiece::SiteRoot => ConstStringPiece::SiteRoot,
+                OwnedFoldedStringPiece::SiteRoot(depth) => ConstStringPiece::SiteRoot(*depth),
 
-                OwnedFoldedStringPiece::GeneratedLink(target) => {
-                    ConstStringPiece::GeneratedLink(self.string_table.intern(target.as_str()))
+                OwnedFoldedStringPiece::GeneratedLink(target, depth) => {
+                    ConstStringPiece::GeneratedLink(
+                        self.string_table.intern(target.as_str()),
+                        *depth,
+                    )
                 }
             };
 

@@ -1,10 +1,15 @@
 @builder/web/site Route
 
--- An image which only a generated page uses, and one which only its metadata uses.
+-- The same folded value observes two document bases. Reading metadata publishes no image.
 photo #= @img/photo.svg
 unused #= @img/unused.svg::File(Url)
+picture #String = [$html:<img srcset="[$escape_html:[from 1 String]]">]
+sources #= [:[photo]?w=1&h=2 1x, [photo]?w=2&h=4 2x]
+preview #= [picture, sources]
+
+[:[preview]<a href="[$escape_html:[@::gallery]?a=1&b=2]">Gallery</a>]
 
 [in routes:
-    [Route::Page(path = "gallery", body = [:<img src="[photo]"><p>[unused.metadata.stem]</p>])]
+    [Route::Page(path = "gallery", body = [:<img src="[photo]"><p>[unused.metadata.stem]</p>[preview]])]
     [Route::File(path = "photo.txt", content = photo)]
 ]

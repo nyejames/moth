@@ -433,13 +433,14 @@ fn copy_tir_node_with_active_slot_plan(
                 .collect::<Result<Vec<_>, _>>()?;
             copy_state.exit_depth();
 
-            let node_id = store.push_node(TemplateIrNode::new(
+            let mut sequence = TemplateIrNode::new(
                 TemplateIrNodeKind::Sequence {
                     children: new_children,
                 },
                 span,
-            ));
-            Ok(node_id)
+            );
+            sequence.escape_html = source_node.escape_html;
+            Ok(store.push_node(sequence))
         }
 
         TemplateIrNodeKind::SuppliedGuard { key, body } => {

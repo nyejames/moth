@@ -1,3 +1,4 @@
+use crate::backends::structural_string::StructuralStringUrlMap;
 use crate::backends::wasm::backend::lower_hir_to_wasm_lir;
 use crate::backends::wasm::hir_to_lir::context::lower_type_to_abi;
 use crate::backends::wasm::lir::function::WasmLirFunctionOrigin;
@@ -18,6 +19,7 @@ use crate::backends::wasm::tests::lowering::test_support::{
     fixed_scalar_type, i32_expression, load_local, local, statement, string_expression,
 };
 use crate::compiler_frontend::analysis::borrow_checker::BorrowDropSiteKind;
+use crate::compiler_frontend::ast::const_values::store::ConstStringPiece;
 use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::compiler_bug::CompilerBugReport;
@@ -53,6 +55,7 @@ use crate::compiler_frontend::hir::terminators::{
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 fn assertion_failure_module(
     path_fork: &mut PathInternerFork,
@@ -1645,7 +1648,7 @@ fn integer_range_candidate_lowers_independent_carriers_and_widened_scratch() {
 }
 
 #[test]
-fn deduplicates_static_utf8_segments() {
+fn deduplicates_static_utf8_segments_after_structural_url_escaping() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut expressions = HirExpressionStore::default();
@@ -1653,6 +1656,28 @@ fn deduplicates_static_utf8_segments() {
     let start_path = path_fork
         .try_intern_portable_path("main", &mut string_table)
         .expect("test path fits");
+    let separator = string_table.intern("|");
+    let target = string_table.intern("/docs::guide");
+    let pieces = expressions
+        .append_string_pieces(
+            &[
+                ConstStringPiece::SiteRoot(0),
+                ConstStringPiece::Text(separator),
+                ConstStringPiece::SiteRoot(1),
+                ConstStringPiece::Text(separator),
+                ConstStringPiece::GeneratedLink(target, 2),
+            ],
+            None,
+        )
+        .expect("fixture string pieces fit");
+    let structural = expression(
+        HirExpressionKind::StructuralString { pieces },
+        types.string,
+        RegionId(0),
+        ValueKind::RValue,
+        &mut expressions,
+    );
+    let expected = "/web&docs/|/web&amp;docs/|/docs/guide?a=1&amp;amp;b=2";
 
     let start_block = HirBlock {
         id: BlockId(0),
@@ -1666,7 +1691,7 @@ fn deduplicates_static_utf8_segments() {
                 1,
                 HirStatementKind::Write {
                     target: HirWriteTarget::DefineLocal(LocalId(0)),
-                    value: string_expression("same", types.string, RegionId(0), &mut expressions),
+                    value: string_expression(expected, types.string, RegionId(0), &mut expressions),
                 },
                 1,
             ),
@@ -1674,7 +1699,7 @@ fn deduplicates_static_utf8_segments() {
                 2,
                 HirStatementKind::Write {
                     target: HirWriteTarget::DefineLocal(LocalId(1)),
-                    value: string_expression("same", types.string, RegionId(0), &mut expressions),
+                    value: structural,
                 },
                 2,
             ),
@@ -1701,17 +1726,28 @@ fn deduplicates_static_utf8_segments() {
         FunctionId(0),
     );
 
+    let request = WasmBackendRequest {
+        structural_string_urls: Some(Arc::new(StructuralStringUrlMap {
+            site_root_url: Some("/web&docs/".to_owned()),
+            generated_urls: [(target, "/docs/guide?a=1&b=2".to_owned())].into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
     let result = lower_hir_to_wasm_lir(
         &module,
         &default_borrow_facts(),
         &default_numeric_proofs(),
-        &WasmBackendRequest::default(),
+        &request,
         &string_table,
         &type_environment,
         &path_fork.snapshot_table(),
     )
     .expect("Wasm lowering should succeed");
-    assert_eq!(result.lir_module.static_data.len(), 1);
+    let [segment] = result.lir_module.static_data.as_slice() else {
+        panic!("the resolved structural string must share the plain text's segment");
+    };
+    assert_eq!(segment.bytes.as_slice(), expected.as_bytes());
 }
 
 #[test]

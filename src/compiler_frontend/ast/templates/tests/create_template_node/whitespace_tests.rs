@@ -50,8 +50,10 @@ fn escape_html_escapes_body_html_sensitive_characters() {
         &style_directives,
     );
 
-    assert!(rendered.contains("&lt;b&gt;Hello &amp; &quot;World&quot; &#39;x&#39;&lt;/b&gt;"));
-    assert!(!rendered.contains("<b>Hello"));
+    assert_eq!(
+        rendered,
+        "\n    &lt;b&gt;Hello &amp; &quot;World&quot; &#39;x&#39;&lt;/b&gt;\n"
+    );
 }
 
 #[test]
@@ -109,15 +111,6 @@ fn escape_html_preserves_runtime_head_references() {
             ExpressionOperationView::Reference(_)
         )
     ));
-
-    // Formatted body text is in the TIR root after the escape pass.
-    let body_texts = collect_body_text_from_tir(&template, &store, &string_table);
-    let escaped_body = body_texts
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .expect("expected escaped body text in formatted body");
-
-    assert_eq!(escaped_body, "\n    &lt;b&gt;body&lt;/b&gt;\n");
 }
 
 #[test]

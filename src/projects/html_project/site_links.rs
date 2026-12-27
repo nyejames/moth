@@ -93,7 +93,7 @@ fn unresolved_links<'a>(
         .require_entry("HTML link checks")?
         .const_top_level_fragments;
     for_each_fragment_piece(fragments, &mut |piece, span| {
-        if let OwnedFoldedStringPiece::GeneratedLink(target) = piece
+        if let OwnedFoldedStringPiece::GeneratedLink(target, _) = piece
             && outputs.generated_route(target).is_none()
         {
             unresolved.push(UnresolvedLink {

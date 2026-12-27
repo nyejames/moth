@@ -8,6 +8,7 @@
 //!      been planned, so the two output modes cannot disagree about metadata, stylesheet identity
 //!      or head content.
 
+use crate::compiler_frontend::ast::templates::styles::escape_html::push_html_text_at_depth;
 use crate::compiler_frontend::builder_root_slots::ConstFragmentDestination;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -109,11 +110,18 @@ pub(crate) fn plan_html_entry_slots(
                 structural_url_renderer,
             )?,
             "stylesheets" => {
-                let origin =
-                    stylesheet_origin(value, fragment.span, source_domain, diagnostic_strings)?;
+                let (origin, depth) =
+                    stylesheet_resource(value, fragment.span, source_domain, diagnostic_strings)?;
                 if seen_stylesheet_origins.insert(origin) {
-                    plan.stylesheet_hrefs
-                        .push(structural_url_renderer.render_resource_origin(origin)?);
+                    let url = structural_url_renderer.render_resource_origin(origin)?;
+                    let href = if depth == 0 {
+                        url
+                    } else {
+                        let mut escaped = String::with_capacity(url.len());
+                        push_html_text_at_depth(&mut escaped, &url, depth);
+                        escaped
+                    };
+                    plan.stylesheet_hrefs.push(href);
                 }
             }
             "head" => {
@@ -166,18 +174,18 @@ fn append_metadata_value(
     Ok(())
 }
 
-/// Validate one `stylesheets` contribution and return its stable resource origin.
+/// Validate one `stylesheets` contribution and return its resource anchor.
 ///
 /// WHAT: accepts exactly one CSS resource origin surrounded by formatting whitespace only.
 /// WHY: stylesheet identity must stay semantic rather than textual. A rendered path String,
 ///      external URL, site-root expansion or multi-resource value cannot identify one emitted
 ///      stylesheet, so each is diagnosed at the authored contribution span.
-fn stylesheet_origin<'a>(
+fn stylesheet_resource<'a>(
     value: &'a OwnedFoldedString,
     span: Option<SourceSpan>,
     source_domain: Option<&StablePackageIdentity>,
     diagnostic_strings: &mut DiagnosticStringBuilder,
-) -> Result<&'a StableResourceOriginId, PreparedFailure> {
+) -> Result<(&'a StableResourceOriginId, u32), PreparedFailure> {
     classify_stylesheet_contribution(value).map_err(|reason| {
         invalid_slot_contribution(
             "stylesheets",
@@ -198,7 +206,7 @@ fn stylesheet_origin<'a>(
 ///      each arm without diagnostic plumbing.
 fn classify_stylesheet_contribution(
     value: &OwnedFoldedString,
-) -> Result<&StableResourceOriginId, InvalidHtmlSlotContributionReason> {
+) -> Result<(&StableResourceOriginId, u32), InvalidHtmlSlotContributionReason> {
     match value {
         OwnedFoldedString::Text(text) => Err(if text.trim().is_empty() {
             InvalidHtmlSlotContributionReason::MissingResource
@@ -216,15 +224,15 @@ fn classify_stylesheet_contribution(
                     OwnedFoldedStringPiece::Text(text) => {
                         has_literal_text |= !text.trim().is_empty();
                     }
-                    OwnedFoldedStringPiece::Resource(origin) => {
+                    OwnedFoldedStringPiece::Resource(origin, depth) => {
                         resource_count += 1;
                         if resource.is_none() {
-                            resource = Some(origin);
+                            resource = Some((origin, *depth));
                         }
                     }
-                    OwnedFoldedStringPiece::SiteRoot => has_site_root = true,
+                    OwnedFoldedStringPiece::SiteRoot(_) => has_site_root = true,
                     // A page or feed is text to a stylesheet link, never the CSS file it needs.
-                    OwnedFoldedStringPiece::GeneratedLink(_) => has_literal_text = true,
+                    OwnedFoldedStringPiece::GeneratedLink(..) => has_literal_text = true,
                 }
             }
 
@@ -237,11 +245,12 @@ fn classify_stylesheet_contribution(
             if has_literal_text {
                 return Err(InvalidHtmlSlotContributionReason::NotAStaticResource);
             }
-            let origin = resource.ok_or(InvalidHtmlSlotContributionReason::MissingResource)?;
+            let (origin, depth) =
+                resource.ok_or(InvalidHtmlSlotContributionReason::MissingResource)?;
             if !origin_names_css(origin) {
                 return Err(InvalidHtmlSlotContributionReason::NonCssResource);
             }
-            Ok(origin)
+            Ok((origin, depth))
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::formatter_contract::FormatterInput;
 use crate::compiler_frontend::ast::templates::styles::whitespace::TemplateWhitespacePassProfile;
 use crate::compiler_frontend::ast::templates::template::{
-    Formatter, FormatterResult, TemplateFormatter,
+    Formatter, FormatterResult, RunFormatter, TemplateFormatter,
 };
 
 use crate::compiler_frontend::ast::templates::styles::validation::{
@@ -26,8 +26,8 @@ use std::sync::Arc;
 #[derive(Debug)]
 struct HtmlValidationTemplateFormatter;
 
-pub(crate) fn html_validation_formatter() -> Formatter {
-    Formatter {
+fn html_validation_formatter() -> RunFormatter {
+    RunFormatter {
         pre_format_whitespace_passes: Vec::new(),
         formatter: Arc::new(HtmlValidationTemplateFormatter),
         post_format_whitespace_passes: vec![TemplateWhitespacePassProfile::default_template_body()],
@@ -40,7 +40,7 @@ pub(crate) fn html_formatter_factory(
     if argument.is_some() {
         return Err("'$html' does not accept arguments.".to_string());
     }
-    Ok(html_validation_formatter())
+    Ok(Formatter::Runs(html_validation_formatter()))
 }
 
 impl TemplateFormatter for HtmlValidationTemplateFormatter {

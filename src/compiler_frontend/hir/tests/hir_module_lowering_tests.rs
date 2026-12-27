@@ -1027,7 +1027,7 @@ fn structural_module_constant_reference_lowers_into_structural_expression() {
         &mut builder,
         &mut constants,
         vec![
-            ConstStringPiece::Resource(logo),
+            ConstStringPiece::Resource(logo, 0),
             ConstStringPiece::Text(suffix),
         ],
         None,
@@ -1052,7 +1052,7 @@ fn structural_module_constant_reference_lowers_into_structural_expression() {
                 &module.expressions.expression(*value).kind,
                 HirExpressionKind::StructuralString { pieces }
                     if module.expressions.string_pieces(*pieces)
-                        == [ConstStringPiece::Resource(logo), ConstStringPiece::Text(suffix)]
+                        == [ConstStringPiece::Resource(logo, 0), ConstStringPiece::Text(suffix)]
             )
     )));
 }
@@ -1112,7 +1112,7 @@ fn runtime_template_handoff_resource_piece_lowers_through_the_module_resource_ta
         &mut constants,
         vec![
             ConstStringPiece::Text(prefix),
-            ConstStringPiece::Resource(logo),
+            ConstStringPiece::Resource(logo, 0),
             ConstStringPiece::Text(suffix),
         ],
         None,
@@ -1181,7 +1181,7 @@ fn runtime_template_handoff_resource_piece_lowers_through_the_module_resource_ta
     match pieces {
         [
             ConstStringPiece::Text(before),
-            ConstStringPiece::Resource(resource_piece),
+            ConstStringPiece::Resource(resource_piece, 0),
             ConstStringPiece::Text(after),
         ] => {
             // Authored order survived: three pieces, with the runs beside the anchor separate
@@ -1217,7 +1217,7 @@ fn runtime_template_handoff_site_root_piece_lowers_through_the_module_resource_t
         &mut constants,
         vec![
             ConstStringPiece::Text(prefix),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::SiteRoot(0),
             ConstStringPiece::Text(suffix),
         ],
         None,
@@ -1275,7 +1275,7 @@ fn runtime_template_handoff_site_root_piece_lowers_through_the_module_resource_t
     match pieces {
         [
             ConstStringPiece::Text(before),
-            ConstStringPiece::SiteRoot,
+            ConstStringPiece::SiteRoot(0),
             ConstStringPiece::Text(after),
         ] => {
             assert_eq!(string_table.resolve(*before), "docs_url = ");

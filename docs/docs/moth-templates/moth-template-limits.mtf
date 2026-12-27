@@ -7,7 +7,7 @@
 - **No fenced code blocks**: triple-backtick blocks are literal text in `$md`, not `<pre><code>`. Use `codeblock` helpers instead.
 - **No pipe tables**: Markdown pipe table syntax is literal text in `$md`, not `<table>`. Use structured lists or page-owned table components.
 - **No raw backtick strings**: backticks are Markdown inline-code delimiters, not raw string syntax.
-- **Template and Markdown child boundaries**: child templates are opaque barriers to the parent formatter. Delimiters cannot pair across child boundaries.
+- **Markdown child boundaries**: `$md` cannot pair delimiters across a child template. An enclosing `$escape_html` encodes the child's rendered output.
 - **Const-required template control flow**: template `if` includes one body for a true `Bool` or present option, and template `loop` repeats its body. Both are compile-time-only in `.mtf`. The selector and body of a conditional must be compile-time evaluable even when the body is inactive. Template `if` has no `else` or `else if` form, and template loops have no `break` or `continue` controls. Runtime statement control flow and runtime function calls are unavailable.
 
 ### Differences from normal `.moth`

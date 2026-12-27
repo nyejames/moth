@@ -403,7 +403,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         &|_| {
             Ok(PublicFoldedValue::String(OwnedFoldedString::Pieces(vec![
                 OwnedFoldedStringPiece::Text("private content: ".to_owned()),
-                OwnedFoldedStringPiece::Resource(resource_origin.clone()),
+                OwnedFoldedStringPiece::Resource(resource_origin.clone(), 0),
             ])))
         },
     )
@@ -423,7 +423,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
         OwnedFoldedString::Pieces(pieces)
             if matches!(pieces.as_slice(), [
                 OwnedFoldedStringPiece::Text(_),
-                OwnedFoldedStringPiece::Resource(origin),
+                OwnedFoldedStringPiece::Resource(origin, 0),
             ] if origin == &resource_origin)
     ));
 
@@ -457,7 +457,7 @@ fn frozen_content_value_captures_and_reinterns_resource_pieces() {
     };
     let [
         ConstStringPiece::Text(prefix),
-        ConstStringPiece::Resource(resource),
+        ConstStringPiece::Resource(resource, 0),
     ] = pieces.as_slice()
     else {
         panic!("content should retain text and resource pieces, got {pieces:?}");
@@ -2024,7 +2024,7 @@ fn resource_default_materialisation_fixture(
             .expect("the authored template owns its prefix text");
         pieces.push(ConstStringPiece::Text(text));
     }
-    pieces.push(ConstStringPiece::Resource(declaring_resource));
+    pieces.push(ConstStringPiece::Resource(declaring_resource, 0));
     let folded = ConstStringValue::Pieces(pieces);
     let resource_default = if const_template_default {
         let original = parameter
@@ -2396,7 +2396,7 @@ fn structural_resource_handle(constants: &ConstValueStore, value_id: ConstValueI
     else {
         panic!("expected a structural string constant");
     };
-    let [ConstStringPiece::Resource(resource)] = pieces.as_slice() else {
+    let [ConstStringPiece::Resource(resource, 0)] = pieces.as_slice() else {
         panic!("expected one resource piece, got {pieces:?}");
     };
     *resource
@@ -2424,7 +2424,8 @@ fn frozen_resource_parameter_default_materialises_into_a_sidecar_local_table() {
     assert_eq!(
         pieces.as_slice(),
         &[OwnedFoldedStringPiece::Resource(
-            fixture.resource_origin.clone()
+            fixture.resource_origin.clone(),
+            0,
         )],
         "freezing must carry the stable resource origin, not a donor ResourceId"
     );
@@ -2538,7 +2539,7 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
         expected_pieces,
         &[
             OwnedFoldedStringPiece::Text("donor-prefix".to_owned()),
-            OwnedFoldedStringPiece::Resource(resource_origin.clone()),
+            OwnedFoldedStringPiece::Resource(resource_origin.clone(), 0),
         ],
     );
     let expected_span = donor_parameter.span;
@@ -2624,7 +2625,7 @@ fn const_template_parameter_default_survives_detach_freeze_and_sidecar_local_reb
     );
     let [
         ConstStringPiece::Text(text),
-        ConstStringPiece::Resource(resource),
+        ConstStringPiece::Resource(resource, 0),
     ] = pieces.as_slice()
     else {
         panic!("the sidecar must retain ordered text and resource pieces");
@@ -3027,7 +3028,7 @@ fn repeated_frozen_resource_default_materialisations_preserve_stable_origin_acro
     let PublicFoldedValue::String(OwnedFoldedString::Pieces(pieces)) = folded_default else {
         panic!("the parameter default should freeze as a structural public string");
     };
-    let [OwnedFoldedStringPiece::Resource(frozen_origin)] = pieces.as_slice() else {
+    let [OwnedFoldedStringPiece::Resource(frozen_origin, 0)] = pieces.as_slice() else {
         panic!("the frozen default should retain one stable resource origin");
     };
     assert_eq!(

@@ -1360,11 +1360,28 @@ fn entry_formatter_and_keyed_child_repairs_compile_in_their_receivers() {
 
 #[test]
 fn applied_fixed_character_children_keep_their_own_capacity() {
+    parse_single_file_ast("exact #[5 Char] = [$escape_html:π[\"<\"]]\n");
+    parse_single_file_ast("exact #[9 Char] = [$escape_html:π[$escape_html:<]]\n");
+    parse_single_file_ast("exact #[4 Char] = [$escape_html:['<']]\n");
+    parse_single_file_ast("render {c Char -> [7 Char]: return [$escape_html:[['x', c]]]}\n");
+    parse_single_file_ast("source #[1 Char] = \"x\"\nexact #[1 Char] = [$escape_html:[source]]\n");
+    parse_single_file_ast(
+        "left #{ -> Char: return '<' }\nexact #[4 Char] = [$escape_html:[left()]]\n",
+    );
     let frame = "frame #[3 Char] = [:[from]]\n";
     let forwarded = "mix #String = [:[from 1]/[frame:[from 2 = \"q\"]]/[from 3]]\n";
     let two_character_outer = "outer #[2 Char] = [:<[from tone]>]\n";
     let four_character_outer = "outer #[4 Char] = [:<[from tone]>]\n";
     for (source, capacity) in [
+        ("out #[4 Char] = [$escape_html:π<]\n".to_owned(), 4),
+        (
+            "render {c Char -> [6 Char]: return [$escape_html:[['x', c]]]}\n".to_owned(),
+            6,
+        ),
+        (
+            "run {c Char -> [5 Char]: return [$escape_html:[c]]}\n".to_owned(),
+            5,
+        ),
         (format!("{frame}mix #String = [:[frame:1234]]\n"), 3),
         (format!("{frame}out #[6 Char] = [:[frame:1234]]\n"), 3),
         (

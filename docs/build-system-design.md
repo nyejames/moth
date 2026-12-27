@@ -911,6 +911,8 @@ The base of an ordinary artefact is its parent. An HTML page starts at its publi
 
 Functions constructing structural `String` values at runtime may therefore lower differently by entry context. Their normalised URL maps participate in physical variant identity, not canonical HIR, public type identity or source legality. Static fragments use the same placement authority.
 
+URL maps hold unescaped URLs. Each structural occurrence applies its pending `$escape_html` count to the final URL in its own context. This count affects text, not resource identity, output ownership or the number of files published.
+
 ### Conflicts and content IO
 
 An origin used by several entries emits once where output placement matches. Equal output path and equal origin deduplicate. Equal output path with different origins fails, even when bytes happen to match, with both useful use locations.
