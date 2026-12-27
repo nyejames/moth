@@ -1,5 +1,6 @@
 //! `@core/math` package registration.
 
+use super::ORDINARY_TOTAL;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -8,7 +9,7 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::external_packages::{
     ExternalConstantDef, ExternalConstantValue, ExternalFunctionLowerings, ExternalFunctionSpec,
     ExternalJsLowering, ExternalNumericContract, ExternalParameter, ExternalSuspension,
-    external_success_returns, trusted_numeric_contract,
+    TrustedExternalNumericContract, external_success_returns,
 };
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarValue};
 
@@ -25,7 +26,9 @@ impl MathFunctionSpec {
             name,
             js_lowering: ExternalJsLowering::InlineExpression(expression.to_owned()),
             parameter_count,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            // JS Math returns a number even for domain errors. HIR validates that result
+            // independently in the caller's failure lane.
+            numeric_contract: ORDINARY_TOTAL,
         }
     }
 }
@@ -76,7 +79,13 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
             name: "fast_hypot",
             js_lowering: ExternalJsLowering::RuntimeFunction("__moth_math_fast_hypot".to_owned()),
             parameter_count: 2,
-            numeric_contract: trusted_numeric_contract(true, true, false),
+            // The runtime helper checks both squares and their sum in order. A non-finite
+            // intermediate is fatal, not an Error that the caller can catch.
+            numeric_contract: ExternalNumericContract::Trusted(TrustedExternalNumericContract {
+                uses_fast_semantics: true,
+                may_trap: true,
+                may_fail: false,
+            }),
         },
     ];
 
@@ -86,8 +95,10 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
             .collect();
 
         registry
-            .register_external_function(
+            .register_official_function(
+                super::OfficialBinding(()),
                 package_id,
+                None,
                 ExternalFunctionSpec {
                     name: function.name.to_owned(),
                     parameters,
@@ -99,8 +110,6 @@ pub fn register_core_math_package(registry: &mut ExternalPackageRegistry) {
                         None,
                     ),
                     const_eval: None,
-                    // The provider's contract describes the callable, not the separate
-                    // caller-side validation of its F64 result.
                     numeric_contract: function.numeric_contract,
                     suspension: ExternalSuspension::Never,
                     lowerings: ExternalFunctionLowerings {

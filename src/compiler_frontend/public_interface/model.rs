@@ -563,7 +563,7 @@ pub(crate) struct PublicInterfaceDraft {
 /// One binding-backed symbol re-exported by a source module.
 ///
 /// WHAT: owns the public route and source-facing public name plus the canonical binding package
-/// identity, structured symbol path and declaration category.
+/// identity, structured symbol path and declaration category including callable evidence.
 /// WHY: build-local `ExternalSymbolId` values cannot cross a source-module interface. A consumer
 /// resolves this stable identity through the binding package registry supplied to its own build.
 /// The route is part of the published surface and therefore participates in interface equality.

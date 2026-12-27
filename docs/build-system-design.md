@@ -464,6 +464,8 @@ ExternalBinding and HostBinding packages are both binding-backed and share the e
 
 Trust is a third, independent property of foreign implementation registration. Ordinary Rust host, browser JavaScript, WAT and WIT bindings are untrusted for absence-of-hazard proofs. Only compiler-maintained providers or approved vendored Rust libraries can carry trusted evidence, granted by a sealed compiler-controlled path and checked per callable. Trust alone promises no constraint: a callable can still use fast semantics, trap or fail. Source packages remain subject to ordinary Moth analysis. Trust does not change package origin, backing, managed package certification or an SDK builder's Core eligibility.
 
+Approval covers the selected implementation and its target adapter together. Changing either requires reassessing the callable's evidence. A matching signature cannot transfer approval. If the selected provider does not match, reject the binding or treat its evidence as unknown before publishing any dependent guarantee.
+
 For example, `@core/html` and `@core/css` are Core/MothSource, `@builder/web/site` is Builder/MothSource, `@builder/web/canvas` is Builder/ExternalBinding, a builder SDK host package such as `@builder/game/platform` is Builder/HostBinding, a virtual Core IO package is Core/ExternalBinding, a support facade is ProjectLocal/MothSource and an annotated project JavaScript file is ProjectLocal/ExternalBinding.
 
 Classification records provenance/implementation. It changes no namespace precedence, visibility, facade privacy, dependency syntax or receiver semantics. Source and binding registries remain separate because their discovery and runtime contracts differ.

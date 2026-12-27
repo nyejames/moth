@@ -1660,6 +1660,59 @@ fn directory_module_external_import_candidates_are_scoped_to_owned_sources_when_
     );
 }
 
+/// Neither the shipped path nor the bytes of an annotated browser asset are proof.
+#[test]
+fn shipped_copied_and_replaced_browser_functions_remain_unknown() {
+    let shipped = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/packages/builder/web/page/page.js"
+    ));
+    let replacement = "/** @moth.sig viewport_width {-> I32} */\n\
+                       export function viewportWidth() { return 42; }\n";
+
+    for (case, import, source) in [
+        ("shipped", "@builder/web/page", None),
+        ("copied", "@page.js", Some(shipped)),
+        ("replaced", "@page.js", Some(replacement)),
+    ] {
+        let entry = format!(
+            "{import} viewport_width
+
+browser_width {{
+    must NOT_SUSPEND,
+    must NOT_USE_FAST_MATH,
+    must NOT_FAIL -> I32
+:
+    return viewport_width()
+}}
+
+width = browser_width()
+io.line([:width=[width]])
+"
+        );
+        let mut files = vec![("src/@entry.moth", entry.as_str())];
+        if let Some(source) = source {
+            files.push(("src/page.js", source));
+        }
+        let result = compile_fixture_result(&files, true);
+        let reports = diagnosed_reports(&result);
+        let mut reasons: Vec<_> = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .map(|(_, view)| view.reason_key())
+            .collect();
+        reasons.sort_unstable();
+        assert_eq!(
+            reasons,
+            [
+                Some("invalid_source_constraint.unknown_fast_evidence"),
+                Some("invalid_source_constraint.unknown_suspension"),
+                Some("invalid_source_constraint.unknown_trap_evidence"),
+            ],
+            "{case} {import} must not acquire guarantees from its signature or implementation"
+        );
+    }
+}
+
 #[test]
 fn html_js_provider_direct_selection_resolves() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();

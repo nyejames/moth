@@ -1,4 +1,17 @@
+entry = "."
+
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["trusted"]
+rendered_output_exact = "trusted"
+
+[backends.html_wasm]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0064"]
+message_contains = ["Wasm", "cross-module calls"]
+
+[[backends.html_wasm.diagnostic_assertions]]
+code = "MOTH-RULE-0064"
+path = "input/@entry.moth"
+line = 9

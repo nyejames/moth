@@ -11,7 +11,6 @@ use crate::projects::html_project::resource_output_plan::HtmlResourceOutputPlan;
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
 use crate::projects::html_project::tests::test_support::{create_test_module, expect_js_output};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 fn entry_reachability(
     module: &crate::compiler_frontend::module_compilation::Module,
@@ -38,15 +37,10 @@ fn compile_html_module_wasm_exports_moth_start_directly() {
     let slot_plan = HtmlSlotPlan::default();
 
     let compile_input = HtmlModuleCompileInput {
-        hir_module: &module.executable.hir,
-        path_table: &module.executable.path_table,
-        resource_table: &module.executable.resource_table,
+        module: &module,
         reachability: &reachability,
-        type_environment: &module.executable.type_environment,
         const_fragments: &[],
         slot_plan: &slot_plan,
-        borrow_facts: module.executable.borrow_analysis.borrow_facts(),
-        numeric_proofs: &module.executable.numeric_proofs,
         project_name: "",
         document_config: &HtmlDocumentConfig::default(),
         build_profile: crate::build_system::BuildProfile::Dev,
@@ -56,9 +50,6 @@ fn compile_html_module_wasm_exports_moth_start_directly() {
             .as_ref()
             .expect("fixture module represents an entry root")
             .root_activity,
-        external_package_registry: Arc::new(
-            crate::compiler_frontend::external_packages::ExternalPackageRegistry::new(),
-        ),
     };
     let route = derive_logical_html_path(Path::new("@entry.moth"), None)
         .expect("root route should resolve");
@@ -154,14 +145,9 @@ fn compile_html_module_wasm_preserves_nested_logical_html_route() {
 
     let slot_plan = HtmlSlotPlan::default();
     let compile_input = HtmlModuleCompileInput {
-        hir_module: &module.executable.hir,
-        path_table: &module.executable.path_table,
-        resource_table: &module.executable.resource_table,
+        module: &module,
         reachability: &reachability,
-        type_environment: &module.executable.type_environment,
         const_fragments: &[],
-        borrow_facts: module.executable.borrow_analysis.borrow_facts(),
-        numeric_proofs: &module.executable.numeric_proofs,
         slot_plan: &slot_plan,
         project_name: "",
         document_config: &HtmlDocumentConfig::default(),
@@ -172,9 +158,6 @@ fn compile_html_module_wasm_preserves_nested_logical_html_route() {
             .as_ref()
             .expect("fixture module represents an entry root")
             .root_activity,
-        external_package_registry: Arc::new(
-            crate::compiler_frontend::external_packages::ExternalPackageRegistry::new(),
-        ),
     };
     let route = derive_logical_html_path(Path::new("src/docs/@entry.moth"), Some(Path::new("src")))
         .expect("nested route should resolve");

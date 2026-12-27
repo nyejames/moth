@@ -255,9 +255,11 @@ are constructed and are written once by the post-lane worklist. An initial
 false bit is a convergence seed, never evidence for `must NOT_FAIL`.
 
 An external call without a trusted registered contract counts as unknown for
-fast use and trap hazards, and reports an unknown-evidence leaf. Trust is
-registered per callable on `ExternalFunctionDef`, Core-origin only and validated
-like const evaluation. A package or function name never supplies trust.
+fast use and trap hazards, and reports an unknown-evidence leaf. Only the
+compiler's official registration path can supply evidence for a callable and
+its target adapter. Ordinary registration rejects copied contracts. Neither
+Core origin nor permission to evaluate a call at compile time grants numeric
+trust.
 
 Regular Core Math functions use ordinary semantics, have no provider-internal
 trap and have no recoverable error channel. A caller-side float validation of a

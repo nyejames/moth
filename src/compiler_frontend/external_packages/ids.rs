@@ -12,7 +12,7 @@ use crate::compiler_frontend::semantic_identity::{
     StablePackageIdentity,
 };
 
-use super::ExternalSymbolPath;
+use super::{ExternalNumericContract, ExternalSuspension, ExternalSymbolPath};
 
 pub const CORE_IO_PACKAGE_PATH: &str = "@core/io";
 pub const IO_NAMESPACE_NAME: &str = "io";
@@ -138,7 +138,12 @@ pub enum ExternalSymbolId {
 /// consumers can resolve the symbol through their own registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExternalSymbolCategory {
-    Function,
+    /// A direct re-export or frozen generic binding has no Moth body to summarise.
+    /// Preserve its exact evidence in interface equality and require a match on rebinding.
+    Function {
+        numeric_contract: ExternalNumericContract,
+        suspension: ExternalSuspension,
+    },
     Type,
     Constant,
 }
@@ -155,16 +160,6 @@ pub(crate) struct CanonicalBindingSymbolIdentity {
     pub(crate) package: StablePackageIdentity,
     pub(crate) symbol_path: ExternalSymbolPath,
     pub(crate) category: ExternalSymbolCategory,
-}
-
-impl ExternalSymbolId {
-    pub fn category(self) -> ExternalSymbolCategory {
-        match self {
-            Self::Function(_) => ExternalSymbolCategory::Function,
-            Self::Type(_) => ExternalSymbolCategory::Type,
-            Self::Constant(_) => ExternalSymbolCategory::Constant,
-        }
-    }
 }
 
 /// Module-local identity of a callback parameter's contract or of a closure's effect on its

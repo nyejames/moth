@@ -285,7 +285,7 @@ listed = sync_navigation(sidebar_id)!
             [: Fast math mode and execution constraints]
             [:[status_partial]]
             [: Frontend / HTML-JS, HTML-Wasm (supported scalars)]
-            [$md: `$fast_math` selects typed fast mode (ordinary arithmetic stays checked and `Dec` never enters fast mode). `must NOT_USE_FAST_MATH`, `must NOT_FAIL` and `must NOT_SUSPEND` are verified (`MOTH-RULE-0091`, three-hop witnesses). Trusted Core contracts cover math, io, text, random and time. The numeric contract of `@core/collections` stays unknown, but its calls are known never to wait. Callback guarantees are checked when a closure is formed or forwarded. See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).]
+            [$md: `$fast_math` selects typed fast mode (ordinary arithmetic stays checked and `Dec` never enters fast mode). `must NOT_USE_FAST_MATH`, `must NOT_FAIL` and `must NOT_SUSPEND` are verified (`MOTH-RULE-0091`, three-hop witnesses). Compiler-owned Core contracts cover math, io, text, random and time. Wrappers and re-exports preserve numeric and suspension evidence independently. The numeric contract of `@core/collections` stays unknown, but its calls are known never to wait. Callback guarantees are checked when a closure is formed or forwarded. See @../directives/#constraints (Constraints) and @../../developer-docs/numeric-backend-contract (Numeric backend contract).]
         ]
 
         [matrix_data:

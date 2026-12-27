@@ -18,20 +18,19 @@ use rustc_hash::FxHashMap;
 ///       leaves them unknown.
 /// WHY: a foreign signature cannot prove the absence of fast arithmetic or traps. Constraint
 ///      verification therefore treats an unregistered callable as unknown evidence and accepts
-///      only explicit per-callable trust. Registration is Core-origin only and validated like
-///      constant evaluation; a package or function name never supplies trust.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///      only explicit per-callable evidence admitted with its official implementation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum ExternalNumericContract {
     /// No registered evidence. Callers treat fast use and traps as unknown, not as certified
     /// absence.
     #[default]
     Unknown,
-    /// Trusted closed evidence registered by a Core provider.
+    /// Closed facts. Copying them does not authorise another registration.
     Trusted(TrustedExternalNumericContract),
 }
 
 /// The three numeric facts a trusted external callable contract may certify.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrustedExternalNumericContract {
     /// Whether the callable selects fast numeric semantics. Its successful external float
     /// results trap on non-finite values at the caller's validation boundary.
@@ -43,13 +42,9 @@ pub struct TrustedExternalNumericContract {
     pub may_fail: bool,
 }
 
-/// Builder-friendly trusted numeric contract constructor.
-///
-/// WHAT: mirrors the `external_returns`/`external_never` helper shape for the trusted numeric
-///       facts.
-/// WHY: provider registrations should state the closed evidence at the registration site instead of
-///      constructing the nested struct literal by hand.
-pub const fn trusted_numeric_contract(
+/// Builds independent hazard combinations for registry and lowering tests.
+#[cfg(test)]
+pub(crate) fn trusted_numeric_contract(
     uses_fast_semantics: bool,
     may_trap: bool,
     may_fail: bool,
@@ -66,8 +61,8 @@ pub const fn trusted_numeric_contract(
 /// WHAT: the wait evidence registered for one callable, apart from its numeric contract.
 /// WHY: the two facts are independent. A trusted numeric contract says nothing about waiting,
 ///      and a compiler-owned collection helper never waits although its numeric behaviour stays
-///      unclassified. Only a Core registration can state anything but `Unknown`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///      unclassified. Only an official Core registration can state anything but `Unknown`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum ExternalSuspension {
     /// No registered evidence. Callers treat a wait as possible.
     #[default]
@@ -328,7 +323,7 @@ pub struct ExternalFunctionDef {
     pub return_contract: ExternalFunctionReturnContract,
     /// Optional compiler-owned constant-evaluation operation.
     pub const_eval: Option<ExternalConstEvalOp>,
-    /// Registered closed numeric evidence; `Unknown` until a Core provider certifies it.
+    /// Closed numeric evidence admitted for this implementation, or `Unknown`.
     pub numeric_contract: ExternalNumericContract,
     /// Whether a call can wait; `Unknown` until a Core provider certifies it.
     pub suspension: ExternalSuspension,

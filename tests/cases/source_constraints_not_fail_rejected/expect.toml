@@ -12,6 +12,7 @@ diagnostic_codes = [
     "MOTH-RULE-0091",
     "MOTH-RULE-0091",
     "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
 ]
 
 [[backends.html.diagnostic_assertions]]
@@ -53,3 +54,15 @@ line = 71
 occurrence = 1
 path = "input/@entry.moth"
 line = 75
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 9
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 81
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 83

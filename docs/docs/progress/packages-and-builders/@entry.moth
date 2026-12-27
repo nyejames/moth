@@ -125,6 +125,13 @@ listed = sync_navigation(sidebar_id)!
         ]
 
         [matrix_data:
+            [: Foreign callable evidence]
+            [:[status_partial]]
+            [: Frontend / HTML-JS / SDK requirements]
+            [$md: Compiler-owned Core functions can supply individual guarantees. SDK Rust hosts and annotated JavaScript, including shipped web assets, remain unknown for numeric and suspension checks. A synchronous handler cannot prove `must NOT_SUSPEND` through such a host call. No approved vendored Rust binding ships yet. The SDK cannot install the native package ABI for execution. See @../../packages/#package-origins-and-backing (Package origins and backing).]
+        ]
+
+        [matrix_data:
             [: Builder-provided source-backed packages]
             [:[status_partial]]
             [: Frontend / Build]

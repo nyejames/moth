@@ -100,25 +100,28 @@ pub(crate) fn compile_html_module_wasm(
     // Place per-route artifacts from the already-derived route projections. This lane never
     // parses a logical path to recover route semantics.
     let output_plan = plan_wasm_output_from_route(route);
+    let executable = &input.module.executable;
+    let registry = &input.module.link_facts.external_package_registry;
+    let borrow_facts = executable.borrow_analysis.borrow_facts();
     let structural_string_urls = structural_url_renderer.lowering_map(
-        input.resource_table,
+        &executable.resource_table,
         input.reachability,
         string_table,
     )?;
     let js_lowering_config = JsLoweringConfig::html_wasm_companion(
         input.build_profile.is_release(),
-        Arc::clone(&input.external_package_registry),
+        Arc::clone(registry),
         input.reachability.backend_selection().clone(),
     )
     .with_structural_string_urls(Arc::clone(&structural_string_urls))
-    .with_borrow_facts(input.borrow_facts);
+    .with_borrow_facts(borrow_facts);
     let js_module = lower_hir_to_js(
-        input.hir_module,
-        input.numeric_proofs,
+        &executable.hir,
+        &executable.numeric_proofs,
         string_table,
         js_lowering_config,
-        input.type_environment,
-        input.path_table,
+        &executable.type_environment,
+        &executable.path_table,
     )?;
 
     let (entry_fragment_html, slot_ids) = render_entry_fragments(
@@ -126,9 +129,8 @@ pub(crate) fn compile_html_module_wasm(
         input.root_activity.runtime_fragment_count,
         structural_url_renderer,
     )?;
-    let mut build_plan = build_html_wasm_plan(input.hir_module, input.reachability, slot_ids)?;
-    build_plan.wasm_request.external_package_registry =
-        Arc::clone(&input.external_package_registry);
+    let mut build_plan = build_html_wasm_plan(&executable.hir, input.reachability, slot_ids)?;
+    build_plan.wasm_request.external_package_registry = Arc::clone(registry);
     build_plan.wasm_request.structural_string_urls = Some(structural_string_urls);
 
     let wasm_result = {
@@ -137,13 +139,13 @@ pub(crate) fn compile_html_module_wasm(
             crate::timing::TimingMetric::BackendWasmLower
         );
         lower_hir_to_wasm_module(
-            input.hir_module,
-            input.borrow_facts,
-            input.numeric_proofs,
+            &executable.hir,
+            borrow_facts,
+            &executable.numeric_proofs,
             &build_plan.wasm_request,
             string_table,
-            input.type_environment,
-            input.path_table,
+            &executable.type_environment,
+            &executable.path_table,
         )?
     };
     let wasm_bytes = wasm_result.wasm_bytes.unwrap_or_else(|| {

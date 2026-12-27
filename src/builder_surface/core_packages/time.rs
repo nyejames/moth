@@ -10,12 +10,13 @@
 //! - `TimeMark`: monotonic clock mark for deltas, profiling, and frame timing.
 //! - `Timestamp`: UTC wall-clock instant for logs, storage, and system boundaries.
 
+use super::{ORDINARY_FALLIBLE, ORDINARY_TOTAL};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalFunctionLowerings, ExternalFunctionSpec,
     ExternalJsLowering, ExternalNumericContract, ExternalPackageId, ExternalParameter,
     ExternalReturnSlot, ExternalSignatureType, ExternalSuspension, ExternalTypeId,
-    ExternalTypeSpec, external_returns, trusted_numeric_contract,
+    ExternalTypeSpec, external_returns,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -31,8 +32,9 @@ struct TimeFunctionSpec<'a> {
     return_type: &'a ExternalSignatureType,
     /// Set only for the two fallible parse and render helpers.
     error_return_type: Option<&'a ExternalSignatureType>,
-    /// Closed numeric evidence for this callable. Inline clock and duration expressions are total.
-    /// The two runtime parse and render helpers return a recoverable grammar or range error.
+    /// Inline clock and duration expressions have no Moth failure edge. Millisecond arithmetic
+    /// can overflow inside an opaque handle. HIR guards exposed float results separately and
+    /// the ISO helpers return recoverable errors for invalid text or unrenderable instants.
     numeric_contract: ExternalNumericContract,
     js_lowering: TimeJsLowering,
 }
@@ -84,7 +86,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[],
             return_type: &time_mark_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("globalThis.performance.now()"),
         },
         TimeFunctionSpec {
@@ -92,7 +94,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&time_mark_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(globalThis.performance.now() - #0)"),
         },
         TimeFunctionSpec {
@@ -100,7 +102,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&time_mark_type, &time_mark_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#1 - #0)"),
         },
         // Wall-clock timestamp
@@ -109,7 +111,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[],
             return_type: &timestamp_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("Date.now()"),
         },
         // Duration construction
@@ -118,7 +120,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&f64_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 * 1000.0)"),
         },
         TimeFunctionSpec {
@@ -126,7 +128,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&f64_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("#0"),
         },
         // Timestamp construction
@@ -135,7 +137,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&f64_type],
             return_type: &timestamp_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 * 1000.0)"),
         },
         TimeFunctionSpec {
@@ -143,7 +145,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&f64_type],
             return_type: &timestamp_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("#0"),
         },
         TimeFunctionSpec {
@@ -151,7 +153,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&string_type],
             return_type: &timestamp_type,
             error_return_type: Some(&error_type),
-            numeric_contract: trusted_numeric_contract(false, false, true),
+            numeric_contract: ORDINARY_FALLIBLE,
             js_lowering: TimeJsLowering::Runtime("__moth_time_timestamp_from_iso_string"),
         },
         // Duration helpers
@@ -160,7 +162,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type],
             return_type: &f64_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 / 1000.0)"),
         },
         TimeFunctionSpec {
@@ -168,7 +170,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type],
             return_type: &f64_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("#0"),
         },
         TimeFunctionSpec {
@@ -176,7 +178,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type],
             return_type: &bool_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 < 0)"),
         },
         TimeFunctionSpec {
@@ -184,7 +186,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("Math.abs(#0)"),
         },
         TimeFunctionSpec {
@@ -192,7 +194,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type, &duration_type, &duration_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("Math.min(Math.max(#0, #1), #2)"),
         },
         TimeFunctionSpec {
@@ -200,7 +202,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type, &duration_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 + #1)"),
         },
         TimeFunctionSpec {
@@ -208,7 +210,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type, &duration_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 - #1)"),
         },
         TimeFunctionSpec {
@@ -216,7 +218,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&duration_type, &f64_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 * #1)"),
         },
         // Timestamp helpers
@@ -225,7 +227,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&timestamp_type],
             return_type: &f64_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 / 1000.0)"),
         },
         TimeFunctionSpec {
@@ -233,7 +235,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&timestamp_type],
             return_type: &f64_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("#0"),
         },
         TimeFunctionSpec {
@@ -241,7 +243,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&timestamp_type],
             return_type: &string_type,
             error_return_type: Some(&error_type),
-            numeric_contract: trusted_numeric_contract(false, false, true),
+            numeric_contract: ORDINARY_FALLIBLE,
             js_lowering: TimeJsLowering::Runtime("__moth_time_to_iso_string"),
         },
         TimeFunctionSpec {
@@ -249,7 +251,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&timestamp_type, &duration_type],
             return_type: &timestamp_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#0 + #1)"),
         },
         TimeFunctionSpec {
@@ -257,7 +259,7 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
             parameters: &[&timestamp_type, &timestamp_type],
             return_type: &duration_type,
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
             js_lowering: TimeJsLowering::Inline("(#1 - #0)"),
         },
     ];
@@ -280,8 +282,10 @@ pub fn register_core_time_package(registry: &mut ExternalPackageRegistry) {
         };
 
         registry
-            .register_external_function(
+            .register_official_function(
+                super::OfficialBinding(()),
                 package_id,
+                None,
                 ExternalFunctionSpec {
                     name: function.name.to_owned(),
                     parameters,

@@ -21,9 +21,7 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::hir::ids::FunctionId;
 use crate::compiler_frontend::hir::module::HirModule;
-use crate::compiler_frontend::module_compilation::{
-    Module, ModuleExternalImport, ResolvedConstFragment,
-};
+use crate::compiler_frontend::module_compilation::{ModuleExternalImport, ResolvedConstFragment};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::projects::html_project::compile_input::HtmlModuleCompileInput;
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
@@ -88,7 +86,6 @@ pub(crate) struct HtmlDocumentRenderInput<'a> {
 
 /// Complete JS-only compilation input for one entry and its linked module selection.
 pub(crate) struct HtmlJsCompileInput<'a> {
-    pub(crate) module: &'a Module,
     pub(crate) external_imports: &'a [ModuleExternalImport],
     pub(crate) linked_modules: &'a [ProjectLinkedModule<'a>],
     pub(crate) source_function_names: Arc<
@@ -126,7 +123,6 @@ pub(crate) fn compile_html_module_js(
     string_table: &StringTable,
 ) -> Result<Vec<OutputFile>, InfrastructureFailure> {
     let HtmlJsCompileInput {
-        module,
         external_imports,
         linked_modules,
         source_function_names,
@@ -137,21 +133,23 @@ pub(crate) fn compile_html_module_js(
         compile_input: input,
         route,
     } = input;
+    let module = input.module;
+    let executable = &module.executable;
     let structural_string_urls = structural_url_renderer.lowering_map(
-        &module.executable.resource_table,
+        &executable.resource_table,
         input.reachability,
         string_table,
     )?;
     let mut js_lowering_config = JsLoweringConfig::html_page_bundle(
         input.build_profile.is_release(),
-        Arc::clone(&input.external_package_registry),
+        Arc::clone(&module.link_facts.external_package_registry),
         input.reachability.backend_selection().clone(),
         Arc::clone(&source_function_names),
         Arc::clone(&module_private_function_names),
         Arc::clone(&generated_function_names),
     )
     .with_structural_string_urls(Arc::clone(&structural_string_urls))
-    .with_borrow_facts(input.borrow_facts);
+    .with_borrow_facts(executable.borrow_analysis.borrow_facts());
     js_lowering_config.shared_text_cell_set = !linked_modules.is_empty();
 
     let mut js_module = {
@@ -160,12 +158,12 @@ pub(crate) fn compile_html_module_js(
             crate::timing::TimingMetric::BackendJsLowerEntry
         );
         lower_hir_to_js(
-            input.hir_module,
-            input.numeric_proofs,
+            &executable.hir,
+            &executable.numeric_proofs,
             string_table,
             js_lowering_config,
-            input.type_environment,
-            &module.executable.path_table,
+            &executable.type_environment,
+            &executable.path_table,
         )?
     };
 
@@ -231,16 +229,15 @@ pub(crate) fn compile_html_module_js(
                 .referenced_external_functions
                 .extend(linked_js.referenced_external_functions);
         }
-        let mut entry_exported_names = input
-            .hir_module
+        let hir = &executable.hir;
+        let mut entry_exported_names = hir
             .function_ids_by_origin
             .values()
-            .chain(input.hir_module.function_ids_by_private_origin.values())
-            .chain(input.hir_module.function_ids_by_generated.values())
+            .chain(hir.function_ids_by_private_origin.values())
+            .chain(hir.function_ids_by_generated.values())
             .filter_map(|function_id| js_module.function_name_by_id.get(function_id).cloned())
             .collect::<Vec<_>>();
-        if let Some(start_name) = input
-            .hir_module
+        if let Some(start_name) = hir
             .start_function
             .and_then(|function_id| js_module.function_name_by_id.get(&function_id).cloned())
         {
@@ -268,7 +265,7 @@ pub(crate) fn compile_html_module_js(
         module,
         external_imports,
         &js_module.referenced_external_functions,
-        input.external_package_registry.as_ref(),
+        &module.link_facts.external_package_registry,
         structural_url_renderer.base(),
         input.build_profile.is_release(),
     )?;
@@ -281,7 +278,7 @@ pub(crate) fn compile_html_module_js(
     let use_module_script = bundle_import_preamble.is_some();
 
     let html = render_html_document(&HtmlDocumentRenderInput {
-        hir_module: input.hir_module,
+        hir_module: &executable.hir,
         slot_plan: input.slot_plan,
         const_fragments: input.const_fragments,
         structural_url_renderer,

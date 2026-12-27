@@ -76,3 +76,11 @@ fallible_fallback {
     }
     return result
 }
+
+open_input {
+    must NOT_FAIL -> String, Error!
+:
+    input ~= io.input.new()!
+    io.input.close(~input)
+    return "opened"
+}

@@ -1055,7 +1055,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             };
             let name = self.string_table.intern(&binding.public_name);
             match binding.target.category {
-                ExternalSymbolCategory::Function | ExternalSymbolCategory::Constant => {
+                ExternalSymbolCategory::Function { .. } | ExternalSymbolCategory::Constant => {
                     record
                         .value_members
                         .insert(name, NamespaceValueMember::ExternalSymbol(symbol_id));

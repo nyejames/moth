@@ -5,13 +5,14 @@
 //! WHY: centralizes the builtin `@core/io` surface so the frontend, prelude, and JS backend
 //!       share the same canonical metadata.
 
+use super::{ORDINARY_FALLIBLE, ORDINARY_TOTAL};
 use crate::compiler_frontend::external_packages::CORE_IO_PACKAGE_PATH;
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalFunctionDef, ExternalFunctionId,
     ExternalFunctionLowerings, ExternalJsLowering, ExternalNumericContract,
     ExternalPackageRegistry, ExternalReturnAlias, ExternalReturnSlot, ExternalSignatureType,
     ExternalSuspension, ExternalSymbolPath, ExternalTypeDef, IO_INPUT_EXTERNAL_TYPE_ID,
-    external_returns, external_success_returns, trusted_numeric_contract,
+    external_returns, external_success_returns,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -27,33 +28,33 @@ const IO_CONSOLE_FUNCTIONS: &[IoConsoleFunctionSpec] = &[
         id: ExternalFunctionId::IoPrint,
         path: "print",
         js_helper: "__moth_io_print",
-        // Console output converts a Moth string with `String` and calls a console method. Neither
+        // Console output formats a Moth string with `__moth_value_to_string` and calls a console method. Neither
         // step selects fast arithmetic, raises a Moth trap or returns a recoverable error.
-        numeric_contract: trusted_numeric_contract(false, false, false),
+        numeric_contract: ORDINARY_TOTAL,
     },
     IoConsoleFunctionSpec {
         id: ExternalFunctionId::IoLine,
         path: "line",
         js_helper: "__moth_io_line",
-        numeric_contract: trusted_numeric_contract(false, false, false),
+        numeric_contract: ORDINARY_TOTAL,
     },
     IoConsoleFunctionSpec {
         id: ExternalFunctionId::IoDebug,
         path: "debug",
         js_helper: "__moth_io_debug",
-        numeric_contract: trusted_numeric_contract(false, false, false),
+        numeric_contract: ORDINARY_TOTAL,
     },
     IoConsoleFunctionSpec {
         id: ExternalFunctionId::IoWarn,
         path: "warn",
         js_helper: "__moth_io_warn",
-        numeric_contract: trusted_numeric_contract(false, false, false),
+        numeric_contract: ORDINARY_TOTAL,
     },
     IoConsoleFunctionSpec {
         id: ExternalFunctionId::IoError,
         path: "error",
         js_helper: "__moth_io_error",
-        numeric_contract: trusted_numeric_contract(false, false, false),
+        numeric_contract: ORDINARY_TOTAL,
     },
 ];
 
@@ -108,7 +109,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             // `new` returns a recoverable `Unsupported` error when the host lacks the required
             // browser input APIs. A supported host installs listeners without selecting fast
             // arithmetic or raising a Moth trap.
-            numeric_contract: trusted_numeric_contract(false, false, true),
+            numeric_contract: ORDINARY_FALLIBLE,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputUpdate,
@@ -116,7 +117,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_mutable_handle_param(),
             returns: external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputClose,
@@ -124,7 +125,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_mutable_handle_param(),
             returns: external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputKeyDown,
@@ -132,7 +133,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputKeyPressed,
@@ -140,7 +141,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputKeyReleased,
@@ -148,7 +149,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputPointerX,
@@ -159,7 +160,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 ExternalReturnAlias::Fresh,
             ),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputPointerY,
@@ -170,7 +171,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 ExternalReturnAlias::Fresh,
             ),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputPointerDown,
@@ -178,7 +179,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputPointerPressed,
@@ -186,7 +187,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputPointerReleased,
@@ -194,7 +195,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
             parameters: input_handle_and_string_param(),
             returns: external_success_returns(ExternalAbiType::Bool, ExternalReturnAlias::Fresh),
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputLastKeyPressed,
@@ -204,7 +205,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 Box::new(ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)),
             ))],
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputLastKeyReleased,
@@ -214,7 +215,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 Box::new(ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)),
             ))],
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputLastPointerPressed,
@@ -224,7 +225,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 Box::new(ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)),
             ))],
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         IoInputFunctionSpec {
             id: ExternalFunctionId::IoInputLastPointerReleased,
@@ -234,7 +235,7 @@ fn io_input_functions() -> Vec<IoInputFunctionSpec> {
                 Box::new(ExternalSignatureType::Abi(ExternalAbiType::Utf8Str)),
             ))],
             error_return_type: None,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
     ]
 }
@@ -254,10 +255,13 @@ pub fn register_core_io_package(registry: &mut ExternalPackageRegistry) {
     // The namespace and signature are available before the task scheduler.
     // A well-formed call stops at the Channels capability check in the frontend.
     registry
-        .register_function_at_path(
+        .register_official_function(
+            super::OfficialBinding(()),
             package_id,
-            ExternalSymbolPath::from_components(vec!["task".to_owned(), "yield".to_owned()]),
-            ExternalFunctionId::IoTaskYield,
+            Some((
+                ExternalFunctionId::IoTaskYield,
+                ExternalSymbolPath::from_components(vec!["task".to_owned(), "yield".to_owned()]),
+            )),
             ExternalFunctionDef {
                 name: "yield".to_owned(),
                 parameters: Vec::new(),
@@ -266,7 +270,7 @@ pub fn register_core_io_package(registry: &mut ExternalPackageRegistry) {
                     None,
                 ),
                 const_eval: None,
-                numeric_contract: trusted_numeric_contract(false, false, false),
+                numeric_contract: ORDINARY_TOTAL,
                 // Yielding hands the turn to another task or the host, so it is a wait by definition.
                 suspension: ExternalSuspension::Possible,
                 lowerings: ExternalFunctionLowerings { js: None },
@@ -310,7 +314,12 @@ fn register_io_console_function(
     };
 
     registry
-        .register_function_at_path(package_id, path, spec.id, function)
+        .register_official_function(
+            super::OfficialBinding(()),
+            package_id,
+            Some((spec.id, path)),
+            function,
+        )
         .expect("builtin console function registration should not collide");
 }
 
@@ -360,6 +369,11 @@ fn register_io_input_function(
     };
 
     registry
-        .register_function_at_path(package_id, path, spec.id, function)
+        .register_official_function(
+            super::OfficialBinding(()),
+            package_id,
+            Some((spec.id, path)),
+            function,
+        )
         .expect("builtin io.input function registration should not collide");
 }

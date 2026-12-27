@@ -533,20 +533,14 @@ impl HtmlProjectBuilder {
         }
 
         let compile_input = HtmlModuleCompileInput {
-            hir_module: &module.executable.hir,
-            path_table: &module.executable.path_table,
-            resource_table: &module.executable.resource_table,
+            module,
             reachability,
-            type_environment: &module.executable.type_environment,
             const_fragments: &entry_metadata.const_top_level_fragments,
             slot_plan,
-            borrow_facts: module.executable.borrow_analysis.borrow_facts(),
-            numeric_proofs: &module.executable.numeric_proofs,
             project_name,
             document_config,
             build_profile,
             root_activity: &entry_metadata.root_activity,
-            external_package_registry: Arc::clone(&module.link_facts.external_package_registry),
         };
         if wasm_enabled {
             let compiled_wasm = compile_html_module_wasm(
@@ -559,7 +553,6 @@ impl HtmlProjectBuilder {
         } else {
             let compiled_js = compile_html_module_js(
                 HtmlJsCompileInput {
-                    module,
                     external_imports,
                     linked_modules: &linked_modules,
                     source_function_names,

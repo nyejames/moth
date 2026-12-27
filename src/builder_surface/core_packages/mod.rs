@@ -12,7 +12,33 @@ mod random;
 mod text;
 mod time;
 
-use crate::compiler_frontend::external_packages::{ExternalJsLowering, ExternalPackageRegistry};
+use crate::compiler_frontend::external_packages::{
+    ExternalJsLowering, ExternalNumericContract, ExternalPackageRegistry,
+    TrustedExternalNumericContract,
+};
+
+/// Only the compiler's implementation owners can authorise a registration. Never store this
+/// permission in a package, a cloneable callable descriptor or a runtime asset. Those can all
+/// outlive or be copied independently of the implementation selected here.
+pub(crate) struct OfficialBinding(());
+
+#[cfg(test)]
+pub(crate) const TEST_BINDING: OfficialBinding = OfficialBinding(());
+
+// These describe the provider and its adapter, not the caller's separate float guard.
+// Every registration must select its own facts. No package supplies a default.
+const ORDINARY_TOTAL: ExternalNumericContract =
+    ExternalNumericContract::Trusted(TrustedExternalNumericContract {
+        uses_fast_semantics: false,
+        may_trap: false,
+        may_fail: false,
+    });
+const ORDINARY_FALLIBLE: ExternalNumericContract =
+    ExternalNumericContract::Trusted(TrustedExternalNumericContract {
+        uses_fast_semantics: false,
+        may_trap: false,
+        may_fail: true,
+    });
 
 /// Optional core packages that builders may expose explicitly.
 ///

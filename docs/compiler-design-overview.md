@@ -386,6 +386,8 @@ Per-function calls, capabilities, resource uses and other backend-planning facts
 
 Foreign callable evidence enters these summaries only through compiler-authorised implementation provenance. The existing closed external numeric contract records fast semantics, possible semantic traps and possible recoverable failure independently. An opaque user-provided binding has unknown absence facts, even when its signature has no `Error!` slot. Official compiler-maintained packages and approved vendored Rust libraries may supply checked per-callable facts, including known hazards, without certifying their entire package as `must NOT_USE_FAST_MATH` or `must NOT_FAIL`. Builder registrations cannot promote themselves to trusted evidence. See the [constraints reference](docs/directives/constraints.mtf) for the guarantees checked over reachable calls.
 
+A direct foreign re-export or a foreign reference in a frozen generic body has no Moth wrapper summary to compare. Its canonical binding includes the callable's numeric and suspension evidence. Rebinding requires the receiving registry to agree on both, including unknowns. The binding never confers authority on the receiving implementation. Target lowering uses the registry of the module that supplied the HIR.
+
 ### Public-surface and package-export validation
 
 Validation transitively covers every interface fact above, including signatures, fields, aliases, constants, generic templates, evidence, receivers and all access/effect/lifetime summaries. AST validates resolved source surfaces. Later analysis completes and validates its summaries before interface publication.

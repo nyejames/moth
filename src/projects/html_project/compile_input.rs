@@ -5,41 +5,27 @@
 
 use crate::build_system::BuildProfile;
 use crate::build_system::build::ProjectEntry;
-use crate::compiler_frontend::analysis::borrow_checker::BorrowFacts;
-use crate::compiler_frontend::analysis::numeric_proofs::NumericProofs;
-use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
-use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
-use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::reachability::HirReachability;
-use crate::compiler_frontend::module_compilation::{ModuleRootActivity, ResolvedConstFragment};
-use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::symbols::path_interner::PathTable;
+use crate::compiler_frontend::module_compilation::{
+    Module, ModuleRootActivity, ResolvedConstFragment,
+};
 use crate::projects::html_project::document_config::HtmlDocumentConfig;
 use crate::projects::html_project::html_slot_plan::HtmlSlotPlan;
 use crate::projects::html_project::output_plan::CanonicalPageRoute;
 use crate::projects::html_project::structural_url_renderer::StructuralUrlRenderer;
-use std::sync::Arc;
 
 /// Module-level inputs shared by all HTML builder compilation paths.
 pub(crate) struct HtmlModuleCompileInput<'a> {
-    pub hir_module: &'a HirModule,
-    pub path_table: &'a PathTable,
-    pub resource_table: &'a ModuleResourceTable,
+    /// External IDs must be lowered with the exact registry that supplied the HIR's evidence.
+    /// Keep both backends and the JS companion on that module's immutable link facts.
+    pub module: &'a Module,
     pub reachability: &'a HirReachability,
-    pub type_environment: &'a TypeEnvironment,
     pub const_fragments: &'a [ResolvedConstFragment],
     pub slot_plan: &'a HtmlSlotPlan,
-    pub borrow_facts: &'a BorrowFacts,
-    /// Conservative bounded-integer proof facts paired with `hir_module`'s executable.
-    ///
-    /// WHY: the table is computed per executable inside the compiler service and published with
-    ///      it, so both lowering paths query facts that match the exact HIR here.
-    pub numeric_proofs: &'a NumericProofs,
     pub project_name: &'a str,
     pub document_config: &'a HtmlDocumentConfig,
     pub build_profile: BuildProfile,
     pub root_activity: &'a ModuleRootActivity,
-    pub external_package_registry: Arc<ExternalPackageRegistry>,
 }
 
 /// Builder-owned context for compiling one selected HTML module entry.

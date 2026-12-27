@@ -8,7 +8,7 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::external_packages::{
     ExternalAbiType, ExternalAccessKind, ExternalNumericContract, ExternalParameter,
-    ExternalReturnAlias, ExternalSignatureType, ExternalSuspension,
+    ExternalReturnAlias, ExternalSignatureType, ExternalSuspension, ExternalSymbolPath,
 };
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionDef, ExternalFunctionLowerings, ExternalJsLowering, external_success_returns,
@@ -179,7 +179,12 @@ pub fn register_core_collections_package(registry: &mut ExternalPackageRegistry)
 
     for (id, function) in functions {
         registry
-            .register_function_in_package(package_id, id, function)
+            .register_official_function(
+                super::OfficialBinding(()),
+                package_id,
+                Some((id, ExternalSymbolPath::from_single(id.name()))),
+                function,
+            )
             .expect("builtin function registration should not collide");
     }
 }

@@ -157,6 +157,10 @@ official-provider path for maintained or explicitly approved vendored Rust
 implementations. Runtime Rust trust and managed package certification do not
 grant that authority.
 
+A synchronous handler does not establish that its host imports return without
+waiting. Calling an SDK host function through a Moth wrapper still prevents
+a `must NOT_SUSPEND` proof. An unused wrapper contributes no host requirement.
+
 ### Values cross through an adapter
 
 The runtime adapter validates scalar encodings, numeric ranges, finite floats,

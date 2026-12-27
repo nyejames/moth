@@ -1,5 +1,12 @@
-announce {must NOT_USE_FAST_MATH:
-    io.line("trusted")
+@builder/web/page
+@facade announce_message
+
+announce {
+    must NOT_USE_FAST_MATH,
+    must NOT_FAIL,
+    must NOT_SUSPEND
+:
+    announce_message("trusted")
 }
 
 announce()

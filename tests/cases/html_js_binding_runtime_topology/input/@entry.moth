@@ -6,8 +6,11 @@ unused_private { :
     api.private_only()
 }
 
-generated_call type Value {value Value  -> String:
-    return generated_label()
+$fast_math
+generated_call type Value {value Value, counter I32 -> String:
+    label = generated_label()
+    next I32 = counter + 1
+    return [:[label]:[next]]
 }
 
 validation_message type Value {value Value  -> String:
@@ -27,7 +30,7 @@ recovered = api.choose("fail") catch |err| {
 }
 
 limit_value U32 = read_limit(binding_limit)
-generated = generated_call(42)
+generated = generated_call(42, 2147483647)
 alternate = alternate_value()
 
 if false {

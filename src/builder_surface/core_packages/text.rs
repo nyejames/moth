@@ -4,6 +4,7 @@
 //! WHY: text helpers are external package metadata so frontend visibility, type checking,
 //! and backend lowering all share one canonical API shape.
 
+use super::ORDINARY_TOTAL;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -12,7 +13,7 @@ use crate::compiler_frontend::external_packages::{
 use crate::compiler_frontend::external_packages::{
     ExternalConstEvalOp, ExternalFunctionLowerings, ExternalFunctionSpec, ExternalJsLowering,
     ExternalNumericContract, ExternalParameter, ExternalSuspension, TextConstEvalOp,
-    external_success_returns, trusted_numeric_contract,
+    external_success_returns,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -46,7 +47,7 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
             const_eval: TextConstEvalOp::Length,
             // The helper's I32 carrier guard is unreachable for host-representable strings and is
             // not a Moth trap or error channel.
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         TextFunctionSpec {
             name: "is_empty",
@@ -54,7 +55,7 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
             parameters: vec![text_param.clone()],
             return_type: ExternalSignatureType::Abi(ExternalAbiType::Bool),
             const_eval: TextConstEvalOp::IsEmpty,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         TextFunctionSpec {
             name: "contains",
@@ -62,7 +63,7 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
             parameters: vec![text_param.clone(), text_param.clone()],
             return_type: ExternalSignatureType::Abi(ExternalAbiType::Bool),
             const_eval: TextConstEvalOp::Contains,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         TextFunctionSpec {
             name: "starts_with",
@@ -70,7 +71,7 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
             parameters: vec![text_param.clone(), text_param.clone()],
             return_type: ExternalSignatureType::Abi(ExternalAbiType::Bool),
             const_eval: TextConstEvalOp::StartsWith,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
         TextFunctionSpec {
             name: "ends_with",
@@ -78,14 +79,16 @@ pub fn register_core_text_package(registry: &mut ExternalPackageRegistry) {
             parameters: vec![text_param.clone(), text_param],
             return_type: ExternalSignatureType::Abi(ExternalAbiType::Bool),
             const_eval: TextConstEvalOp::EndsWith,
-            numeric_contract: trusted_numeric_contract(false, false, false),
+            numeric_contract: ORDINARY_TOTAL,
         },
     ];
 
     for function in text_functions {
         registry
-            .register_external_function(
+            .register_official_function(
+                super::OfficialBinding(()),
                 package_id,
+                None,
                 ExternalFunctionSpec {
                     name: function.name.to_owned(),
                     parameters: function.parameters,

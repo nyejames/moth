@@ -5,6 +5,7 @@
 //! regressions here can break multiple frontend stages at once.
 
 use crate::builder_surface::PackageOrigin;
+use crate::builder_surface::core_packages::TEST_BINDING;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::external_packages::{
@@ -13,9 +14,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalFunctionDef, ExternalFunctionId, ExternalFunctionLowerings, ExternalJsLowering,
     ExternalNumericContract, ExternalPackageRegistry, ExternalParameter, ExternalRegistrationError,
     ExternalReturnAlias, ExternalReturnSlot, ExternalReturnsMut, ExternalReturnsView,
-    ExternalSignatureType, ExternalSuspension, ExternalSymbolCategory, ExternalSymbolId,
-    ExternalSymbolPath, ExternalTypeDef, ExternalTypeId, IO_INPUT_EXTERNAL_TYPE_ID,
-    TextConstEvalOp, external_success_returns,
+    ExternalSignatureType, ExternalSuspension, ExternalSymbolId, ExternalSymbolPath,
+    ExternalTypeDef, ExternalTypeId, IO_INPUT_EXTERNAL_TYPE_ID, TextConstEvalOp,
+    external_success_returns,
 };
 use crate::compiler_frontend::external_packages::{external_never, external_returns};
 use crate::compiler_frontend::semantic_identity::StablePackageIdentity;
@@ -1234,7 +1235,7 @@ fn canonical_binding_identity_resolves_across_independent_registries() {
             "@test/shared",
         ),
         symbol_path: function_path,
-        category: ExternalSymbolCategory::Function,
+        category: function_identity.category,
     };
     assert!(
         consumer
@@ -2527,110 +2528,120 @@ fn duplicate_external_type_id_across_distinct_packages_is_rejected() {
     assert_eq!(symbol_path.display_text(), "Handle");
 }
 
-/// Registers one synthetic function carrying a numeric contract.
-fn register_numeric_contract_function(
-    registry: &mut ExternalPackageRegistry,
-    package_path: &str,
-    origin: PackageOrigin,
-    numeric_contract: ExternalNumericContract,
-    error: Option<ExternalSignatureType>,
-) -> Result<ExternalFunctionId, ExternalRegistrationError> {
-    let package_id = registry.register_package(package_path, origin)?;
-    registry.register_external_function(
-        package_id,
-        crate::compiler_frontend::external_packages::ExternalFunctionSpec {
-            name: "call".to_owned(),
-            parameters: Vec::new(),
-            return_contract: external_returns(
-                external_success_returns(ExternalAbiType::Void, ExternalReturnAlias::Fresh),
-                error,
-            ),
-            const_eval: None,
-            numeric_contract,
-            suspension: ExternalSuspension::Unknown,
-            lowerings: ExternalFunctionLowerings::default(),
-        },
-    )
-}
-
 #[test]
-fn trusted_numeric_registration_requires_core_origin_and_a_failure_channel() {
-    use crate::compiler_frontend::external_packages::trusted_numeric_contract;
-
-    for (package_path, origin) in [
-        ("@builder/test/numeric-trust", PackageOrigin::Builder),
-        ("@dependency/test/numeric-trust", PackageOrigin::Dependency),
-        ("@local/test/numeric-trust", PackageOrigin::ProjectLocal),
-    ] {
-        let mut registry = ExternalPackageRegistry::default();
-        let error = register_numeric_contract_function(
-            &mut registry,
-            package_path,
-            origin,
-            trusted_numeric_contract(false, false, false),
-            None,
-        )
-        .expect_err("only Core registrations may claim trusted closed evidence");
-        assert!(
-            matches!(error, ExternalRegistrationError::Infrastructure(_)),
-            "non-Core trust must be an infrastructure failure, got {error:?}"
-        );
+fn copying_a_callable_cannot_transfer_its_authority_even_at_the_original_path() {
+    let mut official = ExternalPackageRegistry::default();
+    crate::builder_surface::core_packages::register_core_math_package(&mut official);
+    for name in ["sin", "fast_hypot"] {
+        let (id, original) = official
+            .resolve_package_function("@core/math", name)
+            .unwrap();
+        assert_copy_requires_authority(id, original);
     }
-
-    let mut registry = ExternalPackageRegistry::default();
-    let error = register_numeric_contract_function(
-        &mut registry,
-        "@core/test/numeric-trust",
-        PackageOrigin::Core,
-        trusted_numeric_contract(false, false, true),
-        None,
-    )
-    .expect_err("may_fail needs a fallible return contract");
-    assert!(
-        matches!(error, ExternalRegistrationError::Infrastructure(_)),
-        "a may_fail claim without an error slot must be an infrastructure failure, got {error:?}"
-    );
-
-    let mut registry = ExternalPackageRegistry::default();
-    register_numeric_contract_function(
-        &mut registry,
-        "@core/test/numeric-trust",
-        PackageOrigin::Core,
-        trusted_numeric_contract(false, false, true),
-        Some(ExternalSignatureType::BuiltinError),
-    )
-    .expect("a Core may_fail claim with an error slot should register");
 }
 
-#[test]
-fn trusted_numeric_registration_preserves_the_registered_contract() {
-    use crate::compiler_frontend::external_packages::trusted_numeric_contract;
-
-    for contract in [
-        trusted_numeric_contract(false, false, false),
-        trusted_numeric_contract(true, false, false),
-        trusted_numeric_contract(false, true, false),
-        trusted_numeric_contract(false, false, true),
-        trusted_numeric_contract(true, true, true),
+fn assert_copy_requires_authority(id: ExternalFunctionId, original: &ExternalFunctionDef) {
+    for (path, origin) in [
+        ("@core/math", PackageOrigin::Core),
+        ("@builder/math", PackageOrigin::Builder),
+        ("@dependency/math", PackageOrigin::Dependency),
+        ("@local/math", PackageOrigin::ProjectLocal),
     ] {
         let mut registry = ExternalPackageRegistry::default();
-        let id = register_numeric_contract_function(
-            &mut registry,
-            "@core/test/numeric-trust",
-            PackageOrigin::Core,
-            contract,
-            Some(ExternalSignatureType::BuiltinError),
-        )
-        .expect("a Core trusted contract should register");
+        let package = registry.register_package(path, origin).unwrap();
+        for replacement in [false, true] {
+            let mut copy = original.clone();
+            // Isolate numeric authority from the independent Core suspension policy.
+            copy.suspension = ExternalSuspension::Unknown;
+            if replacement {
+                copy.lowerings.js = Some(ExternalJsLowering::InlineExpression("#0".to_owned()));
+            }
+            assert!(matches!(
+                registry.register_function_in_package(package, id, copy),
+                Err(ExternalRegistrationError::Infrastructure(_))
+            ));
+            assert!(registry.get_function_by_id(id).is_none());
+        }
+
+        let mut unknown = original.clone();
+        unknown.numeric_contract = ExternalNumericContract::Unknown;
+        unknown.suspension = ExternalSuspension::Unknown;
+        registry
+            .register_function_in_package(package, id, unknown)
+            .unwrap();
         assert_eq!(
-            registry
-                .get_function_by_id(id)
-                .expect("the registered callable must be resolvable")
-                .numeric_contract,
-            contract,
-            "registration must store the callable's own contract verbatim"
+            registry.get_function_by_id(id).unwrap().numeric_contract,
+            ExternalNumericContract::Unknown
         );
     }
+}
+
+#[test]
+fn official_registration_keeps_each_members_numeric_facts_independent() {
+    use crate::compiler_frontend::external_packages::trusted_numeric_contract;
+
+    let mut registry = ExternalPackageRegistry::default();
+    let package = registry
+        .register_package("@core/test", PackageOrigin::Core)
+        .unwrap();
+    for (name, contract) in [
+        ("total", trusted_numeric_contract(false, false, false)),
+        ("fast", trusted_numeric_contract(true, false, false)),
+        ("trap", trusted_numeric_contract(false, true, false)),
+        ("fail", trusted_numeric_contract(false, false, true)),
+        ("all", trusted_numeric_contract(true, true, true)),
+        ("unknown", ExternalNumericContract::Unknown),
+    ] {
+        let mut function = empty_void_function(name);
+        function.numeric_contract = contract;
+        if matches!(name, "fail" | "all") {
+            function.return_contract =
+                external_returns(Vec::new(), Some(ExternalSignatureType::BuiltinError));
+        }
+        registry
+            .register_official_function(TEST_BINDING, package, None, function)
+            .unwrap();
+        let (_, stored) = registry
+            .resolve_package_function("@core/test", name)
+            .unwrap();
+        assert_eq!(stored.numeric_contract, contract);
+        assert_eq!(stored.suspension, ExternalSuspension::Unknown);
+    }
+}
+
+#[test]
+fn official_registration_rejects_replaceable_adapters_and_missing_error_channels() {
+    use crate::compiler_frontend::external_packages::trusted_numeric_contract;
+
+    let mut registry = ExternalPackageRegistry::default();
+    crate::builder_surface::core_packages::register_core_math_package(&mut registry);
+    let (_, original) = registry
+        .resolve_package_function("@core/math", "sin")
+        .unwrap();
+    let mut function = original.clone();
+    let package = registry
+        .register_package("@core/test", PackageOrigin::Core)
+        .unwrap();
+    let host = registry
+        .register_host_package("@core/host", PackageOrigin::Core)
+        .unwrap();
+    assert!(matches!(
+        registry.register_official_function(TEST_BINDING, host, None, function.clone()),
+        Err(ExternalRegistrationError::Infrastructure(_))
+    ));
+    let mut module = function.clone();
+    module.lowerings.js = Some(ExternalJsLowering::ExternalModuleExport {
+        export_name: "sin".to_owned(),
+    });
+    assert!(matches!(
+        registry.register_official_function(TEST_BINDING, package, None, module),
+        Err(ExternalRegistrationError::Infrastructure(_))
+    ));
+    function.numeric_contract = trusted_numeric_contract(false, false, true);
+    assert!(matches!(
+        registry.register_official_function(TEST_BINDING, package, None, function),
+        Err(ExternalRegistrationError::Infrastructure(_))
+    ));
 }
 
 #[test]
@@ -2721,7 +2732,7 @@ fn core_io_registers_total_reads_and_a_fallible_open() {
 }
 
 #[test]
-fn only_core_packages_may_register_suspension_facts() {
+fn suspension_facts_require_both_official_registration_and_core_origin() {
     let definition = |suspension| ExternalFunctionDef {
         name: "poll".to_owned(),
         parameters: Vec::new(),
@@ -2734,7 +2745,7 @@ fn only_core_packages_may_register_suspension_facts() {
         suspension,
         lowerings: ExternalFunctionLowerings::default(),
     };
-    let register = |origin, suspension| {
+    let register = |origin, suspension, official| {
         let mut registry = ExternalPackageRegistry::default();
         let path = match origin {
             PackageOrigin::Core => "@core/test/suspension",
@@ -2743,25 +2754,34 @@ fn only_core_packages_may_register_suspension_facts() {
         let package = registry
             .register_package(path, origin)
             .expect("test package should register");
-        registry.register_function_in_package(
-            package,
-            ExternalFunctionId::Synthetic(9_100),
-            definition(suspension),
-        )
+        if official {
+            registry
+                .register_official_function(TEST_BINDING, package, None, definition(suspension))
+                .map(|_| ())
+        } else {
+            registry.register_function_in_package(
+                package,
+                ExternalFunctionId::Synthetic(9_100),
+                definition(suspension),
+            )
+        }
     };
 
     for suspension in [ExternalSuspension::Never, ExternalSuspension::Possible] {
-        assert!(
-            matches!(
-                register(PackageOrigin::Builder, suspension),
-                Err(ExternalRegistrationError::Infrastructure(_))
-            ),
-            "{suspension:?}"
-        );
-        assert!(
-            register(PackageOrigin::Core, suspension).is_ok(),
-            "{suspension:?}"
-        );
+        for (origin, official) in [
+            (PackageOrigin::Builder, false),
+            (PackageOrigin::Builder, true),
+            (PackageOrigin::Core, false),
+        ] {
+            assert!(
+                matches!(
+                    register(origin, suspension, official),
+                    Err(ExternalRegistrationError::Infrastructure(_))
+                ),
+                "{suspension:?} for {origin:?}, official={official}"
+            );
+        }
+        assert!(register(PackageOrigin::Core, suspension, true).is_ok());
     }
-    assert!(register(PackageOrigin::Builder, ExternalSuspension::Unknown).is_ok());
+    assert!(register(PackageOrigin::Builder, ExternalSuspension::Unknown, false).is_ok());
 }

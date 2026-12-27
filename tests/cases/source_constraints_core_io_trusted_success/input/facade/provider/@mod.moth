@@ -1,0 +1,8 @@
+$export
+announce_message {message String:
+    write_message(message)
+}
+
+write_message {message String:
+    io.line(message)
+}

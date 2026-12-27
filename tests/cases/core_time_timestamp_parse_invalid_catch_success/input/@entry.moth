@@ -1,9 +1,18 @@
 @core/time
+@core/time Timestamp
 
--- Catch invalid ISO string and recover to a fallback
-ts = time.timestamp_from_iso_string("not-a-date") catch {
-    then time.timestamp_from_unix_milliseconds(0.0)
+parse_or_epoch {
+    must NOT_FAIL,
+    must NOT_USE_FAST_MATH,
+    must NOT_SUSPEND,
+    text String -> Timestamp
+:
+    parsed = time.timestamp_from_iso_string(text) catch {
+        then time.timestamp_from_unix_milliseconds(0.0)
+    }
+    return parsed
 }
 
+ts = parse_or_epoch("not-a-date")
 millis = time.unix_milliseconds(ts)
 io.line([:timestamp_parse_catch millis=[millis]])

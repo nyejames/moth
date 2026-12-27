@@ -341,6 +341,100 @@ fn accepted_host_import_appears_with_canonical_identity_and_signature() {
 }
 
 #[test]
+fn a_host_call_through_a_source_wrapper_cannot_prove_handler_constraints() {
+    let package = HostPackage::new("@builder/test/platform").function(
+        HostFunction::new("adjust_value")
+            .parameter(HostType::I32)
+            .returns(HostType::I32),
+    );
+    let builder = RequirementBuilder::new(
+        definition(&[package]),
+        selection(&[("update", "update_export")]),
+    );
+    let facade = |result| {
+        format!(
+            "\
+@builder/test/platform adjust_value
+
+adjust_input {{
+    value I32 -> I32
+:
+    return adjust_value(value)
+}}
+
+$export
+update {{
+    must NOT_SUSPEND,
+    must NOT_USE_FAST_MATH,
+    must NOT_FAIL,
+    value I32 -> I32
+:
+    return {result}
+}}
+"
+        )
+    };
+
+    let requirements = builder
+        .requirements(&[("@package.moth", &facade("value"))])
+        .expect("an unused host wrapper should not taint the handler");
+    assert!(requirements.imports().is_empty());
+    assert_eq!(
+        requirements.exports(),
+        [HostExportRequirement::new(
+            "update",
+            "update_export",
+            HostSignature::new()
+                .parameter(HostType::I32)
+                .returns(HostType::I32),
+        )]
+    );
+
+    // The same success-only handler now reaches the SDK binding. An ordinary call and the
+    // absence of an Error slot supply neither suspension nor numeric evidence.
+    let project_dir = tempfile::tempdir().expect("should create project directory");
+    write_project(
+        project_dir.path(),
+        &[("@package.moth", &facade("adjust_input(value)"))],
+    );
+    let error = build_project(&builder, BuildRequest::new(project_dir.path()))
+        .expect_err("calling the host through a wrapper should reject all three guarantees");
+    assert_eq!(error.kind(), ErrorKind::Compilation, "{error}");
+
+    // The SDK exposes terse diagnostics, not typed reasons. Require each specific missing
+    // proof to name the host callable, rather than merely finding the shared constraint code.
+    let diagnostics: Vec<_> = error
+        .messages()
+        .iter()
+        .filter(|message| message.starts_with("E|"))
+        .collect();
+    assert_eq!(diagnostics.len(), 3, "{error}");
+    for (constraint, reason) in [
+        (
+            "NOT_SUSPEND",
+            "nothing shows that `@builder/test/platform.adjust_value` returns without waiting",
+        ),
+        (
+            "NOT_USE_FAST_MATH",
+            "`@builder/test/platform.adjust_value` is an unknown external with no trusted numeric contract",
+        ),
+        (
+            "NOT_FAIL",
+            "`@builder/test/platform.adjust_value` is an unknown external with no trusted numeric contract",
+        ),
+    ] {
+        assert!(
+            diagnostics.iter().any(|message| {
+                message.starts_with("E|MOTH-RULE-0091|")
+                    && message.contains(&format!("`must {constraint}`"))
+                    && message.contains(reason)
+            }),
+            "missing unknown-evidence diagnostic for {constraint}: {error}"
+        );
+    }
+}
+
+#[test]
 fn preflight_rejects_a_missing_implementation() {
     let builder = RequirementBuilder::new(
         definition(&[platform_package()]),

@@ -5123,8 +5123,10 @@ fn fallible_float_call_registry(fast: bool) -> (ExternalPackageRegistry, Externa
         .register_package("@core/test/float", PackageOrigin::Core)
         .expect("test package should register");
     let id = registry
-        .register_external_function(
+        .register_official_function(
+            crate::builder_surface::core_packages::TEST_BINDING,
             package,
+            None,
             ExternalFunctionSpec {
                 name: "value".to_owned(),
                 parameters: vec![],

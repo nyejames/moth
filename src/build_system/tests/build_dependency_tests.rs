@@ -12,8 +12,9 @@ use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
 use crate::compiler_frontend::external_packages::{
-    CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalJsLowering, ExternalReturnSlot,
-    ExternalSymbolCategory, ExternalSymbolId, ExternalSymbolPath,
+    CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalJsLowering, ExternalNumericContract,
+    ExternalReturnSlot, ExternalSuspension, ExternalSymbolCategory, ExternalSymbolId,
+    ExternalSymbolPath,
 };
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableProviderResourceOwnerId, StableResourceOriginId,
@@ -770,7 +771,10 @@ impl BackendBuilder for RegisteredJsPackageBuilder {
                     ),
                     symbol_path: ExternalSymbolPath::try_from_single("provider_value")
                         .expect("the fixture symbol is a valid leaf"),
-                    category: ExternalSymbolCategory::Function,
+                    category: ExternalSymbolCategory::Function {
+                        numeric_contract: ExternalNumericContract::Unknown,
+                        suspension: ExternalSuspension::Unknown,
+                    },
                 };
                 let Some(ExternalSymbolId::Function(function_id)) =
                     registry.resolve_canonical_symbol(&identity)

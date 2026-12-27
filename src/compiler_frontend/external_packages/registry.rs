@@ -5,6 +5,7 @@
 //! WHY: the frontend needs one canonical source for external symbol metadata. Keeping
 //! registration and lookup in one place ensures consistency between the package surface maps,
 //! the ID-indexed maps, and the prelude.
+use crate::builder_surface::core_packages::OfficialBinding;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
 
@@ -16,7 +17,7 @@ use super::definitions::{
 };
 use super::ids::{
     CanonicalBindingSymbolIdentity, ExternalConstantId, ExternalFunctionId, ExternalPackageId,
-    ExternalSymbolId, ExternalTypeId,
+    ExternalSymbolCategory, ExternalSymbolId, ExternalTypeId,
 };
 use super::{ExternalSymbolPath, ExternalSymbolPathError};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -248,18 +249,52 @@ impl ExternalPackageRegistry {
     // Function registration
     // ------------------------------------------------------------------
 
-    /// Registers an external function at a structured path within a specific package.
-    ///
-    /// WHAT: the canonical path-aware registration entry point. The definition is stored by ID,
-    /// and the package surface map records `path -> id`.
-    /// WHY: nested namespace symbols such as `io.input.new` need a full path identity, while
-    /// one-component callers use `register_function_in_package` as a convenience wrapper.
+    /// Accept ordinary descriptors, including copies of existing definitions, without ever
+    /// transferring the original implementation's authority.
     pub fn register_function_at_path(
         &mut self,
         package_id: ExternalPackageId,
         path: ExternalSymbolPath,
         id: ExternalFunctionId,
+        function: ExternalFunctionDef,
+    ) -> Result<(), ExternalRegistrationError> {
+        self.insert_function(package_id, path, id, function, None)
+    }
+
+    /// The implementation owner supplies the complete definition, including its lowering,
+    /// in one call. Fixed builtins also supply their structured path and stable ID.
+    pub(crate) fn register_official_function(
+        &mut self,
+        authority: OfficialBinding,
+        package_id: ExternalPackageId,
+        builtin: Option<(ExternalFunctionId, ExternalSymbolPath)>,
+        function: impl Into<ExternalFunctionDef>,
+    ) -> Result<ExternalFunctionId, ExternalRegistrationError> {
+        let function = function.into();
+        let (id, path) = match builtin {
+            Some(binding) => binding,
+            None => {
+                let path = one_component_symbol_path("function", &function.name)?;
+                (self.allocate_function_id(), path)
+            }
+        };
+        self.insert_function(package_id, path, id, function, Some(authority))?;
+        Ok(id)
+    }
+
+    fn allocate_function_id(&mut self) -> ExternalFunctionId {
+        let id = ExternalFunctionId::Synthetic(self.next_synthetic_id);
+        self.next_synthetic_id += 1;
+        id
+    }
+
+    fn insert_function(
+        &mut self,
+        package_id: ExternalPackageId,
+        path: ExternalSymbolPath,
+        id: ExternalFunctionId,
         mut function: ExternalFunctionDef,
+        authority: Option<OfficialBinding>,
     ) -> Result<(), ExternalRegistrationError> {
         let package = self.packages.get(&package_id).ok_or_else(|| {
             InfrastructureFailure::internal(
@@ -305,25 +340,45 @@ impl ExternalPackageRegistry {
             }
         }
 
-        if let ExternalNumericContract::Trusted(contract) = function.numeric_contract {
-            // Trust is closed evidence a compiler-owned provider promises, so it follows the
-            // const-evaluation rule: Core origin only, and a recoverable-failure claim needs a
-            // fallible return contract to have a channel for it.
-            let valid_registration = package.metadata.origin
-                == crate::builder_surface::PackageOrigin::Core
-                && (!contract.may_fail || function.return_contract.is_fallible());
-            if !valid_registration {
-                return Err(ExternalRegistrationError::Infrastructure(
-                    InfrastructureFailure::internal(
-                        CompilerStage::DependencyResolution,
-                        format!(
-                            "Invalid trusted external numeric-contract registration for '{}' in package '{}': Core origin and a fallible return contract for may_fail are required (compiler bug).",
-                            path.display_text(),
-                            package_path_str
-                        ),
+        // The authority belongs to this registration, never to the cloneable definition.
+        // Host descriptors and external modules do not pin the implementation being called.
+        let supplies_evidence = function.numeric_contract != ExternalNumericContract::Unknown
+            || function.suspension != ExternalSuspension::Unknown;
+        if supplies_evidence
+            && (authority.is_none()
+                || package.metadata.backing
+                    != crate::builder_surface::PackageBacking::ExternalBinding
+                || matches!(
+                    function.lowerings.js,
+                    Some(super::ExternalJsLowering::ExternalModuleExport { .. })
+                ))
+        {
+            return Err(ExternalRegistrationError::Infrastructure(
+                InfrastructureFailure::internal(
+                    CompilerStage::DependencyResolution,
+                    format!(
+                        "Constraint evidence for '{}' in package '{}' requires official registration with a compiler-owned adapter.",
+                        path.display_text(),
+                        package_path_str
                     ),
-                ));
-            }
+                ),
+            ));
+        }
+
+        if let ExternalNumericContract::Trusted(contract) = function.numeric_contract
+            && contract.may_fail
+            && !function.return_contract.is_fallible()
+        {
+            return Err(ExternalRegistrationError::Infrastructure(
+                InfrastructureFailure::internal(
+                    CompilerStage::DependencyResolution,
+                    format!(
+                        "Official function '{}' in package '{}' requires a fallible return contract for may_fail.",
+                        path.display_text(),
+                        package_path_str
+                    ),
+                ),
+            ));
         }
 
         if function.suspension != ExternalSuspension::Unknown
@@ -389,7 +444,7 @@ impl ExternalPackageRegistry {
     /// one-component path.
     ///
     /// WHAT: convenience wrapper for the common case where the package symbol has no namespace.
-    /// WHY: keeps existing core package and provider registrations readable.
+    /// WHY: keeps ordinary provider registrations readable.
     pub fn register_function_in_package(
         &mut self,
         package_id: ExternalPackageId,
@@ -766,11 +821,8 @@ impl ExternalPackageRegistry {
         path: ExternalSymbolPath,
         spec: ExternalFunctionSpec,
     ) -> Result<ExternalFunctionId, ExternalRegistrationError> {
-        let id = ExternalFunctionId::Synthetic(self.next_synthetic_id);
-        self.next_synthetic_id += 1;
-        let mut function: ExternalFunctionDef = spec.into();
-        function.name = path.leaf().to_owned();
-        self.register_function_at_path(package_id, path, id, function)?;
+        let id = self.allocate_function_id();
+        self.register_function_at_path(package_id, path, id, spec.into())?;
         Ok(id)
     }
 
@@ -869,8 +921,7 @@ impl ExternalPackageRegistry {
         };
 
         let path = one_component_symbol_path("host function", &function.name)?;
-        let id = ExternalFunctionId::Synthetic(self.next_synthetic_id);
-        self.next_synthetic_id += 1;
+        let id = self.allocate_function_id();
         self.register_function_at_path(package_id, path, id, function)?;
         Ok(id)
     }
@@ -924,6 +975,20 @@ impl ExternalPackageRegistry {
             })
     }
 
+    fn symbol_category(&self, id: ExternalSymbolId) -> Option<ExternalSymbolCategory> {
+        Some(match id {
+            ExternalSymbolId::Function(id) => {
+                let function = self.get_function_by_id(id)?;
+                ExternalSymbolCategory::Function {
+                    numeric_contract: function.numeric_contract,
+                    suspension: function.suspension,
+                }
+            }
+            ExternalSymbolId::Type(_) => ExternalSymbolCategory::Type,
+            ExternalSymbolId::Constant(_) => ExternalSymbolCategory::Constant,
+        })
+    }
+
     /// Resolves a build-local symbol ID to its canonical binding identity.
     ///
     /// WHAT: returns the declaring package path and structured package-local symbol path.
@@ -943,7 +1008,7 @@ impl ExternalPackageRegistry {
         Some(CanonicalBindingSymbolIdentity {
             package: StablePackageIdentity::binding(package.metadata.origin, &package.path),
             symbol_path: reverse_identity.symbol_path.clone(),
-            category: symbol_id.category(),
+            category: self.symbol_category(symbol_id)?,
         })
     }
 
@@ -959,7 +1024,8 @@ impl ExternalPackageRegistry {
 
         let symbol_id =
             self.resolve_package_symbol_by_path(identity.package.name(), &identity.symbol_path)?;
-        (symbol_id.category() == identity.category).then_some(symbol_id)
+        // Compare against admitted facts, never install evidence supplied by the donor.
+        (self.symbol_category(symbol_id)? == identity.category).then_some(symbol_id)
     }
 
     /// Resolves any symbol at a one-component path within a specific package.

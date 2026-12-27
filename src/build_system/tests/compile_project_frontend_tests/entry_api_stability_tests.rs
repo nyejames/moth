@@ -2014,6 +2014,132 @@ fn private_helper_constraint_changes_invalidate_the_provider_interface_fingerpri
     }
 }
 
+/// Switching only a private foreign call changes the published guarantees through source wrappers
+/// and a re-export, even though the public declaration and bindings are unchanged.
+#[test]
+fn private_foreign_leaf_changes_provider_and_reexport_interface_fingerprints() {
+    let compile = |leaf: &str, entry: &str| {
+        let provider = format!(
+            "@local.js local_line
+
+$export
+announce {{
+    message String
+:
+    relay_notice(message)
+}}
+
+relay_notice {{
+    message String
+:
+    write_notice(message)
+}}
+
+write_notice {{
+    message String
+:
+    {leaf}(message)
+}}
+"
+        );
+        compile_fixture_result(
+            &[
+                ("src/@entry.moth", entry),
+                ("src/facade/@mod.moth", "$export\n@provider announce\n"),
+                ("src/facade/provider/@mod.moth", &provider),
+                (
+                    "src/facade/provider/local.js",
+                    "/** @moth.sig local_line {message String} */\n\
+                     export function localLine(message) { console.log(message); }\n",
+                ),
+            ],
+            true,
+        )
+    };
+
+    let entry = "@facade announce\n\nannounce(\"notice\")\n";
+    let trusted = successful_compilation_value(compile("io.line", entry));
+    let opaque = successful_compilation_value(compile("local_line", entry));
+
+    for module in ["facade/provider", "facade"] {
+        let trusted_interface =
+            interface_fingerprint_content(normal_interface_for(&trusted, module));
+        let mut opaque_interface =
+            interface_fingerprint_content(normal_interface_for(&opaque, module));
+        assert_eq!(
+            trusted_interface.declarations,
+            opaque_interface.declarations
+        );
+        assert_eq!(
+            trusted_interface.export_bindings,
+            opaque_interface.export_bindings
+        );
+
+        for (interface, expected) in [
+            (&trusted_interface, (false, false, false)),
+            (&opaque_interface, (true, true, false)),
+        ] {
+            let summary = exported_summary(interface, "announce");
+            assert_eq!(
+                (
+                    summary.uses_fast_semantics,
+                    summary.may_trap,
+                    summary.may_fail
+                ),
+                expected,
+                "{module} must publish the reachable leaf's numeric constraint decision"
+            );
+        }
+        // Suspension changes too. Isolate each actual difference so it can't mask a lost
+        // numeric guarantee in interface equality, particularly on the re-export.
+        assert!(exported_summary(&opaque_interface, "announce").may_suspend);
+        assert!(!exported_summary(&trusted_interface, "announce").may_suspend);
+        for (fast, trap, suspend) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (false, false, false),
+        ] {
+            let [record] = opaque_interface.concrete_call_summaries.as_mut_slice() else {
+                panic!("only announce is exported by {module}");
+            };
+            record.summary.uses_fast_semantics = fast;
+            record.summary.may_trap = trap;
+            record.summary.may_suspend = suspend;
+            assert_eq!(
+                trusted_interface != opaque_interface,
+                fast || trap || suspend,
+                "{module}: fast={fast}, trap={trap}, suspend={suspend}"
+            );
+        }
+    }
+
+    let constrained_entry =
+        "@facade announce\n\nmust NOT_USE_FAST_MATH\nmust NOT_FAIL\nannounce(\"notice\")\n";
+    successful_compilation_value(compile("io.line", constrained_entry));
+    let rejected = compile("local_line", constrained_entry);
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&rejected);
+    let mut errors: Vec<_> = reports
+        .iter_severity(DiagnosticSeverity::Error)
+        .map(|(_, view)| (view.descriptor().code, view.reason_key()))
+        .collect();
+    errors.sort_unstable();
+    assert_eq!(
+        errors,
+        [
+            (
+                "MOTH-RULE-0091",
+                Some("invalid_source_constraint.unavailable_callee_fast_evidence")
+            ),
+            (
+                "MOTH-RULE-0091",
+                Some("invalid_source_constraint.unavailable_callee_trap_evidence")
+            ),
+        ],
+        "a caller through the re-export must reject both guarantees for the opaque leaf"
+    );
+}
+
 /// WHAT: a receiver method on an exported struct publishes its constraint bits.
 /// WHY:  a method is not independently exported, so its only public evidence is the summary
 ///       attached to the exported receiver declaration. Dropping it would leave method consumers

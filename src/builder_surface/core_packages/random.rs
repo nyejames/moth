@@ -4,6 +4,7 @@
 //! WHY: this proves optional core external packages can grow without making the compiler
 //! assume every builder supports them.
 
+use super::ORDINARY_TOTAL;
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::external_packages::external_returns;
 use crate::compiler_frontend::external_packages::{
@@ -11,7 +12,7 @@ use crate::compiler_frontend::external_packages::{
 };
 use crate::compiler_frontend::external_packages::{
     ExternalFunctionLowerings, ExternalFunctionSpec, ExternalJsLowering, ExternalParameter,
-    ExternalSuspension, external_success_returns, trusted_numeric_contract,
+    ExternalSuspension, external_success_returns,
 };
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -21,8 +22,10 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
         .expect("builtin package registration should not collide");
 
     registry
-        .register_external_function(
+        .register_official_function(
+            super::OfficialBinding(()),
             package_id,
+            None,
             ExternalFunctionSpec {
                 name: "random_float".to_owned(),
                 parameters: Vec::new(),
@@ -36,7 +39,7 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
                 const_eval: None,
                 // `Math.random` returns a binary64 value without selecting fast arithmetic,
                 // raising a Moth trap or returning an error.
-                numeric_contract: trusted_numeric_contract(false, false, false),
+                numeric_contract: ORDINARY_TOTAL,
                 suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(
@@ -53,8 +56,10 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
     };
 
     registry
-        .register_external_function(
+        .register_official_function(
+            super::OfficialBinding(()),
             package_id,
+            None,
             ExternalFunctionSpec {
                 name: "random_int".to_owned(),
                 parameters: vec![int_param.clone(), int_param],
@@ -69,7 +74,7 @@ pub fn register_core_random_package(registry: &mut ExternalPackageRegistry) {
                 // The helper swaps reversed bounds, short-circuits equal bounds and maps
                 // `Math.random` into the inclusive I32 range with `Math.floor`. That arithmetic
                 // is total for I32 bounds and has no error channel.
-                numeric_contract: trusted_numeric_contract(false, false, false),
+                numeric_contract: ORDINARY_TOTAL,
                 suspension: ExternalSuspension::Never,
                 lowerings: ExternalFunctionLowerings {
                     js: Some(ExternalJsLowering::RuntimeFunction(

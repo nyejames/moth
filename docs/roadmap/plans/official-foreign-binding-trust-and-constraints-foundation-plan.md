@@ -1,6 +1,6 @@
 # Official foreign-binding trust and constraint evidence
 
-> **For agentic workers:** implement the phases in order after explicit activation. Read `AGENTS.md`, the canonical owners and the repository review and validation rules first. This plan is a queued implementation task, not permission to begin unrelated backend or package-manager work.
+> **For agentic workers:** read `AGENTS.md`, the canonical owners and the repository review and validation rules first. This plan does not authorise unrelated backend or package-manager work.
 
 **Goal:** ensure that only compiler-maintained packages or approved vendored Rust libraries can publish closed per-callable evidence for `NOT_USE_FAST_MATH` and `NOT_FAIL`. Preserve correct transitive guarantees through imports, source wrappers, public interfaces and final target selection.
 
@@ -11,13 +11,19 @@
 ## Status and sequencing
 
 ```text
-STATUS: queued, implementation not started
-CURRENT_SLICE: activation pending
-BLOCKERS: normal serial roadmap position and the required compiler capabilities below
-NEXT_ACTION: activate explicitly, inspect current ownership and establish a fresh baseline
+STATUS: Core foundation delivered; only native vendor integration is blocked
+CURRENT_SLICE: shipped Core, browser and SDK registration and proof checks covered
+BLOCKERS: no approved vendored Rust implementation or native package ABI installation path
+NEXT_ACTION: once both exist, bind approval to the audited native implementation and adapter; ordinary HostBinding registration cannot supply evidence
 ```
 
 This foundation is scheduled before expanding scalar-parametric external providers and file-backed JavaScript/WAT authoring. Consume the delivered `must NOT_USE_FAST_MATH` and `must NOT_FAIL` verifier, canonical call summaries, public interface publication, restricted external registry and Core provider contracts. It does not require WIT component loading, general mixed-target Wasm support or a package manager.
+
+The SDK handler probe reaches an ordinary Rust host descriptor through a Moth
+wrapper. There is no compiler-validated non-suspending calling convention for
+that import. The shared proof rejects `must NOT_SUSPEND` and both numeric
+guarantees. An unused wrapper contributes no import or hazard. This is frontend
+and host requirement evidence, not native execution.
 
 ## 1. Policy and non-goals
 
@@ -40,7 +46,7 @@ Confirm these paths at activation rather than relying on stale line numbers:
 
 - `src/compiler_frontend/external_packages/definitions.rs`: `ExternalNumericContract::{Unknown, Trusted}` and `TrustedExternalNumericContract` already describe independent fast, trap and failure facts.
 - `src/compiler_frontend/hir/hir_expression/numeric.rs`: a trusted `uses_fast_semantics` fact also makes HIR validate the callable's successful float results in `NumericFailureMode::Fatal`. `lower_validate_float` in `src/backends/wasm/hir_to_lir/stmt.rs` accepts only `Trap` and reports a compiler bug for other modes. Support `Fatal` there before an approved fast callable that returns a float gets a Wasm lowering.
-- `src/compiler_frontend/external_packages/registry.rs`: registration currently permits trusted numeric contracts only for Core origin and validates a fallible return contract when `may_fail` is declared. Core constant-evaluator trust has a separate policy and must not expand incidentally.
+- `src/compiler_frontend/external_packages/registry.rs`: trusted numeric contracts require the compiler-owned registration path, not Core origin. A `may_fail` declaration requires a fallible return contract. Core constant-evaluator trust has a separate policy and must not expand incidentally.
 - `src/builder_surface/package_metadata.rs`: `PackageOrigin` and `PackageBacking` describe distribution and implementation, not permission to prove constraints.
 - `src/compiler_frontend/hir/constraint_verification.rs`: external leaves enter monotone call summaries and their reachable proof checks. Keep this owner instead of adding a parallel effect graph.
 - `src/builder/definition.rs` and `docs/developer-docs/project-builders/host-packages.mtf`: the public host SDK registers implementations but must offer no way to confer official trust.

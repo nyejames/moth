@@ -29,8 +29,9 @@ use crate::compiler_frontend::canonical_type_identity::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::external_packages::{
-    CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalPackageRegistry,
-    ExternalSymbolCategory, ExternalSymbolPath, ExternalTypeDef, ExternalTypeId,
+    CanonicalBindingSymbolIdentity, ExternalAbiType, ExternalNumericContract,
+    ExternalPackageRegistry, ExternalSuspension, ExternalSymbolCategory, ExternalSymbolId,
+    ExternalSymbolPath, ExternalTypeDef, ExternalTypeId,
 };
 use crate::compiler_frontend::public_call_summary::typed::{
     CellPort, CellPost, Coverage, EntryPort, ExportPort, ObjectRef, OpaqueClause,
@@ -270,6 +271,50 @@ fn binding_interface(target: CanonicalBindingSymbolIdentity) -> PublicSemanticIn
     }
 }
 
+const UNCLASSIFIED_FUNCTION: ExternalSymbolCategory = ExternalSymbolCategory::Function {
+    numeric_contract: ExternalNumericContract::Unknown,
+    suspension: ExternalSuspension::Unknown,
+};
+
+#[test]
+fn a_reexport_cannot_rebind_to_a_same_signature_replacement_without_its_evidence() {
+    let mut provider = ExternalPackageRegistry::default();
+    crate::builder_surface::core_packages::register_core_math_package(&mut provider);
+    let (id, original) = provider
+        .resolve_package_function("@core/math", "sin")
+        .unwrap();
+    let symbol = ExternalSymbolId::Function(id);
+    let published = binding_interface(provider.canonical_symbol_identity(symbol).unwrap());
+    published
+        .validate_binding_targets(&provider.clone())
+        .unwrap();
+
+    for remove_numeric in [true, false] {
+        let mut consumer = ExternalPackageRegistry::default();
+        let package = consumer
+            .register_package("@core/math", crate::builder_surface::PackageOrigin::Core)
+            .unwrap();
+        let mut copy = original.clone();
+        if remove_numeric {
+            copy.numeric_contract = ExternalNumericContract::Unknown;
+        } else {
+            copy.suspension = ExternalSuspension::Unknown;
+        }
+        consumer
+            .register_official_function(
+                crate::builder_surface::core_packages::TEST_BINDING,
+                package,
+                Some((id, ExternalSymbolPath::from_single("sin"))),
+                copy,
+            )
+            .unwrap();
+        let replacement = binding_interface(consumer.canonical_symbol_identity(symbol).unwrap());
+        assert_ne!(published, replacement);
+        assert!(published.validate_binding_targets(&consumer).is_err());
+        assert!(replacement.validate_binding_targets(&provider).is_err());
+    }
+}
+
 #[test]
 fn binding_export_duplicates_are_scoped_to_the_route() {
     let target = CanonicalBindingSymbolIdentity {
@@ -278,7 +323,7 @@ fn binding_export_duplicates_are_scoped_to_the_route() {
             "@core/math",
         ),
         symbol_path: ExternalSymbolPath::from_single("sin"),
-        category: ExternalSymbolCategory::Function,
+        category: UNCLASSIFIED_FUNCTION,
     };
     let mut interface = binding_interface(target);
     let forms = PublicExportRoute::from_canonical_spelling("forms".to_owned());
@@ -292,7 +337,7 @@ fn binding_export_duplicates_are_scoped_to_the_route() {
                 "@core/math",
             ),
             symbol_path: ExternalSymbolPath::from_single("cos"),
-            category: ExternalSymbolCategory::Function,
+            category: UNCLASSIFIED_FUNCTION,
         },
     });
     interface
@@ -309,7 +354,7 @@ fn binding_export_duplicates_are_scoped_to_the_route() {
                 "@core/math",
             ),
             symbol_path: ExternalSymbolPath::from_single("tan"),
-            category: ExternalSymbolCategory::Function,
+            category: UNCLASSIFIED_FUNCTION,
         },
     });
     let error = interface
@@ -360,7 +405,7 @@ fn rejects_binding_export_owned_by_another_module() {
                     "@core/math",
                 ),
                 symbol_path: ExternalSymbolPath::from_single("sin"),
-                category: ExternalSymbolCategory::Function,
+                category: UNCLASSIFIED_FUNCTION,
             },
         }],
         declarations: Vec::new(),
@@ -390,7 +435,7 @@ fn rejects_nonempty_unresolved_binding_target_before_publication() {
             "@core/missing",
         ),
         symbol_path: ExternalSymbolPath::from_single("present_but_unregistered"),
-        category: ExternalSymbolCategory::Function,
+        category: UNCLASSIFIED_FUNCTION,
     });
 
     let error = interface
