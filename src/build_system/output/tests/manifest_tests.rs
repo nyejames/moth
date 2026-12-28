@@ -2,9 +2,10 @@
 
 use super::super::manifest::{
     BUILD_MANIFEST_FILENAME, ManifestReadResult, ManifestRecoveryReason, prepare_output_cleanup,
-    read_build_manifest, write_build_manifest,
+    read_build_manifest,
 };
 use super::super::policy::{BuilderIdentity, CleanupPolicy, OutputOwner};
+use super::super::publication::Publication;
 use crate::build_system::BuildProfile;
 use crate::build_system::output::WriteMode;
 use crate::compiler_frontend::compiler_messages::diagnostics::boundary_accumulator::BoundaryAccumulator;
@@ -20,6 +21,7 @@ use crate::compiler_frontend::compiler_messages::{
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
+#[cfg(unix)]
 use std::collections::HashSet;
 use std::fs;
 #[cfg(unix)]
@@ -212,17 +214,15 @@ fn manifest_write_failure_names_the_destination_in_portable_text() {
         .join("parent")
         .join(BUILD_MANIFEST_FILENAME);
 
-    let failure = write_build_manifest(
-        &destination,
-        &HashSet::new(),
-        &OutputOwner {
-            builder: BuilderIdentity::html(),
-            profile: BuildProfile::Dev,
-        },
-        &CleanupPolicy::html(),
-        WriteMode::AlwaysWrite,
-    )
-    .expect_err("a missing manifest parent must fail the write");
+    let mut publication = Publication::new(temp.path()).expect("available root");
+    let staged = publication
+        .stage(&destination, b"manifest", WriteMode::AlwaysWrite)
+        .expect("stage outside the missing parent")
+        .expect("selected manifest");
+    let failure = publication
+        .install(&destination, staged)
+        .expect_err("a missing manifest parent must fail the write");
+    let failure = publication.abort(failure);
 
     assert_eq!(
         failure.host_path.as_deref(),
@@ -246,7 +246,7 @@ fn non_portable_managed_path_message_names_the_rejected_native_path() {
     let managed_path = PathBuf::from("nested\\page.js");
     let paths: HashSet<PathBuf> = [managed_path.clone()].into_iter().collect();
 
-    let failure = write_build_manifest(
+    let failure = super::super::manifest::serialize_build_manifest(
         &temp.path().join(BUILD_MANIFEST_FILENAME),
         &paths,
         &OutputOwner {
@@ -254,7 +254,6 @@ fn non_portable_managed_path_message_names_the_rejected_native_path() {
             profile: BuildProfile::Dev,
         },
         &CleanupPolicy::html(),
-        WriteMode::AlwaysWrite,
     )
     .expect_err("a literal-backslash manifest spelling is not portable");
 

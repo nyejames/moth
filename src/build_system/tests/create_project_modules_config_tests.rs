@@ -1909,6 +1909,27 @@ fn config_symlink_outside_the_selected_root_diagnoses() {
 
 #[cfg(unix)]
 #[test]
+fn config_symlink_cannot_load_abandoned_publication_material() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path();
+    let private = root.join("_moth-publish-a1B2c3D4e5F6g7H8~");
+    fs::create_dir(&private).expect("staging");
+    let target = private.join("1");
+    fs::write(&target, "[in project_name:old]\n").expect("backup");
+    std::os::unix::fs::symlink(&target, root.join(settings::CONFIG_FILE_NAME)).expect("alias");
+    let (config, result) = load_config_for_path_test(root);
+    let Err(failure) = result else {
+        panic!("recovery bytes are not config")
+    };
+    assert_config_path_infrastructure_error(
+        failure,
+        "@config.moth cannot select a private output recovery file",
+    );
+    assert_eq!(config.project_name, "");
+}
+
+#[cfg(unix)]
+#[test]
 fn in_root_config_symlink_to_differently_named_source_loads() {
     use std::os::unix::fs::symlink;
 

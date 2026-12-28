@@ -7,13 +7,21 @@ use super::{
     WatchTarget, WatchedEntry, WatchedLookups, collect_fingerprints, detect_changes,
     fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
 };
+use crate::build_system::build::BuilderSelection;
 use crate::build_system::create_project_modules::resource_inputs::FileLookup;
 use crate::build_system::package_libraries::validate_package_libraries;
+use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::projects::dev_server::build_loop::{ProjectBuildExecutor, run_single_build_cycle};
+#[cfg(unix)]
+use crate::projects::dev_server::build_loop::{run_builds_until_stable, run_initial_build};
+use crate::projects::dev_server::state::DevServerState;
+use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -331,6 +339,603 @@ fn editor_files_dispatch_only_once_a_build_looks_them_up() {
             fs::remove_file(path).expect("reset the project");
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn publication_staging_leaves_the_config_link_but_not_its_target_watchable() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().canonicalize().expect("root");
+    let output = root.join("_public/site");
+    let scope = WatchScope::derive(&root, Some(&Config::new(root.clone())), &output);
+    let alias = root.join(CONFIG_FILE_NAME);
+    let target = root.join("_moth-publish-a1B2c3D4e5F6g7H8~/1");
+    fs::create_dir(target.parent().expect("parent")).expect("staging");
+    fs::write(&target, "old").expect("staged file");
+    let before = collect_fingerprints(&scope).expect("initial scan");
+    std::os::unix::fs::symlink(&target, &alias).expect("link");
+    let linked = collect_fingerprints(&scope).expect("link scan");
+    assert!(detect_changes(&before, &linked));
+    assert!(scope.watches_path(&alias));
+    fs::write(&target, "new contents").expect("update private bytes");
+    assert!(!scope.watches_path(&target));
+    assert!(!detect_changes(
+        &linked,
+        &collect_fingerprints(&scope).expect("final scan")
+    ));
+}
+
+#[test]
+fn publication_staging_cannot_wake_directory_or_single_file_watches() {
+    use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+    use notify::{Event, EventKind};
+
+    for directory_mode in [true, false] {
+        let temp = tempfile::tempdir().expect("create dev project");
+        let root = temp.path().canonicalize().expect("canonical project root");
+        let source = root.join("main.moth");
+        fs::write(&source, "[:page]\n").expect("write ordinary source");
+        let entry = if directory_mode { &root } else { &source };
+        let output = root.join(if directory_mode { "_dev" } else { "dev" });
+        let config = Config::new(root.clone());
+        let mut scope = WatchScope::derive(entry, Some(&config), &output);
+        let staging = root.join("_MoTh-PuBLISH-a1B2c3D4e5F6g7H8~");
+        let payload = staging.join("backup.txt");
+        let editor_file = root.join("_moth-publish-not-staging~");
+        let lookups = vec![
+            FileLookup::File(staging.clone()),
+            FileLookup::File(editor_file.clone()),
+        ];
+        let excluded = vec![staging.clone(), payload.clone()];
+        #[cfg(unix)]
+        let (excluded, lookups) = {
+            use std::os::unix::fs::symlink;
+
+            let mut lookups = lookups;
+            let mut excluded = excluded;
+            let alias = root.join("backup_alias");
+            symlink(&staging, &alias).expect("create an alias to the staging directory");
+            lookups.push(FileLookup::Matches {
+                directory: alias.clone(),
+                extension: "txt".to_owned(),
+            });
+            excluded.push(alias.join("backup.txt"));
+            (excluded, lookups)
+        };
+        scope.lookups = WatchedLookups::resolve(lookups);
+        let mut previous = collect_fingerprints(&scope).expect("scan before staging");
+        fs::create_dir(&staging).expect("leave a staging directory");
+        fs::write(&payload, "previous output").expect("write backup bytes");
+
+        let (session, trigger) = WatchSession::manual(scope);
+        let mut scope = session.scope();
+        let mut config_fingerprint = None;
+        let during = collect_fingerprints(&scope).expect("scan while staging exists");
+        trigger.dispatch_poll(&mut scope, &mut previous, during);
+        assert_eq!(session.current_revision(), 0, "poll while staging exists");
+        for path in &excluded {
+            trigger.dispatch_event(
+                &Event::new(EventKind::Create(CreateKind::Any)).add_path(path.clone()),
+                &mut config_fingerprint,
+            );
+            assert_eq!(session.current_revision(), 0, "notify observes {path:?}");
+        }
+
+        fs::remove_dir_all(&staging).expect("remove staging without removing its aliases");
+        let after = collect_fingerprints(&scope).expect("scan after staging was removed");
+        trigger.dispatch_poll(&mut scope, &mut previous, after);
+        assert_eq!(session.current_revision(), 0, "poll after removal");
+        for path in excluded {
+            for kind in [
+                EventKind::Remove(RemoveKind::Any),
+                EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            ] {
+                trigger.dispatch_event(
+                    &Event::new(kind).add_path(path.clone()),
+                    &mut config_fingerprint,
+                );
+                assert_eq!(session.current_revision(), 0, "{kind:?}: {path:?}");
+            }
+        }
+
+        // The second side of a rename can be relevant, and a looked-up ordinary editor file
+        // remains observable even though its name resembles a staging directory.
+        fs::write(&editor_file, "selected input").expect("create ordinary looked-up file");
+        let with_input = collect_fingerprints(&scope).expect("scan selected input");
+        trigger.dispatch_poll(&mut scope, &mut previous, with_input);
+        assert_eq!(session.current_revision(), 1, "poll notices the input");
+        trigger.dispatch_event(
+            &Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+                .add_path(staging)
+                .add_path(editor_file),
+            &mut config_fingerprint,
+        );
+        assert_eq!(session.current_revision(), 2, "notify notices the input");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inotify_watches_the_authored_link_not_the_private_directory_it_names() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().canonicalize().unwrap();
+    let root = parent.join("project");
+    let private = parent.join("_moth-publish-a1B2c3D4e5F6g7H8~");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&private).unwrap();
+    let link = root.join("data");
+    symlink(&private, &link).unwrap();
+    let mut scope = WatchScope::derive(&root, Some(&Config::new(root.clone())), &root.join("_dev"));
+    scope.lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
+        directory: link.clone(),
+        extension: "txt".to_owned(),
+    }]);
+    let session = WatchSession::start_native_for_test(scope, Duration::from_millis(10));
+    let revision = session.current_revision();
+    // The only watched entry change is unlinking the symlink. Inotify
+    // orders any preceding target ATTRIB before the parent's DELETE.
+    let next = session
+        .wait_for_stable_change_after_edit(revision, || {
+            fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::remove_file(&link).unwrap();
+        })
+        .unwrap();
+    assert_eq!(next, revision + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn authored_resource_alias_to_private_backup_wakes_both_watch_backends() {
+    use notify::{RecommendedWatcher, Watcher, WatcherKind};
+    use std::os::unix::fs::symlink;
+
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for polling in [true, false] {
+        if !polling && RecommendedWatcher::kind() == WatcherKind::PollWatcher {
+            continue;
+        }
+        let temp = tempfile::tempdir().expect("project");
+        let root = temp.path().canonicalize().expect("root");
+        fs::write(root.join("@config.moth"), "[in project_name:guide]\n").expect("write config");
+        fs::create_dir(root.join("data")).expect("create resource directory");
+        fs::write(root.join("data/visible.txt"), "Visible guide").expect("write resource");
+        fs::write(
+            root.join("@entry.moth"),
+            "selected #= @data/*.txt::Utf8\n[loop selected |text|:<p>[text]</p>]\n",
+        )
+        .expect("write entry");
+        let staging = root.join("_moth-publish-a1B2c3D4e5F6g7H8~");
+        fs::create_dir(&staging).expect("create a private recovery directory");
+        let private = staging.join("backup.txt");
+        fs::write(&private, "Private backup").expect("write recovery file");
+        let alias = root.join("data/guide.txt");
+        let output = root.join("_dev");
+        let state = Arc::new(DevServerState::new(output.clone()));
+        let executor = html_executor();
+        let scope = WatchScope::derive(&root, None, &output);
+        let interval = Duration::from_millis(10);
+        let mut session = if polling {
+            WatchSession::start_polling_for_test(scope, interval)
+        } else {
+            WatchSession::start_native_for_test(scope, interval)
+        };
+        let rebuild = |session: &mut WatchSession| {
+            run_builds_until_stable(&state, &executor, &root, &[], session)
+        };
+        assert!(run_initial_build(&state, &executor, &root, &[], &mut session).build_ok);
+        let revision = rebuild(&mut session);
+
+        session
+            .wait_for_stable_change_after_edit(revision, || {
+                symlink(&private, &alias).expect("add the authored alias");
+            })
+            .unwrap_or_else(|error| {
+                panic!("polling={polling}: alias addition did not wake: {error}")
+            });
+        let revision = rebuild(&mut session);
+        {
+            let build = state.build_state.lock().expect("build state");
+            let summary = &build.last_build_messages_summary;
+            assert!(
+                !build.last_build_ok
+                    && summary.contains("MOTH-RULE-0063")
+                    && summary.contains("starts with '_'"),
+                "polling={polling}: {summary}"
+            );
+        }
+
+        session
+            .wait_for_stable_change_after_edit(revision, || {
+                fs::remove_file(&alias).expect("remove the authored alias");
+            })
+            .unwrap_or_else(|error| {
+                panic!("polling={polling}: alias removal did not wake: {error}")
+            });
+        rebuild(&mut session);
+        assert!(state.build_state.lock().expect("build state").last_build_ok);
+        let page = fs::read_to_string(output.join("index.html")).expect("read the recovered page");
+        assert!(page.contains("<p>Visible guide</p>") && !page.contains("Private backup"));
+    }
+}
+
+fn html_executor() -> ProjectBuildExecutor {
+    ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    )
+}
+
+#[test]
+fn published_output_ancestor_reconciles_a_visible_namespace_collision() {
+    use notify::event::CreateKind;
+    use notify::{Event, EventKind};
+
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for polling in [false, true] {
+        let temp = tempfile::tempdir().expect("project");
+        let root = temp.path().canonicalize().expect("root");
+        fs::write(root.join("@entry.moth"), "[:<main>Guide</main>]\n").expect("write entry");
+        fs::write(
+            root.join("@config.moth"),
+            "[in project_name:guide]\n[in dev_output:web/_site]\n",
+        )
+        .expect("select the nested output");
+        fs::write(root.join("web.moth"), "value #= 1\n").expect("write the sibling helper");
+        let (mut session, trigger) =
+            WatchSession::manual(WatchScope::derive(&root, None, &root.join("_dev")));
+        let mut scope = session.scope();
+        let mut previous = collect_fingerprints(&scope).expect("scan before publication");
+        let mut config = scope.config_fingerprint().unwrap();
+        let state = Arc::new(DevServerState::new(root.join("_dev")));
+        let executor = html_executor();
+        let revision = session.begin_build();
+        let initial = run_single_build_cycle(&state, &executor, &root, &[]);
+        assert!(
+            initial.build_ok,
+            "publication should succeed before web/ exists"
+        );
+        let web = root.join("web");
+        assert!(web.join("_site/index.html").is_file());
+
+        if polling {
+            let current = collect_fingerprints(&scope).expect("scan after publication");
+            trigger.dispatch_poll(&mut scope, &mut previous, current);
+        } else {
+            trigger.dispatch_event(
+                &Event::new(EventKind::Create(CreateKind::Folder)).add_path(web),
+                &mut config,
+            );
+        }
+        assert!(
+            session.finish_build(initial.watch_scope) || session.current_revision() > revision,
+            "polling={polling}: the visible namespace changed after discovery"
+        );
+
+        let fresh = run_single_build_cycle(&state, &executor, &root, &[]);
+        let build = state.build_state.lock().expect("build state");
+        let summary = &build.last_build_messages_summary;
+        assert!(
+            !fresh.build_ok
+                && summary.contains("MOTH-CONFIG-0001")
+                && summary.contains("'web.moth' and folder 'web' share the same dependency name"),
+            "polling={polling}: {summary}"
+        );
+    }
+}
+
+#[test]
+fn rolled_back_output_ancestors_stay_quiet_across_scope_adoption() {
+    use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+    use notify::{Event, EventKind};
+
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let output = root.join("public/nested/_generated/site");
+    let public = root.join("public");
+    let (mut session, trigger) =
+        WatchSession::manual(WatchScope::derive(&root, None, &root.join("_dev")));
+    let mut polling_scope = session.scope();
+    let mut previous = collect_fingerprints(&polling_scope).expect("scan before the build");
+    let mut config = None;
+    let mut notify = |path: &Path, kind| {
+        trigger.dispatch_event(&Event::new(kind).add_path(path.to_path_buf()), &mut config);
+    };
+
+    session.begin_build();
+    let selected = WatchScope::derive(&root, Some(&Config::new(root.clone())), &output);
+    fs::create_dir_all(&output).expect("create publication directories");
+    for ancestor in output.ancestors().take(4) {
+        notify(ancestor, EventKind::Create(CreateKind::Folder));
+    }
+    let during = collect_fingerprints(&polling_scope).expect("scan while publishing");
+    trigger.dispatch_poll(&mut polling_scope, &mut previous, during);
+
+    fs::remove_dir_all(&public).expect("roll back the new directories");
+    notify(&public, EventKind::Remove(RemoveKind::Any));
+    assert!(
+        !session.finish_build(Some(selected)),
+        "no input needs a second build"
+    );
+
+    // A scan of the provisional tree and a whole batch of native events can arrive after adoption.
+    let after = collect_fingerprints(&polling_scope).expect("scan after rollback");
+    trigger.dispatch_poll(&mut polling_scope, &mut previous, after);
+    for ancestor in output.ancestors().take(4) {
+        for kind in [
+            EventKind::Create(CreateKind::Any),
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Remove(RemoveKind::Any),
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+        ] {
+            notify(ancestor, kind);
+        }
+    }
+    assert_eq!(
+        session.current_revision(),
+        0,
+        "publication alone must stay quiet"
+    );
+
+    // Ignore only directory membership on the output chain, not its visible input subtree.
+    fs::create_dir(&public).expect("recreate the visible ancestor");
+    let source = public.join("helper.moth");
+    fs::write(&source, "").expect("write an ordinary input under the ancestor");
+    let after = collect_fingerprints(&polling_scope).expect("scan added input");
+    trigger.dispatch_poll(&mut polling_scope, &mut previous, after);
+    assert_eq!(
+        session.current_revision(),
+        1,
+        "poll still traverses the ancestor"
+    );
+    notify(&source, EventKind::Create(CreateKind::File));
+    assert_eq!(
+        session.current_revision(),
+        2,
+        "notify still watches its children"
+    );
+}
+
+#[test]
+fn output_ancestor_blocker_removal_wakes_both_dispatchers() {
+    use notify::event::{CreateKind, RemoveKind};
+    use notify::{Event, EventKind};
+
+    for (initial_blocker, create, remove, replace_with_directory) in [
+        (true, None, RemoveKind::Any, false),
+        (true, None, RemoveKind::Any, true),
+        (false, Some(CreateKind::Any), RemoveKind::Any, true),
+        (false, None, RemoveKind::File, false),
+    ] {
+        let temp = tempfile::tempdir().expect("create dev project");
+        let root = temp.path().canonicalize().expect("canonical project root");
+        let blocker = root.join(if initial_blocker { "_public" } else { "public" });
+        let output = blocker.join("_site");
+        if initial_blocker {
+            fs::write(&blocker, "existing blocker").expect("block the output path");
+        }
+        let (mut session, trigger) = WatchSession::manual(WatchScope::derive(
+            &root,
+            Some(&Config::new(root.clone())),
+            &output,
+        ));
+        if !initial_blocker {
+            fs::write(&blocker, "new blocker").expect("block the output path after registration");
+        }
+        let mut config = None;
+        if let Some(kind) = create {
+            trigger.dispatch_event(
+                &Event::new(EventKind::Create(kind)).add_path(blocker.clone()),
+                &mut config,
+            );
+            assert_eq!(session.current_revision(), 1, "observe the new blocker");
+        }
+        let mut polling_scope = session.scope();
+        let mut previous = collect_fingerprints(&polling_scope).expect("scan the blocker");
+
+        // A failed bootstrap may leave the old scope in place. The removal must still wake it.
+        let before_removal = session.begin_build();
+        assert!(!session.finish_build(None));
+        fs::remove_file(&blocker).expect("remove the blocker");
+        if replace_with_directory {
+            fs::create_dir(&blocker).expect("replace the file before notification arrives");
+        }
+        let after = collect_fingerprints(&polling_scope).expect("scan the repair");
+        trigger.dispatch_poll(&mut polling_scope, &mut previous, after);
+        assert_eq!(
+            session.current_revision(),
+            before_removal + 1,
+            "poll detects the repair: initial={initial_blocker}, event={remove:?}"
+        );
+        trigger.dispatch_event(
+            &Event::new(EventKind::Remove(remove)).add_path(blocker),
+            &mut config,
+        );
+        assert_eq!(
+            session.current_revision(),
+            before_removal + 2,
+            "notify detects the repair: initial={initial_blocker}, event={remove:?}"
+        );
+    }
+}
+
+#[test]
+fn output_ancestor_repairs_wake_notify_without_a_child_event() {
+    use notify::event::{CreateKind, MetadataKind, ModifyKind, RenameMode};
+    use notify::{Event, EventKind};
+
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().canonicalize().expect("root");
+    let public = root.join("public");
+    let (session, trigger) =
+        WatchSession::manual(WatchScope::derive(&root, None, &public.join("_site")));
+    let mut config = None;
+    let mut send =
+        |kind| trigger.dispatch_event(&Event::new(kind).add_path(public.clone()), &mut config);
+    fs::write(&public, "blocker").expect("block");
+    send(EventKind::Create(CreateKind::File));
+    fs::remove_file(&public).expect("repair");
+    fs::create_dir(&public).expect("directory");
+    send(EventKind::Modify(ModifyKind::Name(RenameMode::Any)));
+    assert_eq!(session.current_revision(), 2);
+    fs::write(public.join("@entry.moth"), "").expect("moved input");
+    send(EventKind::Modify(ModifyKind::Name(RenameMode::To)));
+    assert_eq!(session.current_revision(), 3);
+    send(EventKind::Modify(ModifyKind::Metadata(
+        MetadataKind::Permissions,
+    )));
+    assert_eq!(session.current_revision(), 4);
+    send(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)));
+    assert_eq!(session.current_revision(), 5);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_polling_detects_an_output_parent_attribute_repair() {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, SetFileAttributesW,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let public = root.join("public");
+    fs::create_dir(&public).unwrap();
+    let name: Vec<_> = public.as_os_str().encode_wide().chain([0]).collect();
+    let original =
+        fs::metadata(&public).unwrap().file_attributes() & !FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    let set = |attributes| {
+        // SAFETY: name owns a NUL-terminated path to this disposable directory.
+        assert_ne!(unsafe { SetFileAttributesW(name.as_ptr(), attributes) }, 0);
+    };
+    set(original | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+    let (session, trigger) = WatchSession::manual(WatchScope::derive(
+        &root,
+        None,
+        &public.join("missing/_site"),
+    ));
+    let mut scope = session.scope();
+    let mut previous = collect_fingerprints(&scope).unwrap();
+    set(original);
+    let current = collect_fingerprints(&scope).unwrap();
+    trigger.dispatch_poll(&mut scope, &mut previous, current);
+    assert_eq!(session.current_revision(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_polling_detects_an_output_parent_acl_repair() {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
+
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().canonicalize().expect("root");
+    let parent = root.join("_public");
+    fs::create_dir(&parent).expect("create the hidden parent");
+    let name: Vec<_> = parent.as_os_str().encode_wide().chain([0]).collect();
+    let set_acl = |sddl: &str| {
+        let sddl: Vec<_> = sddl.encode_utf16().chain([0]).collect();
+        let mut descriptor = ptr::null_mut();
+        // SAFETY: the SDDL is NUL-terminated and descriptor is a writable output.
+        let parsed = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                ptr::null_mut(),
+            )
+        };
+        assert_ne!(parsed, 0, "{}", io::Error::last_os_error());
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl = ptr::null_mut();
+        // SAFETY: the descriptor is live and all output slots are writable.
+        let found = unsafe {
+            GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)
+        };
+        assert_ne!(found, 0, "{}", io::Error::last_os_error());
+        assert_ne!(present, 0, "test descriptor should contain a DACL");
+        // SAFETY: the name is NUL-terminated and the DACL borrows the live descriptor.
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                dacl,
+                ptr::null_mut(),
+            )
+        };
+        // SAFETY: the conversion above allocated the descriptor with LocalAlloc.
+        unsafe { LocalFree(descriptor) };
+        assert_eq!(status, 0, "{}", io::Error::from_raw_os_error(status as i32));
+    };
+
+    // Deny FILE_ADD_SUBDIRECTORY, but keep the parent listable and its ACL readable.
+    set_acl("D:P(D;;0x4;;;WD)(A;;FA;;;WD)");
+    let missing = parent.join("nested");
+    assert_eq!(
+        fs::create_dir(&missing)
+            .expect_err("the parent denies creation")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let scope = WatchScope::derive(&root, None, &missing.join("_site"));
+    let session = WatchSession::start(scope, Duration::from_millis(10));
+    session
+        .wait_for_stable_change_after_edit(0, || set_acl("D:P(A;;FA;;;WD)"))
+        .expect("polling must notice the ACL repair without a membership change");
+    fs::create_dir(missing).expect("the repaired parent permits creation");
+}
+
+#[test]
+fn output_ancestor_directory_still_wakes_selected_lookup() {
+    use notify::event::CreateKind;
+    use notify::{Event, EventKind};
+
+    let temp = tempfile::tempdir().expect("create dev project");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let directory = root.join("public");
+    let mut scope = WatchScope::derive(
+        &root,
+        Some(&Config::new(root.clone())),
+        &directory.join("_site"),
+    );
+    scope.lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
+        directory: directory.clone(),
+        extension: "mtf".to_owned(),
+    }]);
+    let (session, trigger) = WatchSession::manual(scope);
+    let mut scope = session.scope();
+    let mut previous = collect_fingerprints(&scope).expect("scan the absent target");
+
+    fs::create_dir(&directory).expect("repair the absent directory");
+    let after = collect_fingerprints(&scope).expect("scan the empty target");
+    trigger.dispatch_poll(&mut scope, &mut previous, after);
+    assert_eq!(
+        session.current_revision(),
+        1,
+        "poll notices the directory lookup"
+    );
+    trigger.dispatch_event(
+        &Event::new(EventKind::Create(CreateKind::Folder)).add_path(directory),
+        &mut None,
+    );
+    assert_eq!(
+        session.current_revision(),
+        2,
+        "notify notices the directory lookup"
+    );
 }
 
 /// A scan can finish while the build that decides its fate does. Its changes must survive, and an

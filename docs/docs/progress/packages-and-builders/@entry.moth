@@ -69,7 +69,12 @@ listed = sync_navigation(sidebar_id)!
       once. URLs use each page's public address and the configured site origin
       where a single relative base won't work. In HTML-JS dev builds both
       notify and polling recover after missing files, directories or invalid
-      markers without replacing the last good output on failure. HTML supports
+      markers without replacing the last good output on failure. The output
+      writer stages changes and restores the previous files on ordinary IO
+      failure before the manifest commits. If restoration fails, it reports
+      the recovery directory and blocks further writes to that root in the
+      same process. This does not cover crashes or simultaneous writers.
+      HTML supports
       plain Markdown `.md` assets rendered by
       `::Content` (no Moth syntax, templates or frontmatter)
       and compile-time `@builder/web/site` URL helpers (`root` and `url`
@@ -163,7 +168,7 @@ listed = sync_navigation(sidebar_id)!
             [: Static generated routes]
             [:[status_partial]]
             [: HTML builder (compile-time)]
-            [$md: The `routes` slot collects typed `Route` values into child pages and UTF-8 files for HTML-JS and HTML-Wasm builds. `check` and `build` share one plan which rejects invalid names, file versus directory overlaps and every second producer of a path. Checked `@family::key` links resolve against the same plan, and every page's URLs work from its public address. The development server reloads generated pages and serves generated files unchanged. Binary payloads, runtime routing and HTML route planning through the public SDK are unavailable. `site.url` stays unchecked.]
+            [$md: The `routes` slot collects typed `Route` values into child pages and UTF-8 files for HTML-JS and HTML-Wasm builds. `check` and `build` reject invalid names and competing claims to one path. A rebuild can switch a file to a page or back when the previous manifest owns every file in the way. Untracked neighbours block the change. Checked `@family::key` links follow the edit, and every page's URLs work from its public address. The development server reloads generated pages and serves generated files unchanged. Binary payloads, runtime routing and HTML route planning through the public SDK are unavailable. `site.url` stays unchecked.]
         ]
 
         [matrix_data:

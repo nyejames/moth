@@ -6,15 +6,19 @@
 
 use super::run_build_command;
 use crate::build_system::build::BuilderSelection;
+use crate::build_system::output::manifest::BUILD_MANIFEST_FILENAME;
+use crate::build_system::output::probe::{Step, observe};
 use crate::compiler_frontend::Flag;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_errors::{CompilationOutcome, CompilationResult};
 use crate::compiler_frontend::compiler_messages::render::terse::format_terse_compilation_result;
+use crate::compiler_tests::test_fs::{assert_path_missing, read_bytes, read_utf8};
 use crate::projects::check::run_check_command;
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -69,12 +73,16 @@ impl Site {
     }
 
     fn first_build(&self, flags: &[Flag], output: &str) -> Files {
+        read_files(&self.fresh_site(flags).path().join(output))
+    }
+
+    fn fresh_site(&self, flags: &[Flag]) -> tempfile::TempDir {
         let fresh = tempfile::tempdir().expect("fresh site directory");
         for (path, bytes) in &self.sources {
             write_file(fresh.path(), path, bytes);
         }
         build(fresh.path(), flags).expect("the same sources should build from nothing");
-        read_files(&fresh.path().join(output))
+        fresh
     }
 
     /// Check and build both report every one of `parts`, and the last good site stays.
@@ -100,23 +108,50 @@ fn write_file(root: &Path, path: &str, bytes: &[u8]) {
 /// Every file below `root`, including the manifest, by its path with forward slashes.
 fn read_files(root: &Path) -> Files {
     fn visit(root: &Path, prefix: &str, files: &mut Files) {
-        let Ok(entries) = fs::read_dir(root) else {
-            return;
+        let entries = match fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(error) if prefix.is_empty() && error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => panic!("cannot list {root:?}: {error}"),
         };
         for entry in entries {
             let entry = entry.expect("output entry");
             let name = entry.file_name().into_string().expect("output name");
             let path = format!("{prefix}{name}");
-            if entry.path().is_dir() {
+            let kind = entry.file_type().expect("output file type");
+            if kind.is_dir() {
                 visit(&entry.path(), &format!("{path}/"), files);
             } else {
-                files.insert(path, fs::read(entry.path()).expect("output bytes"));
+                assert!(kind.is_file(), "{path} should be a regular file");
+                files.insert(path, read_bytes(&entry.path()));
             }
         }
     }
     let mut files = Files::new();
     visit(root, "", &mut files);
     files
+}
+
+/// Capture directories and permissions too, including private siblings outside the output root.
+fn disk_tree(root: &Path) -> BTreeMap<PathBuf, (fs::Permissions, Option<Vec<u8>>)> {
+    let mut entries = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = fs::symlink_metadata(&path).expect("inspect project path");
+        let bytes = if metadata.is_dir() {
+            pending.extend(
+                fs::read_dir(&path)
+                    .expect("list project directory")
+                    .map(|entry| entry.expect("project entry").path()),
+            );
+            None
+        } else {
+            assert!(metadata.is_file(), "{path:?} should be a regular file");
+            Some(read_bytes(&path))
+        };
+        let relative = path.strip_prefix(root).expect("path within site");
+        entries.insert(relative.to_path_buf(), (metadata.permissions(), bytes));
+    }
+    entries
 }
 
 /// Compare whole trees by bytes and name the differences, because the trees hold whole pages.
@@ -187,6 +222,13 @@ fn check(root: &Path) -> Result<(), String> {
     );
     result.expect("the check should present its report")
 }
+
+const HTML_MODES: [(&[Flag], &str); 4] = [
+    (&[], "_dev"),
+    (&[Flag::Release], "_release"),
+    (&[Flag::HtmlWasm], "_dev"),
+    (&[Flag::Release, Flag::HtmlWasm], "_release"),
+];
 
 const ENTRY: &str = "blog/@entry.moth";
 const HELLO_PAGE: &str = "blog/hello/index.html";
@@ -273,17 +315,13 @@ fn the_static_blog_publishes_only_its_pages_feed_and_live_image() {
     let companions = ["", "blog/", "notes/"]
         .map(|entry| [format!("{entry}page.js"), format!("{entry}page.wasm")])
         .concat();
-    for (flags, folder, extra) in [
-        (vec![], "_dev", &[][..]),
-        (vec![Flag::Release], "_release", &[][..]),
-        (vec![Flag::HtmlWasm], "_dev", &companions[..]),
-        (
-            vec![Flag::Release, Flag::HtmlWasm],
-            "_release",
-            &companions[..],
-        ),
-    ] {
-        let outputs = site.first_build(&flags, folder);
+    for (flags, folder) in HTML_MODES {
+        let extra = if flags.contains(&Flag::HtmlWasm) {
+            companions.as_slice()
+        } else {
+            &[]
+        };
+        let outputs = site.first_build(flags, folder);
         let mut expected: Vec<&str> = common
             .into_iter()
             .chain(extra.iter().map(String::as_str))
@@ -542,4 +580,219 @@ fn case_only_directory_renames_update_output_spelling_and_preserve_unmanaged_fil
         Some(&b"keep-note"[..])
     );
     assert_same(&unchanged, &after);
+}
+
+const NEWS_ENTRY: &str = "@entry.moth";
+const NEWS_PARENT: &str = "index.html";
+const NEWS_SOURCE: &str = "@builder/web/site Route\n\n[:<a href=\"[@::news.html]\">News</a>]\n";
+
+#[derive(Clone, Copy, Debug)]
+enum NewsRoute {
+    File,
+    Page,
+}
+
+impl NewsRoute {
+    fn other(self) -> Self {
+        match self {
+            Self::File => Self::Page,
+            Self::Page => Self::File,
+        }
+    }
+
+    fn declaration(self) -> &'static str {
+        match self {
+            Self::File => {
+                "[in routes: [Route::File(path = \"news.html\", content = \"News file\")]]\n"
+            }
+            Self::Page => {
+                "[in routes: [Route::Page(path = \"news.html\", body = \"News page\")]]\n"
+            }
+        }
+    }
+
+    fn artifact(self) -> &'static str {
+        match self {
+            Self::File => "news.html",
+            Self::Page => "news.html/index.html",
+        }
+    }
+
+    #[track_caller]
+    fn assert_link(self, html: &str) {
+        let link = match self {
+            Self::File => r#"<a href="/news.html">News</a>"#,
+            Self::Page => r#"<a href="/news.html/">News</a>"#,
+        };
+        assert!(html.contains(link), "expected {link} in:\n{html}");
+        assert_eq!(html.matches("href=\"/news.html").count(), 1);
+    }
+
+    #[track_caller]
+    fn assert_child(self, bytes: &[u8]) {
+        match self {
+            Self::File => assert_eq!(bytes, b"News file"),
+            Self::Page => {
+                let html = std::str::from_utf8(bytes).expect("child page HTML");
+                assert_eq!(html.matches("News page").count(), 1, "{html}");
+            }
+        }
+    }
+
+    #[track_caller]
+    fn assert_published(self, files: &Files, flags: &[Flag]) {
+        let mut expected = vec![BUILD_MANIFEST_FILENAME, NEWS_PARENT, self.artifact()];
+        if flags.contains(&Flag::HtmlWasm) {
+            // Wasm companions belong to the authored parent, not the generated child.
+            expected.extend(["page.js", "page.wasm"]);
+        }
+        assert_eq!(
+            files.keys().map(String::as_str).collect::<Vec<_>>(),
+            expected
+        );
+        let manifest = text(files, BUILD_MANIFEST_FILENAME);
+        let managed: Vec<_> = manifest
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        assert_eq!(managed.as_slice(), &expected[1..], "{manifest}");
+        self.assert_link(text(files, NEWS_PARENT));
+        self.assert_child(&files[self.artifact()]);
+    }
+}
+
+fn news_site(route: NewsRoute) -> Site {
+    Site::new(&[
+        ("@config.moth", "[in project_name:journal]\n"),
+        (NEWS_ENTRY, &format!("{NEWS_SOURCE}{}", route.declaration())),
+    ])
+}
+
+#[test]
+fn file_and_page_replace_each_other_directly_in_every_html_mode() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    for (flags, folder) in HTML_MODES {
+        for before in [NewsRoute::File, NewsRoute::Page] {
+            let after = before.other();
+            let transition = format!("{before:?} to {after:?} in {folder} with {flags:?}");
+            let mut site = news_site(before);
+            let root = site.root.path();
+            let output = root.join(folder);
+            build(root, flags).unwrap_or_else(|report| panic!("seed {transition}: {report}"));
+            before.assert_published(&read_files(&output), flags);
+
+            site.edit(NEWS_ENTRY, before.declaration(), after.declaration());
+            let root = site.root.path();
+            let fresh = disk_tree(site.fresh_site(flags).path());
+            for attempt in ["direct", "repeat"] {
+                let previous = disk_tree(root);
+                check(root).unwrap_or_else(|report| panic!("check {transition}: {report}"));
+                assert_eq!(disk_tree(root), previous, "check mutated {transition}");
+
+                build(root, flags)
+                    .unwrap_or_else(|report| panic!("{attempt} build, {transition}: {report}"));
+                let published = read_files(&output);
+                after.assert_published(&published, flags);
+                assert_eq!(disk_tree(root), fresh, "{attempt} build, {transition}");
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_child_or_manifest_install_restores_the_previous_route_shape() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const INJECTED: &str = "injected route shape publication failure";
+    const NEIGHBOUR: &str = "notes.txt";
+
+    for (flags, folder) in HTML_MODES {
+        for before in [NewsRoute::File, NewsRoute::Page] {
+            let after = before.other();
+            for destination in [after.artifact(), BUILD_MANIFEST_FILENAME] {
+                let mut site = news_site(before);
+                build(site.root.path(), flags).expect("publish the previous shape");
+                before.assert_published(&read_files(&site.root.path().join(folder)), flags);
+                let root = site
+                    .root
+                    .path()
+                    .canonicalize()
+                    .expect("canonical site root");
+                let output = root.join(folder);
+                write_file(&output, NEIGHBOUR, b"unmanaged neighbour");
+
+                site.edit(NEWS_ENTRY, before.declaration(), after.declaration());
+                let previous = disk_tree(&root);
+                let target = output.join(destination);
+                let report = observe(
+                    move |step, path| {
+                        if step != Step::Install || path != target {
+                            return Ok(());
+                        }
+
+                        assert_path_missing(path);
+                        if destination == BUILD_MANIFEST_FILENAME {
+                            after.assert_child(&read_bytes(&output.join(after.artifact())));
+                            after.assert_link(&read_utf8(&output.join(NEWS_PARENT)));
+                        }
+                        Err(io::Error::other(INJECTED))
+                    },
+                    || build(&root, flags),
+                )
+                .expect_err("the selected install should fail");
+                assert!(report.contains(INJECTED), "{destination}: {report}");
+                assert!(
+                    report.contains("Previous output state restored."),
+                    "{report}"
+                );
+                assert_eq!(disk_tree(&root), previous, "{before:?} at {destination}");
+
+                build(&root, flags).expect("retry the direct edit without cleanup");
+                let fresh = site.fresh_site(flags);
+                write_file(
+                    &fresh.path().join(folder),
+                    NEIGHBOUR,
+                    b"unmanaged neighbour",
+                );
+                assert_eq!(disk_tree(&root), disk_tree(fresh.path()));
+            }
+        }
+    }
+}
+
+#[test]
+fn competing_claims_and_unmanaged_descendants_leave_the_previous_route_untouched() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let mut site = news_site(NewsRoute::Page);
+    let original = site.rebuild();
+    NewsRoute::Page.assert_published(&original, &[]);
+
+    // A stale previous shape can be replaced, but two current claims still conflict.
+    site.write(
+        NEWS_ENTRY,
+        &format!(
+            "{NEWS_SOURCE}{}{}",
+            NewsRoute::Page.declaration(),
+            NewsRoute::File.declaration()
+        ),
+    );
+    let previous = disk_tree(site.root.path());
+    site.expect_failure(&["MOTH-CONFIG-0001", "news.html"]);
+    assert_eq!(disk_tree(site.root.path()), previous);
+
+    site.edit(NEWS_ENTRY, NewsRoute::Page.declaration(), "");
+    let root = site.root.path();
+    let neighbour = "_dev/news.html/notes.txt";
+    write_file(root, neighbour, b"unmanaged descendant");
+    let previous = disk_tree(root);
+    check(root).expect("a check does not inspect the on-disk blocker");
+    assert_eq!(disk_tree(root), previous);
+    let report = build(root, &[]).expect_err("the old directory contains an unmanaged file");
+    assert!(
+        report.contains("notes.txt") && report.contains("not exclusively removable"),
+        "{report}"
+    );
+    assert_eq!(disk_tree(root), previous);
+
+    fs::remove_file(root.join(neighbour)).expect("remove only the unmanaged blocker");
+    NewsRoute::File.assert_published(&site.rebuild(), &[]);
 }

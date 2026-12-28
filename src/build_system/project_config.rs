@@ -402,6 +402,14 @@ fn compile_config_file(
             format!("Failed to canonicalize selected project directory: {error}"),
         ))
     })?;
+    if crate::build_system::output::is_publication_path(&canonical_config_path) {
+        return Err(PreparedFailure::from(InfrastructureFailure::filesystem(
+            CompilerStage::ProjectBuildAssembly,
+            config_path,
+            "@config.moth cannot select a private output recovery file",
+        ))
+        .into());
+    }
     if !canonical_config_path.starts_with(&canonical_project_root) {
         return Err(PreparedFailure::from(InfrastructureFailure::filesystem(
             CompilerStage::ProjectBuildAssembly,

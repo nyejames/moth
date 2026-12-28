@@ -821,6 +821,115 @@ fn write_project_outputs_writes_all_supported_artifacts_and_skips_not_built() {
 }
 
 #[test]
+fn publication_stages_only_selected_bytes_and_keeps_unchanged_files_in_place() {
+    use crate::build_system::output::probe::{Step, observe};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const FILES: usize = 32;
+    const BYTES: usize = 4096;
+    let site = |changed: usize| {
+        html_project(
+            (0..FILES)
+                .map(|index| {
+                    let byte = if index < changed { b'b' } else { b'a' };
+                    OutputFile::new(
+                        format!("{index}.bin").into(),
+                        FileKind::Bytes(vec![byte; BYTES]),
+                    )
+                })
+                .collect(),
+            Vec::new(),
+        )
+    };
+    for always in [false, true] {
+        for changed in [0, 1, FILES] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("_dev");
+            let project = Some(temp.path().to_owned());
+            let options = if always {
+                always_write_options(root.clone(), project)
+            } else {
+                skip_unchanged_options(root.clone(), project)
+            };
+            successful_compilation_value(write_project_outputs(&site(0), &options));
+            let manifest = root.join(BUILD_MANIFEST_FILENAME);
+            let record = fs::read(&manifest).unwrap();
+            #[cfg(unix)]
+            let inode = |path: &Path| {
+                use std::os::unix::fs::MetadataExt;
+                fs::metadata(path).unwrap().ino()
+            };
+            #[cfg(unix)]
+            let prior = (inode(&manifest), inode(&root.join("31.bin")));
+
+            let mut batch = site(changed);
+            let mut strings = StringTable::default();
+            let events = Rc::new(RefCell::new(Vec::with_capacity((FILES + 1) * 3 + 2)));
+            let log = Rc::clone(&events);
+            observe(
+                move |step, path| {
+                    log.borrow_mut()
+                        .push((step, path.ends_with(BUILD_MANIFEST_FILENAME)));
+                    Ok(())
+                },
+                || write_project_outputs_with_table(&mut batch, &options, &mut strings).unwrap(),
+            );
+            let steps = events.borrow();
+            let count = |kind| steps.iter().filter(|&&(step, _)| step == kind).count();
+            let selected = if always { FILES + 1 } else { changed };
+            // Old and new files in this fixture have equal lengths. Each install
+            // frees a private slot before the next original is held.
+            let (mut staged, mut retained, mut private, mut peak) = (0, 0, 0, 0);
+            for &(step, is_manifest) in steps.iter() {
+                let size = if is_manifest { record.len() } else { BYTES };
+                match step {
+                    Step::Stage(bytes) => {
+                        staged += bytes;
+                        private += bytes;
+                    }
+                    Step::Hold => {
+                        retained += size;
+                        private += size;
+                    }
+                    Step::Install => private -= size,
+                    _ => {}
+                }
+                peak = peak.max(private);
+            }
+            assert_eq!(
+                staged,
+                if always {
+                    FILES * BYTES + record.len()
+                } else {
+                    changed * BYTES
+                }
+            );
+            assert_eq!(staged, retained);
+            assert_eq!(peak, if selected == 0 { 0 } else { staged + BYTES });
+            assert_eq!(count(Step::Hold), selected);
+            assert_eq!(count(Step::Install), selected);
+            assert_eq!(count(Step::Private), usize::from(selected != 0));
+            assert_eq!(fs::read(&manifest).unwrap(), record);
+            #[cfg(unix)]
+            if !always {
+                assert_eq!(inode(&manifest), prior.0);
+                if changed < FILES {
+                    assert_eq!(inode(&root.join("31.bin")), prior.1);
+                }
+            }
+            for index in 0..FILES {
+                let byte = if index < changed { b'b' } else { b'a' };
+                assert_eq!(
+                    fs::read(root.join(format!("{index}.bin"))).unwrap(),
+                    [byte; BYTES]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn write_project_outputs_accepts_an_empty_project() {
     let _temp = tempfile::tempdir().expect("should create temp dir");
     let root = _temp.path().to_path_buf();

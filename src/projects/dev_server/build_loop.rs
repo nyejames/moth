@@ -8,7 +8,7 @@ use crate::build_system::build::{self, BuildResult, BuilderSelection, FileKind};
 use crate::build_system::create_project_modules::resource_inputs::FileLookupRecorder;
 use crate::build_system::output::{
     OutputPlan, OutputWriteSummary, SingleFileOutputPlan, WriteMode, WriteOptions,
-    write_project_outputs,
+    is_publication_path, write_project_outputs,
 };
 use crate::build_system::path_validation::check_if_valid_path;
 use crate::command_timing_scope;
@@ -840,13 +840,22 @@ fn dev_server_project_root(entry_file: &Path) -> PathBuf {
 /// Capture one immutable generation of output bytes for HTTP serving.
 ///
 /// Entries are published under output-relative keys only when they resolve inside `output_root`.
-/// Symlinks whose target leaves the root are omitted, while contained symlinks stay served.
+/// Private publication paths are never served, even if a later build serves an enclosing root.
 pub(crate) fn capture_served_artifacts(
     output_root: &Path,
 ) -> Result<ServedArtifactSnapshot, InfrastructureFailure> {
+    #[cfg(test)]
+    {
+        use crate::build_system::output::probe::{Step, before};
+        before(Step::Capture, output_root)
+            .map_err(|error| artifact_snapshot_failure(output_root, error.to_string()))?;
+    }
     let root = output_root
         .canonicalize()
         .map_err(|error| artifact_snapshot_failure(output_root, error.to_string()))?;
+    if is_publication_path(output_root) || is_publication_path(&root) {
+        return Ok(Arc::new(HashMap::new()));
+    }
     let mut directories = vec![(root.clone(), PathBuf::new(), HashSet::new())];
     let mut artifacts = HashMap::new();
 
@@ -856,7 +865,7 @@ pub(crate) fn capture_served_artifacts(
             .map_err(|error| artifact_snapshot_failure(&directory, error.to_string()))?;
         // A directory symlink can point outside the output root. Traversing it would publish
         // foreign bytes under output-relative keys the server can resolve, so omit the subtree.
-        if !canonical_directory.starts_with(&root) {
+        if !canonical_directory.starts_with(&root) || is_publication_path(&canonical_directory) {
             continue;
         }
 
@@ -870,8 +879,12 @@ pub(crate) fn capture_served_artifacts(
         for entry in entries {
             let entry =
                 entry.map_err(|error| artifact_snapshot_failure(&directory, error.to_string()))?;
+            let name = entry.file_name();
+            if is_publication_path(Path::new(&name)) {
+                continue;
+            }
             let path = entry.path();
-            let relative_path = relative_directory.join(entry.file_name());
+            let relative_path = relative_directory.join(name);
             let file_type = entry
                 .file_type()
                 .map_err(|error| artifact_snapshot_failure(&path, error.to_string()))?;
@@ -891,7 +904,7 @@ pub(crate) fn capture_served_artifacts(
                         return Err(artifact_snapshot_failure(&path, error.to_string()));
                     }
                 };
-                if !canonical_target.starts_with(&root) {
+                if !canonical_target.starts_with(&root) || is_publication_path(&canonical_target) {
                     continue;
                 }
                 let target_metadata = match fs::metadata(&canonical_target) {

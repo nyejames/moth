@@ -1,3 +1,4 @@
+use super::Publication;
 use crate::build_system::output::WriteMode;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::fs;
@@ -26,9 +27,9 @@ fn parent_creation_failure_names_the_parent_in_portable_text() {
     fs::create_dir_all(&project).expect("should create project directory");
     let blocked_parent = project.join("out");
     fs::write(&blocked_parent, "not a directory").expect("should block parent creation");
-    let destination = blocked_parent.join("page.js");
-
-    let failure = super::write_bytes_output(&destination, b"page", WriteMode::AlwaysWrite)
+    let mut publication = Publication::new(&project).expect("available root");
+    let failure = publication
+        .create_directory(&blocked_parent)
         .expect_err("a regular file parent must block directory creation");
 
     assert_eq!(
@@ -48,10 +49,16 @@ fn parent_creation_failure_names_the_parent_in_portable_text() {
 fn file_write_failure_names_the_destination_in_portable_text() {
     let temp = tempfile::tempdir().expect("should create test directory");
     let destination = temp.path().join("project").join("out").join("page.js");
+    let mut publication = Publication::new(temp.path()).expect("available root");
+    let staged = publication
+        .stage(&destination, b"page", WriteMode::AlwaysWrite)
+        .expect("staging works before installation")
+        .expect("selected file");
     fs::create_dir_all(&destination).expect("should create directory destination");
-
-    let failure = super::write_bytes_output(&destination, b"page", WriteMode::AlwaysWrite)
+    let failure = publication
+        .install(&destination, staged)
         .expect_err("writing over a directory must fail");
+    let failure = publication.abort(failure);
 
     assert_eq!(
         failure.host_path.as_deref(),

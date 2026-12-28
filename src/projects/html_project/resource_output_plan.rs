@@ -246,6 +246,20 @@ impl HtmlResourceOutputPlan {
         site: Option<ResourceDiagnosticSite>,
         string_table: &mut DiagnosticStringBuilder,
     ) -> Result<(), PreparedFailure> {
+        // Unlike the fixed manifest and HTTP endpoints, private publication
+        // names form a family and may occur at any depth.
+        if crate::build_system::output::is_publication_path(output_path) {
+            return Err(capture_html_diagnostic(
+                output_path_conflict_diagnostic(
+                    (output_path, &producer.describe(), site.as_ref()),
+                    (output_path, "private output publication", None),
+                    string_table,
+                ),
+                string_table.strings(),
+                None,
+                || None,
+            ));
+        }
         let conflict = self
             .claim_by_output
             .get(&identity)

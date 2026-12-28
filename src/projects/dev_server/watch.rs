@@ -10,11 +10,13 @@
 //! build when it finishes, then judges the changes it deferred meanwhile.
 
 use crate::build_system::create_project_modules::resource_inputs::FileLookup;
+use crate::build_system::output::is_publication_path;
 use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::build_system::path_validation::exact_entry_exists;
 use crate::compiler_frontend::paths::path_normalization::directory_name_is_hidden;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use crate::projects::settings::{CONFIG_FILE_NAME, Config};
+use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use saying::say;
 use std::collections::{HashMap, HashSet};
@@ -33,6 +35,8 @@ const WATCH_DEBOUNCE_WINDOW: Duration = Duration::from_millis(50);
 #[derive(Debug, Clone, Default)]
 pub struct WatchScope {
     pub output_dir: PathBuf,
+    /// Start of the directory chain publication may create, captured before it writes.
+    pub(super) first_missing_output_ancestor: Option<PathBuf>,
     pub targets: Vec<WatchTarget>,
     pub(super) config_entry: Option<PathBuf>,
     pub(super) package_libraries: Vec<ValidatedPackageLibrary>,
@@ -44,8 +48,11 @@ pub struct WatchScope {
 
 impl WatchScope {
     pub fn derive(entry_target: &Path, config: Option<&Config>, output_dir: &Path) -> Self {
+        let output_dir =
+            canonicalize_missing_watch_path(output_dir).unwrap_or_else(|| output_dir.to_path_buf());
         let mut scope = Self {
-            output_dir: canonical_if_exists(output_dir),
+            first_missing_output_ancestor: first_missing_output_ancestor(&output_dir),
+            output_dir,
             targets: Vec::new(),
             config_entry: None,
             provisional: config.is_none(),
@@ -80,18 +87,32 @@ impl WatchScope {
 
     #[cfg(test)]
     pub(super) fn watches_path(&self, path: &Path) -> bool {
-        self.observes(path, self.config_fingerprint().ok().flatten().as_ref())
+        self.observes(
+            path,
+            self.config_fingerprint().ok().flatten().as_ref(),
+            ChangedEntry::read(path),
+        )
     }
 
-    fn observes(&self, path: &Path, config: Option<&ConfigFingerprint>) -> bool {
-        match self.path_interest(path, config) {
-            PathInterest::Always => true,
+    fn observes(
+        &self,
+        path: &Path,
+        config: Option<&ConfigFingerprint>,
+        entry: ChangedEntry,
+    ) -> bool {
+        match self.path_interest(path, config, entry) {
+            PathInterest::Always => self.observes_directory_change(path, entry),
             PathInterest::IfLookedUp => self.lookups.reach(path),
             PathInterest::Never => false,
         }
     }
 
-    fn path_interest(&self, path: &Path, config: Option<&ConfigFingerprint>) -> PathInterest {
+    fn path_interest(
+        &self,
+        path: &Path,
+        config: Option<&ConfigFingerprint>,
+        entry: ChangedEntry,
+    ) -> PathInterest {
         let is_config_target = config
             .and_then(|config| config.target.as_ref())
             .is_some_and(|(target, _)| path == target);
@@ -103,13 +124,26 @@ impl WatchScope {
         }
 
         let canonical = self.resolve_watch_path(path);
-        let is_directory = path.is_dir();
+        let private_target = canonical.as_deref().is_some_and(is_publication_path);
+        if private_target
+            && (entry != ChangedEntry::Link
+                || path
+                    .parent()
+                    .and_then(|parent| self.resolve_watch_path(parent))
+                    .is_some_and(|parent| is_publication_path(&parent)))
+        {
+            return PathInterest::Never;
+        }
+        let is_directory = matches!(entry, ChangedEntry::Directory | ChangedEntry::DirectoryEdit)
+            || self.is_pending_output_directory(path, entry)
+            || (entry == ChangedEntry::Link && !private_target && path.is_dir());
         let mut interest = PathInterest::Never;
         for target in &self.targets {
             if !target.contains(path, is_directory) {
                 continue;
             }
-            if !is_editor_temporary(path)
+            if !private_target
+                && !is_editor_temporary(path)
                 && canonical.as_deref().is_none_or(|canonical| {
                     canonical == path
                         || (!self.excludes_package_path(canonical, true)
@@ -123,16 +157,31 @@ impl WatchScope {
         interest
     }
 
-    /// The physical path behind an entry. A missing target only matters to a library exclusion.
+    fn is_pending_output_directory(&self, path: &Path, entry: ChangedEntry) -> bool {
+        matches!(entry, ChangedEntry::Directory | ChangedEntry::Missing)
+            && self.is_missing_output_ancestor(path)
+    }
+
+    fn observes_directory_change(&self, path: &Path, entry: ChangedEntry) -> bool {
+        // Publication can create and roll back an empty ancestor during a build. Only a
+        // surviving directory changes the visible namespace, unless the build looked it up.
+        !self.is_pending_output_directory(path, entry) || path.is_dir() || self.lookups.reach(path)
+    }
+
+    fn is_missing_output_ancestor(&self, path: &Path) -> bool {
+        self.first_missing_output_ancestor
+            .as_deref()
+            .is_some_and(|first| path.starts_with(first))
+            && path != self.output_dir.as_path()
+            && self.output_dir.starts_with(path)
+    }
+
+    /// Resolve missing targets only for library and publication exclusions.
     fn resolve_watch_path(&self, path: &Path) -> Option<PathBuf> {
         match path.canonicalize() {
             Ok(canonical) => Some(canonical),
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    && !self.package_libraries.is_empty() =>
-            {
-                canonicalize_missing_watch_path(path)
-            }
+            Err(error) if missing_watch_path(&error) => canonicalize_missing_watch_path(path)
+                .filter(|target| !self.package_libraries.is_empty() || is_publication_path(target)),
             Err(_) => None,
         }
     }
@@ -161,7 +210,11 @@ impl WatchScope {
     /// Observe the config independently of the ordinary tree. Directory moves and intermediate
     /// symlink edits can change its resolved identity without directly touching either file.
     pub(super) fn config_fingerprint(&self) -> io::Result<Option<ConfigFingerprint>> {
-        let Some(entry) = self.config_entry.as_deref() else {
+        let Some(entry) = self
+            .config_entry
+            .as_deref()
+            .filter(|path| !is_publication_path(path))
+        else {
             return Ok(None);
         };
         let metadata = match entry.symlink_metadata() {
@@ -172,19 +225,20 @@ impl WatchScope {
         if metadata.is_dir() {
             return Ok(None);
         }
-        let authored = fingerprint_from_modified(metadata.modified(), metadata.len(), entry)?;
         let target = if metadata.is_symlink()
             && entry.parent().is_some_and(|parent| {
                 exact_entry_exists(parent, CONFIG_FILE_NAME.as_ref()).unwrap_or(false)
             }) {
-            entry
-                .canonicalize()
-                .ok()
-                .filter(|target| entry.parent().is_some_and(|root| target.starts_with(root)))
+            self.resolve_watch_path(entry)
         } else {
             None
         };
+        // An authored config link can be repaired even when its target
+        // is private and therefore never read by bootstrap.
+        let authored = fingerprint_from_modified(metadata.modified(), metadata.len(), entry)?;
         let target = if let Some(target) = target
+            && !is_publication_path(&target)
+            && entry.parent().is_some_and(|root| target.starts_with(root))
             && let Ok(metadata) = target.metadata()
             && metadata.is_file()
         {
@@ -314,6 +368,19 @@ impl WatchScope {
     }
 }
 
+fn first_missing_output_ancestor(output_dir: &Path) -> Option<PathBuf> {
+    // A file, link or inaccessible entry here is not a directory publication can create.
+    output_dir
+        .parent()?
+        .ancestors()
+        .take_while(|path| {
+            path.symlink_metadata()
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+        .last()
+        .map(Path::to_path_buf)
+}
+
 /// Learn names already present when notify starts; a removal may be the first event received.
 fn stored_library_spelling(root: &Path, fixed: &Path) -> Option<PathBuf> {
     let mut stored = root.to_path_buf();
@@ -422,6 +489,28 @@ enum PathInterest {
     Never,
 }
 
+/// Entry evidence travels with a deferred notification because the path may be gone at adoption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ChangedEntry {
+    Directory,
+    /// A directory moved into the tree (possibly with contents) or access repaired.
+    DirectoryEdit,
+    File,
+    Link,
+    Missing,
+}
+
+impl ChangedEntry {
+    fn read(path: &Path) -> Self {
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_dir() => Self::Directory,
+            Ok(metadata) if metadata.is_symlink() => Self::Link,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Missing,
+            _ => Self::File,
+        }
+    }
+}
+
 /// The file names one build looked up, under each spelling a filesystem event can report.
 #[derive(Debug, Clone, Default)]
 pub(super) struct WatchedLookups {
@@ -518,8 +607,15 @@ fn path_enters_hidden_directory(path: &Path, watch_root: &Path, is_directory: bo
 
 const MAX_SYMLINK_FOLLOWS: usize = 40;
 
+fn missing_watch_path(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
 /// A removal can leave a dangling alias as the deepest existing ancestor. Retain the alias
-/// target and the missing suffix so notify filtering still sees the library boundary.
+/// target and the missing suffix so the watch filter can still see excluded ancestry.
 fn canonicalize_missing_watch_path(path: &Path) -> Option<PathBuf> {
     let mut resolved_alias = None;
     'resolve: for _ in 0..=MAX_SYMLINK_FOLLOWS {
@@ -528,7 +624,7 @@ fn canonicalize_missing_watch_path(path: &Path) -> Option<PathBuf> {
             match ancestor.canonicalize() {
                 Ok(canonical) if ancestor == path => return Some(canonical),
                 Ok(canonical) => return Some(canonical.join(path.strip_prefix(ancestor).ok()?)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if missing_watch_path(&error) => {}
                 Err(_) => return None,
             }
 
@@ -548,7 +644,7 @@ fn canonicalize_missing_watch_path(path: &Path) -> Option<PathBuf> {
                     continue 'resolve;
                 }
                 Ok(_) => return None,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if missing_watch_path(&error) => {}
                 Err(_) => return None,
             }
         }
@@ -571,12 +667,14 @@ pub(super) struct ConfigFingerprint {
 
 /// Every entry one scan saw, by its own name.
 ///
-/// Directories count because a pattern can depend on one that holds no files. Links count even
-/// when they lead nowhere, because a pattern reports them.
+/// Directories count because a pattern can depend on one that holds no files. Keep them even
+/// if their ordinary notifications will be filtered out. Links count even when they lead nowhere.
 #[derive(Default)]
 pub struct WatchSnapshot {
     config: Option<ConfigFingerprint>,
     entries: HashMap<PathBuf, WatchedEntry>,
+    #[cfg(windows)]
+    output_policies: HashMap<PathBuf, OutputDirectoryPolicy>,
 }
 
 struct WatchedEntry {
@@ -592,6 +690,16 @@ enum EntryState {
         fingerprint: FileFingerprint,
         target: Option<PathBuf>,
     },
+}
+
+impl EntryState {
+    fn kind(&self) -> ChangedEntry {
+        match self {
+            Self::Directory => ChangedEntry::Directory,
+            Self::File(_) => ChangedEntry::File,
+            Self::Link { .. } => ChangedEntry::Link,
+        }
+    }
 }
 
 impl WatchSnapshot {
@@ -617,55 +725,132 @@ impl WatchSnapshot {
 
 /// Every path that was added, removed or changed between two scans.
 ///
-/// An entry that ordinary watching covered in either scan keeps that interest.
+/// An entry that ordinary watching covered in either scan keeps that interest. Replacing a file
+/// or link with a directory is still a file or link change, not just a directory creation.
 fn changed_entries<'a>(
     previous: &'a WatchSnapshot,
     current: &'a WatchSnapshot,
-) -> impl Iterator<Item = (&'a Path, PathInterest)> {
+) -> impl Iterator<Item = (&'a Path, PathInterest, ChangedEntry)> {
     let added_or_changed = current.entries.iter().filter_map(|(path, entry)| {
-        let interest = match previous.entries.get(path) {
-            Some(known) if known.state == entry.state => return None,
-            Some(known) if known.interest == PathInterest::Always => PathInterest::Always,
-            _ => entry.interest,
+        let known = previous.entries.get(path);
+        if known.is_some_and(|known| known.state == entry.state) {
+            return None;
+        }
+        let interest = if known.is_some_and(|known| known.interest == PathInterest::Always) {
+            PathInterest::Always
+        } else {
+            entry.interest
         };
-        Some((path.as_path(), interest))
+        let mut kind = entry.state.kind();
+        if kind == ChangedEntry::Directory
+            && let Some(known) = known
+        {
+            kind = match known.state.kind() {
+                ChangedEntry::Directory => ChangedEntry::DirectoryEdit,
+                previous => previous,
+            };
+        }
+        Some((path.as_path(), interest, kind))
     });
     let removed = previous
         .entries
         .iter()
         .filter(|(path, _)| !current.entries.contains_key(*path))
-        .map(|(path, entry)| (path.as_path(), entry.interest));
+        .map(|(path, entry)| (path.as_path(), entry.interest, entry.state.kind()));
     added_or_changed.chain(removed)
 }
 
 #[cfg(test)]
 pub(super) fn detect_changes(previous: &WatchSnapshot, current: &WatchSnapshot) -> bool {
     previous.config != current.config
-        || changed_entries(previous, current).any(|(_, interest)| interest == PathInterest::Always)
+        || changed_entries(previous, current)
+            .any(|(_, interest, _)| interest == PathInterest::Always)
 }
 
 /// The current filter of a session, shared with its backend.
 struct WatchState {
     scope: Arc<WatchScope>,
+    /// Files and links seen at candidate ancestors, for backends with untyped removal events.
+    observed_output_blockers: HashSet<PathBuf>,
     /// Changes that only the finished build can judge. `None` while no build runs.
-    deferred: Option<HashSet<(PathBuf, PathInterest)>>,
+    deferred: Option<HashSet<(PathBuf, PathInterest, ChangedEntry)>>,
 }
 
 impl WatchState {
+    fn event_entry(&mut self, path: &Path, kind: EventKind) -> ChangedEntry {
+        // The current entry cannot tell us what an earlier removal took away.
+        let entry = match kind {
+            EventKind::Remove(RemoveKind::Folder) => ChangedEntry::Directory,
+            EventKind::Remove(RemoveKind::File | RemoveKind::Other) => ChangedEntry::File,
+            EventKind::Remove(RemoveKind::Any)
+            | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => ChangedEntry::Missing,
+            _ => match ChangedEntry::read(path) {
+                ChangedEntry::Missing => match kind {
+                    EventKind::Create(CreateKind::Folder) => ChangedEntry::Directory,
+                    EventKind::Create(CreateKind::File | CreateKind::Other) => ChangedEntry::File,
+                    _ => ChangedEntry::Missing,
+                },
+                entry => entry,
+            },
+        };
+        if !self.scope.is_missing_output_ancestor(path) {
+            return entry;
+        }
+        match entry {
+            ChangedEntry::Missing if self.observed_output_blockers.remove(path) => {
+                return ChangedEntry::File;
+            }
+            ChangedEntry::Directory => {
+                if self.observed_output_blockers.remove(path) {
+                    return ChangedEntry::File;
+                }
+                if matches!(
+                    kind,
+                    EventKind::Modify(
+                        ModifyKind::Name(RenameMode::To | RenameMode::Both | RenameMode::Any)
+                            | ModifyKind::Metadata(
+                                notify::event::MetadataKind::Permissions
+                                    | notify::event::MetadataKind::Any
+                            )
+                    )
+                ) {
+                    return ChangedEntry::DirectoryEdit;
+                }
+            }
+            ChangedEntry::File | ChangedEntry::Link => {
+                if kind.is_remove() {
+                    self.observed_output_blockers.remove(path);
+                } else {
+                    self.observed_output_blockers.insert(path.to_path_buf());
+                }
+            }
+            ChangedEntry::Missing | ChangedEntry::DirectoryEdit => {}
+        }
+        entry
+    }
+
     /// Whether a change wakes the session now.
     ///
     /// A running build can still look up an entry that ordinary watching leaves out. The first
     /// one can also learn that a path belongs to a package library.
-    fn admits(&mut self, path: &Path, interest: PathInterest) -> bool {
+    fn admits(&mut self, path: &Path, interest: PathInterest, entry: ChangedEntry) -> bool {
         let must_wait = match interest {
             PathInterest::Never => return false,
             PathInterest::IfLookedUp => !self.scope.lookups.reach(path),
-            PathInterest::Always => self.scope.provisional && self.deferred.is_some(),
+            PathInterest::Always => {
+                // The config read by this build can choose a new output chain.
+                self.deferred.is_some()
+                    && (self.scope.provisional
+                        || matches!(entry, ChangedEntry::Directory | ChangedEntry::Missing))
+            }
         };
-        if must_wait && let Some(deferred) = &mut self.deferred {
-            deferred.insert((path.to_path_buf(), interest));
+        if must_wait {
+            if let Some(deferred) = &mut self.deferred {
+                deferred.insert((path.to_path_buf(), interest, entry));
+            }
+            return false;
         }
-        !must_wait
+        self.scope.observes_directory_change(path, entry)
     }
 }
 
@@ -693,6 +878,11 @@ enum WatchBackend {
 impl WatchSession {
     pub fn start(scope: WatchScope, poll_interval: Duration) -> Self {
         Self::start_with_notify(scope, poll_interval, |scope, trigger, stop_signal| {
+            // A removed NTFS ancestor can be reported under an unrecoverable
+            // short alias. Scans use listed names, including during rollback.
+            if cfg!(windows) && scope.first_missing_output_ancestor.is_some() {
+                return None;
+            }
             match start_notify_backend(scope, trigger, stop_signal) {
                 Ok(watcher) => Some(watcher),
                 Err(error) => {
@@ -770,11 +960,20 @@ impl WatchSession {
             .as_ref()
             .is_none_or(|scope| state.scope.already_covers(scope));
         let restart_scope = match scope {
-            Some(mut scope) if is_covered || self.is_manual() => {
+            Some(mut scope)
+                if self.is_manual()
+                    || (is_covered
+                        && !(cfg!(windows)
+                            && scope.first_missing_output_ancestor.is_some()
+                            && matches!(self.backend, WatchBackend::Notify { .. }))) =>
+            {
                 // Names seen under the old scope still explain removals reported later.
                 scope.observed_library_spellings =
                     Arc::clone(&state.scope.observed_library_spellings);
                 scope.remember_present_library_spellings();
+                state
+                    .observed_output_blockers
+                    .retain(|path| scope.is_missing_output_ancestor(path));
                 state.scope = Arc::new(scope);
                 None
             }
@@ -783,11 +982,13 @@ impl WatchSession {
         let Some(scope) = restart_scope else {
             let config = state.scope.config_fingerprint().ok().flatten();
             return !is_covered
-                || deferred.iter().any(|(path, interest)| match interest {
-                    PathInterest::IfLookedUp => state.scope.lookups.reach(path),
-                    PathInterest::Always => state.scope.observes(path, config.as_ref()),
-                    PathInterest::Never => false,
-                });
+                || deferred
+                    .iter()
+                    .any(|(path, interest, entry)| match interest {
+                        PathInterest::IfLookedUp => state.scope.lookups.reach(path),
+                        PathInterest::Always => state.scope.observes(path, config.as_ref(), *entry),
+                        PathInterest::Never => false,
+                    });
         };
         drop(state);
         #[cfg(test)]
@@ -916,6 +1117,7 @@ impl WatchTrigger {
                 sender,
                 state: Arc::new(Mutex::new(WatchState {
                     scope: Arc::new(scope),
+                    observed_output_blockers: HashSet::new(),
                     deferred: None,
                 })),
             },
@@ -950,8 +1152,9 @@ impl WatchTrigger {
             changed = true;
         }
         for path in &event.paths {
-            let interest = scope.path_interest(path, config.as_ref());
-            changed |= state.admits(path, interest);
+            let entry = state.event_entry(path, event.kind);
+            let interest = scope.path_interest(path, config.as_ref(), entry);
+            changed |= state.admits(path, interest, entry);
         }
         drop(state);
         if changed {
@@ -971,11 +1174,22 @@ impl WatchTrigger {
             previous.narrow_to(&state.scope);
             current.narrow_to(&state.scope);
         }
-        *scope = Arc::clone(&state.scope);
         let mut changed = previous.config != current.config;
-        for (path, interest) in changed_entries(previous, &current) {
-            changed |= state.admits(path, interest);
+        #[cfg(windows)]
+        {
+            // Membership in a private or hidden output directory is not input. Compare
+            // policies only at directories present in both scans.
+            changed |= current.output_policies.iter().any(|(path, policy)| {
+                previous
+                    .output_policies
+                    .get(path)
+                    .is_some_and(|previous| previous != policy)
+            });
         }
+        for (path, interest, entry) in changed_entries(previous, &current) {
+            changed |= state.admits(path, interest, entry);
+        }
+        *scope = Arc::clone(&state.scope);
         drop(state);
         *previous = current;
         if changed {
@@ -993,16 +1207,21 @@ fn start_notify_backend(
     let callback_stop_signal = stop_signal;
     let mut config = scope.config_fingerprint().ok().flatten();
 
-    let mut watcher = notify::recommended_watcher(move |event_result: notify::Result<Event>| {
-        if callback_stop_signal.load(Ordering::Relaxed) {
-            return;
-        }
+    // Match polling's physical traversal. Following directory links can
+    // report private-target events under a looked-up authored link name.
+    let mut watcher = RecommendedWatcher::new(
+        move |event_result: notify::Result<Event>| {
+            if callback_stop_signal.load(Ordering::Relaxed) {
+                return;
+            }
 
-        let Ok(event) = event_result else {
-            return;
-        };
-        trigger.dispatch_event(&event, &mut config);
-    })?;
+            let Ok(event) = event_result else {
+                return;
+            };
+            trigger.dispatch_event(&event, &mut config);
+        },
+        notify::Config::default().with_follow_symlinks(false),
+    )?;
 
     for target in &scope.targets {
         let recursive_mode = if target.recursive {
@@ -1094,7 +1313,9 @@ fn fingerprint_timestamp_error(path: &Path, error: io::Error) -> io::Error {
 pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
     let mut snapshot = WatchSnapshot {
         config: scope.config_fingerprint()?,
-        ..WatchSnapshot::default()
+        entries: HashMap::new(),
+        #[cfg(windows)]
+        output_policies: collect_output_directory_policies(scope),
     };
 
     for target in &scope.targets {
@@ -1109,6 +1330,85 @@ pub fn collect_fingerprints(scope: &WatchScope) -> io::Result<WatchSnapshot> {
     Ok(snapshot)
 }
 
+#[cfg(windows)]
+#[derive(PartialEq, Eq)]
+struct OutputDirectoryPolicy {
+    attributes: u32,
+    security: Result<Vec<u32>, u32>,
+}
+
+#[cfg(windows)]
+fn collect_output_directory_policies(
+    scope: &WatchScope,
+) -> HashMap<PathBuf, OutputDirectoryPolicy> {
+    use std::os::windows::fs::MetadataExt;
+
+    // Polling may replace short-name notifications on Windows. Query only the
+    // output chain, including hidden parents where publication checks inheritance.
+    scope
+        .output_dir
+        .ancestors()
+        .take_while(|path| {
+            scope
+                .targets
+                .iter()
+                .any(|target| path.starts_with(&target.watch_path))
+        })
+        .filter(|path| !is_publication_path(path))
+        .filter_map(|path| {
+            let metadata = path.symlink_metadata().ok().filter(fs::Metadata::is_dir)?;
+            let policy = OutputDirectoryPolicy {
+                attributes: metadata.file_attributes(),
+                security: directory_security(path),
+            };
+            Some((path.to_path_buf(), policy))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn directory_security(path: &Path) -> Result<Vec<u32>, u32> {
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError};
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetFileSecurityW,
+        OWNER_SECURITY_INFORMATION,
+    };
+
+    const SECURITY: u32 =
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut needed = 0;
+    // SAFETY: the path is NUL-terminated and the zero-length query returns the required size.
+    unsafe { GetFileSecurityW(name.as_ptr(), SECURITY, ptr::null_mut(), 0, &mut needed) };
+    // SAFETY: this reads the thread-local error from the size query.
+    let status = unsafe { GetLastError() };
+    if status != ERROR_INSUFFICIENT_BUFFER {
+        return Err(status);
+    }
+
+    // Windows writes a self-relative descriptor. A word buffer supplies its alignment and
+    // zero-initialises any trailing bytes included in the comparison.
+    let mut descriptor = vec![0_u32; (needed as usize).div_ceil(size_of::<u32>())];
+    // SAFETY: the live buffer is aligned and has at least the advertised byte length.
+    if unsafe {
+        GetFileSecurityW(
+            name.as_ptr(),
+            SECURITY,
+            descriptor.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    } == 0
+    {
+        // SAFETY: this reads the thread-local error from the descriptor query.
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(descriptor)
+}
+
 fn collect_exact_path_fingerprint(
     target_path: &Path,
     scope: &WatchScope,
@@ -1116,10 +1416,9 @@ fn collect_exact_path_fingerprint(
 ) -> io::Result<()> {
     if should_ignore_path(target_path, &scope.output_dir)
         || scope.excludes_package_path(target_path, false)
-        || (!scope.package_libraries.is_empty()
-            && target_path
-                .canonicalize()
-                .is_ok_and(|path| scope.excludes_package_path(&path, false)))
+        || scope.resolve_watch_path(target_path).is_some_and(|path| {
+            is_publication_path(&path) || scope.excludes_package_path(&path, false)
+        })
     {
         return Ok(());
     }
@@ -1208,21 +1507,29 @@ fn collect_directory_fingerprints(
             let fingerprint =
                 fingerprint_from_modified(metadata.modified(), metadata.len(), &path)?;
             let entry = if metadata.is_symlink() {
-                let is_directory = path.is_dir();
+                let canonical = scope.resolve_watch_path(&path);
+                let private_target = canonical.as_deref().is_some_and(is_publication_path);
+                let is_directory = !private_target && path.is_dir();
                 // The library check above trusts the listed spelling. A link can hide behind a
                 // different case.
                 if scope.excludes_package_path(&path, true) || target.hides(&path, is_directory) {
                     continue;
                 }
-                let leads_to_excluded_tree =
-                    scope.resolve_watch_path(&path).is_some_and(|canonical| {
-                        scope.excludes_package_path(&canonical, false)
-                            || target.hides(&canonical, is_directory)
+                let leads_to_excluded_tree = private_target
+                    || canonical.as_deref().is_some_and(|canonical| {
+                        scope.excludes_package_path(canonical, false)
+                            || target.hides(canonical, is_directory)
                     });
+                // Keep an authored link that a file lookup can reject or later repair. A
+                // private target's appearance or disappearance is not a change to the link.
                 WatchedEntry {
                     state: EntryState::Link {
                         fingerprint,
-                        target: path.canonicalize().ok(),
+                        target: if private_target {
+                            None
+                        } else {
+                            path.canonicalize().ok()
+                        },
                     },
                     interest: if leads_to_excluded_tree {
                         PathInterest::IfLookedUp
@@ -1264,6 +1571,7 @@ fn should_ignore_path(path: &Path, output_dir: &Path) -> bool {
 
 fn is_excluded_location(path: &Path, output_dir: &Path) -> bool {
     path.starts_with(output_dir)
+        || is_publication_path(path)
         || path
             .components()
             .any(|component| component.as_os_str() == OsStr::new(".git"))

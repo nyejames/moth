@@ -9,6 +9,8 @@ use crate::build_system::build::{
     BuildResult, BuilderSelection, FileKind, OutputFile, Project, build_project,
 };
 use crate::build_system::create_project_modules::resource_inputs::ResourceInputRegistry;
+use crate::build_system::output::manifest::BUILD_MANIFEST_FILENAME;
+use crate::build_system::output::probe::{Step, observe};
 use crate::build_system::output::{
     BuilderIdentity, CleanupPolicy, OutputOwner, OutputPlan, OutputWriteSummary,
     SingleFileOutputPlan, ValidatedOutputPlan, WriteMode, WriteOptions, write_project_outputs,
@@ -198,10 +200,10 @@ fn html_build_result_with_warning_capacity_failure() -> BuildResult {
 #[test]
 fn warning_capacity_failure_is_not_published_as_dev_success() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let _temp = tempfile::tempdir().expect("should create temporary project");
-    let root = _temp.path().to_path_buf();
+    let temp = tempfile::tempdir().expect("should create temporary project");
+    let root = temp.path();
     let output_dir = root.join("dev");
-    let state = Arc::new(DevServerState::new(output_dir));
+    let state = Arc::new(DevServerState::new(output_dir.clone()));
     let build_result = html_build_result_with_warning_capacity_failure();
     let executor = FakeExecutor::with_compilation_results(vec![Ok(
         successful_build_with_warnings(build_result),
@@ -211,6 +213,15 @@ fn warning_capacity_failure_is_not_published_as_dev_success() {
 
     assert!(!report.build_ok);
     assert!(report.success_messages.is_none());
+    assert_eq!(
+        fs::read(output_dir.join("index.html")).expect("committed page survives report failure"),
+        b"<html><body>Hello</body></html>"
+    );
+    assert!(
+        fs::read_to_string(output_dir.join(BUILD_MANIFEST_FILENAME))
+            .expect("committed manifest survives report failure")
+            .contains("index.html")
+    );
     let build_state = state
         .build_state
         .lock()
@@ -274,8 +285,6 @@ fn directory_build_result(project_root: &Path, output_folder: &str) -> BuildResu
     }
 }
 
-type FakeWriteCallback = Box<dyn Fn() -> Result<(), InfrastructureErrors> + Send>;
-
 enum FakeWorkerResponse {
     Build {
         value: Box<BuildResult>,
@@ -292,7 +301,6 @@ struct FakeExecutor {
     call_count: Arc<AtomicUsize>,
     worker_ids: Arc<Mutex<Vec<usize>>>,
     on_call: Option<Arc<dyn Fn(usize) + Send + Sync>>,
-    on_write: Arc<Mutex<Option<FakeWriteCallback>>>,
     build_config_inputs: BuildConfigInputSet,
 }
 
@@ -341,7 +349,6 @@ impl FakeExecutor {
             call_count: Arc::new(AtomicUsize::new(0)),
             worker_ids: Arc::new(Mutex::new(Vec::new())),
             on_call: None,
-            on_write: Arc::new(Mutex::new(None)),
             build_config_inputs: BuildConfigInputSet::new(),
         }
     }
@@ -361,13 +368,6 @@ impl FakeExecutor {
             on_call: Some(Arc::from(on_call)),
             ..Self::new(responses)
         }
-    }
-
-    fn set_on_write(&mut self, on_write: FakeWriteCallback) {
-        *self
-            .on_write
-            .lock()
-            .expect("fake writer callback lock should not be poisoned") = Some(on_write);
     }
 }
 
@@ -391,15 +391,9 @@ impl DevBuildExecutor for FakeExecutor {
             .lock()
             .expect("fake worker responses should not be poisoned")
             .remove(0);
-        let on_write = self
-            .on_write
-            .lock()
-            .expect("fake writer callback lock should not be poisoned")
-            .take();
         Box::new(FakeWorker {
             request,
             response: Some(response),
-            on_write,
         })
     }
 }
@@ -407,7 +401,6 @@ impl DevBuildExecutor for FakeExecutor {
 struct FakeWorker {
     request: DevBuildRequest,
     response: Option<FakeWorkerResponse>,
-    on_write: Option<FakeWriteCallback>,
 }
 
 impl DevBuildWorker for FakeWorker {
@@ -472,22 +465,16 @@ impl DevBuildWorker for FakeWorker {
                 owner: build_result.output_owner.clone(),
             })
         };
-        let summary = {
-            let mut diagnostic_strings =
-                DiagnosticStringBuilder::new(build_result.warning_accumulator.string_table_mut());
-            write_project_outputs(
-                &mut build_result.project,
-                &WriteOptions {
-                    output_plan,
-                    write_mode: self.request.write_mode,
-                },
-                &mut diagnostic_strings,
-            )?
-        };
-        if let Some(callback) = self.on_write.take() {
-            callback().map_err(|error| PreparedFailure::Infrastructure(Box::new(error)))?;
-        }
-        Ok(summary)
+        let mut diagnostic_strings =
+            DiagnosticStringBuilder::new(build_result.warning_accumulator.string_table_mut());
+        write_project_outputs(
+            &mut build_result.project,
+            &WriteOptions {
+                output_plan,
+                write_mode: self.request.write_mode,
+            },
+            &mut diagnostic_strings,
+        )
     }
 }
 
@@ -609,6 +596,131 @@ fn successful_build_snapshot_serves_only_contained_symlink_targets() {
         page.contains("Directory"),
         "the successful build page remains served"
     );
+}
+
+#[test]
+fn publication_staging_stays_private_when_the_served_root_moves_up() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create snapshot project");
+    let root = temp.path();
+    let public = root.join("_public");
+    let nested = public.join("site");
+    let staging_name = "_MoTh-PuBLISH-a1B2c3D4e5F6g7H8~";
+    let staging = public.join(staging_name);
+    fs::create_dir_all(&staging).expect("leave a staging directory beside the nested output");
+    fs::write(staging.join("backup.txt"), "previous private output").expect("write backup");
+    let ordinary_names = [
+        "_moth-publish-a1B2c3D4e5F6g7H~",
+        "_moth-publish-a1B2c3D4e5F6g7H-~",
+        "_moth-publish-a1B2c3D4e5F6g7H8",
+    ];
+    for name in ordinary_names {
+        fs::create_dir(public.join(name)).expect("create non-reserved output directory");
+        fs::write(public.join(name).join("notes.txt"), "ordinary output")
+            .expect("write ordinary output");
+    }
+    let private_requests = vec![format!("/{staging_name}/backup.txt")];
+    #[cfg(unix)]
+    let private_requests = {
+        use std::os::unix::fs::symlink;
+
+        symlink(&staging, public.join("backup-dir")).expect("alias of the staging directory");
+        symlink(staging.join("backup.txt"), public.join("backup.txt"))
+            .expect("alias of a staged file");
+        symlink(
+            public.join(ordinary_names[0]).join("notes.txt"),
+            public.join("notes.txt"),
+        )
+        .expect("alias of an ordinary file");
+        let mut private_requests = private_requests;
+        private_requests.extend([
+            "/backup-dir/backup.txt".to_owned(),
+            "/backup.txt".to_owned(),
+        ]);
+        private_requests
+    };
+
+    let state = Arc::new(DevServerState::new(nested));
+    let executor = FakeExecutor::new(vec![
+        Ok(directory_build_result(root, "_public/site")),
+        Ok(directory_build_result(root, "_public")),
+    ]);
+    for expected_output in [public.join("site"), public.clone()] {
+        let report = run_single_build_cycle(&state, &executor, root, &[]);
+        assert!(report.build_ok);
+        let expected_output = expected_output
+            .canonicalize()
+            .expect("published output exists");
+        {
+            let build_state = state.build_state.lock().expect("build state");
+            assert_eq!(build_state.output_dir, expected_output);
+        }
+        for request_path in &private_requests {
+            let response = request_bytes(
+                Arc::clone(&state),
+                &format!("GET {request_path} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            );
+            assert!(
+                response.starts_with(b"HTTP/1.1 404 NOT FOUND"),
+                "private request {request_path} under {}: {}",
+                expected_output.display(),
+                String::from_utf8_lossy(&response)
+            );
+        }
+    }
+    for name in ordinary_names {
+        assert_eq!(
+            get_bytes(&state, &format!("/{name}/notes.txt")),
+            b"ordinary output"
+        );
+    }
+    #[cfg(unix)]
+    assert_eq!(get_bytes(&state, "/notes.txt"), b"ordinary output");
+    assert_eq!(
+        fs::read(staging.join("backup.txt")).expect("capture does not delete a backup"),
+        b"previous private output"
+    );
+}
+
+#[test]
+fn publication_staging_is_not_discovered_by_real_dev_builds() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    for directory_mode in [true, false] {
+        let temp = tempfile::tempdir().expect("create dev project");
+        let root = temp.path().join("docs");
+        let staging = root.join("_moth-publish-a1B2c3D4e5F6g7H8~");
+        fs::create_dir_all(&staging).expect("leave staging inside the source boundary");
+        fs::write(staging.join("@entry.moth"), "[:abandoned entry]\n")
+            .expect("write staged source");
+        fs::write(staging.join("@mod.moth"), "").expect("write staged module root");
+        // If discovery followed this alias, the staged module could claim a Core namespace.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&staging, root.join("core")).expect("alias the staged module");
+
+        let source = root.join(if directory_mode {
+            "@entry.moth"
+        } else {
+            "main.moth"
+        });
+        fs::write(&source, "[:<h1>Live page</h1>]\n").expect("write live entry");
+        let entry = if directory_mode { &root } else { &source };
+        let output = root.join(if directory_mode { "_dev" } else { "dev" });
+        let state = Arc::new(DevServerState::new(output.clone()));
+        let report = run_single_build_cycle(&state, &executor, entry, &[]);
+        assert!(report.build_ok, "compilation of {entry:?} admitted staging");
+        assert!(get_page(&state).contains("<h1>Live page</h1>"));
+        assert!(
+            !output.join("core/index.html").exists()
+                && !output
+                    .join(staging.file_name().expect("staging name"))
+                    .exists(),
+            "discovery must not generate a page for the staged entry"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1903,56 +2015,6 @@ fn output_reader_capture_keeps_generation_bytes_stable_across_rebuild() {
 }
 
 #[test]
-fn output_writing_does_not_lock_state_and_serves_previous_snapshot_until_publication() {
-    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
-    let temp = tempfile::tempdir().expect("create publication project");
-    let entry = temp.path().join("main.moth");
-    let output_dir = temp.path().join("dev");
-    let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let first = FakeExecutor::new(vec![Ok(generation_build_result(1))]);
-    assert!(run_single_build_cycle(&state, &first, &entry, &[]).build_ok);
-
-    let (written_sender, written_receiver) = std::sync::mpsc::channel();
-    let (publish_sender, publish_receiver) = std::sync::mpsc::channel();
-    let mut next = FakeExecutor::new(vec![Ok(generation_build_result(2))]);
-    next.set_on_write(Box::new(move || {
-        written_sender.send(()).expect("signal written outputs");
-        publish_receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("release artifact publication");
-        Ok(())
-    }));
-    let rebuild_state = Arc::clone(&state);
-    let rebuild =
-        std::thread::spawn(move || run_single_build_cycle(&rebuild_state, &next, &entry, &[]));
-    written_receiver
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("new outputs reach write barrier");
-    assert!(
-        fs::read_to_string(output_dir.join("index.html"))
-            .expect("written page")
-            .contains("generation-2")
-    );
-    assert!(
-        state.build_state.try_lock().is_ok(),
-        "output writing must not hold the publication lock"
-    );
-    let page_during_write = get_page(&state);
-    assert!(page_during_write.contains("generation-1"));
-    assert!(page_during_write.contains("const build = \"1\";"));
-    assert_eq!(get_bytes(&state, "/page.js"), b"generation-1");
-
-    publish_sender
-        .send(())
-        .expect("publish completed generation");
-    assert_eq!(rebuild.join().expect("rebuild finishes").version, 2);
-    let published_page = get_page(&state);
-    assert!(published_page.contains("generation-2"));
-    assert!(published_page.contains("const build = \"2\";"));
-    assert_eq!(get_bytes(&state, "/page.js"), b"generation-2");
-}
-
-#[test]
 fn companion_requests_cross_publication_but_reports_keep_page_generation() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let temp = tempfile::tempdir().expect("create publication project");
@@ -2064,29 +2126,72 @@ assert.equal(tab.reloads(), 0);
 }
 
 #[test]
-fn output_write_failure_publishes_diagnostics_not_partial_success() {
+fn late_output_write_failure_restores_disk_and_dev_serving_recovers() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     let temp = tempfile::tempdir().expect("create publication project");
-    let entry = temp.path().join("main.moth");
-    let output = temp.path().join("dev");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let output = root.join("_dev");
+    let entry = root.join("@entry.moth");
+    let asset = root.join("guide.txt");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").unwrap();
+    fs::write(&entry, "[:<h1>Original page</h1>[@guide.txt]]\n").expect("write initial site");
+    fs::write(&asset, b"original guide").expect("write initial asset");
     let state = Arc::new(DevServerState::new(output.clone()));
-    let first = FakeExecutor::new(vec![Ok(generation_build_result(1))]);
-    assert!(run_single_build_cycle(&state, &first, &entry, &[]).build_ok);
-    let mut next = FakeExecutor::new(vec![Ok(generation_build_result(2))]);
-    let partial_output = output.clone();
-    next.set_on_write(Box::new(move || {
-        // A late emission/finalisation failure can leave bytes changed without completing a batch.
-        fs::write(
-            partial_output.join("index.html"),
-            "<html>partial-generation-2",
-        )
-        .expect("leave partially written page");
-        Err(dev_server_failure(
-            &partial_output,
-            "publication write failed",
-        ))
-    }));
-    let failed = run_single_build_cycle(&state, &next, &entry, &[]);
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    let first = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(first.build_ok, "initial site must build");
+    let previous_disk = capture_served_artifacts(&output).expect("capture original output");
+    let manifest = output.join(BUILD_MANIFEST_FILENAME);
+    let previous_manifest = fs::read(&manifest).expect("read original manifest");
+
+    // A new resource changes the manifest so skip-unchanged mode still installs it last.
+    fs::write(
+        &entry,
+        "[:<h1>Updated page</h1>[@guide.txt] [@notes.txt]]\n",
+    )
+    .expect("write valid site update");
+    fs::write(&asset, b"updated guide").expect("update asset");
+    fs::write(root.join("notes.txt"), b"new notes").expect("add asset");
+    let observed_state = Arc::clone(&state);
+    let observed_output = output.clone();
+    let failed = observe(
+        move |step, path| {
+            if step != Step::Install || !path.ends_with(BUILD_MANIFEST_FILENAME) {
+                return Ok(());
+            }
+            assert!(
+                observed_state.build_state.try_lock().is_ok(),
+                "disk publication must not hold the dev state lock"
+            );
+            let disk_page = fs::read_to_string(observed_output.join("index.html"))
+                .expect("page is installed before the manifest");
+            assert!(disk_page.contains("<h1>Updated page</h1>"), "{disk_page}");
+            assert_eq!(
+                fs::read(observed_output.join("guide.txt")).expect("updated guide was installed"),
+                b"updated guide"
+            );
+            assert_eq!(
+                fs::read(observed_output.join("notes.txt")).expect("new notes were installed"),
+                b"new notes"
+            );
+            let served_page = get_page(&observed_state);
+            assert!(
+                served_page.contains("<h1>Original page</h1>"),
+                "{served_page}"
+            );
+            assert!(
+                served_page.contains("const build = \"1\";"),
+                "{served_page}"
+            );
+            assert_eq!(get_bytes(&observed_state, "/guide.txt"), b"original guide");
+            Err(std::io::Error::other("injected manifest install failure"))
+        },
+        || run_single_build_cycle(&state, &executor, &root, &[]),
+    );
+
     assert!(!failed.build_ok);
     assert_eq!(failed.version, 2);
     let scope = failed
@@ -2094,23 +2199,110 @@ fn output_write_failure_publishes_diagnostics_not_partial_success() {
         .expect("output failure keeps validated watch facts");
     assert_eq!(
         scope.output_dir,
-        output.canonicalize().expect("canonical output root"),
+        output.canonicalize().expect("canonical output root")
     );
     assert!(!scope.watches_path(&output.join("index.html")));
-    let page = get_page(&state);
-    assert!(page.contains("publication write failed"));
-    assert!(!page.contains("partial-generation-2"));
-    assert!(!page.contains("generation-1"));
-    assert_eq!(get_bytes(&state, "/page.js"), b"generation-1");
     assert_eq!(
-        fs::read(output.join("page.js")).expect("writer emitted partial second generation"),
-        b"generation-2"
+        capture_served_artifacts(&output).expect("capture restored output"),
+        previous_disk
     );
-    assert!(post_entry_error(&state, 2).starts_with("HTTP/1.1 409 "));
-    let build = state.build_state.lock().expect("build state");
-    assert!(!build.last_build_ok);
-    assert_eq!(build.served_artifacts_version, 1);
-    assert!(build.last_error_html.is_some());
+    let page = get_page(&state);
+    assert!(page.contains("Build Version: 2"), "{page}");
+    assert!(page.contains("injected manifest install failure"), "{page}");
+    assert!(page.contains("Previous output state restored."), "{page}");
+    assert!(!page.contains("<h1>Original page</h1>"), "{page}");
+    assert!(!page.contains("<h1>Updated page</h1>"), "{page}");
+    assert_eq!(get_bytes(&state, "/guide.txt"), b"original guide");
+    assert!(post_entry_error(&state, failed.version).starts_with("HTTP/1.1 409 "));
+
+    // Retry without editing the valid inputs or replacing the dev server state.
+    let retried = run_single_build_cycle(&state, &executor, &root, &[]);
+    assert!(
+        retried.build_ok,
+        "the same inputs must publish after recovery"
+    );
+    assert_eq!(retried.version, 3);
+    let page = get_page(&state);
+    assert!(page.contains("<h1>Updated page</h1>"), "{page}");
+    assert!(page.contains("const build = \"3\";"), "{page}");
+    assert_eq!(get_bytes(&state, "/guide.txt"), b"updated guide");
+    assert_eq!(get_bytes(&state, "/notes.txt"), b"new notes");
+    assert_ne!(
+        fs::read(&manifest).expect("read updated manifest"),
+        previous_manifest
+    );
+}
+
+#[test]
+fn artifact_snapshot_failure_keeps_committed_disk_and_previous_served_bytes() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let temp = tempfile::tempdir().expect("create snapshot project");
+    let root = temp.path();
+    let output = root.join("_dev");
+    let entry = root.join("@entry.moth");
+    let asset = root.join("guide.txt");
+    fs::write(root.join("@config.moth"), "[in project_name:docs]\n").unwrap();
+    fs::write(&entry, "[:<h1>Original page</h1>[@guide.txt]]\n").expect("write initial site");
+    fs::write(&asset, b"original guide").expect("write initial asset");
+    let state = Arc::new(DevServerState::new(output.clone()));
+    let executor = ProjectBuildExecutor::new(
+        || BuilderSelection::new(HtmlProjectBuilder::new()),
+        BuildConfigInputSet::new(),
+    );
+    assert!(run_single_build_cycle(&state, &executor, root, &[]).build_ok);
+
+    let manifest = output.join(BUILD_MANIFEST_FILENAME);
+    let previous = fs::read_to_string(&manifest).expect("initial manifest");
+    fs::write(root.join("notes.txt"), "new notes").expect("add asset");
+    fs::write(
+        &entry,
+        "[:<h1>Updated page</h1>[@guide.txt] [@notes.txt]]\n",
+    )
+    .expect("update site");
+    fs::write(&asset, b"updated guide").expect("update asset");
+    let observed_state = Arc::clone(&state);
+    let failed = observe(
+        move |step, _| {
+            if step == Step::Capture {
+                assert!(
+                    observed_state.build_state.try_lock().is_ok(),
+                    "snapshot I/O must not hold the dev state lock"
+                );
+                return Err(std::io::Error::other("injected snapshot failure"));
+            }
+            Ok(())
+        },
+        || run_single_build_cycle(&state, &executor, root, &[]),
+    );
+    assert!(!failed.build_ok);
+    assert_eq!(failed.version, 2);
+    let failure_page = get_page(&state);
+    assert!(
+        failure_page.contains("Failed to capture dev-server artifact snapshot"),
+        "{failure_page}"
+    );
+    assert!(
+        failure_page.contains("injected snapshot failure"),
+        "{failure_page}"
+    );
+    assert_eq!(get_bytes(&state, "/guide.txt"), b"original guide");
+    let disk_page = fs::read_to_string(output.join("index.html")).expect("read committed page");
+    assert!(disk_page.contains("<h1>Updated page</h1>"), "{disk_page}");
+    assert_eq!(
+        fs::read(output.join("guide.txt")).expect("read committed asset"),
+        b"updated guide"
+    );
+
+    assert_eq!(fs::read(output.join("notes.txt")).unwrap(), b"new notes");
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        format!("{previous}\nnotes.txt")
+    );
+    let retried = run_single_build_cycle(&state, &executor, root, &[]);
+    assert!(retried.build_ok, "the committed site can now be captured");
+    assert_eq!(retried.version, 3);
+    assert!(get_page(&state).contains("<h1>Updated page</h1>"));
+    assert_eq!(get_bytes(&state, "/guide.txt"), b"updated guide");
 }
 
 #[test]

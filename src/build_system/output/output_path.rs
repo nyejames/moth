@@ -14,7 +14,6 @@
 use crate::compiler_frontend::compiler_messages::InvalidOutputFolderReason;
 use crate::compiler_frontend::paths::const_paths::is_reserved_windows_name;
 
-use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -338,7 +337,7 @@ fn canonicalize_or_nearest_ancestor(path: &Path) -> PathBuf {
 /// WHY: a dangling alias can become resolvable after an earlier output is emitted, so treating it
 /// as an ordinary missing suffix would make preflight disagree with emission.
 pub(crate) fn canonicalize_output_path(path: &Path) -> Result<PathBuf, DanglingSymlink> {
-    inspect_existing_path_components(path)?;
+    inspect_existing_path_components_from(Path::new(""), path)?.without_blocker()?;
     Ok(canonicalize_or_nearest_ancestor(path))
 }
 
@@ -347,20 +346,66 @@ pub(crate) fn relative_path_contains_symlink_component(
     output_root: &Path,
     relative_path: &Path,
 ) -> Result<bool, DanglingSymlink> {
-    inspect_existing_path_components_from(output_root, relative_path)
+    inspect_existing_path_components_from(output_root, relative_path)?.without_blocker()
 }
 
-fn inspect_existing_path_components(path: &Path) -> Result<bool, DanglingSymlink> {
-    inspect_existing_path_components_from(Path::new(""), path)
+/// A regular file can block an otherwise valid child claim. Only the
+/// writer can defer that conflict until it has checked manifest ownership.
+#[derive(Default)]
+pub(super) struct Components {
+    pub(super) linked: bool,
+    pub(super) file_ancestor: Option<PathBuf>,
+}
+
+impl Components {
+    fn without_blocker(self) -> Result<bool, DanglingSymlink> {
+        if self.file_ancestor.is_some() {
+            return Err(DanglingSymlink);
+        }
+        Ok(self.linked)
+    }
+}
+
+pub(super) fn resolve_destination(
+    root: &Path,
+    relative: &Path,
+) -> Result<(PathBuf, Components), DanglingSymlink> {
+    let mut inspected = inspect_existing_path_components_from(root, relative)?;
+    let path = root.join(relative);
+    let canonical = if let Some(blocker) = &mut inspected.file_ancestor {
+        if inspected.linked {
+            return Err(DanglingSymlink);
+        }
+        let suffix = path
+            .strip_prefix(&*blocker)
+            .expect("component of this path");
+        *blocker = fs::canonicalize(&*blocker).map_err(|_| DanglingSymlink)?;
+        blocker.join(suffix)
+    } else {
+        canonicalize_or_nearest_ancestor(&path)
+    };
+    Ok((canonical, inspected))
+}
+
+pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
 }
 
 fn inspect_existing_path_components_from(
     initial_path: &Path,
     path_suffix: &Path,
-) -> Result<bool, DanglingSymlink> {
+) -> Result<Components, DanglingSymlink> {
     let mut component_path = initial_path.to_path_buf();
-    let mut contains_symlink = false;
-    for component in path_suffix.components() {
+    let mut inspected = Components::default();
+    let mut components = path_suffix.components().peekable();
+    while let Some(component) = components.next() {
         // A prefix such as `\\?\C:` or `\\server\share` and the root separator anchor the path
         // rather than naming a directory entry. Probing a bare verbatim drive prefix opens the
         // volume device, which fails and would misclassify every canonical Windows root.
@@ -369,34 +414,20 @@ fn inspect_existing_path_components_from(
             continue;
         }
 
-        inspect_existing_path_component(
-            &mut component_path,
-            component.as_os_str(),
-            &mut contains_symlink,
-        )?;
-    }
-
-    Ok(contains_symlink)
-}
-
-fn inspect_existing_path_component(
-    component_path: &mut PathBuf,
-    component: &OsStr,
-    contains_symlink: &mut bool,
-) -> Result<(), DanglingSymlink> {
-    component_path.push(component);
-    let metadata = match fs::symlink_metadata(&component_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(DanglingSymlink),
-    };
-
-    if metadata.file_type().is_symlink() {
-        *contains_symlink = true;
-        if fs::canonicalize(&component_path).is_err() {
-            return Err(DanglingSymlink);
+        component_path.push(component.as_os_str());
+        match fs::symlink_metadata(&component_path) {
+            Ok(metadata) if is_link(&metadata) => {
+                inspected.linked = true;
+                fs::canonicalize(&component_path).map_err(|_| DanglingSymlink)?;
+            }
+            Ok(metadata) if metadata.is_file() && components.peek().is_some() => {
+                inspected.file_ancestor = Some(component_path);
+                break;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(DanglingSymlink),
         }
     }
-
-    Ok(())
+    Ok(inspected)
 }

@@ -88,8 +88,17 @@ pulldown-cmark = { version = "0.13.4", default-features = false, features = ["ht
 # dev-dependency. Tests use the same crate.
 tempfile = "3"
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
 
 # Test inherits this profile. Preserve assertions and overflow checks while avoiding
 # duplicate debug-info configurations between ordinary commands and validation.

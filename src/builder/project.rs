@@ -125,12 +125,11 @@ impl BuiltProject {
     ///
     /// Destination preflight and manifest-ownership preparation happen before the writer mutates
     /// the output root, so a rejection there leaves earlier artefacts and the manifest untouched.
-    /// The writer then emits every artefact before stale cleanup and manifest persistence; stale
-    /// cleanup therefore never runs early. A failure during emission can leave the artefacts
-    /// already emitted in this batch on disk, and a failure persisting the manifest happens after
-    /// stale removal and does not restore the previous manifest. A build with no artefacts still
-    /// writes the manifest, so artefacts this builder published earlier are cleaned by the central
-    /// policy.
+    /// The writer stages replacements, holds affected originals and installs the manifest last.
+    /// On an I/O failure before commit it reverses completed changes. If restoration also fails,
+    /// the error lists pending actions and the recovery location; overlapping output roots are
+    /// blocked in this process. A build with no artefacts still retires eligible stale files.
+    /// Publication does not provide atomic visibility, concurrent access or crash recovery.
     ///
     /// A write failure returns [`ErrorKind::Build`] for a user output diagnostic,
     /// [`ErrorKind::Infrastructure`] for a host failure or [`ErrorKind::CompilerBug`] for an

@@ -9,7 +9,14 @@ pub(crate) mod manifest;
 mod orchestrator;
 mod output_path;
 mod output_roots;
+mod platform;
 mod policy;
+#[cfg(test)]
+#[path = "tests/probe.rs"]
+pub(crate) mod probe;
+mod publication;
+mod staging;
+pub(crate) use staging::is_publication_path;
 mod writer;
 pub(crate) use writer::OutputRejectionReason;
 pub(crate) use writer::OutputWriteSummary;

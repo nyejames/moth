@@ -24,13 +24,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::build_system::output::manifest::{
-    BUILD_MANIFEST_FILENAME, read_build_manifest, remove_manifest_tracked_stale_artifacts,
-    validate_directory_output_root_safety, write_build_manifest,
+    BUILD_MANIFEST_FILENAME, plan_stale_artifacts, read_build_manifest, serialize_build_manifest,
+    validate_directory_output_root_safety,
 };
 use crate::compiler_tests::test_diagnostics::assert_output_rejection;
 use crate::compiler_tests::test_fs::{assert_directory, assert_path_missing};
 
 use std::collections::{BTreeSet, HashSet};
+
+mod publication_tests;
 
 fn assert_output_owner_conflict<T>(failure: &CompilationResult<T>, expected_output_root: &Path) {
     let (report, view) = diagnosed_reports(failure)
@@ -64,6 +66,18 @@ fn html_owner(profile: BuildProfile) -> OutputOwner {
 
 fn read_html_manifest(root: &Path) -> ManifestReadResult {
     read_build_manifest(root, &BuilderIdentity::html(), &html_cleanup_policy())
+}
+
+fn seed_manifest(
+    root: &Path,
+    paths: &HashSet<PathBuf>,
+    owner: &OutputOwner,
+    policy: &CleanupPolicy,
+) {
+    let destination = root.join(BUILD_MANIFEST_FILENAME);
+    let contents =
+        serialize_build_manifest(&destination, paths, owner, policy).expect("valid manifest");
+    fs::write(destination, contents).expect("seed prior manifest");
 }
 
 fn valid_manifest(paths: Vec<PathBuf>, profile: BuildProfile) -> ManifestReadResult {
@@ -324,14 +338,12 @@ fn cleanup_preserves_current_explicit_directory_after_removing_stale_child() {
     fs::write(output_root.join("assets/stale.js"), "stale").expect("should write stale asset");
 
     let manifest_paths: HashSet<PathBuf> = [PathBuf::from("assets/stale.js")].into_iter().collect();
-    write_build_manifest(
-        &output_root.join(BUILD_MANIFEST_FILENAME),
+    seed_manifest(
+        &output_root,
         &manifest_paths,
         &html_owner(BuildProfile::Dev),
         &html_cleanup_policy(),
-        WriteMode::AlwaysWrite,
-    )
-    .expect("should write valid prior manifest");
+    );
 
     let project = html_project(
         vec![OutputFile::new(
@@ -363,9 +375,8 @@ fn stale_cleanup_preserves_non_regular_nodes() {
     let listener = UnixListener::bind(&socket_path).expect("should create stale socket");
     let stale_path = PathBuf::from("stale.sock");
 
-    let report = remove_manifest_tracked_stale_artifacts(
-        &root,
-        &HashSet::new(),
+    let report = plan_stale_artifacts(
+        &root.canonicalize().expect("canonical root"),
         &HashSet::new(),
         std::slice::from_ref(&stale_path),
     );
@@ -376,8 +387,8 @@ fn stale_cleanup_preserves_non_regular_nodes() {
         std::fs::symlink_metadata(&socket_path).is_ok(),
         "stale special nodes must not be unlinked"
     );
-    assert_eq!(report.removed_paths, Vec::<PathBuf>::new());
-    assert_eq!(report.retained_paths, vec![stale_path]);
+    assert!(report.removable.is_empty());
+    assert_eq!(report.retained, vec![stale_path]);
 
     drop(listener);
 }
@@ -401,14 +412,12 @@ fn cleanup_preserves_parent_directories_when_non_managed_files_remain() {
     let manifest_paths: HashSet<PathBuf> = [PathBuf::from("docs/basics/index.html")]
         .into_iter()
         .collect();
-    write_build_manifest(
-        &output_root.join(BUILD_MANIFEST_FILENAME),
+    seed_manifest(
+        &output_root,
         &manifest_paths,
         &html_owner(BuildProfile::Dev),
         &html_cleanup_policy(),
-        WriteMode::AlwaysWrite,
-    )
-    .expect("should write v4 manifest");
+    );
 
     let project = html_project(
         vec![OutputFile::new(
@@ -786,15 +795,14 @@ fn stale_cleanup_retains_paths_with_dangling_symlink_components() {
     symlink(root.join("real"), root.join("alias")).expect("should create dangling alias");
 
     let stale_path = PathBuf::from("alias/stale.html");
-    let report = remove_manifest_tracked_stale_artifacts(
-        &root,
-        &HashSet::new(),
+    let report = plan_stale_artifacts(
+        &root.canonicalize().expect("canonical root"),
         &HashSet::new(),
         std::slice::from_ref(&stale_path),
     );
 
-    assert!(report.removed_paths.is_empty());
-    assert_eq!(report.ignored_paths, vec![stale_path]);
+    assert!(report.removable.is_empty());
+    assert!(report.retained.is_empty());
     assert!(
         fs::symlink_metadata(root.join("alias"))
             .expect("dangling alias should remain")
@@ -892,6 +900,34 @@ fn foreign_profile_with_invalid_utf8_path_record_fails_without_mutation() {
     assert_eq!(
         fs::read(output_root.join(BUILD_MANIFEST_FILENAME)).expect("manifest should remain"),
         previous_manifest
+    );
+}
+
+#[test]
+fn damaged_path_table_does_not_authorise_retiring_other_records() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("dev");
+    fs::create_dir(&root).expect("root");
+    fs::write(root.join("old.html"), "unverified").expect("previous file");
+    write_v4_manifest_text(
+        &root,
+        "html",
+        "dev",
+        ".html,.js,.wasm",
+        &["old.html", "../unknown.html"],
+    );
+    let summary = successful_compilation_value(write_project_outputs(
+        &html_project(Vec::new(), Vec::new()),
+        &always_write_options(root.clone(), Some(temp.path().to_path_buf())),
+    ));
+    assert_eq!(
+        fs::read(root.join("old.html")).expect("unverified file"),
+        b"unverified"
+    );
+    assert_eq!(summary.into_warning_messages().len(), 1);
+    assert_eq!(
+        read_html_manifest(&root),
+        valid_manifest(Vec::new(), BuildProfile::Dev)
     );
 }
 
@@ -1251,14 +1287,12 @@ fn write_build_manifest_produces_sorted_output() {
     .into_iter()
     .collect();
 
-    write_build_manifest(
-        &root.join(BUILD_MANIFEST_FILENAME),
+    seed_manifest(
+        &root,
         &paths,
         &html_owner(BuildProfile::Dev),
         &html_cleanup_policy(),
-        WriteMode::AlwaysWrite,
-    )
-    .expect("should write manifest");
+    );
 
     let content =
         fs::read_to_string(root.join(BUILD_MANIFEST_FILENAME)).expect("should read manifest file");
@@ -1288,14 +1322,12 @@ fn manifest_paths_round_trip_leading_and_interior_spaces() {
     ]
     .into_iter()
     .collect();
-    write_build_manifest(
-        &root.join(BUILD_MANIFEST_FILENAME),
+    seed_manifest(
+        &root,
         &paths,
         &html_owner(BuildProfile::Dev),
         &html_cleanup_policy(),
-        WriteMode::AlwaysWrite,
-    )
-    .expect("should write space-preserving manifest");
+    );
 
     assert_eq!(
         read_html_manifest(&root),
@@ -1311,16 +1343,10 @@ fn manifest_paths_round_trip_leading_and_interior_spaces() {
     fs::write(root.join(" leading.html"), "leading").expect("should write leading-space file");
     fs::write(root.join("interior name.html"), "interior")
         .expect("should write interior-space file");
-    let report = remove_manifest_tracked_stale_artifacts(
-        &root,
-        &HashSet::new(),
-        &HashSet::new(),
-        &[
-            PathBuf::from(" leading.html"),
-            PathBuf::from("interior name.html"),
-        ],
-    );
-    assert_eq!(report.removed_paths.len(), 2);
+    successful_compilation_value(write_project_outputs(
+        &html_project(Vec::new(), Vec::new()),
+        &always_write_options(root.clone(), Some(root.clone())),
+    ));
     assert_path_missing(&root.join(" leading.html"));
     assert_path_missing(&root.join("interior name.html"));
 }
@@ -1357,13 +1383,13 @@ fn stale_cleanup_ignores_reserved_manifest_paths() {
         fs::write(root.join(&filesystem_path), "must remain")
             .expect("should create reserved stale path");
 
-        let report = remove_manifest_tracked_stale_artifacts(
-            &root,
-            &HashSet::new(),
+        let report = plan_stale_artifacts(
+            &root.canonicalize().expect("canonical root"),
             &HashSet::new(),
             std::slice::from_ref(&stale_path),
         );
-        assert_eq!(report.ignored_paths, vec![stale_path]);
+        assert!(report.removable.is_empty());
+        assert!(report.retained.is_empty());
         assert_eq!(
             fs::read(root.join(filesystem_path)).expect("reserved path should remain"),
             b"must remain"
@@ -1658,17 +1684,15 @@ fn manifest_reader_returns_manifest_owner_without_comparing_active_owner() {
 
     let generic_policy = CleanupPolicy::generic([".html"]);
     let paths: HashSet<PathBuf> = [PathBuf::from("index.html")].into_iter().collect();
-    write_build_manifest(
-        &root.join(BUILD_MANIFEST_FILENAME),
+    seed_manifest(
+        &root,
         &paths,
         &OutputOwner {
             builder: BuilderIdentity::test(),
             profile: BuildProfile::Dev,
         },
         &generic_policy,
-        WriteMode::AlwaysWrite,
-    )
-    .expect("should write manifest");
+    );
 
     let manifest = read_build_manifest(&root, &BuilderIdentity::test(), &generic_policy);
     assert_eq!(
@@ -1746,6 +1770,215 @@ fn managed_extension_drift_preserves_old_files() {
         read_html_manifest(&output_root),
         valid_manifest(vec![PathBuf::from("index.html")], BuildProfile::Dev)
     );
+}
+
+#[test]
+fn native_name_aliases_never_overwrite_an_earlier_install_or_retain_a_phantom_owner() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("_dev");
+    let options = always_write_options(root.clone(), Some(temp.path().to_path_buf()));
+    let site = |paths: &[&str], text: &str| {
+        html_project(
+            paths
+                .iter()
+                .map(|name| OutputFile::new(PathBuf::from(name), FileKind::Html(text.into())))
+                .collect(),
+            Vec::new(),
+        )
+    };
+    let names = ["é.html", "e\u{301}.html"];
+    let probe = temp.path().join(names[0]);
+    fs::write(&probe, "probe").expect("probe");
+    if !temp.path().join(names[1]).exists() {
+        return;
+    }
+    successful_compilation_value(write_project_outputs(
+        &site(&["index.html"], "old"),
+        &options,
+    ));
+    let previous = fs::read(root.join(BUILD_MANIFEST_FILENAME)).expect("manifest");
+    let collision = site(&["index.html", names[0], names[1]], "new");
+    let error = write_project_outputs(&collision, &options).expect_err("native collision");
+    assert_output_rejection(&Err(error), "file-write-failed");
+    assert_eq!(fs::read(root.join("index.html")).expect("restored"), b"old");
+    assert_path_missing(&root.join(names[0]));
+    assert_eq!(
+        fs::read(root.join(BUILD_MANIFEST_FILENAME)).expect("manifest"),
+        previous
+    );
+
+    successful_compilation_value(write_project_outputs(
+        &site(&["index.html", names[0]], "old"),
+        &options,
+    ));
+    let previous = fs::read(root.join(BUILD_MANIFEST_FILENAME)).unwrap();
+    let skip = skip_unchanged_options(root.clone(), Some(temp.path().to_path_buf()));
+    for mode in [&options, &skip] {
+        let mut claims = site(&["index.html", names[0]], "old");
+        claims.output_files.push(OutputFile::new(
+            names[1].into(),
+            FileKind::Html("new".into()),
+        ));
+        let error =
+            write_project_outputs(&claims, mode).expect_err("two claims on one existing file");
+        assert_output_rejection(&Err(error), "canonical-destination-collision");
+        assert_eq!(fs::read(root.join(names[0])).unwrap(), b"old");
+        assert_eq!(fs::read(root.join("index.html")).unwrap(), b"old");
+        assert_eq!(
+            fs::read(root.join(BUILD_MANIFEST_FILENAME)).unwrap(),
+            previous
+        );
+    }
+
+    fs::write(root.join(names[0]), "stale").expect("one old entry");
+    write_v4_manifest_text(&root, "html", "dev", ".html,.js,.wasm", &names);
+    successful_compilation_value(write_project_outputs(&site(&[], ""), &options));
+    assert_path_missing(&root.join(names[0]));
+    assert_eq!(
+        read_html_manifest(&root),
+        valid_manifest(Vec::new(), BuildProfile::Dev)
+    );
+}
+
+#[test]
+fn spelling_change_keeps_an_explicit_directory_after_its_last_child_retires() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("_dev");
+    let options = always_write_options(root.clone(), Some(temp.path().to_path_buf()));
+    let initial = html_project(
+        vec![OutputFile::new(
+            "assets/old.js".into(),
+            FileKind::Js("old".into()),
+        )],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&initial, &options));
+    let current = html_project(
+        vec![OutputFile::new("ASSETS".into(), FileKind::Directory)],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&current, &options));
+    assert_directory(&root.join("ASSETS"));
+    assert_path_missing(&root.join("ASSETS/old.js"));
+    assert!(
+        fs::read_dir(&root)
+            .expect("listed")
+            .any(|entry| entry.expect("entry").file_name() == "ASSETS")
+    );
+}
+
+#[test]
+fn formerly_managed_path_still_written_by_the_builder_is_not_stale() {
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("dev");
+    let options = always_write_options(root.clone(), Some(temp.path().to_path_buf()));
+    let path = PathBuf::from("report.txt");
+    let publish = |kind| {
+        let project = html_project(vec![OutputFile::new(path.clone(), kind)], Vec::new());
+        successful_compilation_value(write_project_outputs(&project, &options));
+    };
+    publish(FileKind::Bytes(b"managed".to_vec()));
+    assert_eq!(
+        read_html_manifest(&root),
+        valid_manifest(vec![path.clone()], BuildProfile::Dev)
+    );
+    publish(FileKind::Html("still live".into()));
+    assert_eq!(
+        fs::read(root.join(&path)).expect("new output"),
+        b"still live"
+    );
+    assert_eq!(
+        read_html_manifest(&root),
+        valid_manifest(Vec::new(), BuildProfile::Dev)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn publication_checks_write_access_and_preserves_modes_on_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("dev");
+    let options = always_write_options(root.clone(), Some(temp.path().to_path_buf()));
+    let site = |parent: &str, child: &str| {
+        html_project(
+            vec![
+                OutputFile::new("index.html".into(), FileKind::Html(parent.into())),
+                OutputFile::new(child.into(), FileKind::Html(parent.into())),
+            ],
+            Vec::new(),
+        )
+    };
+    let before = site("old", "news.html");
+    successful_compilation_value(write_project_outputs(&before, &options));
+    let manifest = root.join(BUILD_MANIFEST_FILENAME);
+    let previous = fs::read(&manifest).expect("manifest");
+    let news = root.join("news.html");
+    let parent = root.join("index.html");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o604)).expect("distinct mode");
+    for (blocked, next) in [(&news, "news.html"), (&manifest, "extra.html")] {
+        fs::set_permissions(blocked, fs::Permissions::from_mode(0o444)).expect("read-only");
+        let error = write_project_outputs(&site("new", next), &options).expect_err("read-only");
+        assert!(
+            format!("{error:?}").contains(blocked.file_name().unwrap().to_str().unwrap()),
+            "{error:?}"
+        );
+        assert_output_rejection(&Err(error), "file-write-failed");
+        assert_eq!(fs::read(&parent).expect("parent"), b"old");
+        assert_eq!(fs::read(&news).expect("child"), b"old");
+        assert_eq!(fs::read(&manifest).expect("manifest"), previous);
+        assert_path_missing(&root.join("extra.html"));
+        fs::set_permissions(blocked, fs::Permissions::from_mode(0o640)).expect("writable");
+    }
+    successful_compilation_value(write_project_outputs(&site("new", "extra.html"), &options));
+    for (path, mode) in [(parent, 0o604), (manifest, 0o640)] {
+        assert_eq!(
+            fs::metadata(path).expect("installed").permissions().mode() & 0o777,
+            mode
+        );
+    }
+    assert_path_missing(&news);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn retaining_an_unmovable_stale_file_does_not_require_a_manifest_write() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: querying effective identity has no side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("project");
+    let root = temp.path().join("_dev");
+    let options = skip_unchanged_options(root.clone(), Some(temp.path().to_path_buf()));
+    let page = |text: &str| OutputFile::new("index.html".into(), FileKind::Html(text.into()));
+    let initial = html_project(
+        vec![
+            page("old"),
+            OutputFile::new("fixed/stale.js".into(), FileKind::Js("old script".into())),
+        ],
+        Vec::new(),
+    );
+    successful_compilation_value(write_project_outputs(&initial, &options));
+    let manifest = root.join(BUILD_MANIFEST_FILENAME);
+    let old = fs::metadata(&manifest).unwrap();
+    let bytes = fs::read(&manifest).unwrap();
+    let fixed = root.join("fixed");
+    fs::set_permissions(&fixed, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o444)).unwrap();
+    let result = write_project_outputs(&html_project(vec![page("new")], Vec::new()), &options);
+    fs::set_permissions(&fixed, fs::Permissions::from_mode(0o755)).unwrap();
+    let warnings = successful_compilation_value(result).into_warning_messages();
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("fixed/stale.js")),
+        "{warnings:?}"
+    );
+    assert_eq!(fs::read(root.join("index.html")).unwrap(), b"new");
+    assert_eq!(fs::read(fixed.join("stale.js")).unwrap(), b"old script");
+    assert_eq!(fs::metadata(&manifest).unwrap().ino(), old.ino());
+    assert_eq!(fs::read(manifest).unwrap(), bytes);
 }
 
 #[test]
@@ -1906,12 +2139,11 @@ fn manifest_writer_rejects_duplicate_portable_paths_before_replacing_valid_manif
 
     // A post-cleanup path set can contain both spellings if removal failed.
     let paths = HashSet::from([PathBuf::from("PAGE.html"), PathBuf::from("page.html")]);
-    let error = write_build_manifest(
+    let error = serialize_build_manifest(
         &manifest_path,
         &paths,
         &html_owner(BuildProfile::Dev),
         &html_cleanup_policy(),
-        WriteMode::AlwaysWrite,
     )
     .expect_err("portable duplicates must never be persisted");
     assert_output_rejection(&Err(error.into()), "manifest-path-conflict");

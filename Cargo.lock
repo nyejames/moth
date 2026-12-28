@@ -661,6 +661,7 @@ dependencies = [
 name = "moth"
 version = "0.1.12"
 dependencies = [
+ "libc",
  "moth-host",
  "moth-lexical",
  "moth-mon",
@@ -672,6 +673,7 @@ dependencies = [
  "pulldown-cmark",
  "rayon",
  "rustc-hash",
+ "rustix",
  "saying",
  "serde",
  "serde_json",

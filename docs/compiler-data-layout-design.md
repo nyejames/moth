@@ -1858,12 +1858,12 @@ diagnostic/warning accumulator crosses back to the host.
 
 The dev host catches unwind only around the fresh worker request. It drops the entire worker after a
 failure; the next request always creates a fresh one. No compiler or output writer runs while
-host-state locks are held. After successful compilation and output finalization, the worker writes
-outputs directly under the resolved policy, without a staging directory. The host snapshots served
+host-state locks are held. After successful compilation the worker publishes outputs under the
+[build writer's recovery contract](build-system-design.md#recoverable-publication). The host snapshots served
 artifact bytes outside the state lock, then briefly locks to publish the completed generation with
 its matching metadata and snapshot. A diagnosed, infrastructure, compiler-bug, output-write or
 snapshot failure publishes a failure state/page while retaining the last known-good served
-artifacts, even if a failed output write partially changed files in the output directory. The
+artifacts independently of the disk commit or recovery outcome. The
 watcher remains active and later builds use fresh workers. A poisoned host-state lock is a host bug,
 not state to recover.
 

@@ -2028,14 +2028,22 @@ fn check_and_build_give_every_output_path_one_producer() {
         Some("@entry.moth:2"),
     );
     // The toolchain's own paths have no source site.
-    conflict(
-        &[(
-            "@entry.moth",
-            &page("[in routes: [Route::Page(path = \".moth_manifest\", body = \"\")]]"),
-        )],
-        "@entry.moth:2",
-        None,
-    );
+    for (entry, reserved) in [
+        ("@entry.moth", ".moth_manifest"),
+        ("@entry.moth", "_moth-publish-a1B2c3D4e5F6g7H8~"),
+        ("news/@entry.moth", "_MP123AB.PB~"),
+    ] {
+        conflict(
+            &[(
+                entry,
+                &page(&format!(
+                    "[in routes: [Route::Page(path = \"{reserved}\", body = \"\")]]"
+                )),
+            )],
+            &format!("{entry}:2"),
+            None,
+        );
+    }
 }
 
 #[test]

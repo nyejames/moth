@@ -5,19 +5,21 @@
 //! WHY: callers should choose a validated output plan and write mode while the output subsystem
 //! keeps the mutation order and safety boundaries in one current path.
 use crate::timing_scope;
+use std::collections::HashSet;
+use std::path::Path;
 
-use super::manifest::{OutputCleanupFinalization, finalize_output_cleanup, prepare_output_cleanup};
-use super::policy::OutputPlan;
-use super::writer::{
-    OutputWriteSummary, emit_prepared_output_files, prepare_output_write, read_prepared_resources,
+use super::manifest::{
+    prepare_output_cleanup, prune_empty_parents, retained_conflict, serialize_build_manifest,
 };
+use super::output_path::output_path_identity;
+use super::policy::OutputPlan;
+use super::publication::Publication;
+use super::writer::{OutputWriteSummary, PreparedOutputWrite, prepare_output_write};
 use crate::build_system::build::Project;
-use crate::build_system::utils::file_error;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
+use crate::compiler_frontend::compiler_messages::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::diagnostics::diagnostic_string_builder::DiagnosticStringBuilder;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
-
-use std::fs;
 
 /// Write-mode selection for prepared output destinations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,72 +61,129 @@ fn write_project_outputs_inner(
     options: &WriteOptions,
     diagnostic_strings: &mut DiagnosticStringBuilder<'_>,
 ) -> Result<OutputWriteSummary, PreparedFailure> {
-    // ---------------------------------------
-    //  Preflight the complete output batch
-    // ---------------------------------------
-    // WHAT: validate every ordinary and deferred destination, reject duplicate paths, compute the
-    // complete managed-path set, and prepare canonical destinations before any filesystem mutation.
-    let prepared_write = prepare_output_write(project, &options.output_plan)?;
-
-    // ---------------------------------------
-    //  Prepare cleanup and create output root
-    // ---------------------------------------
-
-    let output_root = options.output_plan.output_root();
-    let output_owner = options.output_plan.owner();
-
-    // WHAT: load and validate the previous manifest's ownership before creating the output root.
-    // WHY: a foreign known owner must fail before emission; a matching recoverable owner may
-    // proceed while preserving stale artifacts.
-    let cleanup_state = prepare_output_cleanup(
-        output_root,
-        options.output_plan.project_root(),
-        matches!(options.output_plan, OutputPlan::Directory(_)),
-        output_owner,
-        options.output_plan.setting_span(),
+    let plan = &options.output_plan;
+    let mut prepared = prepare_output_write(project, plan)?;
+    let root = prepared.canonical_output_root.clone();
+    let mut publication = Publication::new(&root)?;
+    let cleanup = prepare_output_cleanup(
+        plan.output_root(),
+        plan.project_root(),
+        matches!(plan, OutputPlan::Directory(_)),
+        plan.owner(),
+        plan.setting_span(),
         &project.cleanup_policy,
         diagnostic_strings,
     )?;
-    cleanup_state.reject_retained_path_conflicts(
-        output_root,
-        &prepared_write.canonical_output_root,
-        &prepared_write.managed_artifact_paths,
-    )?;
-    read_prepared_resources(project, &prepared_write)?;
+    let mut stale = cleanup.plan(&root, &prepared.current_files, prepared.blockers())?;
+    for path in stale.retained {
+        prepared.retain_path(path);
+    }
+    let mut skipped = HashSet::new();
 
-    fs::create_dir_all(output_root).map_err(|error| {
-        file_error(
-            output_root,
-            format!(
-                "Failed to create output root '{}': {error}",
-                portable_path_text(output_root)
-            ),
-        )
-    })?;
+    // Keep every fallible operation through manifest installation under one
+    // error boundary, including a revised manifest after a failed retirement.
+    let result = (|| -> Result<_, InfrastructureFailure> {
+        let retain_stale = |prepared: &mut PreparedOutputWrite,
+                            warnings: &mut Vec<String>,
+                            path: &Path,
+                            error: &str| {
+            let identity = output_path_identity(path);
+            if prepared
+                .current_files
+                .iter()
+                .any(|current| output_path_identity(current) == identity)
+            {
+                return Err(retained_conflict(&root, path));
+            }
+            warnings.push(format!(
+                "Warning: failed to remove stale artifact '{}': {error}",
+                portable_path_text(root.join(path))
+            ));
+            prepared.retain_path(path.to_path_buf());
+            Ok(())
+        };
+        for path in &stale.directories {
+            publication.check_retirement(&root.join(path))?;
+        }
+        for path in &stale.removable {
+            if let Err(error) = publication.check_retirement(&root.join(path)) {
+                if stale.required.contains(path) {
+                    return Err(error);
+                }
+                retain_stale(&mut prepared, &mut stale.warnings, path, &error.message)?;
+                skipped.insert(path);
+            }
+        }
+        let summary = prepared.stage(project, &mut publication, options.write_mode)?;
+        let stage_manifest = |publication: &mut Publication<'_>, prepared: &PreparedOutputWrite| {
+            let contents = serialize_build_manifest(
+                &prepared.manifest_destination,
+                &prepared.managed_artifact_paths,
+                plan.owner(),
+                &project.cleanup_policy,
+            )?;
+            publication.stage(
+                &prepared.manifest_destination,
+                contents.as_bytes(),
+                options.write_mode,
+            )
+        };
+        let mut manifest = if plan.project_root().is_some() {
+            stage_manifest(&mut publication, &prepared)?
+        } else {
+            None
+        };
 
-    // ---------------------------------------
-    //  Emit individual output files
-    // ---------------------------------------
-    // Deferred resource destinations now use their preflighted byte snapshots.
-    let mut write_summary =
-        emit_prepared_output_files(project, &prepared_write, options.write_mode)?;
+        let mut retained = false;
+        for path in &stale.removable {
+            if skipped.contains(path) {
+                continue;
+            }
+            if let Err(error) = publication.hold(&root.join(path)) {
+                if stale.required.contains(path) {
+                    return Err(crate::build_system::utils::file_error(
+                        &root.join(path),
+                        format!(
+                            "Cannot hold blocking output '{}': {error}",
+                            portable_path_text(path)
+                        ),
+                    ));
+                }
+                retain_stale(&mut prepared, &mut stale.warnings, path, &error.to_string())?;
+                skipped.insert(path);
+                retained = true;
+            }
+        }
+        if retained {
+            manifest = stage_manifest(&mut publication, &prepared)?;
+        }
+        for path in &stale.directories {
+            publication.hold_empty_directory(&root.join(path))?;
+        }
+        prepared.apply(&mut publication)?;
+        if let Some(file) = manifest {
+            publication.install(&prepared.manifest_destination, file)?;
+        }
+        Ok(summary)
+    })();
 
-    // ---------------------------------------
-    //  Finalize cleanup and write manifest
-    // ---------------------------------------
-    // WHAT: clean stale artifacts for valid ownership and write the updated manifest.
-    // WHY: artifacts from removed pages must not persist, while recoverable manifests must not
-    // drive deletion under uncertain metadata.
-    let finalization = OutputCleanupFinalization {
-        output_root,
-        manifest_destination: &prepared_write.manifest_destination,
-        current_managed_artifact_paths: &prepared_write.managed_artifact_paths,
-        current_explicit_directory_paths: &prepared_write.explicit_directory_paths,
-        owner: output_owner,
-        cleanup_policy: &project.cleanup_policy,
-        write_mode: options.write_mode,
+    let mut summary = match result {
+        Ok(summary) => summary,
+        Err(error) => return Err(publication.abort(error).into()),
     };
-    write_summary.append_warning_messages(finalize_output_cleanup(&cleanup_state, &finalization)?);
 
-    Ok(write_summary)
+    // Committed. Never undo a successful publication because cleanup failed.
+    stale.warnings.extend(publication.discard());
+    for path in &stale.removable {
+        if !stale.required.contains(path) && !skipped.contains(path) {
+            prune_empty_parents(
+                &root,
+                path,
+                &prepared.explicit_directory_paths,
+                &mut stale.warnings,
+            );
+        }
+    }
+    summary.append_warning_messages(stale.warnings);
+    Ok(summary)
 }
