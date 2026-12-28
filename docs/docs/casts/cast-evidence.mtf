@@ -13,8 +13,9 @@ conversion's contract. Builtin conversions also cover `Byte` and the
 
 ### Source-authored evidence
 
-Define a runtime method with only a shared receiver in the same file as
-the named Custom Type. Moth checks the exact signature after substituting
+Define a runtime method with only a shared receiver in the module that
+defines the named Custom Type. Other modules can use it as conversion
+evidence only when the owner publishes the method. Moth checks the exact signature after substituting
 the arguments of the applied source type and resolving transparent aliases.
 An infallible method returns only the target and must discharge any
 recoverable failure. A fallible method returns the target followed by

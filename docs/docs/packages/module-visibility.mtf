@@ -112,7 +112,12 @@ See @../resources/#file-paths (File paths).
 
 ### Methods and public contracts
 
-Receiver methods follow the visibility of their nominal receiver type. A caller with a value of a public receiver type can call its methods without separately importing that type name. Naming the type in a signature or constructor still requires a suitable type binding. Methods cannot be imported or exported individually. A routed receiver type carries its methods, but a method is not a route leaf.
+A value carries its module's selected methods across the boundary.
+Callers need a type binding to name the type in a signature or constructor.
+They can call the available methods without binding the type name.
+A method has no separate import or route leaf. Only the defining module
+can access fields with a leading underscore. A re-export grants no extra
+access.
 
 Public signatures must expose only accessible types and trait limits. A consumer can check its own trait against the public members of an imported value. Exported callables without an error slot must handle any escaping implicit built-in failure. The same guarantee applies to exposed methods, re-exports and routed exports. See @../project-structure/#public-api (Public API).
 

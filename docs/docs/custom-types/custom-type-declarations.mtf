@@ -53,8 +53,8 @@ before the variant colon is optional. The colon can follow a preceding
 closing parenthesis or occupy its own line. Its containing member depth
 determines its meaning. Indentation does not.
 
-Named type and function declarations stay at module top level. Methods are
-external receiver declarations in the type's source file. See
+Named type and function declarations stay at module top level. Declare methods
+at top level in the module that owns the type. See
 @#receiver-methods (Receiver methods).
 
 ### Field forms
@@ -103,6 +103,35 @@ Field access follows the containing place. Ordinary fields use
 `name Type` or `name Type = default`, with no per-field mutability
 marker. `field ~Type` is invalid. Use a mutable binding, parameter or
 capture and mark writes with `~`.
+
+### Module-private fields
+
+A field with one leading underscore belongs to the defining module.
+Other fields follow the usual access and pattern rules. This applies
+to common fields, callback fields, variant payloads and anonymous children.
+
+[codeblock, $code "moth":
+    History = (edits [String])
+
+    Document = (
+        title String,
+        _history History,
+    )
+]
+
+A module can publish `Document` and keep `History` private. Another module
+can read `document.title`. It cannot select `document._history` or reach
+the edits through it. A public field such as `history History` would
+require `History` to be publicly accessible too.
+
+The underscore is part of the name. A field called `_title` and a method
+called `title` have different names. Visibility follows the original
+declaration through aliases, copies, imports and re-exports. The same rule
+applies to fields first declared by a constant anonymous literal.
+Variant names remain public on a published type.
+
+See @#construction-and-fields (Construction and fields) for the effect on
+constructors and @#payload-patterns (Payload patterns) for captures.
 
 ### Names and uniqueness
 

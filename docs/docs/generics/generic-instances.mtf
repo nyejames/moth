@@ -49,8 +49,8 @@ appropriate identity for that concrete materialisation. See
 
 ### Aligned receiver methods
 
-Declare a receiver method in the same file as its Custom Type. Its
-parameters align with the type's parameters in both order and limit.
+Declare a receiver method in the module that defines its Custom Type.
+Its parameters align with the type's parameters in both order and limit.
 
 [codeblock, $code "moth":
     A = {}
@@ -69,8 +69,9 @@ parameters align with the type's parameters in both order and limit.
 ]
 
 The method cannot add independent generic parameters or specialise
-one concrete instance. Its receiver type carries the method across
-module boundaries. A public receiver also exposes the method's limits.
+one concrete instance. Only selected methods cross the module boundary
+with their receiver. Their limits must be publicly accessible. In another
+helper, use local generic names with matching positions and limits.
 
 ### Boundaries
 

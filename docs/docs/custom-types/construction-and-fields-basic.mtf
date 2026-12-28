@@ -12,6 +12,9 @@ or name the fields you want to set.
 `newcomer` uses the default score of zero. `leader` supplies both fields.
 The dot reads its score, so `high_score` gets 10.
 
+A field such as `_score` is private to its module. Use the module's
+factory to create a value when its constructor includes a private field.
+
 A mutable binding allows eligible field writes:
 
 [codeblock, $code "moth":

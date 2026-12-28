@@ -40,6 +40,10 @@ are a malformed or extra operand. The operand stays on the `$export` line and
 does not change the directive's attachment to the next eligible declaration or
 strict direct-selection clause.
 
+A bare `$export` can also select receiver methods in either facade.
+Put a list such as `Counter.count, Counter.reset` on the following line.
+The selection belongs to the published type and takes no route operand.
+
 `$export` cannot export an entry, ordinary runtime statement, whole namespace,
 wildcard selection or `$config` input. One target has one public destination,
 so two `$export` directives on the same target fail as a duplicate

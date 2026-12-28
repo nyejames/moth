@@ -23,7 +23,7 @@ any order.
 - The alias does not rename the field.
 - The alias does not leak into other arms.
 - The alias is visible in the arm guard and body.
-- Without `as`, the field name becomes the local binding.
+- Without `as`, the field name becomes the local binding. A private field requires an alias without a leading underscore and can be captured only inside its module.
 - The local binding follows naming and no-shadowing rules.
 - Repeated source fields and duplicate local bindings in the same pattern are invalid.
 - `~field as local_name` requests the ordinary mutable capture under the new local name.

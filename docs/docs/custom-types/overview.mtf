@@ -13,7 +13,7 @@ create a separate source type family.
 - `variants.mtf` owns variant declarations, selection and constructor shape.
 - `payload-patterns.mtf` owns selective field captures and their access to Custom Type storage.
 - `equality.mtf` owns whole-type equality eligibility and its relationship to explicit copy.
-- `receiver-methods.mtf` owns same-file method attachment, lookup and visibility.
+- `receiver-methods.mtf` owns module-owned method attachment, lookup and visibility.
 - `mutable-receivers.mtf` owns mutable receiver calls and whole-value replacement.
 - `docs/docs/constants/constant-custom-values.mtf` owns compile-time Custom Type values, runtime materialisation and public constants.
 

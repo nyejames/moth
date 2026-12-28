@@ -115,6 +115,8 @@ cast its operands before the operation. See @../numbers (Numbers) and
 ## Custom Types @#types
 
 Parentheses list fields in a declaration and supply arguments at a call.
+Only fields can start with `_`. This keeps them private to the module.
+A constructor with a private field requires code in that module.
 A method takes `this` first. The value before the dot supplies that argument.
 
 [codeblock, $code "moth":
@@ -450,7 +452,9 @@ predicate runs when reached and may wait. See @../async (Channels and tasks).
 
 `@mod.moth` publishes a module API. `@package.moth` publishes a package
 API. In either facade, put `$export` above a declaration or direct selection
-to publish it. `@config.moth` holds project settings and exact external
+to publish it. Export methods separately with a bare `$export` above a
+list such as `Person.birthday`. Callers use them directly on the value.
+`@config.moth` holds project settings and exact external
 package dependencies. `$config` marks a typed constant as a build input.
 
 `@entry.moth` owns top-level work. An HTML page combines static and

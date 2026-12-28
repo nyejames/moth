@@ -43,8 +43,42 @@ A reusable generic such as `Item = {}` also stays file-private. Exporting
 a generic function or Custom Type publishes its parameters and their
 limits. Any trait used as a public limit, including a direct input,
 must be accessible. Matching needs no separate export.
-Receiver methods are exposed through their public receiver type, not exported
-independently. A routed receiver type carries its methods for callers.
+
+### Publishing methods
+
+Publishing a local type exposes its ordinary fields and variant names.
+Fields beginning with `_` remain private to the module. Methods start
+private. List the ones callers can use beneath a separate `$export`.
+
+[codeblock, $code "moth":
+    -- counters/@mod.moth
+    $export
+    @model Counter, make_counter
+
+    $export
+    Counter.count, Counter.reset
+]
+
+A caller can import just `make_counter` and call `count()` on the result.
+It cannot import `count` separately. Adding another method to `Counter`
+leaves this API unchanged.
+
+Each selection has the form `Type.method`. Use the facade's exported
+binding for a named type this module owns. For `@model Counter as Meter`,
+write `Meter.count`. The type may be declared in the facade itself.
+The order of the type export and method selections does not matter.
+
+Separate selections with commas. A comma continues the list on the next
+line and requires another selection. A list may cover several types.
+Each method can appear once per facade. Leave out arguments, aliases,
+wildcards and routes. A list cannot contain fields, free functions or
+dependency selections. Do not put `$export` on a method implementation.
+
+A route or alias preserves the same methods. A transparent type alias
+cannot select another set. A downstream facade re-exporting the type
+preserves the original selection. If both facades publish the same shared
+type, they must select the same methods. Each can still publish different
+types and functions. A wrapper type can offer a different API.
 
 ### Public routes
 
@@ -213,6 +247,12 @@ Exported names and renamed re-exports follow the resolved symbol's required
 case category. Exporting a constant keeps `snake_case`, and an alias cannot
 turn a type into a value-style name. See
 @../language-overview/#comments-and-naming (Comments and naming).
+
+A public type can contain a private implementation type behind a private
+field, including through a collection, a generic argument or an anonymous
+child. A second public path to that implementation type is still an error.
+Check public fields, payloads, aliases, constant types, callback signatures,
+trait requirements and selected methods independently.
 
 An exported signature must not expose private types, inaccessible trait requirements or project-private context. Exported functions and public receiver methods also need closed error contracts: implicit built-in failures must be handled or delivered through an explicit built-in `Error!` result. A custom error result needs local recovery or explicit mapping. The same rules apply to re-exports and routed publications.
 

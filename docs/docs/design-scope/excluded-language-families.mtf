@@ -64,10 +64,9 @@ operator overloading.
 
 ### Source-authored receiver extensions
 
-Cross-file, builtin, imported and foreign receiver extensions remain outside
-scope. Source-authored receiver methods belong only to the same file as their
-nominal receiver type. Methods for dependency package types and external opaque
-types must use free functions.
+Only the module defining a named Custom Type can declare its receiver
+methods. Splitting methods across shared helpers does not allow extensions
+on types from other modules, builtin types or external opaque handles.
 
 ### User-extensible map semantics
 
