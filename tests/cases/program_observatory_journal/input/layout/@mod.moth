@@ -1,0 +1,9 @@
+$export
+Night = (date String, notes String)
+
+-- Both views use the chronological index for links, even when reading newest first.
+$export
+contents #String = [:<h1>[from title String] ([from count I32])</h1><nav>[loop from [Night] |night, index|:<a href="#night-[index]">[night.date]</a>]</nav>]
+
+$export
+journal #String = [:<main>[loop from [Night] by -1 |night, index|:<article id="night-[index]"><h2>[night.date]</h2>[night.notes]</article>]</main>]

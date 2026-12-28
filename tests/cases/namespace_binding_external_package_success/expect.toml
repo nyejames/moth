@@ -1,6 +1,7 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
+rendered_output_exact = " 1\nresult=16 calls=1 late=8"
 
 [[backends.html.artifact_assertions]]
 path = "index.html"

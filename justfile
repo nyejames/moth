@@ -163,10 +163,10 @@ boracle-campaign:
 
 compiler-bug-test:
     cargo test -p moth --lib --features test_compiler_bug compiler_bug_test_trigger_produces_a_structured_report
-    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug compiler_bug_exit_is_distinct_and_reported_once
-    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug build_compiler_bug_exit_is_distinct_and_reported_once
-    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug unknown_panic_uses_the_previous_hook_without_repeating_details
-    cargo test -p moth-cli --test cli_exit_status --features boracle,test_compiler_bug boracle_compiler_bug_exit_is_distinct_and_reported_once
+    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug compiler_bug_exit_is_distinct_and_reported_once -- --exact
+    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug build_compiler_bug_exit_is_distinct_and_reported_once -- --exact
+    cargo test -p moth-cli --test cli_exit_status --features test_compiler_bug unknown_panic_uses_the_previous_hook_without_repeating_details -- --exact
+    cargo test -p moth-cli --test cli_exit_status --features boracle,test_compiler_bug boracle_compiler_bug_exit_is_distinct_and_reported_once -- --exact
 
 # Refresh integration inventory before the composed honesty audit reads it.
 test-honesty-audit:

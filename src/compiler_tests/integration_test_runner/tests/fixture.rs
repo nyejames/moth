@@ -10,23 +10,17 @@ use super::super::{
     BackendId, CaseRole, EXPECT_FILE_NAME, GOLDEN_DIR_NAME, INPUT_DIR_NAME, MANIFEST_FILE_NAME,
     TestRunnerOptions,
 };
+use super::write_fixture;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::fs;
 use std::path::Path;
 
 #[test]
 fn rejects_failure_fixture_without_diagnostic_codes() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create fixture input directory");
-    fs::write(input_root.join("@entry.moth"), "x = 1\n").expect("should write fixture source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "x = 1\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("fixture should be rejected");
@@ -45,17 +39,10 @@ fn rejects_failure_fixture_without_diagnostic_codes() {
 
 #[test]
 fn accepts_failure_fixture_without_message_contains() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create fixture input directory");
-    fs::write(input_root.join("@entry.moth"), "x = 1\n").expect("should write fixture source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "x = 1\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     load_canonical_case_specs(&case_root, None)
         .expect("diagnostic-code-only failure fixtures should be accepted");
@@ -489,17 +476,10 @@ fn accepts_success_fixture_with_golden_only_assertion() {
 
 #[test]
 fn accepts_success_fixture_with_artifact_assertion() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n\n[[backends.html.artifact_assertions]]\npath = \"index.html\"\nkind = \"html\"\nmust_contain = [\"ok\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     load_canonical_case_specs(&case_root, None)
         .expect("artifact assertion-only fixture should be accepted");
@@ -554,17 +534,10 @@ fn math_random_samples_require_a_rendered_output_assertion() {
 
 #[test]
 fn accepts_success_fixture_with_rendered_output_assertion() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nrendered_output_contains = [\"ok\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     load_canonical_case_specs(&case_root, None)
         .expect("rendered-output assertion-only fixture should be accepted");
@@ -585,17 +558,10 @@ fn each_new_rendered_output_form_satisfies_success_completeness() {
     ];
 
     for (name, field) in fields {
-        let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-        let root = _tmp_root.path().to_path_buf();
-        let case_root = root.join("case");
-        let input_root = case_root.join(INPUT_DIR_NAME);
-        fs::create_dir_all(&input_root).expect("should create input directory");
-        fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-        fs::write(
-            case_root.join(EXPECT_FILE_NAME),
-            format!("[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n{field}\n"),
-        )
-        .expect("should write expect file");
+        let (_tmp_root, case_root) = write_fixture(
+            "[:ok]\n",
+            &format!("[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n{field}\n"),
+        );
 
         load_canonical_case_specs(&case_root, None)
             .unwrap_or_else(|error| panic!("{name} should satisfy completeness: {error}"));
@@ -604,17 +570,10 @@ fn each_new_rendered_output_form_satisfies_success_completeness() {
 
 #[test]
 fn accepts_success_fixture_with_artifact_absence_assertion() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nartifacts_must_not_exist = [\"unexpected.html\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     load_canonical_case_specs(&case_root, None)
         .expect("artifact-absence assertion-only fixture should be accepted");
@@ -622,17 +581,10 @@ fn accepts_success_fixture_with_artifact_absence_assertion() {
 
 #[test]
 fn accepts_success_fixture_with_exact_warning_contract() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nwarning_codes = [\"MOTH-RULE-0022\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     load_canonical_case_specs(&case_root, None)
         .expect("a non-empty exact-warning contract should be accepted");
@@ -723,17 +675,10 @@ fn accepts_failure_fixture_without_any_golden() {
 
 #[test]
 fn rejects_baseline_only_success_fixture() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("baseline-only success fixture should be rejected");
@@ -755,17 +700,10 @@ fn rejects_baseline_only_success_fixture() {
 
 #[test]
 fn default_forbidden_warnings_do_not_satisfy_success_completeness() {
-    let _tmp_root = tempfile::tempdir().expect("should create temp dir");
-    let root = _tmp_root.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_tmp_root, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("default warnings = forbid should not satisfy completeness");

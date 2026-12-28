@@ -1,0 +1,25 @@
+@fares tap, tariff
+
+statement {
+    minutes [I32] -> String
+:
+    expiry ~I32 = 0
+    spent ~I32 = 0
+    rows ~[String] = []
+    loop minutes |minute| {
+        ~expiry, ~spent, note = tap(minute, expiry, spent) catch |err| {
+            ~rows.push([:[minute] [err.code] [err.message]])
+            continue
+        }
+        ~rows.push([:[minute] [note]])
+    }
+    summary String = [loop rows |row, index|:[if index > 0:, ][row]]
+    return [:[summary] = [spent]p]
+}
+
+$runtime
+[:[tariff]]
+$runtime
+[:Mon [statement([480, -1, 560, 570, 659, 700, 1440, 800])]]
+$runtime
+[:Tue [statement([0, 89, 90])]]

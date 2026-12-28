@@ -422,9 +422,9 @@ fn compare_diagnostic_code_multisets(
         "Diagnostic code multiset mismatch in {} mode.",
         match_mode.as_str()
     );
-    append_code_category(&mut mismatch, "Missing codes", &difference.missing);
-    append_code_category(&mut mismatch, "Unexpected codes", &difference.unexpected);
-    append_code_category(
+    super::append_code_category(&mut mismatch, "Missing codes", &difference.missing);
+    super::append_code_category(&mut mismatch, "Unexpected codes", &difference.unexpected);
+    super::append_code_category(
         &mut mismatch,
         "Count-mismatched codes",
         &difference.count_mismatches,
@@ -470,33 +470,4 @@ fn compare_contained_code_multisets(
         unexpected: BTreeMap::new(),
         count_mismatches,
     })
-}
-
-fn append_code_category(
-    mismatch: &mut String,
-    category: &str,
-    codes: &BTreeMap<String, (usize, usize)>,
-) {
-    if codes.is_empty() {
-        return;
-    }
-
-    mismatch.push(' ');
-    mismatch.push_str(category);
-    mismatch.push_str(": ");
-
-    let mut first = true;
-    for (code, (expected_count, actual_count)) in codes {
-        if !first {
-            mismatch.push_str(", ");
-        }
-        first = false;
-        mismatch.push_str(code);
-        mismatch.push_str(" (expected ");
-        mismatch.push_str(&expected_count.to_string());
-        mismatch.push_str(", actual ");
-        mismatch.push_str(&actual_count.to_string());
-        mismatch.push(')');
-    }
-    mismatch.push('.');
 }

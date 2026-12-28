@@ -1,0 +1,17 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+8 pages + 0 blanks: 8/1 flip 2/7 | 6/3 flip 4/5
+13 pages + 3 blanks: -/1 flip 2/- | -/3 flip 4/13 | 12/5 flip 6/11 | 10/7 flip 8/9
+6 pages + 2 blanks: -/1 flip 2/- | 6/3 flip 4/5"""
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+8 pages + 0 blanks: 8/1 flip 2/7 | 6/3 flip 4/5
+13 pages + 3 blanks: -/1 flip 2/- | -/3 flip 4/13 | 12/5 flip 6/11 | 10/7 flip 8/9
+6 pages + 2 blanks: -/1 flip 2/- | 6/3 flip 4/5"""

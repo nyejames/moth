@@ -1,0 +1,6 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = "08 skip OFF | 08 alarm at 12 | 08 window 8,12,10 sum 30 | 09 skip ERR | 09 clear at 0 | 09 alarm at 15 | 09 window 9,15,7 sum 31"

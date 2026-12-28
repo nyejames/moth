@@ -1,0 +1,39 @@
+page_label {
+    page I32, count I32 -> String
+:
+    if page > count {
+        return "-"
+    }
+    return [:[page]]
+}
+
+-- Folded sheets pair the outside pages on the front and the next pair on the back.
+$fast_math
+sheet {
+    index I32, padded I32, count I32 -> String
+:
+    low = 2 * index + 1
+    high = padded - 2 * index
+    front = [:[page_label(high, count)]/[page_label(low, count)]]
+    back = [:[page_label(low + 1, count)]/[page_label(high - 1, count)]]
+    return [:[front] flip [back]]
+}
+
+-- Widen before rounding. Even a full U16 book can need a 65,536th page.
+$fast_math
+booklet {
+    pages U16 -> String
+:
+    count I32 = cast pages
+    sheets = (count + 3) // 4
+    padded = sheets * 4
+    plan String = [loop 0 to sheets |index|:[if index > 0: | ][sheet(index, padded, count)]]
+    return [:[count] pages + [padded - count] blanks: [plan]]
+}
+
+$runtime
+[:[booklet(8)]]
+$runtime
+[:[booklet(13)]]
+$runtime
+[:[booklet(6)]]

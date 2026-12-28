@@ -160,6 +160,41 @@ contract = "language.programs.timetable_page"
 role = "primary"
 
 [[case]]
+id = "program_ferry_routes"
+path = "program_ferry_routes"
+tags = ["integration", "hashmaps", "collections", "loops", "options", "errors"]
+contract = "language.programs.shortest_ferry_routes"
+role = "primary"
+
+[[case]]
+id = "program_cold_store"
+path = "program_cold_store"
+tags = ["integration", "file-values", "casts", "collections", "errors"]
+contract = "language.programs.rolling_temperature_alarm"
+role = "primary"
+
+[[case]]
+id = "program_fare_cap"
+path = "program_fare_cap"
+tags = ["integration", "modules", "constants", "results", "errors"]
+contract = "language.programs.capped_transfer_fares"
+role = "primary"
+
+[[case]]
+id = "program_observatory_journal"
+path = "program_observatory_journal"
+tags = ["integration", "constants", "templates", "file-values", "markdown", "html-wasm"]
+contract = "language.programs.filtered_journal_navigation"
+role = "primary"
+
+[[case]]
+id = "program_booklet_printing"
+path = "program_booklet_printing"
+tags = ["integration", "numeric", "loops", "templates", "runtime", "html-wasm"]
+contract = "language.programs.booklet_sheet_order"
+role = "primary"
+
+[[case]]
 id = "adversarial_struct_collection_result_interop"
 path = "adversarial_struct_collection_result_interop"
 tags = ["adversarial", "bug-hunt"]
@@ -14713,6 +14748,20 @@ contract = "language.dependencies.external_package_selection_acceptance"
 role = "boundary"
 
 [[case]]
+id = "namespace_external_function_missing_arguments_rejected"
+path = "namespace_external_function_missing_arguments_rejected"
+tags = ["integration", "dependencies", "namespace-bindings", "external-packages", "diagnostics"]
+contract = "language.dependencies.external_namespace_function_requires_argument_list"
+role = "primary"
+
+[[case]]
+id = "namespace_external_non_scalar_constant_rejected"
+path = "namespace_external_non_scalar_constant_rejected"
+tags = ["integration", "dependencies", "namespace-bindings", "external-packages", "constants", "diagnostics"]
+contract = "language.dependencies.external_non_scalar_constant_rejected"
+role = "boundary"
+
+[[case]]
 id = "namespace_binding_alias_success"
 path = "namespace_binding_alias_success"
 tags = ["integration", "dependencies", "namespace-bindings", "aliases"]
@@ -28810,6 +28859,20 @@ path = "template_value_slot_application"
 tags = ["integration", "templates", "slots", "imports", "runtime"]
 contract = "language.templates.value_slot"
 role = "primary"
+
+[[case]]
+id = "template_named_insert_receiver"
+path = "template_named_insert_receiver"
+tags = ["integration", "templates", "slots", "imports", "const", "backend_parity"]
+contract = "language.templates.value_slot"
+role = "boundary"
+
+[[case]]
+id = "template_named_insert_receiver_rejected"
+path = "template_named_insert_receiver_rejected"
+tags = ["integration", "templates", "slots", "diagnostics"]
+contract = "language.templates.value_slot"
+role = "boundary"
 
 [[case]]
 id = "template_optional_interpolation"

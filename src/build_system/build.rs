@@ -1210,7 +1210,7 @@ fn assemble_project_package(
     module_owner_by_origin: &FxHashMap<StableModuleOriginIdentity, CompiledModuleRef>,
     execution_owners: &ExecutionOwnerMaps,
 ) -> Result<Option<PackageAssembly>, ProjectAssemblyError> {
-    let Some((facade_module_ref, facade_surface, selected_base_modules, reachability_by_module)) =
+    let Some((facade_module_ref, facade_surface, selected_base_modules, mut reachability_map)) =
         plan_project_package_facade(
             project,
             source_packages,
@@ -1224,13 +1224,11 @@ fn assemble_project_package(
         boundary_interface_at(project, source_packages, facade_module_ref, facade_surface)?;
 
     let facade_module = boundary_module_at(project, source_packages, facade_module_ref)?;
-    let facade_reachability = reachability_by_module
-        .get(&facade_module_ref)
-        .cloned()
+    let facade_reachability = reachability_map
+        .remove(&facade_module_ref)
         .unwrap_or_default();
-    let mut linked_modules = reachability_by_module
+    let mut linked_modules = reachability_map
         .into_iter()
-        .filter(|(module_ref, _)| *module_ref != facade_module_ref)
         .map(|(module_ref, reachability)| LinkedModuleAssembly {
             module_ref,
             reachability,

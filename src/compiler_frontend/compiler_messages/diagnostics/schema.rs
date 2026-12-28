@@ -215,7 +215,7 @@ macro_rules! diagnostic_family {
             facts: [$($field:ident : $codec:ty),* $(,)?],
             labels: [$($label:expr),* $(,)?],
             extra: $extra:ident,
-            ctor: generated $ctor:ident,
+            ctor: $mode:ident $($ctor:ident)?,
             $(reason_key: $reason:ident,)?
             $(#[$view_attr:meta])*
             view: $view:ident,
@@ -279,6 +279,17 @@ macro_rules! diagnostic_family {
             }
         }
 
+        $crate::compiler_frontend::compiler_messages::diagnostics::schema::family_constructor!(
+            $mode $($ctor)?, $name, [$($field: $codec),*]
+        );
+    };
+}
+pub(super) use diagnostic_family;
+
+/// Accept only `manual` or `generated <name>` and encode facts in the row's declared order.
+macro_rules! family_constructor {
+    (manual, $name:ident, [$($field:ident : $codec:ty),*]) => {};
+    (generated $ctor:ident, $name:ident, [$($field:ident : $codec:ty),*]) => {
         pub(crate) fn $ctor(
             $($field: <$codec as $crate::compiler_frontend::compiler_messages::diagnostics::facts::FactCodec>::Draft,)*
             span: Option<$crate::compiler_frontend::source::SourceSpan>,
@@ -294,79 +305,5 @@ macro_rules! diagnostic_family {
             )
         }
     };
-    (
-        $name:ident {
-            internal: $internal:literal,
-            stable: $stable:literal,
-            category: $category:expr,
-            severity: $severity:expr,
-            title: $title:literal,
-            facts: [$($field:ident : $codec:ty),* $(,)?],
-            labels: [$($label:expr),* $(,)?],
-            extra: $extra:ident,
-            ctor: manual,
-            $(reason_key: $reason:ident,)?
-            $(#[$view_attr:meta])*
-            view: $view:ident,
-            render: $render:ident $(, $reserved:ident)? $(,)?
-        }
-    ) => {
-        const _: () = assert!(
-            ($internal / 1000) * 1000
-                == $crate::compiler_frontend::compiler_messages::diagnostics::schema::band_of($category),
-            "family code must sit in its category's band"
-        );
-
-        pub(crate) const $name: $crate::compiler_frontend::compiler_messages::diagnostics::schema::FamilyRow =
-            $crate::compiler_frontend::compiler_messages::diagnostics::schema::FamilyRow {
-                code: $crate::compiler_frontend::compiler_messages::diagnostics::record::DiagnosticCode::new($internal),
-                category: $category,
-                reserved: $crate::compiler_frontend::compiler_messages::diagnostics::schema::reserved_flag!(
-                    $($reserved)?
-                ),
-                descriptor: $crate::compiler_frontend::compiler_messages::DiagnosticDescriptor::new(
-                    $stable,
-                    $title,
-                    $severity,
-                ),
-                layout: &[$(
-                    $crate::compiler_frontend::compiler_messages::diagnostics::schema::FactDescriptor::of::<$codec>()
-                ),*],
-                extra: $crate::compiler_frontend::compiler_messages::diagnostics::extras::ExtraDataKind::$extra,
-                labels: &[$($label),*],
-                reason_key: $crate::compiler_frontend::compiler_messages::diagnostics::view::reason_key_through::<$view>,
-                render: $crate::compiler_frontend::compiler_messages::diagnostics::schema::family_renderer!(
-                    $render,
-                    $view
-                ),
-            };
-
-        $(#[$view_attr])*
-        pub(crate) struct $view {
-            $(pub(crate) $field: <$codec as $crate::compiler_frontend::compiler_messages::diagnostics::facts::FactCodec>::Durable,)*
-        }
-
-        impl $crate::compiler_frontend::compiler_messages::diagnostics::view::FamilyView for $view {
-            $(
-                fn reason_key(&self) -> Option<&'static str> {
-                    use $crate::compiler_frontend::compiler_messages::diagnostics::reason_keys::OptionalStableReasonKey as _;
-                    self.$reason.optional_stable_reason_key()
-                }
-            )?
-            fn from_record(
-                record: $crate::compiler_frontend::compiler_messages::diagnostics::store::RecordRef<'_>,
-            ) -> Option<Self> {
-                if record.code() != $name.code {
-                    return None;
-                }
-                let facts = record.facts();
-                $(let $field = facts.read::<$codec>();)*
-                facts.finish();
-                Some(Self {
-                    $($field,)*
-                })
-            }
-        }
-    };
 }
-pub(super) use diagnostic_family;
+pub(super) use family_constructor;

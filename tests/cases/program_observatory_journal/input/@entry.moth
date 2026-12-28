@@ -1,0 +1,35 @@
+@core/text ends_with
+@layout Night, contents, journal
+
+publish #{
+    files [File] -> [Night]
+:
+    selected ~[Night] = []
+    loop files |file| {
+        if ends_with(file.metadata.stem, ".draft") {
+            continue
+        }
+        if file.content is |notes| {
+            ~selected.push(Night(file.metadata.stem, notes))
+        }
+    }
+    return selected
+}
+
+count_nights #{
+    items [Night] -> I32
+:
+    return items.length()
+}
+
+nights #[Night] = publish(@nights/*.md::File(Content))
+index_page #String = [contents:
+    [in title, "Hilltop observatory"]
+    [nights]
+    [in count, count_nights(nights)]
+]
+reading_view #String = [journal:[nights]]
+
+[..index_page]
+$runtime
+[:[reading_view]]

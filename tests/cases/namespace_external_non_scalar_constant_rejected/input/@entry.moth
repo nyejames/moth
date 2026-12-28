@@ -1,0 +1,3 @@
+@builder/test/pkg-b as foreign
+
+bad #= foreign.test_non_scalar_const

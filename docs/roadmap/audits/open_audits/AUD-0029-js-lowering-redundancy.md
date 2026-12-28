@@ -144,7 +144,8 @@ Unique function and binding symbols keep their assigned prefixes and collision s
 
 ### AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Accepted the JS-local change and verified it independently after structural matching. One live operand walk now collects map and cast demand. Numeric classification and declaration storage remain independent. Across 333 outputs, the combined walk matched the old full cast walk for every module (581 block and 884 expression visits). Emitted JS and 16 development and release HTML outputs matched byte for byte. All 368 backend tests passed, including nested map and write-index casts.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the map-use and cast-policy walkers enumerate identical per-variant operand sets (differing only at `MapOp`/`CastOp` leaves) and HIR offers no statement or terminator operand visitor.
 

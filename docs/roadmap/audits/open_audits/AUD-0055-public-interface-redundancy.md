@@ -42,6 +42,8 @@ Caller evidence read but not audited: `src/compiler_frontend/module_compilation/
 
 ## Findings
 
+Structural matching removed the evidence-only identity walk (F02), evidence row lookups (F06) and the evidence target check (F09). The declaration walks, provider lookups and repeated declaration index still need review. F07 still has both the alias fallback and per-binding resolver.
+
 ### AUD-0055-F01: Concrete-summary eligibility and callable-origin shape rules are encoded three times
 
 - State: `candidate`
@@ -332,7 +334,8 @@ AUD-0055-F03.
 
 ### AUD-0055-F08: `PublicEvidenceOwnership` is a single-variant field never read in production
 
-- State: `candidate`
+- State: `superseded`
+- Structural matching (`18383ad664`) removed provider evidence records, projection and import reconstruction. Requesters select members from published requirements and receiver surfaces. Independent verification found no remaining ownership flag or equivalent record.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - `PublicEvidenceOwnership` has a single variant. Its only production write is `evidence_projection.rs:557`, and repository-wide search finds no production reader, only the enum, the field, the `mod.rs` re-export and test fixtures. No design document mentions the classification.
 

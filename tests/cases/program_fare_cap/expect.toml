@@ -1,0 +1,7 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+250p for 90 min, daily cap 600p
+Mon 480 +250p, -1 422 invalid minute, 560 transfer, 570 +250p, 659 transfer, 700 +100p, 1440 422 invalid minute, 800 capped = 600p
+Tue 0 +250p, 89 transfer, 90 +250p = 500p"""

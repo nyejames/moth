@@ -42,7 +42,8 @@ Read as caller or context evidence (not audited):
 
 ### AUD-0045-F01: `diagnostic_family!` duplicates its whole row and view expansion per constructor arm
 
-- State: `candidate`
+- State: `closed`
+- Resolution: Accepted after structural matching. One expansion now defines each row and view, with separate constructor dispatch. Independent review found an unintended entry point in the initial change. The correction restored both original grammars, including rejection of direct dispatch. All 29 grammar probes matched. Expansion outside the macro definitions, 151 registered rows and views, 65 generated constructors, diagnostic outputs and 262 runner captures matched. The 206 diagnostics tests, compiler check and Clippy passed.
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - schema.rs:208-296 and 297-370 carry identical matchers and identical band assertion, FamilyRow, view struct and FamilyView expansions; only the generated arm adds the constructor at 282-295.
 

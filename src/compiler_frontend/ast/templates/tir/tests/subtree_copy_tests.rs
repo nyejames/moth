@@ -16,9 +16,7 @@ use super::super::slot_plan::{
     TemplateSlotContributionSourcePlan, TemplateSlotPlan, TemplateSlotSitePlan,
 };
 use super::super::store::TemplateIrStore;
-use super::super::subtree_copy::{
-    CopyIdentityScope, copy_tir_subtree_with_active_slot_plan, record_copied_identity,
-};
+use super::super::subtree_copy::{CopyIdentityScope, copy_tir_subtree, record_copied_identity};
 use super::super::summary::TemplateIrSummary;
 use super::builder::TemplateIrBuilder;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
@@ -111,9 +109,8 @@ fn copied_conditional_and_loop_expression_sites_are_independent() {
     };
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(source_root, None, &mut store, &mut copy_state)
-            .expect("independent subtree copy should succeed");
+    let copied_root = copy_tir_subtree(source_root, &mut store, &mut copy_state)
+        .expect("independent subtree copy should succeed");
 
     let copied_children = match &store
         .get_node(copied_root)
@@ -253,9 +250,8 @@ fn copied_child_remaps_retained_expression_and_slot_context() {
     ));
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(parent_root, None, &mut store, &mut copy_state)
-            .expect("contextual child copy should succeed");
+    let copied_root = copy_tir_subtree(parent_root, &mut store, &mut copy_state)
+        .expect("contextual child copy should succeed");
     let (reference, child_root) = match &store
         .get_node(copied_root)
         .expect("copied root exists")
@@ -428,9 +424,8 @@ fn copied_context_preserves_overrides_of_slot_sources_reached_from_descendant_re
     };
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(source_root, None, &mut store, &mut copy_state)
-            .expect("context-rebasing copy should succeed");
+    let copied_root = copy_tir_subtree(source_root, &mut store, &mut copy_state)
+        .expect("context-rebasing copy should succeed");
     let copied_reference = match &store
         .get_node(copied_root)
         .expect("copied root should exist")
@@ -586,9 +581,8 @@ fn copied_child_retains_runtime_slot_plan_roots() {
     };
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(source_root, None, &mut store, &mut copy_state)
-            .expect("plan-root copy should succeed");
+    let copied_root = copy_tir_subtree(source_root, &mut store, &mut copy_state)
+        .expect("plan-root copy should succeed");
 
     let copied_reference = match &store
         .get_node(copied_root)
@@ -708,9 +702,8 @@ fn copied_context_rebases_every_copy_of_a_reused_template() {
     };
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(source_root, None, &mut store, &mut copy_state)
-            .expect("context-rebasing copy should succeed");
+    let copied_root = copy_tir_subtree(source_root, &mut store, &mut copy_state)
+        .expect("context-rebasing copy should succeed");
 
     let copied_children = match &store
         .get_node(copied_root)
@@ -1040,9 +1033,8 @@ fn copied_context_rebases_shared_site_across_nested_and_enclosing_scopes() {
     };
 
     let mut copy_state = TirCopyState::new();
-    let copied_root =
-        copy_tir_subtree_with_active_slot_plan(source_root, None, &mut store, &mut copy_state)
-            .expect("context-rebasing copy should succeed");
+    let copied_root = copy_tir_subtree(source_root, &mut store, &mut copy_state)
+        .expect("context-rebasing copy should succeed");
 
     let copied_children = match &store
         .get_node(copied_root)
@@ -1124,7 +1116,7 @@ fn copied_supplied_guard_keeps_its_key_and_owns_its_body() {
     ));
 
     let mut copy_state = TirCopyState::new();
-    let copied = copy_tir_subtree_with_active_slot_plan(guard, None, &mut store, &mut copy_state)
+    let copied = copy_tir_subtree(guard, &mut store, &mut copy_state)
         .expect("guard subtree copy should succeed");
 
     assert!(

@@ -339,10 +339,21 @@ fn assertion_message_map_metadata_emits_map_helpers() {
     let option_string = type_environment.intern_option(types.string);
     // This synthetic nested shape exercises the backend metadata walk. Normal HIR validation
     // rejects a map where the language contract requires String, before backend lowering.
+    // Finding the map must not stop discovery of the only cast in this module.
+    let key = expression(
+        HirExpressionKind::Cast {
+            source: i32_expression(7, types.i32, RegionId(0), &mut expressions),
+            policy: BuiltinCastPolicyId::NumericToString(NumericScalar::Fixed(FixedScalar::I32)),
+        },
+        types.string,
+        RegionId(0),
+        ValueKind::RValue,
+        &mut expressions,
+    );
     let map_value = expression(
         HirExpressionKind::MapLiteral(append_map_entries(
             &[HirMapEntry {
-                key: string_expression("key", types.string, RegionId(0), &mut expressions),
+                key,
                 value: i32_expression(1, types.i32, RegionId(0), &mut expressions),
             }],
             &mut expressions,
@@ -379,5 +390,6 @@ fn assertion_message_map_metadata_emits_map_helpers() {
     );
 
     assert!(source.contains("function __moth_map_new("));
-    assert!(source.contains("__moth_map_new("));
+    assert!(source.contains("function __moth_cast_int_to_string("));
+    assert_eq!(source.matches("__moth_cast_int_to_string(7)").count(), 1);
 }

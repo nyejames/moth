@@ -199,7 +199,7 @@ Accepted and verified in `ddcc5d5e0`. The suite-loader test `manifest_order_is_p
 
 ### AUD-0114-F05: Duplicate manifest IDs lack a rejection test
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Tests`
 
 #### Evidence
@@ -233,6 +233,10 @@ Run `cargo test -p moth --lib integration_test_runner::tests::manifest`.
 #### Linked findings
 
 AUD-0114-F01 concerns the exact match that relies on uniqueness.
+
+#### Resolution
+
+Accepted and verified on `feature/post-structural-hardening` after `fd5b8f488`. The parser test `rejects_duplicate_manifest_ids_with_distinct_paths` requires a manifest error naming the repeated ID even when the paths differ. All 17 manifest and 364 runner tests passed. Selection and path checks are unchanged.
 
 ## Checked and clean
 

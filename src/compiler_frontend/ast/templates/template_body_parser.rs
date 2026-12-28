@@ -1228,7 +1228,9 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
             decision
         };
         let structural_control = decision == ChildReceiver::SharedControl;
+        // Control in a named insert governs its payload, not the next loose argument.
         if structural_control
+            && structural_insert.is_none()
             && let Some(argument) = argument.filter(|argument| argument.exact_type().is_some())
         {
             return Err(argument

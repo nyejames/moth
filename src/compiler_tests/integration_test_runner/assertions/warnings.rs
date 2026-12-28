@@ -5,7 +5,6 @@
 //!      identity matching never needs to parse rendered warning prose.
 
 use super::super::WarningExpectation;
-use std::collections::BTreeMap;
 
 pub(super) fn validate_warning_expectation<'code>(
     actual_codes: impl IntoIterator<Item = &'code str>,
@@ -33,45 +32,16 @@ fn compare_warning_code_multisets(
     )?;
 
     let mut mismatch = String::from("Warning code multiset mismatch.");
-    append_code_category(&mut mismatch, "Missing warning codes", &difference.missing);
-    append_code_category(
+    super::append_code_category(&mut mismatch, "Missing warning codes", &difference.missing);
+    super::append_code_category(
         &mut mismatch,
         "Unexpected warning codes",
         &difference.unexpected,
     );
-    append_code_category(
+    super::append_code_category(
         &mut mismatch,
         "Count-mismatched warning codes",
         &difference.count_mismatches,
     );
     Some(mismatch)
-}
-
-fn append_code_category(
-    mismatch: &mut String,
-    category: &str,
-    codes: &BTreeMap<String, (usize, usize)>,
-) {
-    if codes.is_empty() {
-        return;
-    }
-
-    mismatch.push(' ');
-    mismatch.push_str(category);
-    mismatch.push_str(": ");
-
-    let mut first = true;
-    for (code, (expected_count, actual_count)) in codes {
-        if !first {
-            mismatch.push_str(", ");
-        }
-        first = false;
-        mismatch.push_str(code);
-        mismatch.push_str(" (expected ");
-        mismatch.push_str(&expected_count.to_string());
-        mismatch.push_str(", actual ");
-        mismatch.push_str(&actual_count.to_string());
-        mismatch.push(')');
-    }
-    mismatch.push('.');
 }

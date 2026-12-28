@@ -233,6 +233,8 @@ None.
 
 ### AUD-0053-F05: Generated request driving duplicates its fact projection, its driver loop and its materialisation input
 
+Registration now shares `register_generated_requests`. Keep the driver and materialisation input under review: nested calls carry method-proof ancestry that root calls do not.
+
 - State: `candidate`
 - Kind: `Redundancy`
 - Verification: confirmed (2026-12, independent verifier) - the `GeneratedRequestFacts` closure is identical at `service.rs:738-748` and `materialisation.rs:299-309`, the nested loop (`354-372`) repeats the root driver body (`83-101`), and the two `ModuleMaterialisationInput` literals (`217-232`, `236-251`) and two `rebased_for_requester_with` calls differ only in receiver or table source.

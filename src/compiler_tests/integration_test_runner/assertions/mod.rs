@@ -112,6 +112,35 @@ fn count_code_multiset<'code>(
     counts
 }
 
+fn append_code_category(
+    mismatch: &mut String,
+    category: &str,
+    codes: &BTreeMap<String, (usize, usize)>,
+) {
+    if codes.is_empty() {
+        return;
+    }
+
+    mismatch.push(' ');
+    mismatch.push_str(category);
+    mismatch.push_str(": ");
+
+    let mut first = true;
+    for (code, (expected_count, actual_count)) in codes {
+        if !first {
+            mismatch.push_str(", ");
+        }
+        first = false;
+        mismatch.push_str(code);
+        mismatch.push_str(" (expected ");
+        mismatch.push_str(&expected_count.to_string());
+        mismatch.push_str(", actual ");
+        mismatch.push_str(&actual_count.to_string());
+        mismatch.push(')');
+    }
+    mismatch.push('.');
+}
+
 #[cfg(test)]
 pub(crate) fn normalize_text_for_comparison(text: &str) -> String {
     goldens::normalize_text_for_comparison(text)

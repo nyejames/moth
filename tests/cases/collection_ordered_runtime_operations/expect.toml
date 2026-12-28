@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_exact = "collection_ordered_runtime_operations removed=20 first=99 second=30 third=40 len=3"
+rendered_output_exact = "collection_ordered_runtime_operations removed=20 first=99 second=30 third=40 len=3 | error 101 | try 1 positions=1 left=2 stored=2 size=1 | try 2 positions=0 left=1 stored=30 size=1 | error 101 | try 3 positions=0 left=1 stored=30 size=1 | next=40"

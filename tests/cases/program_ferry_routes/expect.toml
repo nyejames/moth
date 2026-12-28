@@ -1,0 +1,6 @@
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """
+Harbour / Quay / Hill / Pier (3 legs) | No ferry to Island | 404 Unknown quay Castle | Harbour (0 legs)
+Museum / Market / Hill / Pier (3 legs) | Museum / Harbour / Park (2 legs)"""

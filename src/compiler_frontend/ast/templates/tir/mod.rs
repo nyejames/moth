@@ -185,7 +185,7 @@ pub(crate) use construction_output::{
 };
 
 pub(crate) use copy_state::{TirCopyState, record_tir_copy_counters};
-pub(crate) use subtree_copy::copy_tir_subtree_with_active_slot_plan;
+pub(crate) use subtree_copy::copy_tir_subtree;
 
 pub(crate) use expression_constness::tir_node_is_const_evaluable_value;
 

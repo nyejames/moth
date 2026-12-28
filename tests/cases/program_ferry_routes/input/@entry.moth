@@ -1,0 +1,66 @@
+-- Record the first sailing to each quay. The queue breaks ties in timetable order.
+itinerary {
+    sailings [String -> [String]], origin String, destination String -> String?, Error!
+:
+    if not sailings.contains(destination) {
+        return! Error([:Unknown quay [destination]], 404)
+    }
+
+    previous ~[String -> String] = [origin -> origin]
+    pending ~[String] = [origin]
+    loop pending.length() > 0 {
+        quay = ~pending.remove(0)!
+        if quay is destination {
+            stops ~[String] = [quay]
+            cursor ~String = copy quay
+            loop cursor is not origin {
+                parent = previous.get(cursor)!
+                ~stops.push(parent)
+                ~cursor = copy parent
+            }
+            path String = [loop stops by -1 |name, index|:[name][if index > 0: / ]]
+            return [:[path] ([stops.length() - 1] legs)]
+        }
+
+        neighbours = sailings.get(quay)!
+        loop neighbours |next| {
+            if previous.contains(next) {
+                continue
+            }
+            ~previous.set(next, quay)!
+            ~pending.push(next)
+        }
+    }
+    return none
+}
+
+departures {
+    sailings [String -> [String]], origin String, destinations [String] -> String
+:
+    lines ~[String] = []
+    loop destinations |destination| {
+        result = itinerary(sailings, origin, destination) catch |err| {
+            ~lines.push([:[err.code] [err.message]])
+            continue
+        }
+        line = if result is |route| then route else [:No ferry to [destination]]
+        ~lines.push(line)
+    }
+    return [loop lines |line, index|:[if index > 0: | ][line]]
+}
+
+network [String -> [String]] = [
+    "Harbour" -> ["Museum", "Quay", "Park"],
+    "Museum" -> ["Harbour", "Market"],
+    "Market" -> ["Hill"],
+    "Park" -> ["Hill"],
+    "Quay" -> ["Hill"],
+    "Hill" -> ["Pier"],
+    "Pier" -> [],
+    "Island" -> [],
+]
+
+$runtime
+[:[departures(network, "Harbour", ["Pier", "Island", "Castle", "Harbour"])]]
+$runtime
+[:[departures(network, "Museum", ["Pier", "Park"])]]

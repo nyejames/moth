@@ -40,8 +40,8 @@ use crate::compiler_frontend::ast::templates::template_render_units::{
 use crate::compiler_frontend::ast::templates::tir::{
     NumericTemplateIntakePosition, RetainedNumericIntakeRole, TemplateConstructionContext,
     TemplateIrNode, TemplateIrNodeId, TemplateIrNodeKind, TemplateIrStore, TemplateIrSummary,
-    TemplateTirPhase, TemplateViewContext, TirCopyState, copy_tir_subtree_with_active_slot_plan,
-    format_tir_template, summarize_existing_root,
+    TemplateTirPhase, TemplateViewContext, TirCopyState, copy_tir_subtree, format_tir_template,
+    summarize_existing_root,
 };
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
@@ -1504,9 +1504,8 @@ fn copied_pending_text_operand_keeps_markdown_inline_code_boundaries() {
         );
         builder.push_sequence_node(vec![start, anchor, end], None)
     };
-    let copy =
-        copy_tir_subtree_with_active_slot_plan(root, None, &mut store, &mut TirCopyState::new())
-            .expect("copy the parent and its pending child");
+    let copy = copy_tir_subtree(root, &mut store, &mut TirCopyState::new())
+        .expect("copy the parent and its pending child");
     let summary = summarize_existing_root(&store, copy).expect("copied summary");
     let parent = TemplateIrBuilder::new(&mut store).finish_template(
         copy,

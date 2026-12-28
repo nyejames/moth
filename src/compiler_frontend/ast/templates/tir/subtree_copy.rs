@@ -1,25 +1,17 @@
-//! TIR-native active-context subtree copying.
-//!
-//! WHAT: deep-copies finalized TIR subtrees into fresh trees while applying an
-//! optional active slot-plan context to unresolved `Slot` placeholders and
-//! rebasing retained view overlays to the copied identity domain.
-//!
-//! WHY: control-flow bodies and runtime slot wrapper roots must be copied
-//! without mutating the stored originals, while still honoring the active
-//! slot-plan cursor semantics required by nested runtime slot wrappers.
+//! Copies TIR subtrees for runtime slot planning, rebasing retained view
+//! overlays to fresh identities. Placeholders survive the copy so the planner
+//! can assign sites on the scratch wrapper without changing the original.
 
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::collect_reachable_expression_sites;
 use crate::compiler_frontend::ast::templates::tir::expression_overlays::ReachableExpressionSiteCache;
 use crate::compiler_frontend::ast::templates::tir::ids::{
-    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId, TemplateSlotPlanId,
+    ExpressionSiteId, SlotOccurrenceId, TemplateIrId, TemplateIrNodeId,
 };
 use crate::compiler_frontend::ast::templates::tir::node::{
     RetainedControlFlowRenderUnit, RetainedNumericIntakeRole, TemplateIrNode, TemplateIrNodeKind,
     TemplateLoopHeaderExpressionSites,
 };
-use crate::compiler_frontend::ast::templates::tir::slot_layout::template_has_runtime_slot_plan;
-use crate::compiler_frontend::ast::templates::tir::slot_plan::convert_runtime_slot_site;
 use crate::compiler_frontend::ast::templates::tir::store::TemplateIrStore;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -197,37 +189,20 @@ impl TirCopyIdentityRemap {
     }
 }
 
-/// Copies a finalized TIR subtree into a fresh tree, applying an optional active
-/// slot-plan context to any unresolved `Slot` placeholders.
-///
-/// WHAT: walks the source subtree starting at `source_node_id` and pushes a
-///       freshly allocated mirror into the same store. `Slot` nodes are converted
-///       to `RuntimeSlotSite` nodes when `active_slot_plan` matches the cursor,
-///       exactly as atom-based materialization would do. `ChildTemplate` and
-///       `InsertContribution` references are deep-copied as fresh template
-///       entries; runtime-slot-handoff children keep their own plan and are not
-///       reprocessed under the parent's active plan.
-/// WHY: this lets `materialize_loop` reuse a module-local finalized loop body root
-///      without mutating the stored root in place, while still honoring the
-///      active slot-plan cursor semantics required by nested runtime slot
-///      wrappers. Runtime slot handoff planning also uses it to copy a
-///      module-local finalized wrapper root when that root is runtime-kind-safe.
-pub(crate) fn copy_tir_subtree_with_active_slot_plan(
+/// Copies one wrapper or contribution root into the same module store.
+pub(crate) fn copy_tir_subtree(
     source_node_id: TemplateIrNodeId,
-    active_slot_plan: Option<TemplateSlotPlanId>,
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
 ) -> Result<TemplateIrNodeId, TemplateError> {
     increment_ast_counter(AstCounter::TirCopyPasses);
-    copy_tir_node_with_active_slot_plan(source_node_id, active_slot_plan, store, copy_state, None)
+    copy_tir_node(source_node_id, store, copy_state, None)
 }
 
-/// Recursively copies one TIR node, translating child-template references into
-/// fresh template entries and applying the active slot-plan cursor to `Slot`
-/// placeholders.
-fn copy_tir_node_with_active_slot_plan(
+/// Copies each occurrence and expression site independently, retaining the
+/// owning plan and index of any existing runtime markers.
+fn copy_tir_node(
     source_node_id: TemplateIrNodeId,
-    active_slot_plan: Option<TemplateSlotPlanId>,
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
     mut identity_remap: Option<&mut TirCopyIdentityRemap>,
@@ -235,7 +210,7 @@ fn copy_tir_node_with_active_slot_plan(
     let source_node = store.get_node(source_node_id).cloned().ok_or_else(|| {
         TemplateError::from(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
-            "active-context TIR copy: source node ID was not present in the store.",
+            "TIR subtree copy: source node ID was not present in the store.",
         ))
     })?;
 
@@ -292,25 +267,6 @@ fn copy_tir_node_with_active_slot_plan(
         }
 
         TemplateIrNodeKind::Slot { mut placeholder } => {
-            // A closed occurrence is a fixed fallback, not a site of the enclosing
-            // plan. Keep its slot node and remap its identity like any other copied
-            // slot, but do not consume an active site.
-            if !placeholder.closed
-                && let Some(plan_id) = active_slot_plan
-            {
-                let site_id = copy_state
-                    .next_runtime_slot_site_for_key(plan_id, &placeholder.key, store)
-                    .ok_or_else(|| {
-                        TemplateError::from(InfrastructureFailure::internal(CompilerStage::AstConstruction,
-                            "active-context TIR copy: no matching runtime slot site for a slot placeholder.",
-                        ))
-                    })?;
-
-                return Ok(convert_runtime_slot_site(
-                    plan_id, site_id, store, copy_state, span,
-                ));
-            }
-
             copy_state.record_slot(placeholder.closed);
             let source_occurrence_id = placeholder.occurrence_id;
             let copied_occurrence_id = store.next_slot_occurrence_id();
@@ -362,13 +318,8 @@ fn copy_tir_node_with_active_slot_plan(
                 None => None,
             };
 
-            let (new_child_id, child_scope) = copy_tir_template_with_active_slot_plan(
-                reference.root,
-                active_slot_plan,
-                store,
-                copy_state,
-                child_identity_remap,
-            )?;
+            let (new_child_id, child_scope) =
+                copy_tir_template(reference.root, store, copy_state, child_identity_remap)?;
             copy_state.record_child_template();
 
             let reference_context = if needs_context_rebase {
@@ -403,13 +354,8 @@ fn copy_tir_node_with_active_slot_plan(
         }
 
         TemplateIrNodeKind::InsertContribution { template } => {
-            let (new_child_id, _child_scope) = copy_tir_template_with_active_slot_plan(
-                template,
-                active_slot_plan,
-                store,
-                copy_state,
-                identity_remap.as_deref_mut(),
-            )?;
+            let (new_child_id, _child_scope) =
+                copy_tir_template(template, store, copy_state, identity_remap.as_deref_mut())?;
             copy_state.record_insert_contribution();
 
             let authored_name = store.insert_contribution_name(source_node_id);
@@ -422,13 +368,7 @@ fn copy_tir_node_with_active_slot_plan(
             let new_children = children
                 .into_iter()
                 .map(|child_id| {
-                    copy_tir_node_with_active_slot_plan(
-                        child_id,
-                        active_slot_plan,
-                        store,
-                        copy_state,
-                        identity_remap.as_deref_mut(),
-                    )
+                    copy_tir_node(child_id, store, copy_state, identity_remap.as_deref_mut())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             copy_state.exit_depth();
@@ -446,13 +386,7 @@ fn copy_tir_node_with_active_slot_plan(
         TemplateIrNodeKind::SuppliedGuard { key, body } => {
             copy_state.update_depth();
             copy_state.enter_depth();
-            let body = copy_tir_node_with_active_slot_plan(
-                body,
-                active_slot_plan,
-                store,
-                copy_state,
-                identity_remap.as_deref_mut(),
-            )?;
+            let body = copy_tir_node(body, store, copy_state, identity_remap.as_deref_mut())?;
             copy_state.exit_depth();
             Ok(store.push_node(TemplateIrNode::new(
                 TemplateIrNodeKind::SuppliedGuard { key, body },
@@ -467,13 +401,7 @@ fn copy_tir_node_with_active_slot_plan(
         } => {
             copy_state.update_depth();
             copy_state.enter_depth();
-            let new_body = copy_tir_node_with_active_slot_plan(
-                body,
-                active_slot_plan,
-                store,
-                copy_state,
-                identity_remap.as_deref_mut(),
-            )?;
+            let new_body = copy_tir_node(body, store, copy_state, identity_remap.as_deref_mut())?;
             let copied_selector_site_id = remap_expression_site_id(store);
             if let Some(identity_remap) = identity_remap.as_deref_mut() {
                 identity_remap.record_expression_site(selector_site_id, copied_selector_site_id);
@@ -505,9 +433,8 @@ fn copy_tir_node_with_active_slot_plan(
             copy_state.enter_depth();
             let new_slot_source = slot_source
                 .map(|slot_source| {
-                    let source = copy_tir_node_with_active_slot_plan(
+                    let source = copy_tir_node(
                         slot_source.source,
-                        active_slot_plan,
                         store,
                         copy_state,
                         identity_remap.as_deref_mut(),
@@ -525,13 +452,7 @@ fn copy_tir_node_with_active_slot_plan(
                     )
                 })
                 .transpose()?;
-            let new_body = copy_tir_node_with_active_slot_plan(
-                body,
-                active_slot_plan,
-                store,
-                copy_state,
-                identity_remap.as_deref_mut(),
-            )?;
+            let new_body = copy_tir_node(body, store, copy_state, identity_remap.as_deref_mut())?;
             let header_sites = remap_loop_header_expression_sites(
                 store,
                 header_sites,
@@ -539,13 +460,7 @@ fn copy_tir_node_with_active_slot_plan(
             );
             let new_aggregate_wrapper = aggregate_wrapper
                 .map(|wrapper_id| {
-                    copy_tir_node_with_active_slot_plan(
-                        wrapper_id,
-                        active_slot_plan,
-                        store,
-                        copy_state,
-                        identity_remap.as_deref_mut(),
-                    )
+                    copy_tir_node(wrapper_id, store, copy_state, identity_remap.as_deref_mut())
                 })
                 .transpose()?;
             copy_state.exit_depth();
@@ -609,7 +524,6 @@ fn copy_tir_node_with_active_slot_plan(
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
-                        active_slot_plan,
                         store,
                         copy_state,
                         identity_remap.as_deref_mut(),
@@ -634,7 +548,6 @@ fn copy_tir_node_with_active_slot_plan(
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
-                        active_slot_plan,
                         store,
                         copy_state,
                         identity_remap.as_deref_mut(),
@@ -661,7 +574,6 @@ fn copy_tir_node_with_active_slot_plan(
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
-                        active_slot_plan,
                         store,
                         copy_state,
                         identity_remap.as_deref_mut(),
@@ -689,7 +601,6 @@ fn copy_tir_node_with_active_slot_plan(
                     let (copied_body, copied_render_unit) = copy_retained_control_flow_body(
                         body,
                         render_unit,
-                        active_slot_plan,
                         store,
                         copy_state,
                         identity_remap.as_deref_mut(),
@@ -740,20 +651,13 @@ fn copy_tir_node_with_active_slot_plan(
 fn copy_retained_control_flow_body(
     body: TemplateIrNodeId,
     render_unit: Option<RetainedControlFlowRenderUnit>,
-    active_slot_plan: Option<TemplateSlotPlanId>,
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
     mut identity_remap: Option<&mut TirCopyIdentityRemap>,
 ) -> Result<(TemplateIrNodeId, Option<RetainedControlFlowRenderUnit>), TemplateError> {
     copy_state.update_depth();
     copy_state.enter_depth();
-    let copied_body = copy_tir_node_with_active_slot_plan(
-        body,
-        active_slot_plan,
-        store,
-        copy_state,
-        identity_remap.as_deref_mut(),
-    )?;
+    let copied_body = copy_tir_node(body, store, copy_state, identity_remap.as_deref_mut())?;
 
     let copied_render_unit = match render_unit {
         Some(RetainedControlFlowRenderUnit::Ordered) => render_unit,
@@ -761,13 +665,8 @@ fn copy_retained_control_flow_body(
             Some(RetainedControlFlowRenderUnit::Conditional)
         }
         Some(RetainedControlFlowRenderUnit::Loop { aggregate_wrapper }) => {
-            let copied_aggregate_wrapper = copy_tir_node_with_active_slot_plan(
-                aggregate_wrapper,
-                active_slot_plan,
-                store,
-                copy_state,
-                identity_remap,
-            )?;
+            let copied_aggregate_wrapper =
+                copy_tir_node(aggregate_wrapper, store, copy_state, identity_remap)?;
             Some(RetainedControlFlowRenderUnit::Loop {
                 aggregate_wrapper: copied_aggregate_wrapper,
             })
@@ -779,60 +678,32 @@ fn copy_retained_control_flow_body(
     Ok((copied_body, copied_render_unit))
 }
 
-/// Deep-copies one template entry and its root subtree, applying the active
-/// slot-plan context only when the source template is not itself a runtime slot
-/// handoff.
-///
-/// WHAT: returns a fresh `TemplateIrId` whose root is a copy of the source
-///       template's root, plus the copy scope minted for that template when the
-///       caller is recording identities. If the source carries its own
-///       `runtime_slot_plan`, the active plan is suppressed for the copy so
-///       nested runtime slot applications remain independent.
-/// WHY: `ChildTemplate` and `InsertContribution` nodes inside a copied body may
-///      reference helper templates that already own a runtime slot plan. Those
-///      must not have the parent's active cursor applied to them. The returned
-///      scope selects only the copies made inside this template, so a reference
-///      context is rebased against its own subtree without folding or rehashing
-///      descendant mappings into the enclosing scope.
-fn copy_tir_template_with_active_slot_plan(
+/// The returned scope selects only identities minted inside this template, so
+/// each reference context is rebased against its own copy of a shared subtree.
+fn copy_tir_template(
     source_template_id: TemplateIrId,
-    active_slot_plan: Option<TemplateSlotPlanId>,
     store: &mut TemplateIrStore,
     copy_state: &mut TirCopyState,
     mut identity_remap: Option<&mut TirCopyIdentityRemap>,
 ) -> Result<(TemplateIrId, Option<CopyIdentityScope>), TemplateError> {
-    let (source_root, is_runtime_plan_application) = {
-        let source_template = store.get_template(source_template_id).ok_or_else(|| {
+    let source_root = store
+        .get_template(source_template_id)
+        .ok_or_else(|| {
             TemplateError::from(InfrastructureFailure::internal(
                 CompilerStage::AstConstruction,
-                "active-context TIR copy: source template ID was not present in the store.",
+                "TIR subtree copy: source template ID was not present in the store.",
             ))
-        })?;
-        (
-            source_template.root,
-            template_has_runtime_slot_plan(source_template),
-        )
-    };
+        })?
+        .root;
 
-    // A runtime-plan application owns its own occurrences. Copy it under a
-    // suppressed active plan so the outer cursor does not leak into it. A
-    // constant-composed template is not a leaf: its closed placeholders keep their
-    // fallbacks while its open contribution slots still consume this plan's sites.
-    let effective_active_slot_plan = if is_runtime_plan_application {
-        None
-    } else {
-        active_slot_plan
-    };
-
+    // Each child keeps its own summary and remaps its ordered captures before
+    // the enclosing copy inherits those remaps.
     let mut child_state = TirCopyState::new();
-    child_state.runtime_slot_site_cursor = copy_state.runtime_slot_site_cursor.clone();
-
     let scope_start = identity_remap
         .as_deref_mut()
         .map(TirCopyIdentityRemap::begin_scope);
-    let new_root = copy_tir_node_with_active_slot_plan(
+    let new_root = copy_tir_node(
         source_root,
-        effective_active_slot_plan,
         store,
         &mut child_state,
         identity_remap.as_deref_mut(),
@@ -841,10 +712,6 @@ fn copy_tir_template_with_active_slot_plan(
         (Some(scope_start), Some(identity_remap)) => Some(identity_remap.end_scope(scope_start)),
         _ => None,
     };
-
-    // Propagate the cursor state for the active plan back to the parent copy.
-    // The child template's own text/child/slot counts stay in its own summary.
-    copy_state.runtime_slot_site_cursor = child_state.runtime_slot_site_cursor;
 
     let template_id = store.push_structurally_derived_template(source_template_id, new_root)?;
     store.remap_ordered_slot_fold_sources(template_id, &child_state.ordered_capture_remaps);
@@ -983,7 +850,7 @@ fn remap_expression_overlay(
         .expression_overlay(overlay_id)
         .ok_or_else(|| {
             InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                "active-context TIR copy: expression overlay {overlay_id} was not present in the store."
+                "TIR subtree copy: expression overlay {overlay_id} was not present in the store."
             ))
         })?
         .overrides;
@@ -1023,7 +890,7 @@ fn remap_slot_resolution_overlay(
 ) -> Result<TirSlotResolutionOverlayId, InfrastructureFailure> {
     let source_overlay = store.slot_resolution_overlay(overlay_id).ok_or_else(|| {
         InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-            "active-context TIR copy: slot-resolution overlay {overlay_id} was not present in the store."
+            "TIR subtree copy: slot-resolution overlay {overlay_id} was not present in the store."
         ))
     })?;
     let mut resolutions = Vec::with_capacity(source_overlay.resolutions.len());

@@ -1,6 +1,7 @@
 //! Local binding, alias, and computed-place JavaScript emission tests.
 
 use super::support::*;
+use crate::compiler_frontend::builtins::casts::targets::BuiltinCastPolicyId;
 use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::hir::blocks::HirBlock;
@@ -664,7 +665,24 @@ fn index_place_emits_bs_index() {
         1,
         HirStatementKind::Write {
             target: HirWriteTarget::AssignPlace({
-                let index = i32_expression(0, types.i32, RegionId(0), &mut expressions);
+                // The only cast in this function is inside the assignment target.
+                let character = expression(
+                    HirExpressionKind::Char('\0'),
+                    type_environment.builtins().char,
+                    RegionId(0),
+                    ValueKind::RValue,
+                    &mut expressions,
+                );
+                let index = expression(
+                    HirExpressionKind::Cast {
+                        source: character,
+                        policy: BuiltinCastPolicyId::CharToInt,
+                    },
+                    types.i32,
+                    RegionId(0),
+                    ValueKind::RValue,
+                    &mut expressions,
+                );
                 HirPlace::local(LocalId(0))
                     .with_index(index, &mut expressions, None)
                     .expect("test index projection should fit")
@@ -712,10 +730,11 @@ fn index_place_emits_bs_index() {
     .expect("JS lowering should succeed");
     let array_name = expected_dev_local_name("arr", 0);
 
+    assert!(output.source.contains("function __moth_cast_char_to_int("));
     assert!(
-        output
-            .source
-            .contains(&format!("__moth_write(__moth_index({array_name}, 0), 42)")),
+        output.source.contains(&format!(
+            r#"__moth_write(__moth_index({array_name}, __moth_cast_char_to_int("\0")), 42)"#
+        )),
         "index assignment must route through __moth_index and __moth_write"
     );
 }

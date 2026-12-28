@@ -1165,16 +1165,10 @@ diagnostic_family! {
         facts: [path: PathFact],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated non_utf8_source,
         view: NonUtf8SourceView,
         render: render_non_utf8_source,
     }
-}
-
-pub(crate) fn non_utf8_source(path: PathId, span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&NON_UTF8_SOURCE, span, |cursor| {
-        cursor.push::<PathFact>(&path)
-    })
 }
 
 diagnostic_family! {
@@ -1250,15 +1244,10 @@ diagnostic_family! {
         facts: [],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated unexpected_trailing_comma,
         view: UnexpectedTrailingCommaView,
         render: render_unexpected_trailing_comma,
     }
-}
-
-/// The unexpected-trailing-comma draft at `span`. The row carries no facts.
-pub(crate) fn unexpected_trailing_comma(span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&UNEXPECTED_TRAILING_COMMA, span, |_cursor| Ok(()))
 }
 
 diagnostic_family! {
@@ -1271,15 +1260,10 @@ diagnostic_family! {
         facts: [],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated unterminated_string_literal,
         view: UnterminatedStringLiteralView,
         render: render_title_only,
     }
-}
-
-/// The unterminated-string-literal draft at `span`. The row carries no facts.
-pub(crate) fn unterminated_string_literal(span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&UNTERMINATED_STRING_LITERAL, span, |_cursor| Ok(()))
 }
 
 diagnostic_family! {
@@ -1292,17 +1276,10 @@ diagnostic_family! {
         facts: [character: CharFact],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated invalid_character,
         view: InvalidCharacterView,
         render: render_invalid_character,
     }
-}
-
-/// The invalid-character draft for `character` at `span`.
-pub(crate) fn invalid_character(character: char, span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&INVALID_CHARACTER, span, |cursor| {
-        cursor.push::<CharFact>(&character)
-    })
 }
 
 diagnostic_family! {
@@ -1352,15 +1329,10 @@ diagnostic_family! {
         facts: [],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated invalid_char_literal,
         view: InvalidCharLiteralView,
         render: render_title_only,
     }
-}
-
-/// The invalid-character-literal draft at `span`. The row carries no facts.
-pub(crate) fn invalid_char_literal(span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&INVALID_CHAR_LITERAL, span, |_cursor| Ok(()))
 }
 
 diagnostic_family! {
@@ -1373,15 +1345,10 @@ diagnostic_family! {
         facts: [],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated invalid_identifier,
         view: InvalidIdentifierView,
         render: render_title_only,
     }
-}
-
-/// The invalid-identifier draft at `span`. The row carries no facts.
-pub(crate) fn invalid_identifier(span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&INVALID_IDENTIFIER, span, |_cursor| Ok(()))
 }
 
 diagnostic_family! {
@@ -1394,20 +1361,10 @@ diagnostic_family! {
         facts: [expected_delimiter: StringFact],
         labels: [LabelMessageCode::UNCLOSED_DELIMITER_STARTS_HERE],
         extra: None,
-        ctor: manual,
+        ctor: generated missing_closing_delimiter,
         view: MissingClosingDelimiterView,
         render: render_missing_closing_delimiter,
     }
-}
-
-/// The missing-closing-delimiter draft for `expected_delimiter` at `span`.
-pub(crate) fn missing_closing_delimiter(
-    expected_delimiter: StringId,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&MISSING_CLOSING_DELIMITER, span, |cursor| {
-        cursor.push::<StringFact>(&expected_delimiter)
-    })
 }
 
 diagnostic_family! {
@@ -1420,15 +1377,10 @@ diagnostic_family! {
         facts: [],
         labels: [],
         extra: None,
-        ctor: manual,
+        ctor: generated unexpected_token_in_declaration,
         view: UnexpectedTokenInDeclarationView,
         render: render_title_only,
     }
-}
-
-/// The unexpected-token-in-declaration draft at `span`. The row carries no facts.
-pub(crate) fn unexpected_token_in_declaration(span: Option<SourceSpan>) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&UNEXPECTED_TOKEN_IN_DECLARATION, span, |_cursor| Ok(()))
 }
 
 unit_code! {
@@ -1437,6 +1389,8 @@ unit_code! {
     }
 }
 
+// The emitting owner adds the active opener, earlier same-line opener or conflicting
+// legal closer as a role label.
 diagnostic_family! {
     INVALID_SCOPE_LAYOUT {
         internal: 1041,
@@ -1447,24 +1401,11 @@ diagnostic_family! {
         facts: [reason: UnitFact<InvalidScopeLayoutReason>],
         labels: [LabelMessageCode::SCOPE_CLOSER_BEFORE_THIS],
         extra: None,
-        ctor: manual,
+        ctor: generated invalid_scope_layout,
         reason_key: reason,
         view: InvalidScopeLayoutView,
         render: render_invalid_scope_layout,
     }
-}
-
-/// The invalid-scope-layout draft for `reason` at `span`.
-///
-/// The emitting owner adds the role labels: the active opener, the earlier same-line opener, or
-/// the legal closer that the reported token conflicts with.
-pub(crate) fn invalid_scope_layout(
-    reason: InvalidScopeLayoutReason,
-    span: Option<SourceSpan>,
-) -> DiagnosticDraft {
-    DiagnosticDraft::with_facts(&INVALID_SCOPE_LAYOUT, span, |cursor| {
-        cursor.push::<UnitFact<InvalidScopeLayoutReason>>(&reason)
-    })
 }
 
 unit_code! {

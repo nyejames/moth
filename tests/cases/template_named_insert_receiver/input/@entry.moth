@@ -1,0 +1,26 @@
+@lib ticket
+
+wrap #String = [:[from title String][loop from [I32] |n|:[n]]]
+page #String = [wrap:[in title:List][1][2]]
+[..page]
+
+-- A named insert between loose items keeps its own bound.
+small #String = [:[from title [5 Char]][loop from [I32] |n|:[n]]]
+label #String = [small:[1][in title:Price][2]]
+
+-- A collecting insert leaves both positional slots available.
+line #String = [ticket:[in title:Run [3]][[4, 5]][6]]
+$runtime
+[:[label]|[line]]
+
+numbered #String = [:[from title String]/[from 1 I32]]
+controlled #String = [numbered:[in title, if true:List][7]]
+$runtime
+[:[controlled]]
+
+-- The source consumes characters even when the wrapper produces integers.
+markers #[I32] = [:[loop from title [Char] |x|:[1]][loop from [Char] |y|:[2]]]
+marks #[I32] = [markers:[in title, if true:ABC]Q]
+summary #String = [loop marks |n|:[n]]
+$runtime
+[:[summary]]

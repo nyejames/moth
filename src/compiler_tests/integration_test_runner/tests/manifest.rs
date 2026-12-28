@@ -338,6 +338,22 @@ fn rejects_padded_metadata_and_reserved_selector_prefixes() {
 }
 
 #[test]
+fn rejects_duplicate_manifest_ids_with_distinct_paths() {
+    let result = parse_manifest_source(
+        "manifest_duplicate_ids",
+        "[[case]]\nid = \"shared\"\npath = \"first\"\ntags = [\"coverage\"]\n\n[[case]]\nid = \"shared\"\npath = \"second\"\ntags = [\"coverage\"]\n",
+    );
+    let Err(error) = result else {
+        panic!("duplicate manifest IDs should be rejected");
+    };
+    assert_manifest_kind(&error);
+    assert!(
+        error.message.contains("duplicate case id 'shared'"),
+        "unexpected: {error}"
+    );
+}
+
+#[test]
 fn rejects_duplicate_manifest_tags() {
     let result = parse_manifest_source(
         "manifest_duplicate_tags",

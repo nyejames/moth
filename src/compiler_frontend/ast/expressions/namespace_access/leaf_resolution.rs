@@ -13,12 +13,11 @@ use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
 use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionBuilder;
-use crate::compiler_frontend::ast::expressions::external_namespace_members::{
-    ExternalNamespaceConstantMemberInput, ExternalNamespaceFunctionMemberInput,
-    parse_external_namespace_constant_member, parse_external_namespace_function_member,
-};
 use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::{
     ExpressionOperandInput, push_expression_operand_with_span, stream_is_boundary_leading,
+};
+use crate::compiler_frontend::ast::expressions::parse_expression_identifiers::{
+    lower_external_constant_expression, lower_external_function_expression,
 };
 use crate::compiler_frontend::ast::expressions::source_function_calls::{
     SourceCallableMemberInput, parse_source_callable_member,
@@ -34,6 +33,7 @@ use crate::compiler_frontend::headers::binding_environment::NamespaceValueMember
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 
 /// Shared mutable state passed to leaf resolution helpers.
 ///
@@ -189,15 +189,8 @@ fn resolve_source_value_member(
     }
 }
 
-/// Resolve a terminal external value member.
-///
-/// WHAT: dispatches to the existing external function or external constant parsers
-/// based on the symbol id stored in the namespace record.
-/// WHY: external calls and constants are registered by id and share argument parsing,
-/// boundary-catch handling, and constant-context restrictions with bare external
-/// identifiers; reusing those parsers avoids duplicating that logic.
-/// BOUNDARY: the caller has already verified the path ends at this member; this
-/// function only handles the leaf expression production.
+/// Check dotted access before handing the registered member to identifier lowering.
+/// Leave the cursor on the member so lowering captures its span before advancing.
 fn resolve_external_value_member(
     context: &mut LeafDispatchContext<'_, '_, '_>,
     symbol_id: ExternalSymbolId,
@@ -219,37 +212,59 @@ fn resolve_external_value_member(
 
     match symbol_id {
         ExternalSymbolId::Function(function_id) => {
-            parse_external_namespace_function_member(ExternalNamespaceFunctionMemberInput {
+            if token_stream.peek_next_tag() != Some(TokenTag::OPEN_PARENTHESIS) {
+                return Err(
+                    names_declarations::unknown_value_name(member_name, member_span).into(),
+                );
+            }
+
+            let Some(definition) = context
+                .external_package_registry
+                .get_function_by_id(function_id)
+            else {
+                return Err(
+                    names_declarations::unknown_value_name(member_name, member_span).into(),
+                );
+            };
+
+            lower_external_function_expression(
                 function_id,
-                member_name,
-                member_span,
+                definition,
                 token_stream,
                 context,
                 type_interner,
                 expression_builder,
                 const_values,
                 expression,
-                allow_boundary_catch: *allow_boundary_catch,
+                *allow_boundary_catch,
                 string_table,
                 path_fork,
-            })
+            )
         }
 
         ExternalSymbolId::Constant(constant_id) => {
-            parse_external_namespace_constant_member(ExternalNamespaceConstantMemberInput {
-                constant_id,
+            let Some(definition) = context
+                .external_package_registry
+                .get_constant_by_id(constant_id)
+            else {
+                return Err(
+                    names_declarations::unknown_value_name(member_name, member_span).into(),
+                );
+            };
+
+            lower_external_constant_expression(
+                definition,
                 member_name,
-                member_span,
                 token_stream,
                 context,
                 type_interner,
                 expression_builder,
                 const_values,
                 expression,
-                allow_boundary_catch: *allow_boundary_catch,
+                *allow_boundary_catch,
                 string_table,
                 path_fork,
-            })
+            )
         }
 
         // The orchestration layer filters type symbols before calling the value leaf

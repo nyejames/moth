@@ -1,0 +1,26 @@
+fare #I32 = 250
+transfer_minutes #I32 = 90
+daily_cap #I32 = 600
+
+$export
+tariff #String = [:[fare]p for [transfer_minutes] min, daily cap [daily_cap]p]
+
+-- A transfer uses the original ticket's expiry. Only a paid tap opens a new window.
+$export
+tap {
+    minute I32, expiry I32, spent I32 -> I32, I32, String, Error!
+:
+    if minute < 0 or minute >= 1440 {
+        return! Error("invalid minute", 422)
+    }
+    if spent is daily_cap {
+        return expiry, spent, "capped"
+    }
+    if minute < expiry {
+        return expiry, spent, "transfer"
+    }
+
+    remaining = daily_cap - spent
+    charge = if remaining < fare then remaining else fare
+    return minute + transfer_minutes, spent + charge, [:+[charge]p]
+}

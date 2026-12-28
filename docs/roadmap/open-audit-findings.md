@@ -14,8 +14,6 @@ None.
 
 - [AUD-0029-F01: Three of the four value-use contexts and the return helper are all just `lower_expr`](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f01-three-of-the-four-value-use-contexts-and-the-return-helper-are-all-just-lower_expr)
   - `Redundancy` | `backends.js.lowering`
-- [AUD-0029-F03: Map-use and cast-policy demand scans each re-enumerate every statement and terminator operand](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f03-map-use-and-cast-policy-demand-scans-each-re-enumerate-every-statement-and-terminator-operand)
-  - `Redundancy` | `backends.js.lowering`
 - [AUD-0029-F04: Statement and Invoke paths each render the same fallible helper calls](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f04-statement-and-invoke-paths-each-render-the-same-fallible-helper-calls)
   - `Redundancy` | `backends.js.lowering`
 
@@ -145,8 +143,6 @@ None.
 - [AUD-0043-F07: `ClassifiedSource` and `SourceInventory` mirror `SourceRecord` and `SourceTreeIndex` field for field](./audits/open_audits/AUD-0043-stage0-discovery-redundancy.md#aud-0043-f07-classifiedsource-and-sourceinventory-mirror-sourcerecord-and-sourcetreeindex-field-for-field)
   - `Redundancy` | `build.stage0.discovery`
 
-- [AUD-0045-F01: `diagnostic_family!` duplicates its whole row and view expansion per constructor arm](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f01-diagnostic_family-duplicates-its-whole-row-and-view-expansion-per-constructor-arm)
-  - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F02: Label message roles are kept in hand-numbered parallel tables](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f02-label-message-roles-are-kept-in-hand-numbered-parallel-tables)
   - `Redundancy` | `frontend.compiler_messages.core`
 - [AUD-0045-F03: Root-domain failure capture is rebuilt at six call sites, four with an unreachable error branch](./audits/open_audits/AUD-0045-compiler-messages-core-redundancy.md#aud-0045-f03-root-domain-failure-capture-is-rebuilt-at-six-call-sites-four-with-an-unreachable-error-branch)
@@ -228,11 +224,8 @@ None.
   - `Redundancy` | `frontend.public_interface`
 - [AUD-0055-F07: Trait projection keeps an unreachable public-name fallback and rebuilds the nominal resolver per binding](./audits/open_audits/AUD-0055-public-interface-redundancy.md#aud-0055-f07-trait-projection-keeps-an-unreachable-public-name-fallback-and-rebuilds-the-nominal-resolver-per-binding)
   - `Redundancy` | `frontend.public_interface`
-- [AUD-0055-F08: `PublicEvidenceOwnership` is a single-variant field never read in production](./audits/open_audits/AUD-0055-public-interface-redundancy.md#aud-0055-f08-publicevidenceownership-is-a-single-variant-field-never-read-in-production)
-  - `Redundancy` | `frontend.public_interface`
 - [AUD-0055-F09: Interface validation duplicates its declaration index and external-type check locally](./audits/open_audits/AUD-0055-public-interface-redundancy.md#aud-0055-f09-interface-validation-duplicates-its-declaration-index-and-external-type-check-locally)
   - `Redundancy` | `frontend.public_interface`
-
 
 - [AUD-0057-F01: The inner expression dispatcher keeps unreachable producer arms, two dead helpers and a copied error-typed branch](./audits/open_audits/AUD-0057-hir-lowering-redundancy.md#aud-0057-f01-the-inner-expression-dispatcher-keeps-unreachable-producer-arms-two-dead-helpers-and-a-copied-error-typed-branch)
   - `Redundancy` | `frontend.hir.lowering`
@@ -313,9 +306,6 @@ None.
   - `Style` | `crates.lappet`
 - [AUD-0064-F02: One `StagingError` enum spans stage and take, forcing unreachable mappings](./audits/open_audits/AUD-0064-lappet-style.md#aud-0064-f02-one-stagingerror-enum-spans-stage-and-take-forcing-unreachable-mappings)
   - `Style` | `crates.lappet`
-
-- [AUD-0114-F05: Duplicate manifest IDs lack a rejection test](./audits/open_audits/AUD-0114-test-harness-selection-tests.md#aud-0114-f05-duplicate-manifest-ids-lack-a-rejection-test)
-  - `Tests` | `tests.harness`
 
 - [AUD-0239-F01: Writer destination preparation discards `PortableRelativePath`, leaves `NonPortablePathComponents` unreachable, and re-parses validated paths](./audits/open_audits/AUD-0239-output-publication-redundancy.md#aud-0239-f01-writer-destination-preparation-discards-portablerelativepath-leaves-nonportablepathcomponents-unreachable-and-re-parses-validated-paths)
   - `Redundancy` | `build.output_publication`

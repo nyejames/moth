@@ -12,7 +12,7 @@ mod types;
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrId, TemplateIrStore, TemplateSlotPlan, TirCopyState, TirSlotContributions,
-    TirSlotSchema, convert_tir_tree_to_active_slot_plan, copy_tir_subtree_with_active_slot_plan,
+    TirSlotSchema, convert_tir_tree_to_active_slot_plan, copy_tir_subtree,
     record_tir_copy_counters, resolve_supplied_guards_in_wrapper_tree,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -71,11 +71,9 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     let mut copy_state = TirCopyState::new();
     let mut scratch_copy_state = TirCopyState::new();
 
-    // Copy the wrapper's TIR root as a scratch tree. No active slot plan is
-    // passed so Slot nodes stay as Slot nodes for slot-site planning, then
-    // get converted to RuntimeSlotSite nodes after the site plan is built.
-    let scratch_tir_root =
-        copy_tir_subtree_with_active_slot_plan(wrapper_root, None, store, &mut scratch_copy_state)?;
+    // Keep the scratch wrapper's capture remaps separate from the
+    // contribution summaries used for copy counters.
+    let scratch_tir_root = copy_tir_subtree(wrapper_root, store, &mut scratch_copy_state)?;
 
     let slot_plan_id = store.reserve_slot_plan();
     let sources = sources::build_tir_native_contribution_sources(
@@ -100,13 +98,11 @@ pub(in crate::compiler_frontend::ast::templates) fn materialize_tir_native_runti
     };
 
     // Convert the scratch tree using the local site-plan slice before commit.
-    copy_state.reset_runtime_slot_site_cursor(slot_plan_id);
     convert_tir_tree_to_active_slot_plan(
         scratch_tir_root,
         slot_plan_id,
-        &slot_plan.slot_sites,
+        &mut slot_plan.slot_sites.iter(),
         store,
-        &mut copy_state,
     )?;
 
     store.commit_slot_plan(slot_plan_id, slot_plan)?;

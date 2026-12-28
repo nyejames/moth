@@ -13,7 +13,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::AstExpressionB
 use crate::compiler_frontend::ast::templates::error::TemplateError;
 use crate::compiler_frontend::ast::templates::tir::{
     TemplateIrNode, TemplateIrNodeKind, TemplateIrStore, TemplateSlotContributionSourcePlan,
-    TirCopyState, TirSlotContributions, TirSlotSchema, copy_tir_subtree_with_active_slot_plan,
+    TirCopyState, TirSlotContributions, TirSlotSchema, copy_tir_subtree,
     tir_node_is_const_evaluable_value,
 };
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
@@ -82,7 +82,7 @@ pub(in crate::compiler_frontend::ast::templates) fn build_tir_native_contributio
             })?;
 
         // A contribution's own new slots must survive independently of the receiver's plan.
-        let render_root = copy_tir_subtree_with_active_slot_plan(node_id, None, store, copy_state)?;
+        let render_root = copy_tir_subtree(node_id, store, copy_state)?;
         sources.push(TemplateSlotContributionSourcePlan {
             source: id,
             target: *target,

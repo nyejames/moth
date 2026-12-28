@@ -747,7 +747,13 @@ impl FileScope for ModuleFileScope<'_> {
             candidate,
             spelled,
             package_libraries,
-            |directory| Ok(directory_rejection(directory)),
+            |directory| {
+                Ok(if enters_package_library(directory) {
+                    Some(PhysicalInvalidReason::PackageLibraryPath)
+                } else {
+                    directory_rejection(directory)
+                })
+            },
             entry_root,
         )? {
             PhysicalResolution::Existing { canonical, kind } => {
@@ -1159,13 +1165,41 @@ fn walk_file_links(
                             replaced_symlink = Some(replacement);
                             break;
                         }
+                        // Windows can report NotFound below a regular file. Check the
+                        // owner before reporting a blocker reached through an alias.
+                        Ok(metadata) if !metadata.is_dir() && components.peek().is_some() => {
+                            let mut denial = reject(&current)?;
+                            // A link can spell a library with different case. Library
+                            // exclusion takes priority over other directory denials.
+                            if symlinks_followed != 0
+                                && !matches!(
+                                    denial,
+                                    Some(PhysicalInvalidReason::PackageLibraryPath)
+                                )
+                                && let Some(parent) = canonicalize_existing_path(&current)?
+                                && parent != current
+                            {
+                                let physical = reject(&parent)?;
+                                if denial.is_none()
+                                    || matches!(
+                                        physical,
+                                        Some(PhysicalInvalidReason::PackageLibraryPath)
+                                    )
+                                {
+                                    denial = physical;
+                                }
+                            }
+                            return Ok(Some(PhysicalResolution::Invalid(
+                                denial.unwrap_or(PhysicalInvalidReason::TargetNotRegular),
+                            )));
+                        }
                         Ok(_) => current.push(name),
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                ErrorKind::NotFound | ErrorKind::NotADirectory
-                            ) =>
-                        {
+                        Err(error) if error.kind() == ErrorKind::NotADirectory => {
+                            return Ok(Some(PhysicalResolution::Invalid(
+                                PhysicalInvalidReason::TargetNotRegular,
+                            )));
+                        }
+                        Err(error) if error.kind() == ErrorKind::NotFound => {
                             // Watch the first missing component, but retain the final spelling
                             // for directory ownership and terminal marker/source checks.
                             let canonical_ancestor = canonicalize_existing_path(&current)?;
@@ -1190,11 +1224,6 @@ fn walk_file_links(
                             } else {
                                 None
                             };
-                            if error.kind() == ErrorKind::NotADirectory {
-                                return Ok(Some(PhysicalResolution::Invalid(
-                                    PhysicalInvalidReason::TargetNotRegular,
-                                )));
-                            }
                             return Ok(Some(PhysicalResolution::Missing(MissingTarget {
                                 watch_path,
                                 canonical_ancestor,
@@ -1320,7 +1349,7 @@ fn lexical_case_check(
             if name == component {
                 current.push(component);
                 let is_prefix = position + 1 < components.len();
-                if is_prefix || !package_libraries.is_empty() {
+                if is_prefix {
                     let file_type = entry.file_type().map_err(|error| {
                         InfrastructureFailure::filesystem(
                             CompilerStage::ProjectBuildAssembly,
@@ -1330,7 +1359,7 @@ fn lexical_case_check(
                     })?;
                     // Keep the physical parent for following components so an alias to a
                     // library ancestor cannot hide the boundary.
-                    if file_type.is_symlink() && is_prefix {
+                    if file_type.is_symlink() {
                         if let Some(PhysicalResolution::Invalid(reason)) =
                             walk_file_links(&current, containment_root, directory_rejection)?
                         {
@@ -1340,15 +1369,14 @@ fn lexical_case_check(
                             current = canonical;
                         }
                     }
-                    if package_libraries
-                        .iter()
-                        .any(|library| library.contains_path(&current))
-                    {
-                        return Ok(Some(PhysicalInvalidReason::PackageLibraryPath));
-                    }
-                    if is_prefix && let Some(reason) = directory_rejection(&current)? {
+                    if let Some(reason) = directory_rejection(&current)? {
                         return Ok(Some(reason));
                     }
+                } else if package_libraries
+                    .iter()
+                    .any(|library| library.contains_path(&current))
+                {
+                    return Ok(Some(PhysicalInvalidReason::PackageLibraryPath));
                 }
                 continue 'components;
             }

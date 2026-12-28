@@ -1,0 +1,65 @@
+entry = "."
+
+[backends.html]
+mode = "failure"
+warnings = "forbid"
+diagnostic_codes = ["MOTH-RULE-0052", "MOTH-RULE-0052", "MOTH-SYNTAX-0016", "MOTH-SYNTAX-0022", "MOTH-RULE-0052"]
+
+# Blame the invalid text and label the loop source that requires integers.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 1
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 5
+column = 33
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 1
+column = 48
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 2
+reason = "invalid_template_slot.argument_type_mismatch"
+path = "input/@entry.moth"
+line = 8
+column = 28
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 2
+column = 41
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0016"
+reason = "invalid_collection_type.initializer_exceeds_fixed_capacity"
+path = "input/@entry.moth"
+line = 13
+column = 32
+
+# A colon keeps the head under element rules, even when the body builds text.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-SYNTAX-0022"
+reason = "invalid_template_structure.unsupported_type_in_template_head"
+path = "input/@entry.moth"
+line = 18
+column = 34
+
+# Control still cannot supply a scalar. Label count, not position 1.
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0052"
+occurrence = 3
+reason = "invalid_template_slot.controlled_value"
+path = "input/@entry.moth"
+line = 23
+column = 33
+
+[[backends.html.diagnostic_assertions.secondary_labels]]
+occurrence = 1
+path = "input/@entry.moth"
+line = 21
+column = 22

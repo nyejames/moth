@@ -46,6 +46,11 @@ listed = sync_navigation(sidebar_id)!
     stage or target gap appears in the tables that follow. Wasm-specific target
     gates live under **Wasm payload/runtime parity** below.
 
+    HTML-JS program tests cover ferry routing, rolling temperature alarms,
+    capped fares and the order of argument effects when a collection write
+    fails. Booklet printing and a filtered observation journal run on both
+    HTML-JS and HTML-Wasm.
+
     - **Core syntax, bindings and control flow:** lexical scope, mutability and
       leading `~` writes with new-binding collision checks (`MOTH-RULE-0002`,
       Core trait reservations `MOTH-RULE-0039`), multi-bind staging (once-only
@@ -122,7 +127,9 @@ listed = sync_navigation(sidebar_id)!
       patterns over one directory's files, scoped `@resources.moth` directories
       that share raw files without creating modules and `$`
       directives including `$runtime` and retained `["--[...]"]` doc-comment metadata (not yet consumed by
-      tools). See @../project-structure/ (Project structure), @../packages/
+      tools). Tests cover qualified external calls, exactly-once argument
+      evaluation in dotted calls and rejection of a missing argument list
+      at the member name. See @../project-structure/ (Project structure), @../packages/
       (Packages and dependencies), @../directives/ (Directives) and
       @../resources/ (Resources and file values).
     - **Diagnostics and compiler lanes:** structured `DiagnosticDraft`,
@@ -204,7 +211,7 @@ listed = sync_navigation(sidebar_id)!
             [: Structural slots and collection loops]
             [:[status_partial]]
             [: HTML-JS, HTML-Wasm (text subset, runtime collections rejected)]
-            [$md: Uses `from`, `if from` and `in` (colon body or whole value `["[in title, value]"]`). Moth and MON reserve `from` and `in` across ASCII case and leading underscores (quoted data stays legal). Retired `$slot`, `$supplied`, `$in`, `$before` and `$after` name replacements while `$fresh` reports removal with no replacement. V1 allows direct item/index, literals, constants, slots, guards, markup, wrappers, nested slot loops over other slots, common fields, `Bool` tests, constant `by` steps and character sources. Calls, arithmetic, comparisons and computed conditions on bindings are rejected. Slot loops share heads only with formatters. Core HTML `table`, `th` and `td` keep their API and loop over a default list of strings (`td` keeps its leading space). Unresolved resource text fails in constants. HTML-Wasm rejects runtime collections (`MOTH-RULE-0064`, even empty) and negative steps over runtime text. See @../templates/ (Templates).]
+            [$md: Uses `from`, `if from` and `in` (colon body or whole value `["[in title, value]"]`). A named `in` body follows its own slot type and bound, leaving the next loose argument available. Moth and MON reserve `from` and `in` across ASCII case and leading underscores (quoted data stays legal). Retired `$slot`, `$supplied`, `$in`, `$before` and `$after` name replacements while `$fresh` reports removal with no replacement. V1 allows direct item/index, literals, constants, slots, guards, markup, wrappers, nested slot loops over other slots, common fields, `Bool` tests, constant `by` steps and character sources. Calls, arithmetic, comparisons and computed conditions on bindings are rejected. Slot loops share heads only with formatters. Core HTML `table`, `th` and `td` keep their API and loop over a default list of strings (`td` keeps its leading space). Unresolved resource text fails in constants. HTML-Wasm rejects runtime collections (`MOTH-RULE-0064`, even empty) and negative steps over runtime text. See @../templates/ (Templates).]
         ]
 
         [matrix_data:

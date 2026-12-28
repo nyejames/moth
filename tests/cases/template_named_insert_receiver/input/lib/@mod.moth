@@ -1,0 +1,2 @@
+$export
+ticket #String = [:[from title]:[loop from 1 [I32] |n|:<[n]>]/[from 2 I32]]

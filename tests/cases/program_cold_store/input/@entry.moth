@@ -1,0 +1,63 @@
+samples #I32 = 3
+limit #I32 = 8
+line_feed #Char = cast "\n"
+carriage_return #Char = cast "\r"
+
+-- Each hourly file contains one row. Keep the last three valid readings across files.
+monitor {
+    logs [File] -> String, Error!
+:
+    window ~[samples I32] = []
+    total ~I32 = 0
+    alarm ~= false
+    events ~[String] = []
+    loop logs |log| {
+        row = if log.utf8 is |text| {
+            then text
+        else:
+            return! Error([:Missing readings for [log.metadata.name]])
+        }
+        field ~String = ""
+        loop [..row, ','] |symbol| {
+            if symbol is line_feed or symbol is carriage_return {
+                continue
+            }
+            if symbol is not ',' {
+                ~field.push(symbol)
+                continue
+            }
+
+            reading I32 = cast field catch {
+                ~events.push([:[log.metadata.stem] skip [field]])
+                ~field = ""
+                continue
+            }
+            ~field = ""
+
+            ~window.push(reading) catch {
+                assert(window.length() is samples)
+                oldest = ~window.remove(0)!
+                ~total -= oldest
+                ~window.push(reading)!
+            }
+            ~total += reading
+            if window.length() < samples {
+                continue
+            }
+
+            high = total >= samples * limit
+            if high is not alarm {
+                ~alarm = copy high
+                status = if high then "alarm" else "clear"
+                ~events.push([:[log.metadata.stem] [status] at [reading]])
+            }
+        }
+        recent String = [loop window |value, index|:[if index > 0:,][value]]
+        ~events.push([:[log.metadata.stem] window [recent] sum [total]])
+    }
+    return [loop events |event, index|:[if index > 0: | ][event]]
+}
+
+files [File] = @logs/*.csv::File(Utf8)
+$runtime
+[:[monitor(files)!]]

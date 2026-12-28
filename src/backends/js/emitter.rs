@@ -25,8 +25,6 @@ use crate::compiler_frontend::hir::ids::{
 };
 use crate::compiler_frontend::hir::module::HirModule;
 use crate::compiler_frontend::hir::numeric::{HirNumericOp, HirNumericOperands};
-use crate::compiler_frontend::hir::patterns::HirPattern;
-use crate::compiler_frontend::hir::places::HirPlace;
 use crate::compiler_frontend::hir::statements::{HirStatementKind, HirWriteTarget};
 use crate::compiler_frontend::hir::terminators::{HirFallibleOperation, HirTerminator};
 use crate::compiler_frontend::symbols::path_interner::PathTable;
@@ -81,8 +79,7 @@ pub(crate) struct JsEmitter<'hir> {
     /// Whether an emitted assertion terminator needs the structural fault helper.
     pub(crate) used_assertions: bool,
     pub(crate) used_escape_html: bool,
-    /// Builtin cast policies collected pre-emission by `collect_used_cast_policies`.
-    /// Used to conditionally emit the matching runtime helpers.
+    /// Cast policies needed by live operands, collected before the runtime prelude.
     pub(crate) used_cast_policies: HashSet<BuiltinCastPolicyId>,
 }
 
@@ -95,6 +92,13 @@ struct FunctionEmission<'hir> {
     declaration_blocks: Vec<BlockId>,
     control_flow: ControlFlowStrategy,
     text_storage: super::value_use::TextStorage,
+}
+
+/// Runtime dependencies discovered together from the operands that JS will emit.
+#[derive(Default)]
+struct OperandHelpers {
+    maps: bool,
+    casts: HashSet<BuiltinCastPolicyId>,
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -143,10 +147,10 @@ impl<'hir> JsEmitter<'hir> {
             let function = emission.function;
             Some(function.id) == self.hir.start_function && self.function_is_fallible(function)
         });
-        let emitted_code_uses_maps = self.emitted_functions_use_maps(&functions)?;
+        let helpers = self.collect_operand_helpers(&functions)?;
         let mut emitted_code_uses_numeric_helpers =
             self.emitted_functions_use_numeric_helpers(&functions)?;
-        self.collect_used_cast_policies(&functions)?;
+        self.used_cast_policies = helpers.casts;
         for policy in &self.used_cast_policies {
             if let BuiltinCastPolicyId::NumericToString(scalar) = *policy
                 && let Some(precision) = scalar.binary_float_precision()
@@ -157,7 +161,7 @@ impl<'hir> JsEmitter<'hir> {
                 emitted_code_uses_numeric_helpers.numeric_trap = true;
             }
         }
-        self.emit_runtime_prelude(emitted_code_uses_maps, emitted_code_uses_numeric_helpers);
+        self.emit_runtime_prelude(helpers.maps, emitted_code_uses_numeric_helpers);
 
         for (index, emission) in functions.into_iter().enumerate() {
             if index > 0 {
@@ -379,407 +383,167 @@ impl<'hir> JsEmitter<'hir> {
         Ok(lowering)
     }
 
-    /// Returns true when any emitted reachable JS body can construct, store, copy, display, or
-    /// operate on a Moth map.
-    ///
-    /// WHAT: scans the same function/block subset that JS lowering will emit.
-    /// WHY: map helpers are new runtime surface. Emitting them only for map-using programs avoids
-    /// changing existing golden artifacts while still making map copy/string fallback paths safe.
-    fn emitted_functions_use_maps(
+    /// The prelude precedes function bodies. Once a map is found, only the map
+    /// checks may stop. Its keys, values and later operands can still need casts.
+    fn collect_operand_helpers(
         &self,
         functions: &[FunctionEmission<'hir>],
-    ) -> Result<bool, InfrastructureFailure> {
+    ) -> Result<OperandHelpers, InfrastructureFailure> {
+        let mut helpers = OperandHelpers::default();
         for emission in functions {
-            let return_contract = emission.function.return_contract.ordinary();
-            let returns_a_map = return_contract.is_some_and(|returns| {
-                returns
+            if !helpers.maps
+                && let Some(returns) = emission.function.return_contract.ordinary()
+            {
+                helpers.maps = returns
                     .success()
                     .iter()
                     .copied()
                     .chain(returns.error())
-                    .any(|ty| self.type_environment.is_map_type(ty))
-            });
-            if returns_a_map {
-                return Ok(true);
+                    .any(|ty| self.type_environment.is_map_type(ty));
             }
 
             for block_id in &emission.live_blocks {
                 let block = self.block_by_id(*block_id)?;
-                for local in &block.locals {
-                    if self.type_environment.is_map_type(local.ty) {
-                        return Ok(true);
-                    }
+                if !helpers.maps {
+                    helpers.maps = block
+                        .locals
+                        .iter()
+                        .any(|local| self.type_environment.is_map_type(local.ty));
                 }
-
                 for statement in &block.statements {
-                    if self.statement_uses_maps(&statement.kind) {
-                        return Ok(true);
-                    }
+                    self.collect_statement_helpers(&statement.kind, &mut helpers);
                 }
-
-                if self.terminator_uses_maps(&block.terminator) {
-                    return Ok(true);
-                }
+                self.collect_terminator_helpers(&block.terminator, &mut helpers);
             }
         }
-
-        Ok(false)
+        Ok(helpers)
     }
 
-    fn statement_uses_maps(&self, statement: &HirStatementKind) -> bool {
+    fn collect_statement_helpers(
+        &self,
+        statement: &HirStatementKind,
+        helpers: &mut OperandHelpers,
+    ) {
+        let expressions = &self.hir.expressions;
         match statement {
             HirStatementKind::Write { target, value } => {
-                let place_uses_maps = match target {
-                    HirWriteTarget::DefineLocal(_) => false,
-                    HirWriteTarget::AssignPlace(place) => self.place_uses_maps(*place),
-                };
-                place_uses_maps || self.expression_uses_maps(*value)
+                match target {
+                    HirWriteTarget::DefineLocal(_) => {}
+                    HirWriteTarget::AssignPlace(place) => {
+                        for index in expressions.place_index_values(*place) {
+                            self.collect_expression_helpers(index, helpers);
+                        }
+                    }
+                }
+                self.collect_expression_helpers(*value, helpers);
             }
-
-            HirStatementKind::Expr(value) | HirStatementKind::PushRuntimeFragment { value, .. } => {
-                self.expression_uses_maps(*value)
+            HirStatementKind::Expr(value)
+            | HirStatementKind::PushRuntimeFragment { value, .. }
+            | HirStatementKind::FormatFloat { source: value, .. }
+            | HirStatementKind::ValidateFloat { source: value, .. }
+            | HirStatementKind::FastStoreConversion { source: value, .. } => {
+                self.collect_expression_helpers(*value, helpers);
             }
-
-            HirStatementKind::Call { args, .. } => self
-                .hir
-                .expressions
-                .values(*args)
-                .iter()
-                .any(|argument| self.expression_uses_maps(*argument)),
-
-            HirStatementKind::FormatFloat { source, .. }
-            | HirStatementKind::ValidateFloat { source, .. } => self.expression_uses_maps(*source),
-
-            HirStatementKind::MapOp { .. } => true,
-
-            HirStatementKind::NumericOp { operands, .. } => {
-                self.numeric_operands_use_maps(operands)
+            HirStatementKind::Call { args, .. } => {
+                for argument in expressions.values(*args) {
+                    self.collect_expression_helpers(*argument, helpers);
+                }
             }
-
-            HirStatementKind::FastStoreConversion { source, .. } => {
-                self.expression_uses_maps(*source)
+            HirStatementKind::MapOp { receiver, args, .. } => {
+                helpers.maps = true;
+                self.collect_expression_helpers(*receiver, helpers);
+                for argument in expressions.values(*args) {
+                    self.collect_expression_helpers(*argument, helpers);
+                }
             }
-
+            HirStatementKind::NumericOp { operands, .. } => match operands {
+                HirNumericOperands::Unary { operand } => {
+                    self.collect_expression_helpers(*operand, helpers);
+                }
+                HirNumericOperands::Binary { left, right } => {
+                    self.collect_expression_helpers(*left, helpers);
+                    self.collect_expression_helpers(*right, helpers);
+                }
+            },
             HirStatementKind::RangeCandidate {
                 current, step, end, ..
             } => {
-                self.expression_uses_maps(*current)
-                    || self.expression_uses_maps(*step)
-                    || self.expression_uses_maps(*end)
+                self.collect_expression_helpers(*current, helpers);
+                self.collect_expression_helpers(*step, helpers);
+                self.collect_expression_helpers(*end, helpers);
             }
             HirStatementKind::LoopStepFailure { .. }
-            | HirStatementKind::ReserveCallOperand { .. } => false,
+            | HirStatementKind::ReserveCallOperand { .. } => {}
         }
     }
 
-    fn numeric_operands_use_maps(&self, operands: &HirNumericOperands) -> bool {
-        match operands {
-            HirNumericOperands::Unary { operand } => self.expression_uses_maps(*operand),
-            HirNumericOperands::Binary { left, right } => {
-                self.expression_uses_maps(*left) || self.expression_uses_maps(*right)
-            }
-        }
-    }
-
-    /// Records builtin cast policies used by the functions that will be emitted.
-    ///
-    /// WHAT: scans the same reachable function/body subset selected for JS output before the
-    /// runtime prelude is written.
-    /// WHY: cast runtime helpers are emitted in the prelude, so policy discovery cannot depend on
-    /// the later expression-lowering pass that writes function bodies.
-    fn collect_used_cast_policies(
-        &mut self,
-        functions: &[FunctionEmission<'hir>],
-    ) -> Result<(), InfrastructureFailure> {
-        self.used_cast_policies.clear();
-
-        for emission in functions {
-            for block_id in &emission.live_blocks {
-                let block = self.block_by_id(*block_id)?;
-
-                for statement in &block.statements {
-                    collect_statement_cast_policies(
-                        self.hir,
-                        &statement.kind,
-                        &mut self.used_cast_policies,
-                    );
-                }
-
-                // Proven Invoke narrowings need only their source expression's cast helpers.
-                // Retained uses of the same policy elsewhere still demand its runtime helper.
-                match &block.terminator {
-                    HirTerminator::Invoke {
-                        id,
-                        operation: HirFallibleOperation::CastOp { policy, source },
-                        ..
-                    } if self.proven_integer_narrowing(*id, *policy).is_some() => {
-                        collect_expression_cast_policies(
-                            self.hir,
-                            *source,
-                            &mut self.used_cast_policies,
-                        );
-                    }
-                    terminator => collect_terminator_cast_policies(
-                        self.hir,
-                        terminator,
-                        &mut self.used_cast_policies,
-                    ),
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn terminator_uses_maps(&self, terminator: &HirTerminator) -> bool {
+    fn collect_terminator_helpers(&self, terminator: &HirTerminator, helpers: &mut OperandHelpers) {
         match terminator {
-            HirTerminator::If { condition, .. } => self.expression_uses_maps(*condition),
-
-            HirTerminator::Invoke { operation, .. } => match operation {
-                HirFallibleOperation::MapOp { .. } => true,
-                HirFallibleOperation::Call { args, .. } => self
-                    .hir
-                    .expressions
-                    .values(*args)
-                    .iter()
-                    .any(|value| self.expression_uses_maps(*value)),
-                HirFallibleOperation::CastOp { source, .. }
-                | HirFallibleOperation::FormatFloat { source }
-                | HirFallibleOperation::ValidateFloat { source } => {
-                    self.expression_uses_maps(*source)
-                }
-                HirFallibleOperation::NumericOp { operands, .. } => {
-                    self.numeric_operands_use_maps(operands)
-                }
-                HirFallibleOperation::LoopStepFailure { .. } => false,
-            },
-
-            HirTerminator::Match { scrutinee, arms } => {
-                self.expression_uses_maps(*scrutinee)
-                    || arms.iter().any(|arm| self.pattern_uses_maps(&arm.pattern))
+            HirTerminator::If { condition, .. } => {
+                self.collect_expression_helpers(*condition, helpers)
             }
-
-            HirTerminator::Return(values) => self
-                .hir
-                .expressions
-                .values(*values)
-                .iter()
-                .any(|value| self.expression_uses_maps(*value)),
-            HirTerminator::ReturnError(value) => self.expression_uses_maps(*value),
-
-            HirTerminator::AssertFailure { message, .. } => self.expression_uses_maps(*message),
-
-            HirTerminator::NeverCall { args, .. } => self
-                .hir
-                .expressions
-                .values(*args)
-                .iter()
-                .any(|value| self.expression_uses_maps(*value)),
-
+            HirTerminator::Invoke { id, operation, .. } => {
+                match operation {
+                    HirFallibleOperation::MapOp { .. } => helpers.maps = true,
+                    HirFallibleOperation::CastOp { policy, .. } => {
+                        // A proven narrowing skips its own helper, never its source's casts.
+                        if self.proven_integer_narrowing(*id, *policy).is_none() {
+                            helpers.casts.insert(*policy);
+                        }
+                    }
+                    HirFallibleOperation::Call { .. }
+                    | HirFallibleOperation::FormatFloat { .. }
+                    | HirFallibleOperation::ValidateFloat { .. }
+                    | HirFallibleOperation::NumericOp { .. }
+                    | HirFallibleOperation::LoopStepFailure { .. } => {}
+                }
+                for operand in operation.operands(&self.hir.expressions) {
+                    self.collect_expression_helpers(operand, helpers);
+                }
+            }
+            HirTerminator::Match { scrutinee, arms } => {
+                self.collect_expression_helpers(*scrutinee, helpers);
+                for arm in arms {
+                    if let Some(value) = arm.pattern.value() {
+                        self.collect_expression_helpers(value, helpers);
+                    }
+                }
+            }
+            HirTerminator::Return(values) | HirTerminator::NeverCall { args: values, .. } => {
+                for value in self.hir.expressions.values(*values) {
+                    self.collect_expression_helpers(*value, helpers);
+                }
+            }
+            HirTerminator::ReturnError(value)
+            | HirTerminator::AssertFailure { message: value, .. } => {
+                self.collect_expression_helpers(*value, helpers);
+            }
             HirTerminator::Jump { .. }
             | HirTerminator::Break { .. }
             | HirTerminator::Continue { .. }
             | HirTerminator::Uninitialized
-            | HirTerminator::RuntimeFailure { .. } => false,
+            | HirTerminator::RuntimeFailure { .. } => {}
         }
     }
 
-    fn pattern_uses_maps(&self, pattern: &HirPattern) -> bool {
-        pattern
-            .value()
-            .is_some_and(|value| self.expression_uses_maps(value))
-    }
-
-    fn expression_uses_maps(&self, expression_id: HirValueId) -> bool {
-        // WHAT: scans in source pre-order with an explicit work list of pending siblings.
-        // WHY: a single-child chain must not add a native frame per expression level.
+    fn collect_expression_helpers(&self, expression_id: HirValueId, helpers: &mut OperandHelpers) {
+        // Keep pending siblings on an explicit work list so deep chains use constant stack.
+        let expressions = &self.hir.expressions;
         let mut pending = Vec::new();
         let mut next = Some(expression_id);
         while let Some(current) = next.take().or_else(|| pending.pop()) {
-            let expression = self.hir.expressions.expression(current);
-            // A map literal is itself the map use, so its entries are never scanned separately.
-            if self.type_environment.is_map_type(expression.ty)
-                || matches!(expression.kind, HirExpressionKind::MapLiteral(_))
+            let expression = expressions.expression(current);
+            if !helpers.maps
+                && (self.type_environment.is_map_type(expression.ty)
+                    || matches!(expression.kind, HirExpressionKind::MapLiteral(_)))
             {
-                return true;
+                helpers.maps = true;
             }
-
-            next = self.hir.expressions.push_child_values_in_source_order(
-                current,
-                &mut pending,
-                |child| child,
-            );
-        }
-        false
-    }
-
-    fn place_uses_maps(&self, place: HirPlace) -> bool {
-        self.hir
-            .expressions
-            .place_index_values(place)
-            .any(|index| self.expression_uses_maps(index))
-    }
-}
-
-fn collect_statement_cast_policies(
-    hir: &HirModule,
-    statement: &HirStatementKind,
-    policies: &mut HashSet<BuiltinCastPolicyId>,
-) {
-    match statement {
-        HirStatementKind::Write { target, value } => {
-            if let HirWriteTarget::AssignPlace(place) = target {
-                collect_place_cast_policies(hir, *place, policies);
+            if let HirExpressionKind::Cast { policy, .. } = &expression.kind {
+                helpers.casts.insert(*policy);
             }
-            collect_expression_cast_policies(hir, *value, policies);
+            next =
+                expressions.push_child_values_in_source_order(current, &mut pending, |child| child);
         }
-        HirStatementKind::Expr(value) | HirStatementKind::PushRuntimeFragment { value, .. } => {
-            collect_expression_cast_policies(hir, *value, policies);
-        }
-        HirStatementKind::Call { args, .. } => {
-            for argument in hir.expressions.values(*args) {
-                collect_expression_cast_policies(hir, *argument, policies);
-            }
-        }
-        HirStatementKind::FormatFloat { source, .. }
-        | HirStatementKind::ValidateFloat { source, .. } => {
-            collect_expression_cast_policies(hir, *source, policies);
-        }
-        HirStatementKind::MapOp { receiver, args, .. } => {
-            collect_expression_cast_policies(hir, *receiver, policies);
-            for argument in hir.expressions.values(*args) {
-                collect_expression_cast_policies(hir, *argument, policies);
-            }
-        }
-        HirStatementKind::NumericOp { operands, .. } => match operands {
-            HirNumericOperands::Unary { operand } => {
-                collect_expression_cast_policies(hir, *operand, policies);
-            }
-            HirNumericOperands::Binary { left, right } => {
-                collect_expression_cast_policies(hir, *left, policies);
-                collect_expression_cast_policies(hir, *right, policies);
-            }
-        },
-        HirStatementKind::FastStoreConversion { source, .. } => {
-            collect_expression_cast_policies(hir, *source, policies);
-        }
-        HirStatementKind::RangeCandidate {
-            current, step, end, ..
-        } => {
-            collect_expression_cast_policies(hir, *current, policies);
-            collect_expression_cast_policies(hir, *step, policies);
-            collect_expression_cast_policies(hir, *end, policies);
-        }
-        HirStatementKind::LoopStepFailure { .. } | HirStatementKind::ReserveCallOperand { .. } => {}
-    }
-}
-
-fn collect_terminator_cast_policies(
-    hir: &HirModule,
-    terminator: &HirTerminator,
-    policies: &mut HashSet<BuiltinCastPolicyId>,
-) {
-    match terminator {
-        HirTerminator::If { condition, .. } => {
-            collect_expression_cast_policies(hir, *condition, policies)
-        }
-        HirTerminator::Invoke { operation, .. } => match operation {
-            HirFallibleOperation::Call { args, .. } => {
-                for argument in hir.expressions.values(*args) {
-                    collect_expression_cast_policies(hir, *argument, policies);
-                }
-            }
-            HirFallibleOperation::MapOp { receiver, args, .. } => {
-                collect_expression_cast_policies(hir, *receiver, policies);
-                for argument in hir.expressions.values(*args) {
-                    collect_expression_cast_policies(hir, *argument, policies);
-                }
-            }
-            HirFallibleOperation::CastOp { policy, source } => {
-                policies.insert(*policy);
-                collect_expression_cast_policies(hir, *source, policies);
-            }
-            HirFallibleOperation::FormatFloat { source }
-            | HirFallibleOperation::ValidateFloat { source } => {
-                collect_expression_cast_policies(hir, *source, policies);
-            }
-            HirFallibleOperation::NumericOp { operands, .. } => match operands {
-                HirNumericOperands::Unary { operand } => {
-                    collect_expression_cast_policies(hir, *operand, policies);
-                }
-                HirNumericOperands::Binary { left, right } => {
-                    collect_expression_cast_policies(hir, *left, policies);
-                    collect_expression_cast_policies(hir, *right, policies);
-                }
-            },
-            HirFallibleOperation::LoopStepFailure { .. } => {}
-        },
-        HirTerminator::Match { scrutinee, arms } => {
-            collect_expression_cast_policies(hir, *scrutinee, policies);
-            for arm in arms {
-                collect_pattern_cast_policies(hir, &arm.pattern, policies);
-            }
-        }
-        HirTerminator::Return(values) => {
-            for value in hir.expressions.values(*values) {
-                collect_expression_cast_policies(hir, *value, policies);
-            }
-        }
-        HirTerminator::ReturnError(value) => {
-            collect_expression_cast_policies(hir, *value, policies)
-        }
-        HirTerminator::AssertFailure { message, .. } => {
-            collect_expression_cast_policies(hir, *message, policies)
-        }
-        HirTerminator::NeverCall { args, .. } => {
-            for value in hir.expressions.values(*args) {
-                collect_expression_cast_policies(hir, *value, policies);
-            }
-        }
-        HirTerminator::Jump { .. }
-        | HirTerminator::Break { .. }
-        | HirTerminator::Continue { .. }
-        | HirTerminator::Uninitialized
-        | HirTerminator::RuntimeFailure { .. } => {}
-    }
-}
-
-fn collect_pattern_cast_policies(
-    hir: &HirModule,
-    pattern: &HirPattern,
-    policies: &mut HashSet<BuiltinCastPolicyId>,
-) {
-    if let Some(value) = pattern.value() {
-        collect_expression_cast_policies(hir, value, policies);
-    }
-}
-
-fn collect_expression_cast_policies(
-    hir: &HirModule,
-    expression_id: HirValueId,
-    policies: &mut HashSet<BuiltinCastPolicyId>,
-) {
-    // WHAT: scans in source pre-order with an explicit work list of pending siblings.
-    // WHY: a single-child chain must not add a native frame per expression level.
-    let mut pending = Vec::new();
-    let mut next = Some(expression_id);
-    while let Some(current) = next.take().or_else(|| pending.pop()) {
-        if let HirExpressionKind::Cast { policy, .. } = &hir.expressions.expression(current).kind {
-            policies.insert(*policy);
-        }
-
-        next = hir
-            .expressions
-            .push_child_values_in_source_order(current, &mut pending, |child| child);
-    }
-}
-
-fn collect_place_cast_policies(
-    hir: &HirModule,
-    place: HirPlace,
-    policies: &mut HashSet<BuiltinCastPolicyId>,
-) {
-    for index in hir.expressions.place_index_values(place) {
-        collect_expression_cast_policies(hir, index, policies);
     }
 }

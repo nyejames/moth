@@ -812,24 +812,27 @@ impl Template {
                         string_table,
                     )?
                     .is_some();
-            if let Some(argument) = named_argument.filter(|argument| {
-                argument.output().is_ordered() || argument.present_body_type().is_some()
-            }) {
+            // A named insert builds its key's output, regardless of the next loose slot.
+            if let Some(argument) = named_argument {
                 construction_context.set_output(
                     argument
                         .output()
                         .unbounded(type_interner.environment_mut_for_derived_types()),
                 );
-                construction_context.inherited_slot_intake =
-                    slot_intake.map(|cursor| cursor.for_key(argument.key));
-            } else if let Some(key) = insert_target
-                && (pending_insert.is_some()
-                    || named_argument.is_some()
-                        && construction_context
-                            .classified_head
-                            .is_some_and(|head| !head.has_body))
+            }
+
+            // Keep ordinary text head items under element rules until the colon.
+            // Lending the slot early would let them use body formatting instead.
+            let receives_head = named_argument.is_some_and(|argument| {
+                argument.output().is_ordered()
+                    || argument.present_body_type().is_some()
+                    || construction_context
+                        .classified_head
+                        .is_some_and(|head| !head.has_body)
+            });
+            if let Some(key) = insert_target
+                && (pending_insert.is_some() || receives_head)
             {
-                // A whole operand is this key's argument. A colon head builds content first.
                 construction_context.inherited_slot_intake =
                     slot_intake.map(|cursor| cursor.for_key(key));
             }

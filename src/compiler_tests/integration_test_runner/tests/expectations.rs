@@ -9,25 +9,13 @@ use super::super::types::{
     DiagnosticMatchMode, ExactWarningExpectation, SuccessContract, WarningExpectation,
 };
 use super::super::{EXPECT_FILE_NAME, ExpectedOutcome, GOLDEN_DIR_NAME, INPUT_DIR_NAME};
+use super::write_fixture;
 use std::fs;
-use std::path::PathBuf;
-
-fn write_fixture(_name: &str, expectation_source: &str) -> (tempfile::TempDir, PathBuf) {
-    let temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create fixture input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write fixture source");
-    fs::write(case_root.join(EXPECT_FILE_NAME), expectation_source)
-        .expect("should write expect file");
-    (temp, case_root)
-}
 
 #[test]
 fn accepts_explicit_acceptance_only_and_retains_typed_intent() {
     let (_root, case_root) = write_fixture(
-        "explicit_acceptance_only",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"acceptance_only\"\n",
     );
 
@@ -45,7 +33,7 @@ fn accepts_explicit_acceptance_only_and_retains_typed_intent() {
 #[test]
 fn retired_numeric_profile_key_is_an_unknown_field() {
     let (_root, case_root) = write_fixture(
-        "numeric_profile",
+        "[:ok]\n",
         "numeric_profile = \"Int64/Float32\"\n\
          [backends.html]\n\
          mode = \"success\"\n\
@@ -71,7 +59,7 @@ fn retired_numeric_profile_key_is_an_unknown_field() {
 #[test]
 fn failure_diagnostic_match_defaults_to_exact_and_is_retained() {
     let (_root, case_root) = write_fixture(
-        "default_diagnostic_match",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\n",
     );
 
@@ -87,7 +75,7 @@ fn failure_diagnostic_match_defaults_to_exact_and_is_retained() {
 #[test]
 fn diagnostic_codes_reject_a_blank_identity_entry() {
     let (_root, case_root) = write_fixture(
-        "diagnostic_codes_blank",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"   \"]\n",
     );
 
@@ -109,7 +97,7 @@ fn diagnostic_codes_reject_a_blank_identity_entry() {
 #[test]
 fn diagnostic_codes_keep_exact_multisets_and_duplicates() {
     let (_root, case_root) = write_fixture(
-        "diagnostic_codes_duplicates",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0044\", \"MOTH-RULE-0044\"]\n",
     );
 
@@ -127,7 +115,7 @@ fn diagnostic_codes_keep_exact_multisets_and_duplicates() {
 #[test]
 fn structured_diagnostic_assertions_parse_and_normalize_locations() {
     let (_root, case_root) = write_fixture(
-        "structured_diagnostic_assertions",
+        "[:ok]\n",
         concat!(
             "[backends.html]\n",
             "mode = \"failure\"\n",
@@ -175,7 +163,7 @@ fn structured_diagnostic_assertions_parse_and_normalize_locations() {
 #[test]
 fn unique_structured_diagnostic_code_defaults_occurrence_to_one() {
     let (_root, case_root) = write_fixture(
-        "structured_unique_occurrence",
+        "[:ok]\n",
         concat!(
             "[backends.html]\n",
             "mode = \"failure\"\n",
@@ -218,7 +206,7 @@ fn repeated_structured_diagnostic_code_requires_explicit_valid_unique_occurrence
 
     for (name, assertion, expected_error) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("structured_occurrence_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0044\", \"MOTH-RULE-0044\"]\n\n{assertion}"
             ),
@@ -262,7 +250,7 @@ fn structured_diagnostic_assertions_reject_absent_duplicate_and_empty_selectors(
 
     for (name, fields, expected_error) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("structured_selector_{name}"),
+            "[:ok]\n",
             &format!("[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\n{fields}"),
         );
 
@@ -308,7 +296,7 @@ fn structured_diagnostic_assertions_validate_reason_location_and_count_shape() {
 
     for (name, fields, expected_error) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("structured_shape_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0044\"]\n\n[[backends.html.diagnostic_assertions]]\ncode = \"MOTH-RULE-0044\"\n{fields}"
             ),
@@ -347,7 +335,7 @@ fn structured_secondary_labels_require_occurrence_and_location_fact() {
 
     for (name, secondary_fields, expected_error) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("structured_secondary_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0044\"]\n\n[[backends.html.diagnostic_assertions]]\ncode = \"MOTH-RULE-0044\"\nline = 1\n\n[[backends.html.diagnostic_assertions.secondary_labels]]\n{secondary_fields}"
             ),
@@ -372,7 +360,7 @@ fn structured_secondary_labels_require_occurrence_and_location_fact() {
 #[test]
 fn structured_diagnostic_assertions_are_failure_only() {
     let (_root, case_root) = write_fixture(
-        "structured_success_rejection",
+        "[:ok]\n",
         concat!(
             "[backends.html]\n",
             "mode = \"success\"\n",
@@ -404,7 +392,7 @@ fn structured_diagnostic_assertions_are_failure_only() {
 #[test]
 fn exact_warning_codes_are_retained_as_a_typed_multiset_contract() {
     let (_root, case_root) = write_fixture(
-        "exact_warning_codes",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nwarning_codes = [\"MOTH-RULE-0022\", \"MOTH-RULE-0021\"]\n",
     );
 
@@ -424,7 +412,7 @@ fn exact_warning_codes_are_retained_as_a_typed_multiset_contract() {
 #[test]
 fn exact_warning_codes_reject_an_authored_empty_multiset() {
     let (_root, case_root) = write_fixture(
-        "exact_warning_codes_empty",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nwarning_codes = []\n",
     );
 
@@ -446,7 +434,7 @@ fn exact_warning_codes_reject_an_authored_empty_multiset() {
 #[test]
 fn exact_warning_codes_reject_a_blank_identity_entry() {
     let (_root, case_root) = write_fixture(
-        "exact_warning_codes_blank",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nwarning_codes = [\"   \"]\n",
     );
 
@@ -479,13 +467,10 @@ fn removed_warning_count_spelling_is_rejected() {
     ];
 
     for (shape, expectation_source) in cases {
-        let (_root, case_root) = write_fixture(
-            &format!("removed_warning_count_spelling_{shape}"),
-            expectation_source,
-        );
+        let (_root, case_root) = write_fixture("[:ok]\n", expectation_source);
 
         let Err(error) = load_canonical_case_specs(&case_root, None) else {
-            panic!("the removed warning_count spelling should be rejected");
+            panic!("the removed warning_count spelling should be rejected: {shape}");
         };
         assert_eq!(
             error.kind,
@@ -503,7 +488,7 @@ fn removed_warning_count_spelling_is_rejected() {
 #[test]
 fn exact_warning_expectations_require_warning_codes() {
     let (_root, case_root) = write_fixture(
-        "exact_warning_missing_identity",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nrendered_output_contains = [\"ok\"]\n",
     );
 
@@ -526,7 +511,7 @@ fn exact_warning_expectations_require_warning_codes() {
 fn ignore_and_forbid_reject_warning_identity_fields() {
     for mode in ["ignore", "forbid"] {
         let (_root, case_root) = write_fixture(
-            &format!("{mode}_warning_identity_fields"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"{mode}\"\nwarning_codes = []\nsuccess_contract = \"acceptance_only\"\n"
             ),
@@ -552,7 +537,7 @@ fn ignore_and_forbid_reject_warning_identity_fields() {
 #[test]
 fn justified_contains_diagnostic_match_is_retained() {
     let (_root, case_root) = write_fixture(
-        "contains_diagnostic_match",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\ndiagnostic_match = \"contains\"\ndiagnostic_match_reason = \"independent recovery\"\n",
     );
 
@@ -575,7 +560,7 @@ fn contains_diagnostic_match_retains_missing_and_blank_reasons_for_policy() {
             format!("diagnostic_match_reason = \"{value}\"\n")
         });
         let (_root, case_root) = write_fixture(
-            &format!("contains_without_reason_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\ndiagnostic_match = \"contains\"\n{reason_line}"
             ),
@@ -590,14 +575,18 @@ fn contains_diagnostic_match_retains_missing_and_blank_reasons_for_policy() {
             expectation.diagnostic_match == DiagnosticMatchMode::Contains,
             "contains mode should be retained"
         );
-        assert_eq!(expectation.diagnostic_match_reason.as_deref(), reason);
+        assert_eq!(
+            expectation.diagnostic_match_reason.as_deref(),
+            reason,
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn exact_diagnostic_match_rejects_authored_reason() {
     let (_root, case_root) = write_fixture(
-        "exact_diagnostic_match_reason",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\ndiagnostic_match = \"exact\"\ndiagnostic_match_reason = \"not allowed\"\n",
     );
 
@@ -619,7 +608,7 @@ fn exact_diagnostic_match_rejects_authored_reason() {
 #[test]
 fn diagnostic_match_fields_are_failure_only() {
     let (_root, case_root) = write_fixture(
-        "success_diagnostic_match_field",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\ndiagnostic_match = \"exact\"\nrendered_output_contains = [\"ok\"]\n",
     );
 
@@ -641,7 +630,7 @@ fn diagnostic_match_fields_are_failure_only() {
 #[test]
 fn rejects_unknown_success_contract_value_with_backend_context() {
     let (_root, case_root) = write_fixture(
-        "unknown_success_contract",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"typecheck_only\"\n",
     );
 
@@ -665,7 +654,7 @@ fn rejects_unknown_success_contract_value_with_backend_context() {
 #[test]
 fn rejects_acceptance_only_on_failure_backend() {
     let (_root, case_root) = write_fixture(
-        "acceptance_only_failure_mode",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\nsuccess_contract = \"acceptance_only\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\n",
     );
 
@@ -701,7 +690,7 @@ fn rejects_acceptance_only_mixed_with_success_assertions() {
 
     for (name, extra_contract) in mixed_contracts {
         let (_root, case_root) = write_fixture(
-            &format!("acceptance_only_mixed_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"acceptance_only\"\n{extra_contract}"
             ),
@@ -727,7 +716,7 @@ fn rejects_acceptance_only_mixed_with_success_assertions() {
 fn rejects_removed_success_contract_spelling() {
     let removed_contract = ["compile", "_only"].concat();
     let (_root, case_root) = write_fixture(
-        "removed_success_contract_spelling",
+        "[:ok]\n",
         &format!(
             "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nsuccess_contract = \"{removed_contract}\"\n"
         ),
@@ -751,7 +740,7 @@ fn rejects_removed_success_contract_spelling() {
 #[test]
 fn rejects_acceptance_only_with_authored_expected_warning() {
     let (_root, case_root) = write_fixture(
-        "acceptance_only_expected_warning",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"exact\"\nwarning_codes = [\"MOTH-RULE-0022\"]\nsuccess_contract = \"acceptance_only\"\n",
     );
 
@@ -801,17 +790,8 @@ fn rejects_error_type_expectation_key() {
 
 #[test]
 fn rejects_legacy_top_level_expectation_contract() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create fixture input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write fixture source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
-        "mode = \"success\"\nwarnings = \"forbid\"\n",
-    )
-    .expect("should write expect file");
+    let (_root_temp, case_root) =
+        write_fixture("[:ok]\n", "mode = \"success\"\nwarnings = \"forbid\"\n");
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("legacy fixture should be rejected");
@@ -888,17 +868,10 @@ fn rejects_top_level_panic_expectation_key() {
 
 #[test]
 fn rejects_unknown_backend_matrix_key() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create fixture input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write fixture source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "entry = \".\"\n\n[backends.wasm]\nmode = \"success\"\nwarnings = \"forbid\"\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("fixture should be rejected");
@@ -968,17 +941,10 @@ fn rejects_unknown_golden_mode() {
 
 #[test]
 fn accepts_success_fixture_with_rendered_output_only() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nrendered_output_contains = [\"ok\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let cases = load_canonical_case_specs(&case_root, None)
         .expect("rendered_output_contains-only fixture should be accepted");
@@ -988,7 +954,7 @@ fn accepts_success_fixture_with_rendered_output_only() {
 #[test]
 fn parses_and_retains_all_rendered_output_assertion_forms() {
     let (_root, case_root) = write_fixture(
-        "rendered_output_forms",
+        "[:ok]\n",
         concat!(
             "[backends.html]\n",
             "mode = \"success\"\n",
@@ -1029,7 +995,7 @@ fn entry_error_code_only_retains_runtime_intent_and_counts_one_assertion() {
     for backend in ["html", "html_wasm"] {
         for code in [0, u32::MAX] {
             let (_root, case_root) = write_fixture(
-                "entry_error_code_only",
+                "[:ok]\n",
                 &format!(
                     "[backends.{backend}]\nmode = \"success\"\nwarnings = \"forbid\"\nentry_error_code = {code}\n"
                 ),
@@ -1059,7 +1025,7 @@ fn entry_error_code_only_retains_runtime_intent_and_counts_one_assertion() {
 fn entry_error_code_rejects_values_outside_u32() {
     for value in ["-1", "4294967296", "1.5", "\"0\"", "true", "[]"] {
         let (_root, case_root) = write_fixture(
-            "invalid_entry_error_code",
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nentry_error_code = {value}\n"
             ),
@@ -1084,7 +1050,7 @@ fn entry_error_code_conflicts_with_authored_runtime_fields_including_empty_lists
     for field in ["runtime_error_contains", "runtime_trap_contains"] {
         for value in ["[\"terminal message\"]", "[]"] {
             let (_root, case_root) = write_fixture(
-                "conflicting_entry_error_code",
+                "[:ok]\n",
                 &format!(
                     "[backends.html_wasm]\nmode = \"success\"\nwarnings = \"forbid\"\nentry_error_code = 0\n{field} = {value}\n"
                 ),
@@ -1110,7 +1076,7 @@ fn entry_error_code_conflicts_with_authored_runtime_fields_including_empty_lists
 #[test]
 fn entry_error_code_rejects_compile_failure_mode() {
     let (_root, case_root) = write_fixture(
-        "entry_error_code_compile_failure",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"forbid\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nentry_error_code = 0\n",
     );
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
@@ -1128,7 +1094,7 @@ fn entry_error_code_rejects_compile_failure_mode() {
 fn runtime_error_contains_is_accepted_for_html_and_html_wasm_success_modes() {
     for backend in ["html", "html_wasm"] {
         let (_root, case_root) = write_fixture(
-            &format!("runtime_error_contains_{backend}"),
+            "[:ok]\n",
             &format!(
                 concat!(
                     "[backends.{}]\n",
@@ -1187,8 +1153,7 @@ fn runtime_trap_contains_rejects_wrong_backend_mode_and_fragments() {
             "must not combine 'runtime_trap_contains' with 'runtime_error_contains'",
         ),
     ] {
-        let (_root, case_root) =
-            write_fixture(&format!("runtime_trap_contains_{name}"), expectation_text);
+        let (_root, case_root) = write_fixture("[:ok]\n", expectation_text);
         let Err(error) = load_canonical_case_specs(&case_root, None) else {
             panic!("invalid runtime_trap_contains contract '{name}' should be rejected");
         };
@@ -1207,7 +1172,7 @@ fn runtime_trap_contains_rejects_wrong_backend_mode_and_fragments() {
 #[test]
 fn runtime_error_contains_rejects_failure_mode_and_lists_rendered_fields() {
     let (_root, case_root) = write_fixture(
-        "runtime_error_contains_failure_mode",
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"ignore\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nruntime_error_contains = [\"overflow\"]\n",
     );
 
@@ -1232,14 +1197,14 @@ fn runtime_error_contains_rejects_empty_lists_and_entries() {
         ("empty_entry", "[\"\"]", "empty 'runtime_error_contains'"),
     ] {
         let (_root, case_root) = write_fixture(
-            &format!("runtime_error_contains_{name}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nruntime_error_contains = {value}\n"
             ),
         );
 
         let Err(error) = load_canonical_case_specs(&case_root, None) else {
-            panic!("runtime_error_contains = {value} should be rejected");
+            panic!("runtime_error_contains = {value} should be rejected: {name}");
         };
         assert_eq!(
             error.kind,
@@ -1255,7 +1220,7 @@ fn runtime_error_contains_rejects_empty_lists_and_entries() {
 #[test]
 fn exact_output_accepts_authored_empty_string() {
     let (_root, case_root) = write_fixture(
-        "rendered_output_exact_empty",
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nrendered_output_exact = \"\"\n",
     );
 
@@ -1277,9 +1242,9 @@ fn rejects_exact_output_combined_with_each_other_rendered_form() {
         "rendered_output_contains_exactly_once = [\"once\"]",
     ];
 
-    for (index, field) in fields.iter().enumerate() {
+    for field in fields {
         let (_root, case_root) = write_fixture(
-            &format!("rendered_output_exact_exclusive_{index}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nrendered_output_exact = \"exact\"\n{field}\n"
             ),
@@ -1307,7 +1272,7 @@ fn rejects_each_new_rendered_form_in_acceptance_only_and_failure_modes() {
         "rendered_output_contains_exactly_once = [\"once\"]",
     ];
 
-    for (index, field) in fields.iter().enumerate() {
+    for field in fields {
         for (mode, mode_label, suffix) in [
             (
                 "success",
@@ -1321,7 +1286,7 @@ fn rejects_each_new_rendered_form_in_acceptance_only_and_failure_modes() {
             ),
         ] {
             let (_root, case_root) = write_fixture(
-                &format!("rendered_output_rejected_{index}_{mode_label}"),
+                "[:ok]\n",
                 &format!(
                     "[backends.html]\nmode = \"{mode}\"\nwarnings = \"forbid\"\n{suffix}\n{field}\n"
                 ),
@@ -1384,12 +1349,12 @@ fn rejects_invalid_ordered_and_exactly_once_authored_lists() {
 
     for (name, field, expected_error) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("rendered_output_invalid_{name}"),
+            "[:ok]\n",
             &format!("[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n{field}\n"),
         );
 
         let Err(error) = load_canonical_case_specs(&case_root, None) else {
-            panic!("{field} should be rejected");
+            panic!("{field} should be rejected: {name}");
         };
         assert_eq!(
             error.kind,
@@ -1406,17 +1371,10 @@ fn rejects_invalid_ordered_and_exactly_once_authored_lists() {
 
 #[test]
 fn rejects_rendered_output_in_failure_mode() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"ignore\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nmessage_contains = [\"x\"]\nrendered_output_contains = [\"y\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("rendered_output_contains in failure mode should be rejected");
@@ -1435,17 +1393,10 @@ fn rejects_rendered_output_in_failure_mode() {
 
 #[test]
 fn rejects_normalized_contains_on_wasm_artifact() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n\n[[backends.html.artifact_assertions]]\npath = \"page.wasm\"\nkind = \"wasm\"\nnormalized_contains = [\"something\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("normalized_contains on wasm should be rejected");
@@ -1464,17 +1415,10 @@ fn rejects_normalized_contains_on_wasm_artifact() {
 
 #[test]
 fn accepts_artifacts_must_not_exist_in_success_mode() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nartifacts_must_not_exist = [\"api\\\\index.html\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let cases = load_canonical_case_specs(&case_root, None)
         .expect("artifacts_must_not_exist in success mode should be accepted");
@@ -1492,17 +1436,10 @@ fn accepts_artifacts_must_not_exist_in_success_mode() {
 
 #[test]
 fn rejects_artifacts_must_not_exist_in_failure_mode() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"failure\"\nwarnings = \"ignore\"\ndiagnostic_codes = [\"MOTH-RULE-0001\"]\nartifacts_must_not_exist = [\"api/index.html\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("artifacts_must_not_exist in failure mode should be rejected");
@@ -1521,17 +1458,10 @@ fn rejects_artifacts_must_not_exist_in_failure_mode() {
 
 #[test]
 fn rejects_empty_artifacts_must_not_exist_entry() {
-    let _root_temp = tempfile::tempdir().expect("should create fixture temp dir");
-    let root = _root_temp.path().to_path_buf();
-    let case_root = root.join("case");
-    let input_root = case_root.join(INPUT_DIR_NAME);
-    fs::create_dir_all(&input_root).expect("should create input directory");
-    fs::write(input_root.join("@entry.moth"), "[:ok]\n").expect("should write source");
-    fs::write(
-        case_root.join(EXPECT_FILE_NAME),
+    let (_root_temp, case_root) = write_fixture(
+        "[:ok]\n",
         "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\nartifacts_must_not_exist = [\"\"]\n",
-    )
-    .expect("should write expect file");
+    );
 
     let Err(error) = load_canonical_case_specs(&case_root, None) else {
         panic!("empty artifacts_must_not_exist entry should be rejected");
@@ -1563,7 +1493,7 @@ fn rejects_authored_output_paths_without_a_portable_spelling() {
 
     for (field, extra_contract) in cases {
         let (_root, case_root) = write_fixture(
-            &format!("non_portable_output_path_{field}"),
+            "[:ok]\n",
             &format!(
                 "[backends.html]\nmode = \"success\"\nwarnings = \"forbid\"\n{extra_contract}"
             ),

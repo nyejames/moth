@@ -22,7 +22,6 @@ use crate::compiler_frontend::ast::templates::template_control_flow::TemplateBra
 use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
-use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::SlotOccurrenceId;
 use crate::compiler_frontend::ast::templates::tir::slot_plan::convert_tir_tree_to_active_slot_plan;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -385,9 +384,8 @@ fn conversion_failure_leaves_reserved_plan_invisible() {
         None,
     ));
     let reserved = store.reserve_slot_plan();
-    let mut copy_state = TirCopyState::new();
 
-    convert_tir_tree_to_active_slot_plan(slot, reserved, &[], &mut store, &mut copy_state)
+    convert_tir_tree_to_active_slot_plan(slot, reserved, &mut [].iter(), &mut store)
         .expect_err("conversion without matching sites must fail");
     assert!(store.get_slot_plan(reserved).is_none());
 }
@@ -428,23 +426,16 @@ fn active_slot_conversion_publishes_derived_child_and_rewrites_reference() {
 
     let render_root = empty_sequence(&mut store);
     let reserved = store.reserve_slot_plan();
-    let slot_sites = vec![TemplateSlotSitePlan {
+    let slot_sites = [TemplateSlotSitePlan {
         output: crate::compiler_frontend::ast::templates::tir::ConstructionOutput::Text,
         site: RuntimeSlotSiteId(0),
         key: SlotKey::Default,
         render_root,
         span: None,
     }];
-    let mut copy_state = TirCopyState::new();
 
-    convert_tir_tree_to_active_slot_plan(
-        parent_root,
-        reserved,
-        &slot_sites,
-        &mut store,
-        &mut copy_state,
-    )
-    .expect("active slot conversion should publish a derived child version");
+    convert_tir_tree_to_active_slot_plan(parent_root, reserved, &mut slot_sites.iter(), &mut store)
+        .expect("active slot conversion should publish a derived child version");
 
     let parent_child_template_id = match &store
         .get_node(parent_root)

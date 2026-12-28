@@ -14,7 +14,6 @@ use crate::compiler_frontend::ast::templates::template_slots::{
     RuntimeSlotContributionSourceId, RuntimeSlotSiteId,
 };
 use crate::compiler_frontend::ast::templates::tir::construction_output::ConstructionOutput;
-use crate::compiler_frontend::ast::templates::tir::copy_state::TirCopyState;
 use crate::compiler_frontend::ast::templates::tir::ids::{TemplateIrNodeId, TemplateSlotPlanId};
 use crate::compiler_frontend::ast::templates::tir::node::{TemplateIrNode, TemplateIrNodeKind};
 use crate::compiler_frontend::ast::templates::tir::slot_layout::template_has_runtime_slot_plan;
@@ -95,21 +94,6 @@ pub(crate) fn runtime_slot_plan_roots<'store>(
     Ok(slot_plan.render_roots())
 }
 
-pub(super) fn convert_runtime_slot_site(
-    plan: TemplateSlotPlanId,
-    site: RuntimeSlotSiteId,
-    store: &mut TemplateIrStore,
-    copy_state: &mut TirCopyState,
-    span: Option<SourceSpan>,
-) -> TemplateIrNodeId {
-    copy_state.record_runtime_slot_site(plan, site);
-
-    store.push_node(TemplateIrNode::new(
-        TemplateIrNodeKind::RuntimeSlotSite { plan, site },
-        span,
-    ))
-}
-
 /// Qualify each marker with its plan because nested plans can reuse a source index.
 pub(crate) fn push_runtime_slot_contribution_source(
     store: &mut TemplateIrStore,
@@ -129,10 +113,9 @@ pub(crate) fn push_runtime_slot_contribution_source(
 
 /// Converts `Slot` nodes in a TIR tree into `RuntimeSlotSite` nodes.
 ///
-/// WHAT: walks the TIR tree starting at `root_node_id` in document order and
-/// replaces each `Slot` node in-place with a `RuntimeSlotSite` node. The
-/// matching site is found via the cursor in `copy_state`, which advances as each
-/// slot is converted.
+/// One cursor over the reservation's unpublished sites follows the entire
+/// walk in document order. Each open slot consumes through the next matching
+/// key, so repeated occurrences receive distinct sites across child boundaries.
 ///
 /// `ChildTemplate` nodes are recursed into so nested slots inside child
 /// templates are converted in the same document-order pass. A child template
@@ -151,9 +134,8 @@ pub(crate) fn push_runtime_slot_contribution_source(
 pub(crate) fn convert_tir_tree_to_active_slot_plan(
     root_node_id: TemplateIrNodeId,
     slot_plan_id: TemplateSlotPlanId,
-    slot_sites: &[TemplateSlotSitePlan],
+    slot_sites: &mut std::slice::Iter<'_, TemplateSlotSitePlan>,
     store: &mut TemplateIrStore,
-    copy_state: &mut TirCopyState,
 ) -> Result<bool, TemplateError> {
     let node = store.get_node(root_node_id).ok_or_else(|| {
         InfrastructureFailure::internal(
@@ -181,12 +163,8 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
                 return Ok(false);
             }
 
-            let site_id = copy_state
-                .next_runtime_slot_site_for_key_in_sites(
-                    slot_plan_id,
-                    &placeholder.key,
-                    slot_sites,
-                )
+            let site = slot_sites
+                .find(|site| site.key == placeholder.key)
                 .ok_or_else(|| {
                     InfrastructureFailure::internal(CompilerStage::AstConstruction,
                         "TIR active-slot conversion: no matching site found for a slot placeholder.",
@@ -195,7 +173,7 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
 
             store.node_mut(root_node_id)?.kind = TemplateIrNodeKind::RuntimeSlotSite {
                 plan: slot_plan_id,
-                site: site_id,
+                site: site.site,
             };
 
             true
@@ -213,7 +191,6 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
                     slot_plan_id,
                     slot_sites,
                     store,
-                    copy_state,
                 )?;
             }
             any_converted
@@ -242,13 +219,8 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
             // templates; the source template's root ID stays unchanged.
             let child_root = child_template.root;
 
-            let child_converted = convert_tir_tree_to_active_slot_plan(
-                child_root,
-                slot_plan_id,
-                slot_sites,
-                store,
-                copy_state,
-            )?;
+            let child_converted =
+                convert_tir_tree_to_active_slot_plan(child_root, slot_plan_id, slot_sites, store)?;
 
             if child_converted {
                 let derived_child_template_id =
@@ -275,7 +247,6 @@ pub(crate) fn convert_tir_tree_to_active_slot_plan(
                         slot_plan_id,
                         slot_sites,
                         store,
-                        copy_state,
                     )?;
                 }
             }

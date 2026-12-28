@@ -23,7 +23,21 @@ render_ordered_runtime_operations {  -> String:
         then 0
     }
     len = values.length()
-    return [:collection_ordered_runtime_operations removed=[removed] first=[first] second=[second] third=[third] len=[len]]
+    summary = [:collection_ordered_runtime_operations removed=[removed] first=[first] second=[second] third=[third] len=[len]]
+
+    -- A bad destination consumes both arguments. An empty positions queue skips the second.
+    positions ~[I32] = [1, 0]
+    shelf ~[2 I32] = [2]
+    trace ~[String] = []
+    loop [1, 2, 3] |attempt| {
+        ~shelf.set((~positions.remove(0)), (~values.remove(0))) catch |err| {
+            ~trace.push([:error [err.code]])
+        }
+        stored = shelf.get(0) catch then -1
+        ~trace.push([:try [attempt] positions=[positions.length()] left=[values.length()] stored=[stored] size=[shelf.length()]])
+    }
+    next = values.get(0) catch then -1
+    return [:[summary][loop trace |step|: | [step]] | next=[next]]
 }
 
 $runtime

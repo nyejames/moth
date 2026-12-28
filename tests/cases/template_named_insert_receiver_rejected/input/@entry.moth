@@ -1,0 +1,24 @@
+wrap #String = [:[from title String][loop from [I32] |n|:[n]]]
+rows #String = [:[from][loop from codes [I32] |n|:[n]]]
+
+bad_default {:
+    text = [wrap:[in title:List]oops]
+}
+bad_named {:
+    text = [rows:[in codes:oops]List]
+}
+
+small #String = [:[from title [5 Char]][loop from [I32] |n|:[n]]]
+too_long {:
+    text = [small:[1][in title:Prices][2]]
+}
+
+text_only #String = [:[from title String]]
+bad_head {:
+    text = [text_only:[in title, 3:Suffix]]
+}
+
+numbered #String = [:[from count I32]/[from 1 I32]]
+bad_control {:
+    text = [numbered:[in count, if true:[1]][7]]
+}

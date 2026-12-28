@@ -106,6 +106,31 @@ fn directory_file_values_respect_registered_package_and_library_boundaries_and_r
     symlink("physical/installed", project.join("sneak")).expect("another alias into the library");
     symlink("physical", project.join("sneak_parent")).expect("alias to a library ancestor");
     symlink(
+        "physical/installed/notes.mtf/subdir",
+        project.join("blocked-library"),
+    )
+    .expect("alias through a file inside the library");
+    fs::create_dir_all(project.join("target/installed")).unwrap();
+    fs::write(project.join("target/installed/notes.mtf"), "").unwrap();
+    // A library denial wins even outside the resource scope or inside a tool directory.
+    for (parent, alias) in [
+        ("physical", "alternate-library"),
+        ("physical", "raw/alternate-library"),
+        ("target", "raw/tool-library"),
+    ] {
+        let directory = project.join(parent);
+        let library = if directory.join("INSTALLED").is_dir() {
+            "INSTALLED"
+        } else {
+            "installed"
+        };
+        symlink(
+            directory.join(library).join("notes.mtf/subdir"),
+            project.join(alias),
+        )
+        .expect("alias to the blocked library path");
+    }
+    symlink(
         "physical/uncreated/nested/notes.mtf",
         project.join("dangling.mtf"),
     )
@@ -121,6 +146,7 @@ fn directory_file_values_respect_registered_package_and_library_boundaries_and_r
         Some(&[
             "local_library".to_owned(),
             "physical/uncreated/nested".to_owned(),
+            "target/installed".to_owned(),
         ]),
         None,
         None,
@@ -176,6 +202,10 @@ fn directory_file_values_respect_registered_package_and_library_boundaries_and_r
             library_boundary,
         ),
         ("sneak/missing.svg", URL_FILE, library_boundary),
+        ("blocked-library/logo.svg", URL_FILE, library_boundary),
+        ("alternate-library/logo.svg", URL_FILE, library_boundary),
+        ("raw/alternate-library/logo.svg", URL_FILE, library_boundary),
+        ("raw/tool-library/logo.svg", URL_FILE, library_boundary),
         ("physical/installed/missing.svg", URL_FILE, library_boundary),
         ("dangling.mtf", CONTENT_FILE, library_boundary),
     ] {
@@ -640,6 +670,7 @@ fn resource_root_checks_canonical_aliases_and_boundaries_without_publishing_deni
         ("_hidden", "raw/hidden-alias"),
         ("target", "raw/tool-alias"),
         ("raw_child", "raw/child-alias"),
+        ("raw_child/picture.svg/..", "raw/blocked-alias"),
         ("../raw_child/bounce.svg", "raw/bridges/bridge.svg"),
         ("_hidden/../assets/picture.svg", "raw/hidden-hop.svg"),
         ("_hidden/../assets/missing.svg", "raw/missing-hop.svg"),
@@ -745,6 +776,7 @@ fn resource_root_checks_canonical_aliases_and_boundaries_without_publishing_deni
                 Code::EscapesModuleBoundary,
             ),
             ("raw/child-alias/bounce.svg", Code::EscapesModuleBoundary),
+            ("raw/blocked-alias/logo.svg", Code::EscapesModuleBoundary),
             ("raw/bridges/bridge.svg", Code::EscapesModuleBoundary),
             ("raw/hidden-hop.svg", Code::HiddenPath),
             ("raw/missing-hop.svg", Code::HiddenPath),
@@ -2325,6 +2357,7 @@ fn synthetic_rejects_resource_root_support_and_missing_symlink_boundaries_withou
     fs::write(root.join("target/logo.svg"), "generated").unwrap();
     symlink("target/logo.svg", root.join("tool.svg")).unwrap();
     symlink("missing/../child/private.svg", root.join("return.svg")).unwrap();
+    symlink("support/existing.svg/..", root.join("blocked-alias")).unwrap();
     symlink("raw", root.join("raw-alias")).unwrap();
     symlink(&child_root, root.join("child-alias")).expect("child alias should be created");
     symlink(&outside_root, root.join("outside-alias")).expect("outside alias should be created");
@@ -2393,6 +2426,7 @@ fn synthetic_rejects_resource_root_support_and_missing_symlink_boundaries_withou
         ("support/missing.mtf", CONTENT_FILE),
         ("support/missing.svg", URL_FILE),
         ("support-alias/missing.mtf", CONTENT_FILE),
+        ("blocked-alias/logo.svg", URL_FILE),
         ("child-alias/missing.svg", URL_FILE),
         ("dangling-child/missing.svg", URL_FILE),
         ("dangling-support/missing.mtf", CONTENT_FILE),

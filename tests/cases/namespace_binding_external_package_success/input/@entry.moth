@@ -3,3 +3,19 @@
 angle = math.pi / 2.0
 value = math.sin(angle)
 io.line([: [value]])
+
+-- A pending argument must resume once, in the middle of the arithmetic.
+next {
+    seen ~I32,
+    -> F64
+:
+    ~seen = seen + 1
+    return 1.0
+}
+
+count ~I32 = 0
+number = 8.0
+answer F64 = 10.0 + math.sqrt(number + next(~count)) * 2.0
+late F64 = number
+$runtime
+[:result=[answer] calls=[count] late=[late]]

@@ -8,6 +8,10 @@
 
 **Authorities:** [Repository rules](../../../AGENTS.md), [audit guide](../audit-guide.md), [report lifecycle](../audits/README.md), the applicable [kind checklists](../audit-kinds/README.md), [validation guide](../../developer-docs/style-guide/validation.mtf), and the canonical contracts routed by the repository rules. The roadmap orders work and the progress matrices describe current support. A report’s suggested correction is not approval of a particular design.
 
+[Validate 52167364989](https://github.com/nyejames/moth/actions/runs/52167364989) ran on `a6db0505831f86d97d2452072d3a4e714ba89d00`, tree `42fa1f088bae99ba9250788451af6af7d1376bb4`. [Linux](https://github.com/nyejames/moth/actions/runs/52167364989/job/161335736401) and [macOS](https://github.com/nyejames/moth/actions/runs/52167364989/job/161335789947) passed all five verification gates. [Windows](https://github.com/nyejames/moth/actions/runs/52167364989/job/161335734996) passed default and feature Clippy, all 4,828 integration executions, docs and timer erasure. Workspace tests compiled and ran: 9,046 passed and two failed. Both directory and single-file resolution reported `MissingTarget` instead of `TargetNotRegular` below a regular file.
+
+- [ ] After publication, verify the blocked-path correction (`9c662bda1`, `7434d7880`) on native Windows. This CI stream owns the rerun. Inspect the raw workspace test results for `directory_stage0_classifies_not_a_directory_as_typed_path_failure` and `synthetic_not_a_directory_is_a_typed_path_failure` and the overall workspace result. Windows remains nonblocking, so a successful workflow alone does not establish a pass.
+
 ## Checkpoint protocol
 
 - [ ] At activation, fetch the exact branch, determine its actual PR/base relationship and merge base, inspect HEAD and the worktree, and record the baseline and existing validation in working notes. Refresh before each phase and integration checkpoint. This is not an audit-only diff; preserve unrelated compiler changes. Do not act on assumed stale branch names, draft-plan status or local changes in another checkout.

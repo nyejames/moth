@@ -33,7 +33,7 @@ Read as boundary context only (not audited coverage):
 ## Existing findings and active plans checked
 
 - [Audit log](../../audit-log.md): the `tests.harness` row had only `Tests 2026-12 AUD-0114 partial`, which explicitly excluded inventory and terse reporting.
-- [AUD-0114](../open_audits/AUD-0114-test-harness-selection-tests.md): `F01`/`F02` are closed; `F03`-`F05` are open selection/order/duplicate-ID test gaps with no overlap with inventory projection.
+- [AUD-0114](./AUD-0114-test-harness-selection-tests.md): at review, `F01`/`F02` were closed and `F03`-`F05` were open selection/order/duplicate-ID test gaps with no overlap with inventory projection.
 - [Open audit findings](../../open-audit-findings.md), [bug reports](../../../bug-reports.md), and [roadmap](../../roadmap.md): no overlapping inventory-projection redundancy findings, bugs, or active plans.
 
 ## Findings

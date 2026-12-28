@@ -1,0 +1,33 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = ["nights/2026-08-10.md", "nights/2026-08-11.draft.md", "nights/2026-08-12.md", "nights/2026-08-13.md"]
+rendered_output_exact = '''<main><article id="night-2"><h2>2026-08-13</h2><p>Two <em>Perseids</em> before dawn.</p>
+</article><article id="night-1"><h2>2026-08-12</h2><p>Cloud &amp; rain.</p>
+</article><article id="night-0"><h2>2026-08-10</h2><p>A <strong>bright</strong> meteor.</p>
+</article></main>'''
+
+[[backends.html.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ['<h1>Hilltop observatory (3)</h1><nav><a href="#night-0">2026-08-10</a><a href="#night-1">2026-08-12</a><a href="#night-2">2026-08-13</a></nav>']
+must_contain_in_order = ["</nav>", 'id="moth-slot-0"']
+must_not_contain = ["Unverified sighting", "2026-08-11"]
+
+[backends.html_wasm]
+mode = "success"
+warnings = "forbid"
+artifacts_must_not_exist = ["nights/2026-08-10.md", "nights/2026-08-11.draft.md", "nights/2026-08-12.md", "nights/2026-08-13.md"]
+rendered_output_exact = '''<main><article id="night-2"><h2>2026-08-13</h2><p>Two <em>Perseids</em> before dawn.</p>
+</article><article id="night-1"><h2>2026-08-12</h2><p>Cloud &amp; rain.</p>
+</article><article id="night-0"><h2>2026-08-10</h2><p>A <strong>bright</strong> meteor.</p>
+</article></main>'''
+
+[[backends.html_wasm.artifact_assertions]]
+path = "index.html"
+kind = "html"
+must_contain_exactly_once = ['<h1>Hilltop observatory (3)</h1><nav><a href="#night-0">2026-08-10</a><a href="#night-1">2026-08-12</a><a href="#night-2">2026-08-13</a></nav>']
+must_contain_in_order = ["</nav>", 'id="moth-slot-0"']
+must_not_contain = ["Unverified sighting", "2026-08-11"]
