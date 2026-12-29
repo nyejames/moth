@@ -617,11 +617,8 @@ fn publication_refuses_to_hold_outputs_it_cannot_restore() {
         {
             // FILE_ADD_FILE (0x2) and FILE_ADD_SUBDIRECTORY (0x4) apply only to the parent.
             let mask = if directory { "0x4" } else { "0x2" };
-            super::windows::set_test_directory_dacl(
-                &parent,
-                &format!("D:P(D;;{mask};;;WD)(A;OICI;FA;;;WD)"),
-            )
-            .unwrap();
+            super::windows::set_test_dacl(&parent, &format!("D:P(D;;{mask};;;WD)(A;OICI;FA;;;WD)"))
+                .unwrap();
         }
 
         // Deleting the existing name is allowed even though restoring it is not.
@@ -772,6 +769,64 @@ fn windows_installs_from_private_staging_with_destination_acl() {
     let mut old_bytes = Vec::new();
     reader.read_to_end(&mut old_bytes).unwrap();
     assert_eq!(old_bytes, b"first publication");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_replacement_preserves_the_directly_written_leaf_not_its_parent() {
+    use super::windows::{create_test_directory, set_test_dacl, test_discretionary_sddl};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let destination = temporary.path().join("output");
+    create_test_directory(&destination, "D:P(A;OICI;FA;;;OW)(A;OICI;FR;;;WD)").unwrap();
+    let private = create_private_directory(temporary.path()).unwrap();
+    let private_acl = test_discretionary_sddl(&private).unwrap();
+    let slot = private.join("slot");
+
+    for (name, protected) in [(".moth_manifest", false), ("protected", true)] {
+        // Seed both leaves directly, without going through the publication setter.
+        let output = destination.join(name);
+        fs::write(&output, b"direct").unwrap();
+        if protected {
+            set_test_dacl(&output, "D:P(D;;0x20;;;WD)(A;;FA;;;OW)").unwrap();
+        }
+        let expected = test_discretionary_sddl(&output).unwrap();
+        if protected {
+            assert!(
+                expected.contains("D:P") && expected.contains("(D;"),
+                "{expected}"
+            );
+        } else {
+            assert!(
+                expected.contains("D:AI") && expected.contains(";ID;"),
+                "{expected}"
+            );
+        }
+        let backup = private.join(name);
+        fs::write(&slot, b"replacement").unwrap();
+        assert_ne!(test_discretionary_sddl(&slot).unwrap(), expected);
+        prepare_replacement(&output, &slot).unwrap();
+        assert_eq!(test_discretionary_sddl(&slot).unwrap(), expected);
+        assert_eq!(test_discretionary_sddl(&private).unwrap(), private_acl);
+        fs::rename(&output, &backup).unwrap();
+        fs::rename(&slot, &output).unwrap();
+        assert_eq!(test_discretionary_sddl(&output).unwrap(), expected);
+        assert_eq!(test_discretionary_sddl(&backup).unwrap(), expected);
+        assert_eq!(fs::read(&output).unwrap(), b"replacement");
+    }
+
+    // FILE_WRITE_DATA is refused even though the directory still permits replacement.
+    let output = destination.join("protected");
+    set_test_dacl(&output, "D:P(D;;0x2;;;WD)(A;;FA;;;OW)").unwrap();
+    let denied = test_discretionary_sddl(&output).unwrap();
+    fs::write(&slot, b"forbidden").unwrap();
+    let untouched = test_discretionary_sddl(&slot).unwrap();
+    let error = prepare_replacement(&output, &slot).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(test_discretionary_sddl(&output).unwrap(), denied);
+    assert_eq!(test_discretionary_sddl(&slot).unwrap(), untouched);
+    assert_eq!(fs::read(&output).unwrap(), b"replacement");
+    assert_eq!(fs::read(&slot).unwrap(), b"forbidden");
 }
 
 #[cfg(windows)]
@@ -961,10 +1016,18 @@ fn windows_preflights_rollback_against_the_leaf_and_immediate_parent_acl() {
 
     let original = root.join("existing");
     fs::write(&original, b"old contents").unwrap();
+    let original_acl = windows::test_discretionary_sddl(&original).unwrap();
     let mut batch = Publication::new(&root).unwrap();
-    batch
+    let staged = batch
         .stage(&original, b"replacement", WriteMode::AlwaysWrite)
+        .unwrap()
         .unwrap();
+    batch.install(&original, staged).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), b"replacement");
+    assert_eq!(
+        windows::test_discretionary_sddl(&original).unwrap(),
+        original_acl
+    );
     let missing = root.join("parent-delete-child").join("missing");
     let output = missing.join("new-file");
     let error = batch
@@ -979,7 +1042,11 @@ fn windows_preflights_rollback_against_the_leaf_and_immediate_parent_acl() {
         "{}",
         failure.message
     );
-    assert_eq!(fs::read(original).unwrap(), b"old contents");
+    assert_eq!(fs::read(&original).unwrap(), b"old contents");
+    assert_eq!(
+        windows::test_discretionary_sddl(&original).unwrap(),
+        original_acl
+    );
     let locked = root.join("create-only");
     windows::create_test_directory(
         &locked,

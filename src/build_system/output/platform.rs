@@ -991,8 +991,9 @@ mod windows {
         GetSecurityDescriptorDacl, GetSecurityDescriptorGroup, GetSecurityDescriptorOwner,
         GetSecurityDescriptorSacl, LABEL_SECURITY_INFORMATION, NO_PROPAGATE_INHERIT_ACE,
         OWNER_SECURITY_INFORMATION, PRIVILEGE_SET, PSECURITY_DESCRIPTOR, PSID,
-        SCOPE_SECURITY_INFORMATION, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SEF_DACL_AUTO_INHERIT,
-        SecurityIdentification, TOKEN_DUPLICATE, TOKEN_QUERY,
+        SCOPE_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
+        SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SEF_DACL_AUTO_INHERIT, SecurityIdentification,
+        SetSecurityDescriptorControl, TOKEN_DUPLICATE, TOKEN_QUERY,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateDirectoryW, DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ALL_ACCESS,
@@ -1280,7 +1281,7 @@ mod windows {
                 "the output's Windows access policy differs from staging",
             ));
         }
-        apply_security(&staged, &original_security, &staged_security)
+        apply_security(&staged, original_security, &staged_security)
     }
 
     pub(super) fn prepare_new_file(parent: &Path, staged: &Path) -> io::Result<()> {
@@ -1368,7 +1369,7 @@ mod windows {
                 "the staged file has a Windows access policy not inherited from the destination",
             ));
         }
-        apply_security(&staged, &expected, &actual)
+        apply_security(&staged, expected, &actual)
     }
 
     fn check_unnamed_data_stream(file: &File) -> io::Result<()> {
@@ -1437,11 +1438,7 @@ mod windows {
         Ok(())
     }
 
-    fn apply_security(
-        staged: &File,
-        original: &Descriptor,
-        current: &Descriptor,
-    ) -> io::Result<()> {
+    fn apply_security(staged: &File, original: Descriptor, current: &Descriptor) -> io::Result<()> {
         let mut changes = 0;
         let owner = original.owner()?;
         if !same_sid(owner, current.owner()?) {
@@ -1451,12 +1448,23 @@ mod windows {
         if !same_sid(group, current.group()?) {
             changes |= GROUP_SECURITY_INFORMATION;
         }
-        let expected_protection = original.dacl_is_protected()?;
+        let expected_control = original.dacl_control()?;
         let entries = original.dacl()?.entries()?;
-        if entries != current.dacl()?.entries()?
-            || expected_protection != current.dacl_is_protected()?
-        {
+        if entries != current.dacl()?.entries()? || expected_control != current.dacl_control()? {
             changes |= DACL_SECURITY_INFORMATION;
+            // [MS-DTYP] 2.4.6: replaying a stored auto-inherited DACL requires both DI and
+            // DC. Windows consumes DC on write, so a queried descriptor lacks that request.
+            // Change only the request bit on our owned copy, never the leaf's protection.
+            if expected_control & SE_DACL_AUTO_INHERITED != 0 {
+                // SAFETY: the descriptor owns writable control bits disjoint from the ACEs.
+                check(unsafe {
+                    SetSecurityDescriptorControl(
+                        original.raw(),
+                        SE_DACL_AUTO_INHERIT_REQ,
+                        SE_DACL_AUTO_INHERIT_REQ,
+                    )
+                })?;
+            }
         }
         if changes == 0 {
             return Ok(());
@@ -1468,13 +1476,24 @@ mod windows {
             NtSetSecurityObject(staged.as_raw_handle(), changes, original.raw())
         })?;
         let actual = Descriptor::get(staged, DISCRETIONARY_SECURITY)?;
-        if !same_sid(owner, actual.owner()?)
-            || !same_sid(group, actual.group()?)
-            || entries != actual.dacl()?.entries()?
-            || actual.dacl_is_protected()? != expected_protection
-        {
+        if !same_sid(owner, actual.owner()?) {
             return Err(unsupported(
-                "the staged file did not retain the required Windows ownership and ACL",
+                "the staged file did not retain the Windows owner",
+            ));
+        }
+        if !same_sid(group, actual.group()?) {
+            return Err(unsupported(
+                "the staged file did not retain the Windows group",
+            ));
+        }
+        if entries != actual.dacl()?.entries()? {
+            return Err(unsupported(
+                "the staged file did not retain the Windows DACL entries",
+            ));
+        }
+        if expected_control != actual.dacl_control()? {
+            return Err(unsupported(
+                "the staged file did not retain the Windows DACL protection and inheritance flags",
             ));
         }
         Ok(())
@@ -1620,16 +1639,14 @@ mod windows {
             Ok(Acl(acl, self))
         }
 
-        fn dacl_is_protected(&self) -> io::Result<bool> {
+        fn dacl_control(&self) -> io::Result<u16> {
             let mut control = 0;
             let mut revision = 0;
             // SAFETY: the descriptor is live and both outputs are writable.
             check(unsafe {
                 GetSecurityDescriptorControl(self.raw(), &mut control, &mut revision)
             })?;
-            // The auto-inherited control bit describes propagation to existing children. A file
-            // has no children. Its ordered ACEs (including inherited flags) and protection matter.
-            Ok(control & SE_DACL_PROTECTED != 0)
+            Ok(control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED))
         }
 
         fn policy(&self) -> io::Result<Option<&[u8]>> {
@@ -1806,13 +1823,13 @@ mod windows {
     }
 
     #[cfg(test)]
-    pub(super) fn set_test_directory_dacl(path: &Path, sddl: &str) -> io::Result<()> {
-        let directory = directory_or_file(path, WRITE_DAC)?;
+    pub(super) fn set_test_dacl(path: &Path, sddl: &str) -> io::Result<()> {
+        let file = directory_or_file(path, WRITE_DAC)?;
         let descriptor = Descriptor::from_sddl(sddl)?;
-        // SAFETY: the directory handle and the source descriptor remain live.
+        // SAFETY: the file or directory handle and the source descriptor remain live.
         check_nt_status(unsafe {
             NtSetSecurityObject(
-                directory.as_raw_handle(),
+                file.as_raw_handle(),
                 DACL_SECURITY_INFORMATION,
                 descriptor.raw(),
             )
@@ -1838,17 +1855,12 @@ mod windows {
             )
         })?;
         // SAFETY: success returns this many UTF-16 units in a LocalFree-owned allocation.
-        let mut result = unsafe {
+        let result = unsafe {
             let units = slice::from_raw_parts(text, length as usize);
             let result = String::from_utf16_lossy(units.strip_suffix(&[0]).unwrap_or(units));
             LocalFree(text.cast());
             result
         };
-        // For the unprotected leaf fixture, compare the ACEs and protection, not whether Windows
-        // records having propagated the ACL to children. Keep any unexpected protection marker.
-        if let Some(start) = result.find("D:AI") {
-            result.replace_range(start + 2..start + 4, "");
-        }
         Ok(result)
     }
 
