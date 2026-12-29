@@ -60,7 +60,9 @@ listed = sync_navigation(sidebar_id)!
       messages, literal-true messages pruned to typed `none`), named arguments
       with call-site `~` for existing mutable places, compile-time parameter
       and field defaults (`=`), `Char` (distinct errors for empty, unterminated
-      and multi-scalar literals) and `as` keyword domains. See @../language-overview/ (Language
+      and multi-scalar literals) and `as` keyword domains. After a builtin scalar
+      annotation, missing spaces around `=` produce `MOTH-SYNTAX-0031` at the
+      assignment sign. See @../language-overview/ (Language
       basics), @../bindings/ (Values and bindings), @../branching/ (Branching),
       @../loops/ (Loops) and @../functions/ (Functions).
     - **Data, types and constants:** exact numeric types (`I32`/`F64` defaults,

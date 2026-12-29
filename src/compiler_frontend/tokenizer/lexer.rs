@@ -317,6 +317,16 @@ fn character_is_missing_rhs_boundary(character: Option<char>) -> bool {
     })
 }
 
+// After a scalar annotation, keep a missing default at `:` or `->` and let a line
+// comment reach its real boundary. `::` and unary `-` can start values instead.
+fn next_ends_scalar_default(stream: &mut TokenStream<'_>) -> bool {
+    match stream.peek().copied() {
+        Some(':') => stream.chars.clone().nth(1) != Some(':'),
+        Some('-') => matches!(stream.chars.clone().nth(1), Some('>' | '-')),
+        _ => false,
+    }
+}
+
 fn symbolic_spacing_error(
     stream: &mut TokenStream<'_>,
     construct: SymbolicSpacingConstruct,
@@ -829,11 +839,15 @@ fn get_token_tag(
             if stream.peek() != Some(&'=') {
                 let previous_is_mutable_marker =
                     context.previous_token_tag == Some(TokenTag::MUTABLE);
-                // A line break before `=` is leading whitespace, so the entry still needs its
-                // right-hand spacing (for example a named argument whose `=` starts the next line).
-                let previous_can_start_assignment = context
+                // Scalar annotations can precede `=` without ending an expression.
+                // A newline supplies the left gap but does not waive the right one.
+                let after_scalar = context
                     .previous_token_tag
-                    .is_some_and(|tag| tag.can_end_expression() || tag == TokenTag::NEWLINE);
+                    .is_some_and(TokenTag::is_builtin_scalar_type_name);
+                let previous_can_start_assignment = after_scalar
+                    || context
+                        .previous_token_tag
+                        .is_some_and(|tag| tag.can_end_expression() || tag == TokenTag::NEWLINE);
 
                 if !previous_is_mutable_marker
                     && previous_can_start_assignment
@@ -843,7 +857,8 @@ fn get_token_tag(
                     // diagnostic, but the left side is always checked.
                     let missing_left = !context.has_leading_whitespace(whitespace_before_current);
                     let missing_right = !next_char_is_missing_rhs_boundary(stream)
-                        && !next_char_is_whitespace_or_end(stream);
+                        && !next_char_is_whitespace_or_end(stream)
+                        && !(after_scalar && next_ends_scalar_default(stream));
 
                     if let Some(missing) = missing_whitespace_side(missing_left, missing_right) {
                         let diagnostic = symbolic_spacing_error(

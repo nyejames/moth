@@ -101,6 +101,10 @@ fn missing_default_value_after_assign_points_at_member_boundary() {
     let cases: &[(&str, Option<(&str, usize)>)] = &[
         // function parameter ending at the return arrow
         ("label {prefix String = -> String:\n}\n", Some(("->", 0))),
+        // A tight head delimiter after a scalar default is not an attached value.
+        ("f {x I32 =-> I32: }\n", Some(("->", 0))),
+        ("f {x I32 =: }\n", Some((":", 0))),
+        ("f {x I32 =-- comment\n: }\n", Some((":", 0))),
         // struct field ending at a comma
         ("Options = (\n    width I32 =,\n)\n", Some((",", 0))),
         // custom field ending at the closing parenthesis

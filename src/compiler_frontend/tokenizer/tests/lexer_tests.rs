@@ -1169,9 +1169,46 @@ fn rejects_assignment_spacing() {
         ("count=1\n", MissingWhitespace::Both),
         ("count =1\n", MissingWhitespace::After),
         ("count= 1\n", MissingWhitespace::Before),
+        ("x Char='a'", MissingWhitespace::Both),
+        ("x I32=1", MissingWhitespace::Both),
+        ("x Char= 'a'", MissingWhitespace::Before),
+        ("x Char ='a'", MissingWhitespace::After),
+        ("x #I32= 1", MissingWhitespace::Before),
+        ("x ~Bool =true", MissingWhitespace::After),
+        ("x I32 =-1", MissingWhitespace::After),
+        ("x I32 =::Item", MissingWhitespace::After),
+        ("f {x I32=-> I32: }", MissingWhitespace::Before),
+        ("c = 'é'\r\nx I32=\n1", MissingWhitespace::Before),
     ] {
         let (diagnostic, _string_table) = tokenize_source_error(source);
         assert_symbolic_spacing(&diagnostic, SymbolicSpacingConstruct::Assignment, missing);
+        let start = source.rfind('=').expect("assignment in source") as u32;
+        assert_eq!(
+            diagnostic_byte_range(&diagnostic),
+            (start, start + 1),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn assignment_spacing_accepts_scalar_annotations_and_adjacent_binding_markers() {
+    for (source, predecessor) in [
+        ("x Char = 'a'", TokenTag::DATATYPE_CHAR),
+        ("x I32 = 1", TokenTag::DATATYPE_I32),
+        ("x #= 1", TokenTag::HASH),
+        ("x ~= 1", TokenTag::MUTABLE),
+    ] {
+        let (lexed, _) = tokenize_source(source);
+        let tokens = lexed.tokens.as_ref();
+        let assign = find_token_index(tokens, |token| token.tag() == TokenTag::ASSIGN);
+        let previous = token_at(tokens, assign - 1);
+        assert_eq!(previous.tag(), predecessor, "{source}");
+        assert_eq!(
+            previous.shape().binding_marker_is_attached(),
+            matches!(predecessor, TokenTag::HASH | TokenTag::MUTABLE),
+            "{source}"
+        );
     }
 }
 
