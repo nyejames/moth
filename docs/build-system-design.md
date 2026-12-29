@@ -995,6 +995,11 @@ Persisted modules, packages and generated artefacts preserve the same semantic b
 
 Grammar changes affect language compatibility. Changes to an exported typed wrapper, constructor default, callback receiving name or default, or exported constant name change the public semantic fingerprint used by consumers.
 
+Changes to field visibility, selected receiver methods and the representation
+reachable through private fields participate in interface invalidation.
+A builder consuming a Moth-derived MON schema uses the compiler's
+[eligibility decision](compiler-design-overview.md#moth-native-integration-boundary).
+
 Custom Type identity and MON schema compatibility include canonical hidden
 origins, ordered common and payload fields, defaults, callback contracts and
 observable sharing in frozen graphs. Reuse cannot equate separately declared

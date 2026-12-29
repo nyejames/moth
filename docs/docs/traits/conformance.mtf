@@ -25,7 +25,8 @@ That doesn't make a distinct Custom Type with the same fields interchangeable.
 Check members visible where the limit is required. The defining module
 can supply a private method. A consumer can supply only an exported one.
 When a caller supplies a method to a generic in another package, that
-selection authorises the call. It grants no new methods to other code. A value carries its public methods across imports and re-exports.
+selection authorises the call. It grants no new methods to other code.
+A value carries its public methods across imports and re-exports.
 The caller need not bind the type or trait name. A private helper retained
 only for generated code adds no public operation. A trait cannot attach
 methods to a foreign type. Use a local wrapper when adapting another API.

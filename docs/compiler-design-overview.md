@@ -1600,4 +1600,6 @@ Writing is deterministic for the same ordered value, schema and encoder version,
 
 ### Moth-native integration boundary
 
+The compiler checks [schema eligibility](docs/mon/mon-format.mtf) on the complete concrete type before reading a value or preparing a schema. Resolve aliases and substitute generic arguments. Visit common fields, every payload, anonymous children, options, collections and map components. Reject any private field at any depth for both directions in every module, including the owner. Apply the same check to `$mon` and static assets. Visibility comes from the field declaration. Never filter fields, synthesise defaults, vary schemas by caller or pass access rights to the codec.
+
 Moth-native encoding, decoding, `$mon`, schema extraction from ordinary Moth types and static assets share the same codec and normal output ownership. The codec has no serialization traits, second literal parser or hidden schema state in text. Its public API takes prepared schemas and complete inputs. It excludes dynamic schemas, borrowed document views, streaming and canonical-byte services.

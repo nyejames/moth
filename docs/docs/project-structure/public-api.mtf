@@ -66,7 +66,8 @@ leaves this API unchanged.
 Each selection has the form `Type.method`. Use the facade's exported
 binding for a named type this module owns. For `@model Counter as Meter`,
 write `Meter.count`. The type may be declared in the facade itself.
-The order of the type export and method selections does not matter.
+For a routed type use its local binding, without the route. The order
+of the type export and method selections does not matter.
 
 Separate selections with commas. A comma continues the list on the next
 line and requires another selection. A list may cover several types.

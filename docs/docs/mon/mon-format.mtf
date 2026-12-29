@@ -301,6 +301,22 @@ ordinary data encoding. Completed runtime-generated text is eligible. No
 mandatory serialisation trait, per-type marker, rename or skip attribute,
 custom codec hook or constructor execution participates in decoding.
 
+When Moth derives a schema, every field must be public. A single private
+field rules out automatic encoding and decoding, even inside the defining
+module. This includes a defaulted field, a field inside an empty collection's
+element type and a field on an unused variant. A private method or an
+unexported type name has no effect on this check.
+
+For example, a counter might store its value in `_state`. To save it,
+define a separate data type with ordinary fields such as `label` and
+`count`. Convert the counter to that type in its module. On load, validate
+the data and call the module's factory. This keeps the file independent
+of how the counter stores its state.
+
+MON has no field visibility rules of its own. A leading underscore in a
+standalone schema is part of the field name. The usual identifier and
+reserved-name checks still apply.
+
 Optionality permits `none`. Only an explicit field default permits omission.
 A missing optional field without a default is an error. Missing fields,
 explicit `none` and empty values remain distinct.
