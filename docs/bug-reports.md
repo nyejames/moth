@@ -402,13 +402,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: `x #= Error("abc").message` reports `MOTH-RULE-0053`, because `Error` isn't a constant. `[: [Error("abc").message]]` folds, and so does `[in version, Error("abc").message]` in `@config.moth`.
 - Investigate: which rule is right, then apply it in both positions.
 
-### Many distinct generic types compile far worse than linearly
-
-- Found: 2026-12 constraint contracts measurement. It predates that work: `bf97dd981` gives the same times.
-- Where: not located. Generic materialisation is the first place to look.
-- Observed: one file repeats a generic type, a two-method trait with its conformance, a bounded generic function and one use of each. A release `moth check` takes 44 ms for 20 copies, 200 ms for 40, 1.5 s for 80 and 14.7 s for 160. At 40 copies it uses about 296 MB. 1,500 plain functions take 70 ms.
-- Investigate: after the receiver provenance check, rewrite the workload in the delivered syntax and identify which stage repeats work across templates or instances. The timings above are historical, not measurements of the current implementation.
-
 ### A constant map infers different value types depending on entry order
 
 - Confirmed on `64fbe4577` with `moth check --terse`, using that revision's `=` map separator. The arrow form below reproduces it after the separator change. With a const function `half` taking `I32` and returning `F64`, `values #= ["a" -> 1, "b" -> half(3)]` reports `MOTH-TYPE-0001`: expected `I32`, found `F64`. Swapping the two entries passes.

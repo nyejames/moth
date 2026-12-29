@@ -89,6 +89,7 @@ impl ModuleMaterialisationContext {
                 nominals: Box::new([]),
                 nominal_blueprints: FxHashMap::default(),
             })
+            .map(Arc::new)
             .collect::<Box<[_]>>();
         Self {
             declaration_closure: Box::new([]),

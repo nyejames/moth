@@ -193,6 +193,21 @@ A series reports `UNMEASURABLE` — and fails — when a metric was not emitted 
 largest point is too small to fit. Both are treated as failures rather than as passes, because a
 series that cannot answer the question must not look like one that answered it favourably.
 
+### Bounded generic bundles
+
+`bounded-generic-scaling/` has CLI `check` and in-process frontend cases at 20, 40, 80 and 160
+distinct bundles. Each bundle declares one generic nominal, two receiver methods, a two-method
+trait, and a bounded dispatcher called from one small driver. Each driver makes one concrete
+application; the drivers keep body size fixed as the module grows. The frontend series measures
+`frontend.generated.materialise` with an `n^1.55` budget. `generic_instantiation` separately
+measures many applications of shared generic templates.
+
+Regenerate the committed sources with
+`python3 benchmarks/bounded-generic-scaling/generate.py benchmarks/bounded-generic-scaling --mode distinct`.
+Omit `--mode distinct` and output to a directory under `tmp/` to include the matched controls:
+`shared` uses the same nominal across the bundles; `unbounded` dispatches on the concrete
+nominal family without a trait limit.
+
 ### Numeric inference workloads
 
 `numeric-scaling/` separates body-local inference and selected-width operation costs from the

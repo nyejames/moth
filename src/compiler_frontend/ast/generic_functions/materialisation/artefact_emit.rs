@@ -94,7 +94,8 @@ pub(crate) struct ModuleMaterialisationContext {
     pub(super) concrete_call_summaries: Box<[ConcreteCallSummaryRecord]>,
     pub(super) ordered_call_descriptors: FxHashMap<StableFunctionTarget, Arc<OrderedDescriptor>>,
     pub(super) semantic_closure: StableSemanticClosure,
-    pub(super) artefacts: Box<[GenericTemplateArtefact]>,
+    /// Sidecars retain the same declaring rows. Only rebasing or summary updates own a copy.
+    pub(super) artefacts: Box<[Arc<GenericTemplateArtefact>]>,
     /// Retained const function bodies published for cross-module compile-time execution.
     ///
     /// Sorted by `function_path`; exported rows carry their public origin and private helpers
@@ -202,7 +203,7 @@ impl ModuleMaterialisationContext {
     pub(crate) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         self.semantic_closure.remap_path_ids(remap);
         for artefact in &mut self.artefacts {
-            artefact.remap_path_ids(remap);
+            Arc::make_mut(artefact).remap_path_ids(remap);
         }
         // Const rows retain paths in their own issuing domain. Publication remaps surrounding
         // module facts, but these rows rebase only when a consumer materialises them.
@@ -1183,7 +1184,7 @@ impl GenericTemplateArtefact {
                 .iter()
                 .filter_map(|(_, reference)| reference.target.declaration_path()),
         );
-        for nested in &context.artefacts {
+        for nested in context.artefacts.iter().map(Arc::as_ref) {
             let nested_path = nested.function_path;
             if nested.declaration_identity != self.declaration_identity
                 && !selected_paths.contains(&nested_path)

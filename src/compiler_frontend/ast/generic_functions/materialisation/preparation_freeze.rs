@@ -235,7 +235,7 @@ impl ModuleMaterialisationPreparationBuilder {
         context: &ModuleMaterialisationContext,
     ) -> Result<(), InfrastructureFailure> {
         for artefact in &context.artefacts {
-            self.inherit_nominal_blueprints(artefact)?;
+            self.inherit_nominal_blueprints(artefact.as_ref())?;
         }
         self.context.inherited_stable_context = Some(context.clone());
         Ok(())
@@ -574,6 +574,19 @@ impl ModuleMaterialisationPreparation {
             }
         }
         for artefact in &mut stable_context.artefacts {
+            if !(artefact
+                .callables
+                .iter()
+                .any(|callable| callable.local_path == *path)
+                || artefact
+                    .visibility
+                    .receiver_methods
+                    .iter()
+                    .any(|method| method.local_path == *path))
+            {
+                continue;
+            }
+            let artefact = Arc::make_mut(artefact);
             for callable in &mut artefact.callables {
                 if &callable.local_path == path {
                     callable.summary = summary.clone();
@@ -595,7 +608,7 @@ impl ModuleMaterialisationPreparation {
 }
 
 fn retained_receiver_summary_origins(
-    artefacts: &[GenericTemplateArtefact],
+    artefacts: &[Arc<GenericTemplateArtefact>],
 ) -> FxHashSet<&OriginFunctionId> {
     artefacts
         .iter()
@@ -786,6 +799,7 @@ impl ModuleMaterialisationCapture {
                     resources,
                     path_fork,
                 )
+                .map(Arc::new)
             })
             .collect::<Result<Vec<_>, PreparedFailure>>()?;
         if let Some(context) = &self.inherited_stable_context {
@@ -1156,7 +1170,7 @@ impl ModuleMaterialisationCapture {
 
     fn stable_receiver_summaries(
         &self,
-        artefacts: &[GenericTemplateArtefact],
+        artefacts: &[Arc<GenericTemplateArtefact>],
         callable_contracts: &[StableCallableBinding],
     ) -> Box<[ConcreteCallSummaryRecord]> {
         let retained_origins = retained_receiver_summary_origins(artefacts);

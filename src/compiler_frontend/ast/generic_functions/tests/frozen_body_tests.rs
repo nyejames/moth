@@ -3280,8 +3280,9 @@ fn provider_context_rebases_same_index_foreign_paths_by_spelling_for_the_request
     let mut context = ModuleMaterialisationContext::from_identities_for_test(vec![
         generated_identity("published").declaration().clone(),
     ]);
-    context.artefacts[0].source_file = provider_source_file;
-    context.artefacts[0].function_path = provider_function_path;
+    let row = Arc::make_mut(&mut context.artefacts[0]);
+    row.source_file = provider_source_file;
+    row.function_path = provider_function_path;
     context.install_identity_tables(Arc::clone(&provider_path_table), source_string_table);
 
     // The requester's fork already interns "shared/@mod.moth" at indexes the provider table
@@ -3317,7 +3318,7 @@ fn provider_context_rebases_same_index_foreign_paths_by_spelling_for_the_request
     let mut scratch = Vec::new();
     assert_eq!(
         provider_path_table.render_portable_frozen(
-            provider_source_file,
+            context.artefacts[0].source_file,
             context
                 .source_string_table
                 .as_ref()

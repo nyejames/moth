@@ -1287,6 +1287,132 @@ points = [
     { case = "generic_scaling_160_frontend", size = 160 },
 ]
 
+# Distinct nominal, two-method trait, and dispatcher per bundle.
+
+[[workload]]
+id = "bounded_generic_scaling_20"
+entry = "benchmarks/bounded-generic-scaling/distinct-20.moth"
+fingerprint_mode = "full_tree"
+fingerprint_roots = ["benchmarks/bounded-generic-scaling/distinct-20.moth"]
+fingerprint_excludes = []
+
+[[case]]
+id = "bounded_generic_scaling_20_check"
+workload = "bounded_generic_scaling_20"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "cli"
+command = "check"
+args = []
+
+[[case]]
+id = "bounded_generic_scaling_20_frontend"
+workload = "bounded_generic_scaling_20"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "frontend"
+profile = "dev"
+
+[[workload]]
+id = "bounded_generic_scaling_40"
+entry = "benchmarks/bounded-generic-scaling/distinct-40.moth"
+fingerprint_mode = "full_tree"
+fingerprint_roots = ["benchmarks/bounded-generic-scaling/distinct-40.moth"]
+fingerprint_excludes = []
+
+[[case]]
+id = "bounded_generic_scaling_40_check"
+workload = "bounded_generic_scaling_40"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "cli"
+command = "check"
+args = []
+
+[[case]]
+id = "bounded_generic_scaling_40_frontend"
+workload = "bounded_generic_scaling_40"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "frontend"
+profile = "dev"
+
+[[workload]]
+id = "bounded_generic_scaling_80"
+entry = "benchmarks/bounded-generic-scaling/distinct-80.moth"
+fingerprint_mode = "full_tree"
+fingerprint_roots = ["benchmarks/bounded-generic-scaling/distinct-80.moth"]
+fingerprint_excludes = []
+
+[[case]]
+id = "bounded_generic_scaling_80_check"
+workload = "bounded_generic_scaling_80"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "cli"
+command = "check"
+args = []
+
+[[case]]
+id = "bounded_generic_scaling_80_frontend"
+workload = "bounded_generic_scaling_80"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "frontend"
+profile = "dev"
+
+[[workload]]
+id = "bounded_generic_scaling_160"
+entry = "benchmarks/bounded-generic-scaling/distinct-160.moth"
+fingerprint_mode = "full_tree"
+fingerprint_roots = ["benchmarks/bounded-generic-scaling/distinct-160.moth"]
+fingerprint_excludes = []
+
+[[case]]
+id = "bounded_generic_scaling_160_check"
+workload = "bounded_generic_scaling_160"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "cli"
+command = "check"
+args = []
+
+[[case]]
+id = "bounded_generic_scaling_160_frontend"
+workload = "bounded_generic_scaling_160"
+group = "stress"
+quick = false
+expectation = "clean"
+[case.runner]
+kind = "frontend"
+profile = "dev"
+
+# Match the owning materialisation stage without CLI startup or filesystem work.
+[[scaling]]
+id = "bounded_generic_instantiation"
+metric = "frontend.generated.materialise"
+max_exponent = 1.55
+points = [
+    { case = "bounded_generic_scaling_20_frontend", size = 20 },
+    { case = "bounded_generic_scaling_40_frontend", size = 40 },
+    { case = "bounded_generic_scaling_80_frontend", size = 80 },
+    { case = "bounded_generic_scaling_160_frontend", size = 160 },
+]
+
 # Body-local numeric inference and selected-width operation workloads.
 
 [[workload]]
