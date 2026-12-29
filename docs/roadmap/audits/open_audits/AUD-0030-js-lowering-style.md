@@ -47,7 +47,7 @@ Context read but not audited:
 
 ### AUD-0030-F01: Structured-lowering eligibility uses `InfrastructureFailure` as a shape signal and discards every error
 
-- State: `candidate`
+- State: `closed`
 - Kind: `Style`
 - Verification: confirmed (2026-12, independent verifier) - `choose_control_flow_strategy` maps every `Err(_)` to `Dispatcher` (line 165), the shape rejections are `InfrastructureFailure::internal` values, and `emit_structured_if`/`emit_structured_invoke` propagate the same values with `?`.
 
@@ -90,6 +90,16 @@ Identical strategy selection and emitted code for valid HIR. Preserve the dispat
 #### Linked findings
 
 None.
+
+#### Resolution 2026-12-29
+
+Accepted as a style correction. Independent Rust and fixture review found no required changes. `BranchShape::Unsupported` selects the dispatcher during inspection. Lookup and numeric classification failures propagate instead. Plain relational patterns still use the dispatcher. No change to symbol construction or performance claim.
+
+Focused cloud verification compared the reviewed three-file patch `b2ba70109fc26b1870f992871f89f35421f17ee4` with `d89b8fc25`, using the expanded fixture on both revisions. On serial Linux x86-64 with Rust 1.99.0 and Node 24.21.0, all 84 distinct Rust tests passed with none failed or ignored. The `control_flow` filter selected 17 JS tests, `numeric_proofs` selected 17 JS and 41 other tests, and `choices` selected 6 JS and 3 other tests.
+
+All nine selected HTML cases passed individually on both revisions. Captured JS harnesses and events matched byte for byte. In `match_relational_guard`, a false guard resumed at the next arm and the function retained one return block. The six results were `small and enabled|small and enabled|small|zero|negative|other`. Literal, structured and short-circuit controls stayed structured.
+
+Cloud thread `6b33c423-df4c-83eb-91b4-dce680585059`, `tmp/validation/js-control/evidence.txt`: formatting and diff checks passed. This establishes focused equivalence only. The combined validation gate remains pending.
 
 ### AUD-0030-F02: Fallible indented emission pairs `indent` by hand, and only the dispatcher unwinds it on error
 

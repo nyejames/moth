@@ -1,14 +1,23 @@
--- Relational match with guard
-
-value ~= 5
-enabled ~= true
-result ~= ""
-
-if value {
-    case < 0: ~result = "negative"
-    case <= 10 if enabled: ~result = "small and enabled"
-    else: ~result = "other"
+classify {
+    value I32, enabled Bool -> String
+:
+    result ~= ""
+    if value {
+        case 0: ~result = "zero"
+        case < 0: ~result = "negative"
+        case <= 10 if enabled: ~result = "small and enabled"
+        case <= 10: ~result = "small"
+        else: ~result = "other"
+    }
+    return result
 }
 
+accepted = classify(5, true)
+boundary = classify(10, true)
+resumed = classify(10, false)
+earlier = classify(0, true)
+negative = classify(-1, true)
+fallback = classify(11, true)
+
 $runtime
-[:relational_guard_result=[result]]
+[:relational_guard_result=[accepted]|[boundary]|[resumed]|[earlier]|[negative]|[fallback]]

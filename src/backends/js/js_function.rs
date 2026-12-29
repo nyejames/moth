@@ -21,9 +21,33 @@ pub(super) enum ControlFlowStrategy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BranchTermination {
+enum BranchShape {
     Jump(BlockId),
     Terminated,
+    Unsupported,
+}
+
+impl BranchShape {
+    /// Terminating arms need no join. All continuing arms must agree on one target.
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Terminated, shape) | (shape, Self::Terminated) => shape,
+            (Self::Jump(left), Self::Jump(right)) if left == right => self,
+            _ => Self::Unsupported,
+        }
+    }
+
+    /// Only strategy selection can fall back. Emission has already committed to structured JS.
+    fn structured_merge_target(self) -> Result<Option<BlockId>, InfrastructureFailure> {
+        match self {
+            Self::Jump(target) => Ok(Some(target)),
+            Self::Terminated => Ok(None),
+            Self::Unsupported => Err(InfrastructureFailure::internal(
+                CompilerStage::BackendLowering,
+                "JavaScript backend: unsupported branch shape during structured emission",
+            )),
+        }
+    }
 }
 
 impl<'hir> JsEmitter<'hir> {
@@ -148,21 +172,10 @@ impl<'hir> JsEmitter<'hir> {
         let mut owned_blocks = HashSet::new();
         let mut cursor = function.entry;
         loop {
-            let block = self.block_by_id(cursor)?;
-            let termination = match &block.terminator {
-                HirTerminator::Match { arms, .. } => {
-                    if !owned_blocks.insert(cursor) {
-                        return Ok(ControlFlowStrategy::Dispatcher);
-                    }
-                    self.inspect_match_termination(arms, &mut owned_blocks)
-                }
-
-                _ => self.inspect_branch_termination(cursor, &mut owned_blocks),
-            };
-            match termination {
-                Ok(BranchTermination::Jump(target)) => cursor = target,
-                Ok(BranchTermination::Terminated) => return Ok(ControlFlowStrategy::Structured),
-                Err(_) => return Ok(ControlFlowStrategy::Dispatcher),
+            match self.inspect_branch_shape(cursor, &mut owned_blocks)? {
+                BranchShape::Jump(target) => cursor = target,
+                BranchShape::Terminated => return Ok(ControlFlowStrategy::Structured),
+                BranchShape::Unsupported => return Ok(ControlFlowStrategy::Dispatcher),
             }
         }
     }
@@ -273,8 +286,7 @@ impl<'hir> JsEmitter<'hir> {
             } => self.emit_structured_if(*condition, *then_block, *else_block, emitted_blocks),
 
             HirTerminator::Invoke { .. } => {
-                self.emit_structured_invoke(&block.terminator, None, emitted_blocks)?;
-                Ok(())
+                self.emit_structured_invoke(&block.terminator, None, emitted_blocks)
             }
 
             HirTerminator::Match { scrutinee, arms } => {
@@ -320,23 +332,17 @@ impl<'hir> JsEmitter<'hir> {
         else_block: BlockId,
         emitted_blocks: &mut HashSet<BlockId>,
     ) -> Result<(), InfrastructureFailure> {
-        let mut branch_blocks = HashSet::new();
-        let then_termination = self.inspect_branch_termination(then_block, &mut branch_blocks)?;
-        let else_termination = self.inspect_branch_termination(else_block, &mut branch_blocks)?;
-        let merge_target = Self::resolve_branch_merge_target(then_termination, else_termination)?;
+        let merge_target = self
+            .inspect_branch_pair(then_block, else_block, &mut HashSet::new())?
+            .structured_merge_target()?;
 
-        let condition = self.lower_expr(condition)?;
-
-        self.emit_line(&format!("if ({condition}) {{"));
-        self.indent += 1;
-        self.emit_branch_block(then_block, merge_target, emitted_blocks)?;
-        self.indent -= 1;
-
-        self.emit_line("} else {");
-        self.indent += 1;
-        self.emit_branch_block(else_block, merge_target, emitted_blocks)?;
-        self.indent -= 1;
-        self.emit_line("}");
+        self.emit_if_branches(
+            condition,
+            then_block,
+            else_block,
+            merge_target,
+            emitted_blocks,
+        )?;
 
         if let Some(merge_target) = merge_target {
             self.emit_structured_block(merge_target, emitted_blocks)?;
@@ -350,7 +356,7 @@ impl<'hir> JsEmitter<'hir> {
         terminator: &HirTerminator,
         expected_merge_target: Option<BlockId>,
         emitted_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
+    ) -> Result<(), InfrastructureFailure> {
         let HirTerminator::Invoke {
             id,
             operation,
@@ -374,7 +380,7 @@ impl<'hir> JsEmitter<'hir> {
             // `prepare_invoke` has already stored its value. An enclosing branch still owns the
             // join, so continue along that branch line until the join. Otherwise the
             // continuation is the rest of the function and is emitted whole. Skipping
-            // `inspect_branch_termination` here also keeps a chain of scalar Invokes linear
+            // `inspect_branch_shape` here also keeps a chain of scalar Invokes linear
             // instead of re-inspecting the same suffix per Invoke.
             if expected_merge_target.is_some() {
                 return self.emit_branch_block(
@@ -383,16 +389,12 @@ impl<'hir> JsEmitter<'hir> {
                     emitted_blocks,
                 );
             }
-            self.emit_structured_block(success_block, emitted_blocks)?;
-            return Ok(BranchTermination::Terminated);
+            return self.emit_structured_block(success_block, emitted_blocks);
         };
 
-        let mut branch_blocks = HashSet::new();
-        let success_termination =
-            self.inspect_branch_termination(success_block, &mut branch_blocks)?;
-        let error_termination = self.inspect_branch_termination(error_block, &mut branch_blocks)?;
-        let merge_target =
-            Self::resolve_branch_merge_target(success_termination, error_termination)?;
+        let merge_target = self
+            .inspect_branch_pair(success_block, error_block, &mut HashSet::new())?
+            .structured_merge_target()?;
         if expected_merge_target.is_some()
             && merge_target != expected_merge_target
             && merge_target.is_some()
@@ -421,7 +423,7 @@ impl<'hir> JsEmitter<'hir> {
         {
             self.emit_structured_block(merge_target, emitted_blocks)?;
         }
-        Ok(merge_target.map_or(BranchTermination::Terminated, BranchTermination::Jump))
+        Ok(())
     }
 
     fn emit_structured_match(
@@ -430,7 +432,9 @@ impl<'hir> JsEmitter<'hir> {
         arms: &[HirMatchArm],
         emitted_blocks: &mut HashSet<BlockId>,
     ) -> Result<(), InfrastructureFailure> {
-        let merge_target = self.resolve_match_merge_target(arms)?;
+        let merge_target = self
+            .inspect_match_shape(arms, &mut HashSet::new())?
+            .structured_merge_target()?;
         self.emit_match_branches(scrutinee, arms, merge_target, emitted_blocks)?;
         if let Some(merge_target) = merge_target {
             self.emit_structured_block(merge_target, emitted_blocks)?;
@@ -491,9 +495,9 @@ impl<'hir> JsEmitter<'hir> {
         block_id: BlockId,
         expected_merge_target: Option<BlockId>,
         emitted_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
+    ) -> Result<(), InfrastructureFailure> {
         if expected_merge_target == Some(block_id) {
-            return Ok(BranchTermination::Jump(block_id));
+            return Ok(());
         }
 
         if emitted_blocks.contains(&block_id) {
@@ -511,8 +515,7 @@ impl<'hir> JsEmitter<'hir> {
         match &block.terminator {
             HirTerminator::Jump { target, args } => {
                 if expected_merge_target == Some(*target) {
-                    self.emit_jump_argument_transfer(args)?;
-                    Ok(BranchTermination::Jump(*target))
+                    self.emit_jump_argument_transfer(args)
                 } else {
                     Err(InfrastructureFailure::internal(
                         CompilerStage::BackendLowering,
@@ -525,16 +528,13 @@ impl<'hir> JsEmitter<'hir> {
                 condition,
                 then_block,
                 else_block,
-            } => {
-                let condition = self.lower_expr(*condition)?;
-                self.emit_nested_branch(
-                    &condition,
-                    *then_block,
-                    *else_block,
-                    expected_merge_target,
-                    emitted_blocks,
-                )
-            }
+            } => self.emit_if_branches(
+                *condition,
+                *then_block,
+                *else_block,
+                expected_merge_target,
+                emitted_blocks,
+            ),
 
             HirTerminator::Invoke { .. } => self.emit_structured_invoke(
                 &block.terminator,
@@ -543,37 +543,26 @@ impl<'hir> JsEmitter<'hir> {
             ),
 
             HirTerminator::Match { scrutinee, arms } => {
-                self.emit_match_branches(*scrutinee, arms, expected_merge_target, emitted_blocks)?;
-                Ok(expected_merge_target
-                    .map_or(BranchTermination::Terminated, BranchTermination::Jump))
+                self.emit_match_branches(*scrutinee, arms, expected_merge_target, emitted_blocks)
             }
 
-            HirTerminator::Return(expression) => {
-                self.emit_return_terminator(*expression)?;
-                Ok(BranchTermination::Terminated)
-            }
-
+            HirTerminator::Return(expression) => self.emit_return_terminator(*expression),
             HirTerminator::ReturnError(expression) => {
-                self.emit_error_return_terminator(*expression)?;
-                Ok(BranchTermination::Terminated)
+                self.emit_error_return_terminator(*expression)
             }
 
             HirTerminator::AssertFailure {
                 message,
                 message_evaluation,
-            } => {
-                self.emit_assert_failure_terminator(*message, *message_evaluation)?;
-                Ok(BranchTermination::Terminated)
-            }
+            } => self.emit_assert_failure_terminator(*message, *message_evaluation),
 
             HirTerminator::RuntimeFailure { message, .. } => {
                 self.emit_runtime_failure_terminator(message);
-                Ok(BranchTermination::Terminated)
+                Ok(())
             }
 
             HirTerminator::NeverCall { target, args } => {
-                self.emit_never_call_terminator(target, *args)?;
-                Ok(BranchTermination::Terminated)
+                self.emit_never_call_terminator(target, *args)
             }
 
             _ => Err(InfrastructureFailure::internal(
@@ -583,52 +572,45 @@ impl<'hir> JsEmitter<'hir> {
         }
     }
 
-    /// Keep nested edges inside their selected arm, leaving the shared join to its outer owner.
-    fn emit_nested_branch(
+    /// Keep edges inside their selected arm, leaving the shared join to its outer owner.
+    fn emit_if_branches(
         &mut self,
-        condition: &str,
+        condition: HirValueId,
         then_block: BlockId,
         else_block: BlockId,
         expected_merge_target: Option<BlockId>,
         emitted_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
+    ) -> Result<(), InfrastructureFailure> {
+        let condition = self.lower_expr(condition)?;
         self.emit_line(&format!("if ({condition}) {{"));
         self.indent += 1;
-        let then_termination =
-            self.emit_branch_block(then_block, expected_merge_target, emitted_blocks)?;
+        self.emit_branch_block(then_block, expected_merge_target, emitted_blocks)?;
         self.indent -= 1;
 
         self.emit_line("} else {");
         self.indent += 1;
-        let else_termination =
-            self.emit_branch_block(else_block, expected_merge_target, emitted_blocks)?;
+        self.emit_branch_block(else_block, expected_merge_target, emitted_blocks)?;
         self.indent -= 1;
         self.emit_line("}");
 
-        Ok(
-            Self::resolve_branch_merge_target(then_termination, else_termination)?
-                .map_or(BranchTermination::Terminated, BranchTermination::Jump),
-        )
+        Ok(())
     }
 
-    fn inspect_branch_termination(
+    fn inspect_branch_shape(
         &self,
         block_id: BlockId,
         branch_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
+    ) -> Result<BranchShape, InfrastructureFailure> {
         // Branch bodies need one lexical owner. A shared exit is safe only when represented
         // by a jump target, which the enclosing conditional emits after its arms.
         if !branch_blocks.insert(block_id) {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::BackendLowering,
-                "JavaScript backend: structured branches share a non-merge block",
-            ));
+            return Ok(BranchShape::Unsupported);
         }
 
         let block = self.block_by_id(block_id)?;
 
         match &block.terminator {
-            HirTerminator::Jump { target, .. } => Ok(BranchTermination::Jump(*target)),
+            HirTerminator::Jump { target, .. } => Ok(BranchShape::Jump(*target)),
 
             HirTerminator::If {
                 then_block,
@@ -636,9 +618,7 @@ impl<'hir> JsEmitter<'hir> {
                 ..
             } => self.inspect_branch_pair(*then_block, *else_block, branch_blocks),
 
-            HirTerminator::Match { arms, .. } => {
-                self.inspect_match_termination(arms, branch_blocks)
-            }
+            HirTerminator::Match { arms, .. } => self.inspect_match_shape(arms, branch_blocks),
 
             HirTerminator::Invoke {
                 id,
@@ -652,7 +632,7 @@ impl<'hir> JsEmitter<'hir> {
                 if self.invoke_failure_edge_is_live(*id, operation)? {
                     self.inspect_branch_pair(*success, *failure, branch_blocks)
                 } else {
-                    self.inspect_branch_termination(*success, branch_blocks)
+                    self.inspect_branch_shape(*success, branch_blocks)
                 }
             }
 
@@ -660,7 +640,7 @@ impl<'hir> JsEmitter<'hir> {
             | HirTerminator::ReturnError(_)
             | HirTerminator::RuntimeFailure { .. }
             | HirTerminator::NeverCall { .. }
-            | HirTerminator::AssertFailure { .. } => Ok(BranchTermination::Terminated),
+            | HirTerminator::AssertFailure { .. } => Ok(BranchShape::Terminated),
 
             // Unreachable: `validate_blocks` rejects `Uninitialized` blocks before lowering.
             HirTerminator::Uninitialized => crate::compiler_bug!(
@@ -668,10 +648,9 @@ impl<'hir> JsEmitter<'hir> {
                 "JavaScript backend: branch inspection encountered Uninitialized terminator"
             ),
 
-            _ => Err(InfrastructureFailure::internal(
-                CompilerStage::BackendLowering,
-                "JavaScript backend: branch terminator is unsupported for structured lowering",
-            )),
+            HirTerminator::Break { .. } | HirTerminator::Continue { .. } => {
+                Ok(BranchShape::Unsupported)
+            }
         }
     }
 
@@ -686,60 +665,22 @@ impl<'hir> JsEmitter<'hir> {
         then_block: BlockId,
         else_block: BlockId,
         branch_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
-        let then_termination = self.inspect_branch_termination(then_block, branch_blocks)?;
-        let else_termination = self.inspect_branch_termination(else_block, branch_blocks)?;
-        Ok(
-            Self::resolve_branch_merge_target(then_termination, else_termination)?
-                .map_or(BranchTermination::Terminated, BranchTermination::Jump),
-        )
-    }
-
-    fn resolve_branch_merge_target(
-        then_termination: BranchTermination,
-        else_termination: BranchTermination,
-    ) -> Result<Option<BlockId>, InfrastructureFailure> {
-        match (then_termination, else_termination) {
-            (BranchTermination::Jump(then_target), BranchTermination::Jump(else_target)) => {
-                if then_target == else_target {
-                    Ok(Some(then_target))
-                } else {
-                    Err(InfrastructureFailure::internal(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: structured if-branches jump to different merge targets",
-                    ))
-                }
-            }
-
-            (BranchTermination::Jump(target), BranchTermination::Terminated)
-            | (BranchTermination::Terminated, BranchTermination::Jump(target)) => Ok(Some(target)),
-
-            (BranchTermination::Terminated, BranchTermination::Terminated) => Ok(None),
+    ) -> Result<BranchShape, InfrastructureFailure> {
+        let then_shape = self.inspect_branch_shape(then_block, branch_blocks)?;
+        if then_shape == BranchShape::Unsupported {
+            return Ok(BranchShape::Unsupported);
         }
+        let else_shape = self.inspect_branch_shape(else_block, branch_blocks)?;
+        Ok(then_shape.merge(else_shape))
     }
 
-    fn resolve_match_merge_target(
-        &self,
-        arms: &[HirMatchArm],
-    ) -> Result<Option<BlockId>, InfrastructureFailure> {
-        Ok(
-            match self.inspect_match_termination(arms, &mut HashSet::new())? {
-                BranchTermination::Jump(target) => Some(target),
-                BranchTermination::Terminated => None,
-            },
-        )
-    }
-
-    fn inspect_match_termination(
+    fn inspect_match_shape(
         &self,
         arms: &[HirMatchArm],
         owned_blocks: &mut HashSet<BlockId>,
-    ) -> Result<BranchTermination, InfrastructureFailure> {
+    ) -> Result<BranchShape, InfrastructureFailure> {
         if arms.is_empty() {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::BackendLowering,
-                "JavaScript backend: structured match has no arms",
-            ));
+            return Ok(BranchShape::Unsupported);
         }
 
         // A synthetic wildcard points directly at the continuation. Inspect the other arms
@@ -747,7 +688,7 @@ impl<'hir> JsEmitter<'hir> {
         let wildcard = arms
             .iter()
             .position(|arm| matches!(arm.pattern, HirPattern::Wildcard));
-        let mut termination = BranchTermination::Terminated;
+        let mut shape = BranchShape::Terminated;
         for (index, arm) in arms.iter().enumerate() {
             if !matches!(
                 arm.pattern,
@@ -759,10 +700,7 @@ impl<'hir> JsEmitter<'hir> {
                     | HirPattern::Wildcard
                     | HirPattern::ChoiceVariant { .. }
             ) {
-                return Err(InfrastructureFailure::internal(
-                    CompilerStage::BackendLowering,
-                    "JavaScript backend: match pattern is unsupported for structured lowering",
-                ));
+                return Ok(BranchShape::Unsupported);
             }
             if Some(index) == wildcard {
                 continue;
@@ -770,30 +708,26 @@ impl<'hir> JsEmitter<'hir> {
 
             let body = if let Some((_, guarded_body)) = self.simple_match_guard(arms, index)? {
                 if !owned_blocks.insert(arm.body) {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::BackendLowering,
-                        "JavaScript backend: structured branches share a guard block",
-                    ));
+                    return Ok(BranchShape::Unsupported);
                 }
                 guarded_body
             } else {
                 arm.body
             };
-            let arm_termination = self.inspect_branch_termination(body, owned_blocks)?;
-            termination = Self::resolve_branch_merge_target(termination, arm_termination)?
-                .map_or(BranchTermination::Terminated, BranchTermination::Jump);
+            shape = shape.merge(self.inspect_branch_shape(body, owned_blocks)?);
+            if shape == BranchShape::Unsupported {
+                return Ok(shape);
+            }
         }
 
         if let Some(index) = wildcard {
             let arm = &arms[index];
-            if termination != BranchTermination::Jump(arm.body) {
-                let arm_termination = self.inspect_branch_termination(arm.body, owned_blocks)?;
-                termination = Self::resolve_branch_merge_target(termination, arm_termination)?
-                    .map_or(BranchTermination::Terminated, BranchTermination::Jump);
+            if shape != BranchShape::Jump(arm.body) {
+                shape = shape.merge(self.inspect_branch_shape(arm.body, owned_blocks)?);
             }
         }
 
-        Ok(termination)
+        Ok(shape)
     }
 
     /// A statement-free guard can share the pattern's short-circuit condition. Guard work that

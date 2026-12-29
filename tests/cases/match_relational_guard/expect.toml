@@ -1,4 +1,4 @@
 [backends.html]
 mode = "success"
 warnings = "forbid"
-rendered_output_contains = ["relational_guard_result=small and enabled"]
+rendered_output_exact = "relational_guard_result=small and enabled|small and enabled|small|zero|negative|other"

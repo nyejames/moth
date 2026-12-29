@@ -17,8 +17,6 @@ None.
 - [AUD-0029-F04: Statement and Invoke paths each render the same fallible helper calls](./audits/open_audits/AUD-0029-js-lowering-redundancy.md#aud-0029-f04-statement-and-invoke-paths-each-render-the-same-fallible-helper-calls)
   - `Redundancy` | `backends.js.lowering`
 
-- [AUD-0030-F01: Structured-lowering eligibility uses `InfrastructureFailure` as a shape signal and discards every error](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f01-structured-lowering-eligibility-uses-infrastructurefailure-as-a-shape-signal-and-discards-every-error)
-  - `Style` | `backends.js.lowering`
 - [AUD-0030-F02: Fallible indented emission pairs `indent` by hand, and only the dispatcher unwinds it on error](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f02-fallible-indented-emission-pairs-indent-by-hand-and-only-the-dispatcher-unwinds-it-on-error)
   - `Style` | `backends.js.lowering`
 - [AUD-0030-F03: `lower_module` inlines the entry-invocation emitter and re-implements the checked function-name lookup](./audits/open_audits/AUD-0030-js-lowering-style.md#aud-0030-f03-lower_module-inlines-the-entry-invocation-emitter-and-re-implements-the-checked-function-name-lookup)
