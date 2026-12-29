@@ -22,7 +22,7 @@ Moth and MON share these lexical reservations. Source declarations separately en
 - **Decimals:** `Dec`, `Dec0` through `Dec256`
 
 `String` is the predefined alias for `["[Char]"]`. Moth's no-shadowing
-rule protects the exact alias. You can still use `string` and `_string`
+rule protects the exact alias. You can use `string` and the private field `_string`
 as value names. MON permits all three names.
 
 All spellings of `Dec` followed by ASCII digits are reserved, even invalid types such as `Dec01` and `Dec257`.
@@ -53,7 +53,7 @@ project configuration.
 Put directives above the target. Separate them with spaces or newlines.
 An ordinary comment may intervene. A blank line breaks attachment.
 
-- `$export` publishes a declaration or selection, optionally under one `@route`.
+- `$export` publishes a declaration or direct selection, optionally under one `@route`. A method list takes bare `$export`.
 - `$config` marks a typed constant as a build input.
 - `$runtime` runs a direct entry fragment at startup.
 - `$region name` labels the lifetime of each directly owned body.

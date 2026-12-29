@@ -67,7 +67,7 @@ the list across a newline:
 
 Without a comma, a newline ends the clause. A trailing comma is invalid because another selected name is required.
 
-Re-exports require a nonempty list of flat, explicit selections. Whole namespaces, namespace aliases, nested selections, wildcard exports and export lists are unsupported. A route operand does not add nested selection syntax. Receiver methods remain attached to their receiver type and cannot be re-exported as separate selected names.
+Re-exports require a nonempty list of flat, explicit selections. Whole namespaces, namespace aliases, nested selections, wildcard exports and standalone lists of ordinary names are unsupported. A route operand does not add nested selection syntax. Receiver methods remain attached to their receiver type and cannot be re-exported as separate selected names.
 
 ### Public identity and validation
 

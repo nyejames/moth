@@ -17,6 +17,31 @@ An eligible raw numeric literal receives that exact type. An already typed
 value must match it. `I32` and `U32` remain different types despite having
 the same width, as do `Byte` and `U8`.
 
+### Constructing a value outside its module
+
+Check the common fields and the selected variant's payload together.
+If any of them is private, only the defining module can construct that
+value directly. This holds even when the field has a default. Naming
+other arguments, using positional arguments or omitting the type qualifier
+does not grant access. Use a factory supplied by the module.
+
+[codeblock, $code "moth":
+    Connection = (:
+        Closed,
+        Open = (_session I64, address String),
+    )
+]
+
+A caller outside the module can construct `Connection::Closed` and match
+either variant. Only the owner can construct `Connection::Open`.
+A private common field would restrict both constructors.
+
+Apply the rule independently at each construction, including a contextual
+anonymous literal. A caller can pass an existing child value or use a
+completed default for a public child field without constructing that child.
+A caller cannot replace its contents with a literal that requires private
+construction.
+
 ### Constructor arguments
 
 The effective fields are common fields in declaration order, followed by the
@@ -179,7 +204,11 @@ and prefix the whole field access with `~`.
     horizontal = point.x
 ]
 
-Common fields are available on every variant. Payload fields require a
+Common fields are present on every variant. Check visibility on each
+projection, including reads, writes, borrows, template access and copies of
+individual fields. A permitted method can return a view of private storage
+under the usual access and lifetime rules. Whole-value copies and equality
+still use every relevant field, including private ones. Payload fields require a
 successful @#payload-patterns (pattern capture), even when the constructor or
 an earlier condition identifies the variant. Repeated payload names do not
 become common fields.
@@ -196,5 +225,9 @@ whole-value replacement.
 A MON receiving schema can supply a nominal type for unqualified literal
 entries. Moth source still uses the named constructor for a named field-only
 type. An explicit MON qualifier must match its schema. The codec applies
-prepared defaults without evaluating source expressions. See
+prepared defaults without evaluating source expressions.
+
+Moth can derive a MON schema only if the entire data shape has public
+fields. A factory can construct a value with private state from a separate
+data type after decoding. See
 @../mon/#mon-format (MON format).

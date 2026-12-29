@@ -108,6 +108,12 @@ Control headers precede their body braces and use ordinary logical-line continua
 
 These requirements constrain future style decisions without choosing a line width, indentation width, blank-line policy or comment-reflow policy now.
 
+Keep the leading underscore on a private field, including its uses in
+constructor labels and capture selectors. Preserve capture aliases.
+Place a facade's method selections on the line after bare `$export`.
+Keep `Type.method` together. Continue a list after a comma and indent
+subsequent lines by one level. Never add a trailing comma to that list.
+
 ### Map layout
 
 Use one space on each side of `->` in a map type or entry. Keep an empty

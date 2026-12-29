@@ -43,6 +43,12 @@ against the subject's exact nominal type. Keep the qualified header together,
 without whitespace, line breaks or comments around `::`. Anonymous subjects
 use contextual variant names and acquire no source qualifier.
 
+Only the defining module can capture a private field. Give it a local name
+without the underscore, as in `|_session as session|` or
+`|~_session as session|`. A bare `|_session|` would introduce an invalid
+local name. Check field visibility before binding the alias. A bare
+variant pattern still tests the tag without reading private fields.
+
 ### Common-only patterns
 
 Omit a variant name to select only common fields:

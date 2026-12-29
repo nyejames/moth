@@ -1,6 +1,6 @@
 A method takes the value before the dot as its first parameter. Moth calls
-that value the receiver. Declare the method at top level in the same file
-as the named Custom Type and name its first parameter `this`.
+that value the receiver. Declare the method at top level in the module
+that defines the named Custom Type and name its first parameter `this`.
 
 [codeblock, $code "moth":
     Player = (name String, score I32 = 0)
@@ -19,6 +19,9 @@ as the named Custom Type and name its first parameter `this`.
 the score and returns true. A shared receiver can read the value without
 changing it. Call receiver methods with a dot, even in the file that
 declares them.
+
+The defining module chooses which methods to export. Once you have a value,
+you can call its available methods without importing them.
 
 Methods belong to the whole type. A method can match its receiver to use a
 variant's payload. Give it a @#mutable-receivers (mutable receiver) when it

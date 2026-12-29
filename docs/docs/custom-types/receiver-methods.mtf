@@ -1,5 +1,5 @@
-A receiver method belongs to a named Custom Type declared in the same source
-file. Define it outside the member list, alongside other top-level functions.
+A receiver method belongs to a named Custom Type declared in the same module.
+Define it outside the member list, alongside other top-level functions.
 Its first parameter names the value that receives the call.
 
 [codeblock, $code "moth":
@@ -52,15 +52,26 @@ its receiver:
 Variants have no separate methods. Anonymous types have no directly attached
 methods either.
 
-Use a free function for a builtin scalar, an imported or dependency-provided
-type, an external opaque type or a type declared in another source file.
-The language adds no imported extension methods. Collections and builders
-retain their own builtin operations.
+Ordinary helpers in the same module can split a type's methods across
+files. Bind the receiver type in each file that declares a method. Make
+sure the module reaches each helper through a dependency. For example,
+`@operations` in the type's file can bring in `operations.moth`, which
+binds the type in turn. Dependencies between files are legal when the
+compiler can order the required declarations. A disconnected file
+contributes no methods.
+
+Keep a root-local type and its methods in that root. Put methods on a
+shared type in shared helpers, so a root cannot attach root-local code to
+a type used by another root. An alias cannot give a module ownership of a
+foreign type. Use free functions for foreign types, builtin scalars and
+external opaque handles. Collections and builders retain their own operations.
 
 ### Generic receivers
 
 Apply the Custom Type in the receiver slot so the method's generic
-parameters align with the type's `of` list in order and limit.
+parameters align with the type's `of` list in order and resolved limit.
+In another helper, declare matching parameters locally. Their names
+needn't match the ones in the type's file.
 
 [codeblock, $code "moth":
     Item = {}
@@ -89,9 +100,16 @@ when that file does not bind the type name. Naming the type in an annotation
 or constructor requires its name in scope.
 A trait used as a generic limit must be visible at the generic declaration.
 
-A module that exposes a type also exposes its same-file methods. Methods
-cannot be imported, aliased or re-exported independently. A namespace binding
-for a type does not make its methods namespace fields.
+Within the module, the value provides all its methods. Outside, it provides
+only the methods selected by the defining module's
+@../project-structure/#public-api (facade). This includes values returned
+by a factory. Callers never import a method separately. A namespace cannot
+provide a method as a field.
+
+Each method name is unique on its receiver across the module. Changing
+access, signature or evaluation time does not create an overload. The usual
+name collisions still apply within a file. Different files can declare
+methods with the same name on different types.
 
 A receiver method's name cannot collide with any common or payload field
 of the type, including fields in inactive variants. Different variants can
@@ -122,7 +140,7 @@ ordinary methods:
 Materialisation does not turn a named value into a separate data-only type.
 See @../constants/#constant-custom-values (Constant Custom Type values).
 
-An eligible same-file Custom Type can declare a const method with a shared
+An eligible named Custom Type can declare a const method with a shared
 receiver and the usual `#` marker:
 
 [codeblock, $code "moth":

@@ -6,7 +6,8 @@ fallible form when the conversion can report an `Error` to its caller.
 
 Suppose a configuration file supplies a port as text. You can always keep
 its original spelling, but reading a port number requires a valid `U16`.
-Define both methods in the same file as the type.
+Define both methods in the type's module. Export the conversions you want
+callers in other modules to use.
 
 [codeblock, $code "moth":
     PortSetting = (text String)

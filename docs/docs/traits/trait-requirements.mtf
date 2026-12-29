@@ -5,6 +5,8 @@ It must be a common field present on every value of the type. Even identical
 payload fields on every variant cannot supply it. The field type must
 match exactly after substitution and alias resolution. A callback-shaped
 head describes a method, so a callback field cannot be required directly.
+Private fields cannot be requirements, even in a private trait. Require
+an ordinary receiver method to describe internal behaviour instead.
 A field requirement has no default, access marker, `This` placeholder or
 execution constraint. The actual field can have a storage default.
 Ordinary access rules govern reading, writing and borrowing. Neither

@@ -51,8 +51,8 @@ appropriate identity for that concrete materialisation. See
 
 ### Aligned receiver methods
 
-Declare a receiver method in the same file as its Custom Type. Its
-parameters align with the type's parameters in both order and limit.
+Declare a receiver method in the module that defines its Custom Type.
+Its parameters align with the type's parameters in both order and limit.
 
 [codeblock, $code "moth":
     A = {}
@@ -72,13 +72,15 @@ parameters align with the type's parameters in both order and limit.
 
 The method's result uses the receiver's parameter, not an independent
 one. A method cannot add independent generic parameters or specialise
-one concrete instance. Its receiver type carries the method across
-module boundaries.
+one concrete instance. A helper in the defining module uses its own
+file-private generic names for the matching positions and limits.
 
 A public generic Custom Type exposes its nominal identity, ordered
 parameters and resolved limits, not the file-private names that supplied
-them. A public receiver method likewise exposes its limits. An ordinary
-trait used in either public contract must itself be public. See
+them. Only methods selected by the defining facade travel with the
+receiver across module boundaries. Each selected method exposes its
+limits. An ordinary trait used in either public contract must itself
+be public. See
 @#generic-declarations (File scope and public signatures).
 
 ### Boundaries

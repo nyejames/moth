@@ -15,7 +15,9 @@ has a label, keep `to_string` and rename the other method to `encode`.
 If the cast should validate the format, keep `try_to_string` and rename
 the label method to `display`.
 
-- Moth rejects a conflict evident from the declarations even without a cast.
+- Moth checks all conversions in the defining module, including private
+  ones. It rejects a conflict evident from the declarations even without
+  a cast. A consumer checks the conversions the defining module exports.
 - If `to_string` on `Box of Item` returns `Item` and `try_to_string`
   returns `String, Error!`, they conflict only for `Box of String`,
   including its aliases. Even an annotation can establish that application.

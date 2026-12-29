@@ -78,6 +78,15 @@ an instruction to reinterpret the declaration.
 - Traits use `UPPER_CASE`, such as `DISPLAY_TEXT`.
 - Import aliases and public renames follow the resolved symbol's category.
 
+Reserve a single leading underscore for a module-private field, as in
+`_retry_count`. The rest of the name follows the ordinary field naming
+rules. A bare underscore, a second leading underscore or a leading
+underscore on any other declared name is an error. This includes local
+bindings, parameters, methods, traits, requirements, aliases, captures,
+regions and namespace bindings. There is no ignored-name convention.
+A private field label in a constructor or pattern refers to that field.
+A pattern must give the local binding a name such as `_count as count`.
+
 Names should describe their role rather than their storage or implementation
 detail. Source names exposed by foreign bindings follow these rules too.
 The foreign implementation's own identifier keeps its host-language spelling.
@@ -158,7 +167,7 @@ therefore be reserved without naming a valid type.
 
 Moth predefines `String` as a transparent alias for `["[Char]"]`.
 A declaration, alias or import cannot shadow that name. The spelling
-is case-sensitive. You can name a value `string` or `_string`.
+is case-sensitive. You can name a value `string` or a private field `_string`.
 The same rule covers `File`, the predefined type of a
 @../resources/#file-values (file value) with metadata.
 
@@ -174,7 +183,7 @@ even the exact names.
 
 ### Configuration names
 
-Use `$export` to publish a declaration or direct selection in a facade
+Use `$export` to publish a declaration, direct selection or method list in a facade
 and `$config` to mark a typed build input. Project and builder settings
 are ordinary named values. See @../directives (Directives).
 
