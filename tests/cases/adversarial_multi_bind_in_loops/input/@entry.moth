@@ -4,11 +4,13 @@ pair {value I32  -> I32, I32:
 
 idx ~= 0
 total ~= 0
+pairs ~= ""
 
 loop idx < 4 {
     left, right = pair(idx)
+    ~pairs = [:[pairs]([left],[right])]
     ~total = total + left + right
     ~idx = idx + 1
 }
 
-io.line([: adversarial_multi_bind_in_loops final-total=[total]])
+io.line([:adversarial_multi_bind_in_loops final-total=[total] pairs=[pairs]])

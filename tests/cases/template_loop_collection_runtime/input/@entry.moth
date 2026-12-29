@@ -1,10 +1,4 @@
 colors [String] = ["red", "green", "blue"]
 
 $runtime
-[:
-    template_loop_collection_runtime
-    [loop colors |color, index|:
-        [index]=[color];
-    ]
-    [loop colors by -1 |color, index|:rev:[index]=[color];]
-]
+[:template_loop_collection_runtime [loop colors |color, index|:[index]=[color];]|[loop colors by -1 |color, index|:rev:[index]=[color];]]
