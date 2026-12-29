@@ -6,6 +6,22 @@ Check for an existing entry before adding one. Name where the problem lives, wha
 
 ## Open
 
+### An equal poll may replay a wildcard change consumed at the successful rebuild cap
+
+- Static trace at `58e0f806d`, not reproduced. If a wildcard member changes after the fifth successful worker reads the directory and a poll reports it before adoption, `run_builds_until_stable` consumes that revision. `WatchSession::finish_build` still queues the earlier listing. The next equal `WatchTrigger::dispatch_poll` can report the same difference again without a new edit.
+- Combine the successful cap and equal-scan controls in `src/projects/dev_server/tests/watch_rebuild_tests.rs`. Dispatch the fifth membership edit before adoption, then an equal poll. Check that the consumed edit stays quiet while an independently missed selection, a failed-build repair and a scope change still wake the session.
+
+### Polling misses an invalid marker repair with unchanged length and modification time
+
+- Confirmed by static trace at `d89b8fc25`. After a diagnosed build, replace `x\n` in `examples/@resources.moth` with ` \n`, preserving the original modification time before the next poll. A fresh build accepts the whitespace (`src/build_system/create_project_modules/source_tree_index.rs:1352,2476–2511`). [Invalidation](./build-system-design.md#invalidation) requires recovery without restarting.
+- Even a scan that sees the repaired file compares only modification time and length for a regular file (`src/projects/dev_server/watch.rs:657–660,730–738,1507–1508`). With no other change it schedules no retry. The marker recovery test changes length and `same_length_edit_detected_via_timestamp_change` explicitly advances the timestamp.
+- Extend the marker recovery case with the original timestamp restored and both metadata fields verified equal. Require polling alone to advance the revision and clear the failure. Check a read-permission-only repair of a regular source under the same fingerprint rule.
+
+### Native watch loss notices may leave the dev server idle
+
+- **Unconfirmed** at `d89b8fc25`. In `src/projects/dev_server/watch.rs:1141–1162,1201–1222,1275–1279`, the registered callback drops errors. With stable config, a pathless rescan notice cannot advance the revision. Polling fallback covers registration failure, not later loss of events.
+- Check the locked `notify` backends and replay a local edit burst at the callback boundary. Can a lost input change produce only an error or a pathless rescan notice? A guaranteed subsequent actionable path event would rule out this stale-build scenario. Neither platform delivery nor a missed edit was observed.
+
 ### Downstream plans still describe delivered reusable generic prerequisites as pending
 
 Confirmed status mismatch. When revisiting the queued plans, reconcile [HTML vocabulary](./roadmap/plans/html-template-prerequisites.md) (`type` is available), [file-backed bindings](./roadmap/plans/file-backed-js-wat-and-core-math-plan.md) (trusted scalar evidence and instances are available) and the [package programme](./roadmap/plans/packages/first-party-package-programme.md) (explicit limits and contextual calls are available) with the progress matrix. This does not establish provider, package or public Math readiness.

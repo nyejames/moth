@@ -45,7 +45,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::module_identity::ModuleId;
-use super::resource_inputs::{FileLookup, ResourceInputRegistry, ScopedResourceGrant};
+use super::resource_inputs::{
+    DirectoryObservation, FileLookup, ResourceInputRegistry, ScopedResourceGrant,
+};
 use super::source_loading::SelectedSourceTextMap;
 use super::source_tree_index::{
     LinkedSourceTargets, SourceClassification, SourceOwnership, SourceRecordIndex, SourceTreeIndex,
@@ -328,29 +330,48 @@ fn select_files<Scope: FileScope>(
         ..authored
     };
     let directory = join_components(scope.root_directory(), parents);
+    let listing = scope
+        .locate(
+            &parent,
+            &directory,
+            parents,
+            PathTarget::Directory,
+            string_table,
+        )
+        .and_then(|canonical| {
+            let names = scope.resource_inputs().directory_files(&canonical)?;
+            Ok((canonical, names))
+        });
+    // Keep the authored interest even if resolution failed. A poll also needs to know
+    // which directory the worker actually saw, before a later edit can change it back.
     scope
         .resource_inputs()
         .record_lookup(|| FileLookup::Matches {
             directory: directory.clone(),
             extension: extension.to_owned(),
+            observation: match &listing {
+                Ok((canonical, names)) => Some(DirectoryObservation::Listed {
+                    canonical: canonical.clone(),
+                    names: Arc::clone(names),
+                }),
+                Err(SelectionError::Authored(
+                    ResolvedFileReferenceFailure::InvalidCompileTimePath {
+                        reason:
+                            InvalidCompileTimePathReason::MissingTarget
+                            | InvalidCompileTimePathReason::TargetNotDirectory
+                            | InvalidCompileTimePathReason::TargetNotRegular,
+                        ..
+                    },
+                )) => Some(DirectoryObservation::NoDirectory),
+                Err(_) => None,
+            },
         });
-    let canonical_directory = scope.locate(
-        &parent,
-        &directory,
-        parents,
-        PathTarget::Directory,
-        string_table,
-    )?;
-    let names = scope
-        .resource_inputs()
-        .directory_files(&canonical_directory)?;
+    let (_, names) = listing?;
     let mut members = Vec::new();
     let mut folded_names = FxHashSet::default();
     for name in names.iter() {
         let path = Path::new(name);
-        if path.extension().is_none_or(|own| own != extension)
-            || reserved_file_reason(path).is_some()
-        {
+        if !matches_file_pattern(path, extension) {
             continue;
         }
         let text = name.to_string_lossy();
@@ -1296,6 +1317,11 @@ fn path_extension(path: &Path) -> &str {
     path.extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
+}
+
+/// The worker and a polling host must count the same direct children.
+pub(crate) fn matches_file_pattern(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|own| own == extension) && reserved_file_reason(path).is_none()
 }
 
 /// Only the exact file spellings are reserved. Directories of the same name are ordinary

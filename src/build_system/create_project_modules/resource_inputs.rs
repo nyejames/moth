@@ -71,7 +71,8 @@ impl ResourceWatchInterest {
     }
 }
 
-/// One lookup of an authored file path, recorded before any physical check can reject it.
+/// Authored watch interests survive failed lookups. A completed listing also records the
+/// membership seen by the worker, which can differ from both surrounding polls.
 #[derive(Clone, Debug)]
 pub(crate) enum FileLookup {
     /// An exact path, or one member that a pattern matched.
@@ -80,6 +81,18 @@ pub(crate) enum FileLookup {
     Matches {
         directory: PathBuf,
         extension: String,
+        observation: Option<DirectoryObservation>,
+    },
+}
+
+/// Only physical observations give the polling host a baseline. An access or policy
+/// rejection does not prove that a directory was absent.
+#[derive(Clone, Debug)]
+pub(crate) enum DirectoryObservation {
+    NoDirectory,
+    Listed {
+        canonical: PathBuf,
+        names: Arc<[OsString]>,
     },
 }
 

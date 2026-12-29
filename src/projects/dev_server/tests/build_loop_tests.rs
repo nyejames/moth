@@ -1279,48 +1279,34 @@ fn rebuild_loop_stops_at_max_consecutive_rebuilds() {
     let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
     use super::MAX_CONSECUTIVE_REBUILDS;
 
-    let _temp = tempfile::tempdir().expect("should create temp dir");
-    let root = _temp.path().to_path_buf();
-
-    fs::write(root.join("main.moth"), "start").expect("should write initial source file");
+    let temp = tempfile::tempdir().expect("project directory");
+    let root = temp.path().canonicalize().expect("canonical project root");
+    let input = root.join("main.moth");
+    fs::write(&input, "start").expect("write initial source");
     let output_dir = root.join("dev");
-    let state = Arc::new(DevServerState::new(output_dir.clone()));
-    let (mut watch_session, watch_trigger) =
-        watch::WatchSession::manual(watch_scope(&root, &output_dir));
-
-    // Build enough responses for every possible rebuild cycle.
-    let responses: Vec<_> = (0..MAX_CONSECUTIVE_REBUILDS + 2)
+    let (mut session, trigger) = watch::WatchSession::manual(watch_scope(&root, &output_dir));
+    let state = Arc::new(DevServerState::new(output_dir));
+    let responses = (0..MAX_CONSECUTIVE_REBUILDS)
         .map(|_| Ok(html_build_result()))
         .collect();
-
-    let watched_file = root.join("main.moth");
-    let counter = Arc::new(AtomicUsize::new(0));
-    let counter_clone = counter.clone();
-
-    // Mutate the watched file on every call so fingerprints always change.
+    let writer = trigger.clone();
+    let watched = input.clone();
     let executor = FakeExecutor::with_on_call(
         responses,
-        Box::new(move |call_index| {
-            counter_clone.store(call_index, Ordering::SeqCst);
-            let content = format!("version_{call_index}");
-            fs::write(&watched_file, content).expect("should mutate watched file during build");
-            watch_trigger.notify_change();
+        Box::new(move |pass| {
+            fs::write(&watched, format!("version_{pass}")).expect("rewrite watched source");
+            writer.notify_change();
         }),
     );
-
-    run_builds_until_stable(
-        &state,
-        &executor,
-        &root.join("main.moth"),
-        &Vec::new(),
-        &mut watch_session,
-    );
-
-    // The loop must stop at the safety limit rather than running forever.
+    let consumed = run_builds_until_stable(&state, &executor, &input, &[], &mut session);
     assert_eq!(
         executor.call_count.load(Ordering::SeqCst),
         MAX_CONSECUTIVE_REBUILDS
     );
+    assert_eq!(session.current_revision(), consumed);
+    session
+        .wait_for_stable_change_after_edit(consumed, || trigger.notify_change())
+        .expect("successful self-writes must pause until a fresh edit");
 }
 
 #[test]

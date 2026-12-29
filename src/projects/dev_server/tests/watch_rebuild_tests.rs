@@ -10,15 +10,19 @@ use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::compiler_messages::PreparedFailure;
 use crate::projects::dev_server::server::resolve_dev_runtime_paths;
 use crate::projects::dev_server::state::DevServerState;
-use crate::projects::dev_server::watch::{WatchScope, WatchSession};
+use crate::projects::dev_server::watch::{
+    WatchScope, WatchSession, collect_fingerprints, detect_changes,
+};
 use crate::projects::html_project::html_project_builder::HtmlProjectBuilder;
 use notify::{RecommendedWatcher, Watcher, WatcherKind};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Edit = fn(&Path);
+type AfterRead = Box<dyn FnOnce(&Path) + Send>;
 type StartSession = fn(WatchScope, Duration) -> WatchSession;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -30,18 +34,18 @@ enum Expected {
     Diagnosed(&'static str),
 }
 
-/// A real project executor that makes one edit after compilation has read its inputs.
+/// Each worker takes at most one edit and applies it only after reading its inputs.
 #[derive(Clone)]
 struct EditingExecutor {
     inner: ProjectBuildExecutor,
     root: PathBuf,
-    edit_after_reading: Arc<Mutex<Option<Edit>>>,
+    edits: Arc<Mutex<VecDeque<AfterRead>>>,
 }
 
 struct EditingWorker {
     inner: Box<dyn DevBuildWorker>,
     root: PathBuf,
-    edit_after_reading: Option<Edit>,
+    edit_after_reading: Option<AfterRead>,
 }
 
 impl DevBuildExecutor for EditingExecutor {
@@ -53,7 +57,7 @@ impl DevBuildExecutor for EditingExecutor {
         Box::new(EditingWorker {
             inner: self.inner.create_worker(request),
             root: self.root.clone(),
-            edit_after_reading: self.edit_after_reading.lock().expect("edit lock").take(),
+            edit_after_reading: self.edits.lock().expect("edit lock").pop_front(),
         })
     }
 }
@@ -91,7 +95,7 @@ struct DevProject {
 
 impl DevProject {
     fn start(
-        start: StartSession,
+        start: impl FnOnce(WatchScope, Duration) -> WatchSession,
         selection: &str,
         prepare: Edit,
         edit_after_reading: Option<Edit>,
@@ -120,7 +124,12 @@ impl DevProject {
                 BuildConfigInputSet::new(),
             ),
             root: root.clone(),
-            edit_after_reading: Arc::new(Mutex::new(edit_after_reading)),
+            edits: Arc::new(Mutex::new(
+                edit_after_reading
+                    .into_iter()
+                    .map(|edit| Box::new(edit) as AfterRead)
+                    .collect(),
+            )),
         };
         let mut session = start(paths.watch_scope, POLL_INTERVAL);
         run_initial_build(&state, &executor, &root, &[], &mut session);
@@ -409,6 +418,167 @@ fn unusable_link_members_are_diagnosed_and_recover() {
             ),
         ],
     );
+}
+
+#[test]
+fn diagnosed_rebuild_at_cap_leaves_the_unread_repair_pending() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let mut trigger = None;
+    let mut project = DevProject::start(
+        |scope, _| {
+            let (session, sender) = WatchSession::manual(scope);
+            trigger = Some(sender);
+            session
+        },
+        "@data/*.txt",
+        |root| fs::write(root.join("data/a.txt"), "first").unwrap(),
+        None,
+    );
+    let trigger = trigger.unwrap();
+    let edits: [&[u8]; 5] = [b"second", b"third", b"fourth", &[0xff], b"repaired"];
+    for bytes in edits {
+        let trigger = trigger.clone();
+        project
+            .executor
+            .edits
+            .lock()
+            .unwrap()
+            .push_back(Box::new(move |root| {
+                fs::write(root.join("data/a.txt"), bytes).unwrap();
+                trigger.notify_change();
+            }));
+    }
+    project.rebuild();
+    assert_eq!(project.version(), 6);
+    project.assert_result(Expected::Diagnosed("MOTH-RULE-0063"), "fifth rebuild");
+    {
+        let build = project.state.build_state.lock().unwrap();
+        assert_eq!(build.served_artifacts_version, 5);
+        let page = std::str::from_utf8(&build.served_artifacts[Path::new("index.html")]).unwrap();
+        assert!(page.contains("(fourth)"));
+    }
+    let repair = project
+        .session
+        .wait_for_stable_change_within_deadline(project.consumed)
+        .expect("the outer wait must see the repair without another edit");
+    project.rebuild();
+    assert_eq!(project.consumed, repair);
+    assert_eq!(project.version(), 7);
+    project.assert_result(Expected::Texts("(repaired)"), "next debounced build");
+}
+
+#[test]
+fn polling_reconciles_the_selection_read_between_equal_scans() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    // The two polls agree. Only the initial worker sees the intermediate membership.
+    let add: Edit = |root| fs::write(root.join("data/a.txt"), "A").unwrap();
+    let remove: Edit = |root| fs::remove_file(root.join("data/a.txt")).unwrap();
+    let hide: Edit = |root| fs::rename(root.join("data/a.txt"), root.join("a.bin")).unwrap();
+    let unhide: Edit = |root| fs::rename(root.join("a.bin"), root.join("data/a.txt")).unwrap();
+    let pair: Edit = |root| {
+        fs::write(root.join("data/a.txt"), "A").unwrap();
+        fs::write(root.join("data/m.txt"), "M").unwrap();
+    };
+    let swap: Edit = |root| fs::rename(root.join("data/a.txt"), root.join("data/z.txt")).unwrap();
+    let restore: Edit =
+        |root| fs::rename(root.join("data/z.txt"), root.join("data/a.txt")).unwrap();
+    let hide_directory: Edit = |root| fs::rename(root.join("data"), root.join("_away")).unwrap();
+    let restore_directory: Edit = |root| fs::rename(root.join("_away"), root.join("data")).unwrap();
+    let replace_directory: Edit = |root| {
+        fs::rename(root.join("data"), root.join("_away")).unwrap();
+        fs::write(root.join("data"), "not a directory").unwrap();
+    };
+    let undo_replacement: Edit = |root| {
+        fs::remove_file(root.join("data")).unwrap();
+        fs::rename(root.join("_away"), root.join("data")).unwrap();
+    };
+    use Expected::{Diagnosed, Texts};
+    let direct = "@data/*.txt";
+    for (selection, prepare, before_read, after_read, initial, settled) in [
+        (
+            direct,
+            nothing as Edit,
+            add,
+            remove,
+            Texts("(A)"),
+            Texts(""),
+        ),
+        (direct, add, hide, unhide, Texts(""), Texts("(A)")),
+        (
+            direct,
+            pair,
+            swap,
+            restore,
+            Texts("(M) (A)"),
+            Texts("(A) (M)"),
+        ),
+        (
+            direct,
+            add,
+            hide_directory,
+            restore_directory,
+            Diagnosed("MOTH-RULE-0063"),
+            Texts("(A)"),
+        ),
+        (
+            "@data/nested/*.txt",
+            |root: &Path| {
+                fs::create_dir(root.join("data/nested")).unwrap();
+                fs::write(root.join("data/nested/a.txt"), "A").unwrap();
+            },
+            replace_directory,
+            undo_replacement,
+            Diagnosed("MOTH-RULE-0063"),
+            Texts("(A)"),
+        ),
+        (
+            direct,
+            add,
+            replace_directory,
+            undo_replacement,
+            Diagnosed("MOTH-RULE-0063"),
+            Texts("(A)"),
+        ),
+        #[cfg(unix)]
+        (
+            direct,
+            |root: &Path| std::os::unix::fs::symlink("absent", root.join("data/a.txt")).unwrap(),
+            hide,
+            unhide,
+            Texts(""),
+            Diagnosed("MOTH-RULE-0063"),
+        ),
+    ] {
+        let mut polling = None;
+        let mut project = DevProject::start(
+            |scope, _| {
+                let previous = collect_fingerprints(&scope).expect("poll before initial build");
+                before_read(&scope.targets[0].watch_path);
+                let (session, trigger) = WatchSession::manual(scope);
+                polling = Some((trigger, session.scope(), previous));
+                session
+            },
+            selection,
+            prepare,
+            Some(after_read),
+        );
+        project.assert_result(initial, "initial selection");
+        assert_eq!(project.session.current_revision(), project.consumed);
+        let (trigger, mut scope, mut previous) = polling.unwrap();
+        let mut poll = || {
+            let current = collect_fingerprints(&scope).expect("poll after build");
+            assert!(!detect_changes(&previous, &current), "polls must agree");
+            trigger.dispatch_poll(&mut scope, &mut previous, current);
+        };
+        project
+            .session
+            .wait_for_stable_change_after_edit(project.consumed, &mut poll)
+            .expect("an equal poll must wake the idle receiver for a stale selection");
+        project.rebuild();
+        project.assert_result(settled, "reconciled selection");
+        poll();
+        assert_eq!(project.session.current_revision(), project.consumed);
+    }
 }
 
 /// The gap between the initial build and the rebuild loop must not lose an edit, including one

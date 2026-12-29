@@ -722,7 +722,8 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
             );
         }
 
-        let changed_during_build = watch_session.current_revision() != build_start_revision;
+        let observed_revision = watch_session.current_revision();
+        let changed_during_build = observed_revision != build_start_revision;
         // A newly visible tree or a newly selected file might have changed before this scope applied.
         // Reconcile under the new scope without waiting for another filesystem event.
         let needs_reconciliation = watch_session.finish_build(report.watch_scope);
@@ -737,11 +738,20 @@ pub fn run_builds_until_stable<E: DevBuildExecutor>(
                 Yellow " consecutive rebuilds without stabilising — pausing rebuild loop. ",
                 Yellow "This usually means the build is modifying watched source files."
             );
-            let consumed = watch_session.current_revision();
             if needs_reconciliation {
+                // Reconciliation may have replaced the session and reset its revision.
+                let consumed = watch_session.current_revision();
                 watch_session.queue_reconciliation();
+                return consumed;
             }
-            return consumed;
+
+            // Stop successful builds that keep rewriting their own inputs. A failed
+            // build may have missed its repair; leave that edit for the debounced wait.
+            return if report.build_ok {
+                observed_revision
+            } else {
+                build_start_revision
+            };
         }
     }
 }

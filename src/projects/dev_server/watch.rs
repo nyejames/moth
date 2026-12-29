@@ -9,7 +9,10 @@
 //! them up. A session starts before the initial build and learns the coverage and lookups of each
 //! build when it finishes, then judges the changes it deferred meanwhile.
 
-use crate::build_system::create_project_modules::resource_inputs::FileLookup;
+use crate::build_system::create_project_modules::file_reference_resolution::matches_file_pattern;
+use crate::build_system::create_project_modules::resource_inputs::{
+    DirectoryObservation, FileLookup,
+};
 use crate::build_system::output::is_publication_path;
 use crate::build_system::package_libraries::ValidatedPackageLibrary;
 use crate::build_system::path_validation::exact_entry_exists;
@@ -518,6 +521,17 @@ pub(super) struct WatchedLookups {
     names: HashSet<PathBuf>,
     /// The extensions selected directly inside each directory.
     matches: HashMap<PathBuf, Vec<String>>,
+    /// Moved out on adoption. Only the first poll needs to compare the worker's listing.
+    observations: Vec<ObservedSelection>,
+}
+
+/// Keep the worker's spelling and extension together. Resolving event aliases later
+/// can see a different link, and two modules may have seen different targets.
+#[derive(Clone, Debug)]
+struct ObservedSelection {
+    directory: PathBuf,
+    extension: String,
+    observation: DirectoryObservation,
 }
 
 impl WatchedLookups {
@@ -529,7 +543,17 @@ impl WatchedLookups {
                 FileLookup::Matches {
                     directory,
                     extension,
-                } => (directory, Some(extension)),
+                    observation,
+                } => {
+                    if let Some(observation) = observation {
+                        resolved.observations.push(ObservedSelection {
+                            directory: directory.clone(),
+                            extension: extension.clone(),
+                            observation,
+                        });
+                    }
+                    (directory, Some(extension))
+                }
             };
             for spelling in lookup_spellings(path) {
                 for name in spelling.ancestors() {
@@ -553,12 +577,7 @@ impl WatchedLookups {
             || path
                 .parent()
                 .and_then(|directory| self.matches.get(directory))
-                .zip(path.extension())
-                .is_some_and(|(extensions, extension)| {
-                    extensions
-                        .iter()
-                        .any(|selected| extension == selected.as_str())
-                })
+                .is_some_and(|extensions| matches_extension(path, extensions))
     }
 }
 
@@ -689,6 +708,8 @@ enum EntryState {
     Link {
         fingerprint: FileFingerprint,
         target: Option<PathBuf>,
+        /// Private targets are never inspected to determine their kind.
+        is_directory: Option<bool>,
     },
 }
 
@@ -703,6 +724,145 @@ impl EntryState {
 }
 
 impl WatchSnapshot {
+    /// A directory can be reached through a link at any component. Use the target from
+    /// this scan, not the link's current destination after the scan completed.
+    fn directory_target(&self, path: &Path) -> Option<&Path> {
+        let mut resolved = None;
+        for _ in 0..=MAX_SYMLINK_FOLLOWS {
+            let path = resolved.as_deref().unwrap_or(path);
+            let (ancestor, entry) = path
+                .ancestors()
+                .find_map(|part| self.entries.get_key_value(part))?;
+            match &entry.state {
+                EntryState::Directory if ancestor == path => return Some(ancestor),
+                EntryState::Link {
+                    target: Some(target),
+                    is_directory: Some(true),
+                    ..
+                } => {
+                    if ancestor == path {
+                        return Some(target);
+                    }
+                    resolved = Some(target.join(path.strip_prefix(ancestor).ok()?));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// A selection can appear and disappear between equal scans. Compare the first scan
+    /// after adoption with the worker's actual directory membership, not just the last poll.
+    fn selection_changed(&self, scope: &WatchScope, observations: &[ObservedSelection]) -> bool {
+        let covered = |path: &Path| {
+            scope
+                .targets
+                .iter()
+                .any(|target| target.recursive && target.contains(path, true))
+                && !is_excluded_location(path, &scope.output_dir)
+                && !scope.excludes_package_path(path, false)
+        };
+        let mut listings = HashMap::new();
+        let mut expected = 0;
+        for selection in observations {
+            if !covered(&selection.directory) {
+                continue;
+            }
+            let target = self.directory_target(&selection.directory);
+            let DirectoryObservation::Listed { canonical, names } = &selection.observation else {
+                if target.is_some() {
+                    return true;
+                }
+                continue;
+            };
+            // A visible link can lead into a tree the poll does not enumerate.
+            // Its target is observable, but the absence of its members is not.
+            if target != Some(canonical.as_path()) {
+                if target.is_some() || covered(canonical) {
+                    return true;
+                }
+                continue;
+            }
+            if !matches!(
+                self.entries.get(canonical).map(|entry| &entry.state),
+                Some(EntryState::Directory)
+            ) {
+                continue;
+            }
+            let extension = selection.extension.as_str();
+            if listings
+                .insert((canonical.as_path(), extension), names)
+                .is_none()
+            {
+                // A file can block a configured directory. The worker lists that
+                // name, but the scan excludes it regardless of its current kind.
+                let output = scope.output_dir.strip_prefix(canonical).ok();
+                expected += names
+                    .iter()
+                    .filter(|name| {
+                        let name = Path::new(name);
+                        matches_file_pattern(name, extension)
+                            && Some(name) != output
+                            && !is_publication_path(name)
+                            && !scope
+                                .library_paths()
+                                .any(|library| library.strip_prefix(canonical).ok() == Some(name))
+                    })
+                    .count();
+            }
+        }
+        if listings.is_empty() {
+            return false;
+        }
+
+        // Stage 0 sorted each listing by encoded name. Check membership as well as count
+        // so replacing one member with another cannot look like an unchanged selection.
+        let mut found = 0usize;
+        for (path, entry) in &self.entries {
+            if matches!(
+                entry.state,
+                EntryState::Directory
+                    | EntryState::Link {
+                        is_directory: Some(true),
+                        ..
+                    }
+            ) {
+                continue;
+            }
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let Some(extension) = path.extension().and_then(OsStr::to_str) else {
+                continue;
+            };
+            let Some(names) = listings.get(&(parent, extension)) else {
+                continue;
+            };
+            if !matches_file_pattern(path, extension) {
+                continue;
+            }
+            let name = path.file_name().expect("a listed file has a name");
+            if names
+                .binary_search_by(|listed| listed.as_encoded_bytes().cmp(name.as_encoded_bytes()))
+                .is_err()
+            {
+                // Only private targets have unknown kind. Dangling links still count.
+                if matches!(
+                    entry.state,
+                    EntryState::Link {
+                        is_directory: None,
+                        ..
+                    }
+                ) {
+                    continue;
+                }
+                return true;
+            }
+            found += 1;
+        }
+        found != expected
+    }
+
     /// Apply the exclusions of a scope that replaced the scanned one, as a new scan would.
     fn narrow_to(&mut self, scope: &WatchScope) {
         self.entries.retain(|path, entry| {
@@ -721,6 +881,14 @@ impl WatchSnapshot {
             true
         });
     }
+}
+
+fn matches_extension(path: &Path, extensions: &[String]) -> bool {
+    path.extension().is_some_and(|extension| {
+        extensions
+            .iter()
+            .any(|selected| extension == selected.as_str())
+    })
 }
 
 /// Every path that was added, removed or changed between two scans.
@@ -774,6 +942,7 @@ struct WatchState {
     observed_output_blockers: HashSet<PathBuf>,
     /// Changes that only the finished build can judge. `None` while no build runs.
     deferred: Option<HashSet<(PathBuf, PathInterest, ChangedEntry)>>,
+    pending_observations: Vec<ObservedSelection>,
 }
 
 impl WatchState {
@@ -974,6 +1143,10 @@ impl WatchSession {
                 state
                     .observed_output_blockers
                     .retain(|path| scope.is_missing_output_ancestor(path));
+                let observations = std::mem::take(&mut scope.lookups.observations);
+                if !matches!(self.backend, WatchBackend::Notify { .. }) {
+                    state.pending_observations = observations;
+                }
                 state.scope = Arc::new(scope);
                 None
             }
@@ -1119,6 +1292,7 @@ impl WatchTrigger {
                     scope: Arc::new(scope),
                     observed_output_blockers: HashSet::new(),
                     deferred: None,
+                    pending_observations: Vec::new(),
                 })),
             },
             receiver,
@@ -1190,7 +1364,11 @@ impl WatchTrigger {
             changed |= state.admits(path, interest, entry);
         }
         *scope = Arc::clone(&state.scope);
+        let observations = std::mem::take(&mut state.pending_observations);
         drop(state);
+        if !changed && !observations.is_empty() {
+            changed = current.selection_changed(scope, &observations);
+        }
         *previous = current;
         if changed {
             self.notify_change();
@@ -1500,7 +1678,10 @@ fn collect_directory_fingerprints(
                 }
                 continue;
             }
-            if scope.config_entry.as_deref() == Some(path.as_path()) {
+            // The config fingerprint owns file-shaped entries. A directory alias
+            // can also be the parent of a selection, just like an ordinary directory.
+            let config_entry = scope.config_entry.as_deref() == Some(path.as_path());
+            if config_entry && !metadata.is_symlink() {
                 continue;
             }
 
@@ -1512,7 +1693,10 @@ fn collect_directory_fingerprints(
                 let is_directory = !private_target && path.is_dir();
                 // The library check above trusts the listed spelling. A link can hide behind a
                 // different case.
-                if scope.excludes_package_path(&path, true) || target.hides(&path, is_directory) {
+                if (config_entry && !is_directory)
+                    || scope.excludes_package_path(&path, true)
+                    || target.hides(&path, is_directory)
+                {
                     continue;
                 }
                 let leads_to_excluded_tree = private_target
@@ -1525,6 +1709,7 @@ fn collect_directory_fingerprints(
                 WatchedEntry {
                     state: EntryState::Link {
                         fingerprint,
+                        is_directory: (!private_target).then_some(is_directory),
                         target: if private_target {
                             None
                         } else {

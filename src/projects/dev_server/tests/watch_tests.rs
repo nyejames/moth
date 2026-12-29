@@ -8,7 +8,9 @@ use super::{
     fingerprint_from_modified, fingerprint_timestamp_error, should_ignore_path,
 };
 use crate::build_system::build::BuilderSelection;
-use crate::build_system::create_project_modules::resource_inputs::FileLookup;
+use crate::build_system::create_project_modules::resource_inputs::{
+    DirectoryObservation, FileLookup,
+};
 use crate::build_system::package_libraries::validate_package_libraries;
 use crate::compiler_frontend::build_config::BuildConfigInputSet;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
@@ -90,6 +92,112 @@ impl WatchSession {
             Some(&remaining),
         )
     }
+}
+
+fn revision_after_equal_polls(scope: &WatchScope, lookups: WatchedLookups) -> u64 {
+    let (mut session, trigger) = WatchSession::manual(scope.clone());
+    let mut adopted = scope.clone();
+    adopted.lookups = lookups;
+    session.begin_build();
+    assert!(!session.finish_build(Some(adopted)));
+    let mut poll_scope = session.scope();
+    let mut previous = collect_fingerprints(&poll_scope).unwrap();
+    let current = collect_fingerprints(&poll_scope).unwrap();
+    assert!(!detect_changes(&previous, &current));
+    trigger.dispatch_poll(&mut poll_scope, &mut previous, current);
+    session.current_revision()
+}
+
+#[test]
+fn an_output_blocker_in_a_listing_does_not_trigger_repeated_polls() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    fs::create_dir(&data).unwrap();
+    let output = data.join("_out.txt");
+    fs::write(&output, "blocker").unwrap();
+    let scope = WatchScope::derive(&root, None, &output);
+    let lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
+        directory: data.clone(),
+        extension: "txt".to_owned(),
+        observation: Some(DirectoryObservation::Listed {
+            canonical: data,
+            names: Arc::from([std::ffi::OsString::from("_out.txt")]),
+        }),
+    }]);
+    assert_eq!(revision_after_equal_polls(&scope, lookups), 0);
+}
+
+#[test]
+fn a_later_listing_does_not_erase_an_earlier_miss() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    fs::create_dir(&data).unwrap();
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+    let lookup = |observation| FileLookup::Matches {
+        directory: data.clone(),
+        extension: "txt".to_owned(),
+        observation: Some(observation),
+    };
+    let lookups = WatchedLookups::resolve(vec![
+        lookup(DirectoryObservation::NoDirectory),
+        lookup(DirectoryObservation::Listed {
+            canonical: data.clone(),
+            names: Arc::from([]),
+        }),
+    ]);
+    assert_eq!(revision_after_equal_polls(&scope, lookups), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn polling_uses_the_target_and_extension_the_worker_selected() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+    let link = root.join("data");
+    let selected = |target: &str| {
+        WatchedLookups::resolve(vec![FileLookup::Matches {
+            directory: link.clone(),
+            extension: "txt".to_owned(),
+            observation: Some(DirectoryObservation::Listed {
+                canonical: root.join(target),
+                names: Arc::from([std::ffi::OsString::from("a.txt")]),
+            }),
+        }])
+    };
+    for dir in ["first", "second", ".git"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("first/a.txt"), "A").unwrap();
+    symlink("second", &link).unwrap();
+    let observations = selected("first");
+    assert_eq!(
+        revision_after_equal_polls(&scope, observations.clone()),
+        1,
+        "link changed"
+    );
+    // The link pointed elsewhere when event spellings were resolved. Restore it
+    // before polling, but remove the member that the worker saw in the first tree.
+    fs::remove_file(&link).unwrap();
+    symlink("first", &link).unwrap();
+    fs::remove_file(root.join("first/a.txt")).unwrap();
+    assert_eq!(
+        revision_after_equal_polls(&scope, observations),
+        1,
+        "member removed"
+    );
+    fs::remove_file(&link).unwrap();
+    symlink(".git", &link).unwrap();
+    fs::write(root.join(".git/a.txt"), "A").unwrap();
+    assert_eq!(
+        revision_after_equal_polls(&scope, selected(".git")),
+        0,
+        "excluded tree"
+    );
 }
 
 fn file_entry(modified: SystemTime, len: u64) -> WatchedEntry {
@@ -288,6 +396,7 @@ fn editor_files_dispatch_only_once_a_build_looks_them_up() {
         vec![FileLookup::Matches {
             directory: root.join("data"),
             extension: "tmp".to_owned(),
+            observation: None,
         }]
     };
     const CREATE: EventKind = EventKind::Create(CreateKind::File);
@@ -398,6 +507,7 @@ fn publication_staging_cannot_wake_directory_or_single_file_watches() {
             lookups.push(FileLookup::Matches {
                 directory: alias.clone(),
                 extension: "txt".to_owned(),
+                observation: None,
             });
             excluded.push(alias.join("backup.txt"));
             (excluded, lookups)
@@ -471,6 +581,7 @@ fn inotify_watches_the_authored_link_not_the_private_directory_it_names() {
     scope.lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
         directory: link.clone(),
         extension: "txt".to_owned(),
+        observation: None,
     }]);
     let session = WatchSession::start_native_for_test(scope, Duration::from_millis(10));
     let revision = session.current_revision();
@@ -914,6 +1025,7 @@ fn output_ancestor_directory_still_wakes_selected_lookup() {
     scope.lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
         directory: directory.clone(),
         extension: "mtf".to_owned(),
+        observation: None,
     }]);
     let (session, trigger) = WatchSession::manual(scope);
     let mut scope = session.scope();
@@ -956,6 +1068,7 @@ fn polling_scan_survives_a_scope_swap() {
         let selection = FileLookup::Matches {
             directory: root.join("data"),
             extension: "txt".to_owned(),
+            observation: None,
         };
         scope_after_build(&root, vec![selection])
     };
@@ -1146,6 +1259,17 @@ fn package_library_changes_do_not_dispatch_in_notify_or_polling() {
     let before = collect_fingerprints(&scope).expect("initial scan should complete");
     assert!(before.entries.contains_key(&visible_source));
     assert!(!before.entries.contains_key(&package_source));
+    // A selected dependency may have listed files in its installation. The project
+    // poll deliberately omits them and must not schedule another build on every scan.
+    let selected = WatchedLookups::resolve(vec![FileLookup::Matches {
+        directory: library.clone(),
+        extension: "moth".to_owned(),
+        observation: Some(DirectoryObservation::Listed {
+            canonical: library.clone(),
+            names: Arc::from([std::ffi::OsString::from("package.moth")]),
+        }),
+    }]);
+    assert_eq!(revision_after_equal_polls(&scope, selected), 0);
     fs::remove_dir_all(&library).expect("should remove package installation");
     let after = collect_fingerprints(&scope).expect("post-removal scan should complete");
     assert!(!scope.watches_path(&library));
@@ -1245,6 +1369,29 @@ fn config_alias_to_library_directory_does_not_watch_its_installations() {
     assert!(!scope.watches_path(&library));
     let after = collect_fingerprints(&scope).expect("polling after installation");
     assert!(!detect_changes(&before, &after));
+}
+
+#[cfg(unix)]
+#[test]
+fn config_directory_alias_preserves_the_selected_target_between_polls() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    fs::create_dir(&data).unwrap();
+    let alias = root.join(CONFIG_FILE_NAME);
+    std::os::unix::fs::symlink("data", &alias).unwrap();
+    let scope = WatchScope::derive(&root, None, &root.join("_dev"));
+    let lookups = WatchedLookups::resolve(vec![FileLookup::Matches {
+        directory: alias,
+        extension: "txt".to_owned(),
+        observation: Some(DirectoryObservation::Listed {
+            canonical: data.clone(),
+            names: Arc::from([]),
+        }),
+    }]);
+    assert_eq!(revision_after_equal_polls(&scope, lookups.clone()), 0);
+    fs::write(data.join("new.txt"), "new").unwrap();
+    assert_eq!(revision_after_equal_polls(&scope, lookups), 1);
 }
 
 #[test]
