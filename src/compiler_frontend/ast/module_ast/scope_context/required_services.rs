@@ -84,22 +84,13 @@ impl ScopeContext {
             .is_some_and(|declaration| self.is_unresolved_constant_placeholder(declaration))
     }
 
-    /// Constructor omissions retain the canonical field path, never its source spelling.
     fn constructor_field(&self, path: PathId, paths: &PathInternerFork) -> Option<&Declaration> {
-        let parent = paths.try_parent(path)?;
-        let fields =
-            if let Some(fields) = self.resolved_struct_fields_by_path.as_ref()?.get(&parent) {
-                fields.as_slice()
-            } else {
-                let name = paths.component(parent)?;
-                self.choice_variant_shells_by_path
-                    .as_ref()?
-                    .get(&paths.parent(parent)?)?
-                    .iter()
-                    .find(|variant| variant.id == name)?
-                    .fields()
-            };
-        fields.iter().find(|field| field.id == path)
+        super::super::environment::constructor_field(
+            path,
+            paths,
+            self.resolved_struct_fields_by_path.as_deref()?,
+            self.choice_variant_shells_by_path.as_deref(),
+        )
     }
 
     pub(crate) fn published_field_default(

@@ -21,3 +21,6 @@ make_delivery {
     wrapped Envelope of Item = Envelope(boxed)
     return wrapped
 }
+
+$export
+Box.relabel

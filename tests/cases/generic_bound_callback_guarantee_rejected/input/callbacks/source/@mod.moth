@@ -6,3 +6,6 @@ apply {
 :
     return change(this.value) catch then this.value
 }
+
+$export
+RemoteHolder.apply

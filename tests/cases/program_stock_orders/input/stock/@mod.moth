@@ -40,3 +40,6 @@ place {stock ~Stock, lines [Line] -> I32, Error!:
     }
     return reserved.length()
 }
+
+$export
+Stock.level_of

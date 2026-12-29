@@ -33,6 +33,7 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
     OwnedExpr,
 };
 use crate::compiler_frontend::ast::expressions::parse_expression_dispatch::generic_call_receiver_boundary;
+use crate::compiler_frontend::ast::field_access::private_field_error;
 use crate::compiler_frontend::ast::generic_bounds::{
     BoundLookup, GenericBoundEvidenceContext, validate_nominal_generic_bound_evidence,
 };
@@ -47,7 +48,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::{
     ChoiceVariantSeparatorGap, CompileTimeEvaluationErrorReason, CompilerStage, DiagnosticToken,
-    InvalidChoiceVariantReason, InvalidGenericInstantiationReason,
+    InvalidChoiceVariantReason, InvalidFieldAccessReason, InvalidGenericInstantiationReason,
 };
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -365,7 +366,21 @@ pub(super) fn parse_custom_constructor(
         value_mode,
         enforce_constant_context: context.kind.is_constant_context(),
     };
-    let fields = constructor.fields(context, type_interner.environment(), type_id);
+    let fields = constructor.fields(context, environment, type_id);
+    if let Some((field, declaration)) = fields.first_inaccessible_field(context, environment) {
+        let site = match target {
+            CustomConstructorTarget::Fields => constructor_span,
+            CustomConstructorTarget::Variant { span, .. } => span,
+        };
+        return Err(private_field_error(
+            environment,
+            field,
+            declaration,
+            site,
+            InvalidFieldAccessReason::PrivateConstructor,
+        )
+        .into());
+    }
     // Complete exact field contracts (bound aliases and capacities) before typing operands.
     if fields.has_provisional_types()
         && context.lookups.is_none()
@@ -630,6 +645,9 @@ fn finish_custom_constructor(
             else {
                 break;
             };
+            if !context.can_access_field(type_check.type_environment, child.id) {
+                break;
+            }
             current = child.id;
             parts.push(path_fork.component(current)?);
         }

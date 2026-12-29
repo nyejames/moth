@@ -21,3 +21,6 @@ $export
 
 $export @alternate
 @helper Box as AnotherNumericBox
+
+$export
+Box.read, NumericBox.read

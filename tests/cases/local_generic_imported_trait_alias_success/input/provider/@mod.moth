@@ -11,3 +11,6 @@ Label = (
 display {this Label  -> String:
     return this.text
 }
+
+$export
+Label.display

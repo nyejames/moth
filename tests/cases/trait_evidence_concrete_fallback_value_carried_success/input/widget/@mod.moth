@@ -10,3 +10,6 @@ $export
 make_label {text String  -> PublicLabel:
     return make_label_impl(text)
 }
+
+$export
+Label.display

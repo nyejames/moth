@@ -43,7 +43,7 @@ use crate::compiler_frontend::ast::expressions::parse_expression_qualified_refer
     QualifiedPathStatus, qualified_path_status,
 };
 use crate::compiler_frontend::ast::field_access::{
-    StoredTemplateUse, materialize_constant_template_expression,
+    StoredTemplateUse, materialize_constant_template_expression, private_field_error,
 };
 use crate::compiler_frontend::ast::file_value_resolution::generated_link_has_computed_key;
 use crate::compiler_frontend::ast::file_value_resolution::{
@@ -88,10 +88,10 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     templates, token_lexical,
 };
 use crate::compiler_frontend::compiler_messages::{
-    DiagnosticToken, InvalidExpressionReason, InvalidTemplateDirectiveReason,
-    InvalidTemplateStructureReason, OrderedConstructionRestriction, RedundantTemplateBodyRepair,
-    TemplateHeadConflict, TemplateHeadConflictOwner, TemplateHeadConflictReason,
-    TemplateHeadItemName, ValueReceiverContext,
+    DiagnosticToken, InvalidExpressionReason, InvalidFieldAccessReason,
+    InvalidTemplateDirectiveReason, InvalidTemplateStructureReason, OrderedConstructionRestriction,
+    RedundantTemplateBodyRepair, TemplateHeadConflict, TemplateHeadConflictOwner,
+    TemplateHeadConflictReason, TemplateHeadItemName, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::keywords::PRESENCE_GUARD_SPELLING;
@@ -770,7 +770,7 @@ impl TemplateHeadLookup<'_> {
         reference: std::ops::RangeInclusive<usize>,
         strings: &mut StringTable,
         receiver_only: bool,
-    ) -> Result<(bool, Option<PathId>), InfrastructureFailure> {
+    ) -> Result<(bool, Option<PathId>), ExpressionParseError> {
         let start = *authored.start();
         let blocks = |role: &PrescannedHeadRole| match role {
             PrescannedHeadRole::Ordinary => false,
@@ -823,7 +823,7 @@ impl TemplateHeadLookup<'_> {
         cursor: &AstCursor<'_>,
         reference: std::ops::RangeInclusive<usize>,
         strings: &mut StringTable,
-    ) -> Result<bool, InfrastructureFailure> {
+    ) -> Result<bool, ExpressionParseError> {
         Ok(matches!(
             self.reference_role(cursor, *reference.start(), *reference.end(), strings, true)?,
             PrescannedHeadRole::Insert
@@ -837,7 +837,7 @@ impl TemplateHeadLookup<'_> {
         last: usize,
         strings: &mut StringTable,
         insert_only: bool,
-    ) -> Result<PrescannedHeadRole, InfrastructureFailure> {
+    ) -> Result<PrescannedHeadRole, ExpressionParseError> {
         use crate::compiler_frontend::headers::binding_environment::{
             NamespaceMemberLookup, NamespaceRecordSource, NamespaceValueMember,
             lookup_namespace_member,
@@ -966,7 +966,7 @@ impl TemplateHeadLookup<'_> {
         last: usize,
         strings: &mut StringTable,
         insert_only: bool,
-    ) -> Result<PrescannedHeadRole, InfrastructureFailure> {
+    ) -> Result<PrescannedHeadRole, ExpressionParseError> {
         use PrescannedHeadRole::{Ordinary, Structural};
         if declaration.value_mode.is_mutable() {
             return Ok(Ordinary);
@@ -1034,23 +1034,37 @@ impl TemplateHeadLookup<'_> {
             .is_explicit_compile_time_constant(declaration)
             .then(|| self.const_values.value_for_path(&declaration.id))
             .flatten();
-        let mut field_type = (!insert_only).then_some(declaration.type_id);
-        for field in head_selection_members(cursor, position, last) {
-            let Some(name) = cursor.token_string_id_at_in(field, strings)? else {
+        let mut field_type = declaration.type_id;
+        for position in head_selection_members(cursor, position, last) {
+            let Some(name) = cursor.token_string_id_at_in(position, strings)? else {
                 return Ok(Structural);
             };
-            field_type = field_type.and_then(|id| {
-                self.environment
-                    .field_for(id, name, self.path_fork)
-                    .map(|field| field.type_id)
-            });
+            // Prescanned receivers can skip ordinary postfix parsing. Use the declared common
+            // field view, not the stored record, which also contains any active payload.
+            let Some(field) = self.environment.field_for(field_type, name, self.path_fork) else {
+                return Ok(Structural);
+            };
+            if !self.context.can_access_field(self.environment, field.name) {
+                return Err(private_field_error(
+                    self.environment,
+                    field.name,
+                    field.span,
+                    cursor.span_at(position),
+                    InvalidFieldAccessReason::PrivateField,
+                )
+                .into());
+            }
+            field_type = field.type_id;
             selected = selected
                 .and_then(|value| self.const_values.field_value(value, name, self.path_fork));
         }
         if let Some(value) = selected {
             Ok(self.constant_role(value, last, insert_only))
-        } else if field_type
-            .is_some_and(|id| !matches!(id, builtin_type_ids::STRING | builtin_type_ids::NONE))
+        } else if !insert_only
+            && !matches!(
+                field_type,
+                builtin_type_ids::STRING | builtin_type_ids::NONE
+            )
         {
             Ok(Ordinary)
         } else {
@@ -2618,7 +2632,7 @@ fn fresh_operand_end(
     cursor: &AstCursor<'_>,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<Option<usize>, InfrastructureFailure> {
+) -> Result<Option<usize>, ExpressionParseError> {
     let Some((operand, end)) = complete_head_operand(cursor, cursor.position()) else {
         return Ok(None);
     };

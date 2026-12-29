@@ -1,6 +1,0 @@
-entry = "."
-
-[backends.html]
-mode = "success"
-warnings = "forbid"
-rendered_output_contains = ["receiver_facade_namespace_no_private_method value=42"]

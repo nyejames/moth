@@ -193,10 +193,9 @@ pub struct Schema<'project> {
 }
 
 impl<'project> Schema<'project> {
-    /// The defining name, not a local alias. Inline types have no independent name.
+    /// The defining name, not a local alias. Hidden types have no public name.
     pub fn name(self) -> Option<&'project str> {
-        (self.origin.member_route().is_empty() && self.origin.const_site().is_none())
-            .then(|| self.origin.defining_name())
+        (!self.origin.is_hidden()).then(|| self.origin.defining_name())
     }
 
     pub fn package_name(self) -> &'project str {

@@ -8,7 +8,7 @@ use crate::compiler_frontend::tests::ast_fixture_support::{
     function_body_by_name, start_function_body,
 };
 use crate::compiler_frontend::tests::parse_support::{
-    assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
+    LayoutSite, assert_ast_diagnostic, ast_error_primary_span, parse_single_file_ast,
     parse_single_file_ast_diagnostic,
 };
 
@@ -23,8 +23,6 @@ fn assert_declared_region_is_deferred(source: &str) {
 
 #[test]
 fn retired_named_region_brace_spellings_reject_the_colon() {
-    use crate::compiler_frontend::tests::parse_support::LayoutSite;
-
     for source in ["{scratch: }\n", "scratch: {}\n"] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(
@@ -93,8 +91,15 @@ fn region_operand_is_a_label_not_a_value_or_lookup() {
             Some(&format!("invalid_template_directive.{reason}")),
         );
     }
-    let failure = parse_single_file_ast_diagnostic("$region Scratch\n{ value = 1 }\n");
-    assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+    for name in ["Scratch", "_scratch"] {
+        let source = format!("$region {name}\n{{ value = 1 }}\n");
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first(name).span_in(&source))
+        );
+    }
 }
 
 #[test]

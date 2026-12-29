@@ -13,3 +13,6 @@ build_label {
 :
     return Label(text)
 }
+
+$export
+Label.value

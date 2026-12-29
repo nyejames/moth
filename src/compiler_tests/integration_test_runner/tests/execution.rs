@@ -59,6 +59,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::TempDir;
 
+mod private_fields;
+
 fn expect_success_with_warnings<T>(
     result: CompilationResult<T>,
 ) -> (T, Option<DiagnosticReportSet>) {

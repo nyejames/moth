@@ -44,7 +44,7 @@ use crate::compiler_frontend::paths::file_references::{
 };
 use crate::compiler_frontend::paths::file_selection::{FileSelection, FileView};
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
+use crate::compiler_frontend::paths::module_roots::{ModuleRootRecord, ModuleRootTable};
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::paths::resource_identity::PortableResourcePath;
@@ -53,34 +53,24 @@ use crate::compiler_frontend::public_interface::{
     SourceProviderDependencySet, build_direct_export_seed,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
+    ModuleRootFiles, ModuleRootRole, PublicExportRoute, StableModuleOriginIdentity,
 };
-use crate::compiler_frontend::source::test_support::TestSourceContext;
 use crate::compiler_frontend::source::{
     ExtendedSpanBuilder, FrozenIdentityHandle, LocalSpan, SourceDatabase, SourceId, SourceSpan,
 };
 use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
-use crate::compiler_frontend::source_packages::root_file::PreparedSourcePackageRoots;
+use crate::compiler_frontend::source_packages::root_file::{
+    PreparedSourcePackageRoots, module_root_role_for_file_name,
+};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
-use crate::compiler_frontend::tokenizer::lexer::TokenizeFailure;
+use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::TokenizerEntryMode;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-
-pub(crate) fn test_project_path_resolver() -> ProjectPathResolver {
-    let cwd = std::env::temp_dir();
-
-    ProjectPathResolver::new_with_module_roots(
-        cwd.clone(),
-        cwd,
-        PreparedSourcePackageRoots::default(),
-        ModuleRootTable::empty(),
-    )
-}
 
 /// Header options for one single-file fixture selected as its synthetic entry root.
 pub(crate) fn synthetic_entry_options(file_id: SourceId) -> HeaderParseOptions<'static> {
@@ -172,6 +162,7 @@ fn test_file_value_resolution_services(
     source_file: SourceId,
     references: &PreparedFileReferenceTable,
     path_syntax: &PathSyntaxTable,
+    source_files: Arc<SourceDatabase>,
 ) -> Rc<FileValueResolutionServices> {
     let mut resolved_references = ResolvedFileReferenceTable::default();
 
@@ -209,7 +200,7 @@ fn test_file_value_resolution_services(
     Rc::new(FileValueResolutionServices {
         stage0_resolution_facts: Some(Arc::new(Stage0ResolutionFacts::ordinary(
             resolved_references,
-            SourceDatabase::empty().into(),
+            source_files,
         ))),
         module_resources: Rc::new(RefCell::new(ModuleResourceTable::new())),
         qualified_reference_targets: Arc::default(),
@@ -339,32 +330,93 @@ fn build_single_file_ast(
     recovery_policy: AstRecoveryPolicy,
     interface: Option<SingleFileInterface<'_>>,
 ) -> Result<SingleFileAst, PreparedFailure> {
-    let (mut source_context, source_files) = if interface.is_some() {
-        // A one-file database places its physical source just after the compilation root.
-        let source_id = SourceId::from_index(1);
-        let mut context = TestSourceContext::with_source_id(source_id, path);
-        let file = Path::new(path);
-        let files = SourceDatabase::build([file], file, None, context.preparation_parts().0)
-            .expect("authored HIR fixture source should register");
-        assert_eq!(files.get_by_canonical_path(file).unwrap().id, source_id);
-        (context, files)
+    let path = Path::new(path);
+    let selected_role = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(module_root_role_for_file_name)
+        .and_then(FileRole::for_active_module_root)
+        .unwrap_or(FileRole::SyntheticEntryRoot);
+
+    // Header binding collects public exports only for sources with canonical module membership.
+    // Supply that inventory for facades without writing the in-memory source to disk.
+    let mut fixture_root = std::env::temp_dir();
+    let (canonical_file, module_roots) = if let Some(surface) = selected_role.active_surface() {
+        fixture_root = fixture_root
+            .canonicalize()
+            .expect("fixture root should exist");
+        let file = fixture_root.join(path);
+        let directory = file
+            .parent()
+            .expect("fixture facade should have a directory");
+        let root = ModuleRootRecord::from_roots(
+            directory.to_path_buf(),
+            ModuleRootFiles::single(surface, file.clone()),
+        );
+        (Some(file), ModuleRootTable::from_records(vec![root]))
     } else {
-        (TestSourceContext::new(path), SourceDatabase::empty())
+        (None, ModuleRootTable::empty())
     };
+    let project_path_resolver = ProjectPathResolver::new_with_module_roots(
+        fixture_root.clone(),
+        fixture_root,
+        PreparedSourcePackageRoots::default(),
+        module_roots,
+    );
+
+    let mut strings = StringTable::new();
+    let string_table = &mut strings;
+    let registered_file = canonical_file
+        .as_deref()
+        .or_else(|| interface.as_ref().map(|_| path));
+    let (source_files, registered_source) = if let Some(file) = registered_file {
+        let resolver = canonical_file.as_ref().map(|_| &project_path_resolver);
+        let mut files = SourceDatabase::build([file], file, resolver, string_table)
+            .expect("authored fixture source should register");
+        let file_id = files
+            .get_by_canonical_path(file)
+            .expect("fixture source was registered")
+            .id;
+        files
+            .retain_text(file_id, source)
+            .expect("fixture source text should be retained");
+        (files, Some(file_id))
+    } else {
+        // Entry-only parser fixtures keep their synthetic source identity for span assertions.
+        (SourceDatabase::empty(), None)
+    };
+    let source_files = Arc::new(source_files);
     let mut path_fork = source_files.fork_path_interner();
+    let (file_id, selected_path, source) = if let Some(file_id) = registered_source {
+        let selected_path = source_files
+            .logical_path_in_fork(file_id, &mut path_fork)
+            .expect("registered fixture path should fit");
+        let source = source_files
+            .retained_text(file_id)
+            .expect("registered fixture has its authored snapshot");
+        (file_id, selected_path, source)
+    } else {
+        let selected_path = path_fork
+            .try_intern_filesystem_path(path, string_table)
+            .expect("fixture path should fit");
+        (SourceId::COMPILATION_ROOT, selected_path, source)
+    };
+
+    let mut span_builder = ExtendedSpanBuilder::new();
     let style_directives = StyleDirectiveRegistry::built_ins();
     let external_package_registry = Arc::new(registry);
-    let project_path_resolver = test_project_path_resolver();
-
-    let lexed = match source_context.tokenize(
+    let lexed = match tokenize(
         source,
-        &mut path_fork,
-        &style_directives,
+        selected_path,
         TokenizerEntryMode::SourceFile,
+        &style_directives,
+        string_table,
+        &mut path_fork,
+        file_id,
+        &mut span_builder,
     ) {
         Ok(lexed) => lexed,
         Err(TokenizeFailure::Diagnosed(diagnostic)) => {
-            let (string_table, _) = source_context.preparation_parts();
             return Err(capture_diagnostic_failure(
                 diagnostic,
                 string_table,
@@ -375,25 +427,6 @@ fn build_single_file_ast(
             panic!("parse fixture tokenization encountered infrastructure failure: {error:?}")
         }
     };
-    let file_id = lexed.file_id;
-    let owner = SourceTokenOwner::new(lexed.tokens);
-    let path_syntax = lexed.path_syntax;
-    let (string_table, span_builder) = source_context.preparation_parts();
-
-    // The single-file fixture role follows its authored root filename; ordinary names are
-    // explicitly selected entry roots.
-    let selected_role = Path::new(path)
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .and_then(
-            crate::compiler_frontend::source_packages::root_file::module_root_role_for_file_name,
-        )
-        .map_or(FileRole::ActiveEntryRoot, |role| match role {
-            crate::compiler_frontend::semantic_identity::ModuleRootRole::Entry => {
-                FileRole::ActiveEntryRoot
-            }
-            role => FileRole::ActiveApiOnlyModuleRoot(role),
-        });
     let options = HeaderParseOptions {
         root_file_ids: Default::default(),
         selected_file: Some((file_id, selected_role)),
@@ -401,14 +434,14 @@ fn build_single_file_ast(
     };
 
     let output = match prepare_file_from_tokens(
-        owner,
-        lexed.logical_path,
-        path_syntax,
+        SourceTokenOwner::new(lexed.tokens),
+        selected_path,
+        lexed.path_syntax,
         &options,
         string_table,
         0,
         0,
-        span_builder,
+        &mut span_builder,
         &mut path_fork,
     ) {
         Ok(output) => output,
@@ -426,6 +459,7 @@ fn build_single_file_ast(
         source_file_id,
         &output.structural_file_references,
         output.path_syntax.table(),
+        Arc::clone(&source_files),
     );
     let providers = match interface {
         Some(SingleFileInterface::Relay(provider)) => {
@@ -507,9 +541,6 @@ fn build_single_file_ast(
         }
     };
 
-    let entry_path = path_fork
-        .try_intern_portable_path("@entry.moth", string_table)
-        .expect("test entry path fits");
     let export_seed = match interface {
         Some(SingleFileInterface::Donor(origin)) => Some(
             build_direct_export_seed(
@@ -544,7 +575,7 @@ fn build_single_file_ast(
             style_directives: &style_directives,
             path_fork: &mut path_fork,
             string_table,
-            entry_dir: entry_path,
+            entry_dir: selected_path,
             file_value_resolution: Some(file_value_resolution),
             config_resolution: None,
             build_config_values: Arc::new(Default::default()),
@@ -563,7 +594,7 @@ fn build_single_file_ast(
     Ok(SingleFileAst {
         build: build_result,
         paths: path_fork,
-        strings: std::mem::take(string_table),
+        strings,
         export_seed,
     })
 }

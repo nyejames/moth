@@ -6,6 +6,7 @@
 //! Builder state lives in `builder.rs`; this file owns only the finished data contracts.
 
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
+use crate::compiler_frontend::ast::const_values::ConstValueId;
 use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
@@ -30,13 +31,37 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::{GenericDeclarationKind, ModuleSymbols};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
-use crate::compiler_frontend::symbols::path_interner::PathId;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Constructor omissions retain the canonical field path, never its source spelling.
+/// Preparation, interpreter replay and final validation must resolve the same prototype.
+pub(in crate::compiler_frontend::ast) fn constructor_field<'a>(
+    path: PathId,
+    paths: &PathInternerFork,
+    common: &'a FxHashMap<PathId, Vec<Declaration>>,
+    choices: Option<&'a FxHashMap<PathId, Vec<ChoiceVariant>>>,
+) -> Option<&'a Declaration> {
+    let parent = paths.try_parent(path)?;
+    let fields = if let Some(fields) = common.get(&parent) {
+        fields.as_slice()
+    } else {
+        // Payload paths are owner / :: / variant / field, including on inline types.
+        let name = paths.component(parent)?;
+        let namespace = paths.parent(parent)?;
+        choices?
+            .get(&paths.parent(namespace)?)?
+            .iter()
+            .find(|variant| variant.id == name)?
+            .fields()
+    };
+    fields.iter().find(|field| field.id == path)
+}
 
 /// Locally prepared const bodies, retained in executable preparation order.
 #[derive(Default)]
@@ -144,6 +169,23 @@ pub(crate) struct AstModuleLookups {
     // reference everything through one Rc<AstModuleEnvironment>.
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     pub(crate) style_directives: StyleDirectiveRegistry,
+}
+
+impl AstModuleLookups {
+    pub(crate) fn published_field_default(
+        &self,
+        path: PathId,
+        paths: &PathInternerFork,
+    ) -> Option<ConstValueId> {
+        constructor_field(
+            path,
+            paths,
+            &self.resolved_struct_fields_by_path,
+            Some(&self.choice_variant_shells_by_path),
+        )?
+        .value
+        .default()
+    }
 }
 
 /// Final AST module environment paired with its canonical TypeEnvironment.

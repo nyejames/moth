@@ -31,3 +31,6 @@ try_to_i32 {this Label  -> I32, Error!:
 private_label_to_i32 {label Label  -> I32:
     return cast label
 }
+
+$export
+Label.try_to_i32

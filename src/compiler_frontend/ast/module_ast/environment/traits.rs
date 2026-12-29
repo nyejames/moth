@@ -60,7 +60,7 @@ use crate::compiler_frontend::traits::syntax::{
     TraitDeclarationSyntax, TraitRequirementSyntaxKind,
 };
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -378,7 +378,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 declaration.name,
                 &requirements,
                 &public_root_file,
-                trait_environment,
             )?;
         }
 
@@ -553,81 +552,43 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     }
 
     fn validate_exported_trait_surface(
-        &mut self,
+        &self,
         trait_name: StringId,
         requirements: &[ResolvedTraitRequirement],
         public_root_file: &PathId,
-        trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
+        let validate = |type_id, span| -> Result<(), ExpressionParseError> {
+            let Some(leak) = self.public_type_leak(type_id, public_root_file, span) else {
+                return Ok(());
+            };
+            Err(generics_traits_api::trait_private_surface_leak(
+                trait_name,
+                leak.type_id,
+                leak.span,
+            )
+            .into())
+        };
         for requirement in requirements {
             let method = match &requirement.kind {
                 TraitRequirementKind::Field(type_id) => {
-                    self.validate_public_trait_type(
-                        trait_name,
-                        *type_id,
-                        public_root_file,
-                        requirement.span,
-                        trait_environment,
-                    )?;
+                    validate(*type_id, requirement.span)?;
                     continue;
                 }
                 TraitRequirementKind::Method(method) => method,
             };
 
             for parameter in &method.parameters {
-                self.validate_public_trait_type(
-                    trait_name,
-                    parameter.type_id,
-                    public_root_file,
-                    parameter.binding_span,
-                    trait_environment,
-                )?;
+                validate(parameter.type_id, parameter.binding_span)?;
             }
 
             if let Some(returns) = method.return_contract.ordinary() {
-                for type_id in returns.success() {
-                    self.validate_public_trait_type(
-                        trait_name,
-                        *type_id,
-                        public_root_file,
-                        requirement.span,
-                        trait_environment,
-                    )?;
-                }
-                if let Some(error_type_id) = returns.error() {
-                    self.validate_public_trait_type(
-                        trait_name,
-                        error_type_id,
-                        public_root_file,
-                        requirement.span,
-                        trait_environment,
-                    )?;
+                for type_id in returns.success().iter().copied().chain(returns.error()) {
+                    validate(type_id, requirement.span)?;
                 }
             }
         }
 
         Ok(())
-    }
-
-    fn validate_public_trait_type(
-        &self,
-        trait_name: StringId,
-        type_id: TypeId,
-        public_root_file: &PathId,
-        span: Option<SourceSpan>,
-        trait_environment: &TraitEnvironment,
-    ) -> Result<(), ExpressionParseError> {
-        let mut visited_types = FxHashSet::default();
-        if self.public_type_id_is_nameable(
-            type_id,
-            public_root_file,
-            trait_environment,
-            &mut visited_types,
-        ) {
-            return Ok(());
-        }
-
-        Err(generics_traits_api::trait_private_surface_leak(trait_name, type_id, span).into())
     }
 }
 

@@ -81,6 +81,7 @@ impl<'a> DiagnosticSubject<'a> {
         &self,
         context: DiagnosticRenderContext<'_>,
         root: &Path,
+        primary_position: Option<&DiagnosticPrimaryPosition<'_>>,
     ) -> Vec<ResolvedDiagnosticLabel> {
         let types = self.view.types();
         let primary_site = self.view.primary_site();
@@ -97,14 +98,14 @@ impl<'a> DiagnosticSubject<'a> {
                         (primary_site, label.site)
                     && primary.source() == related.source()
                     && let (Some(primary_position), Some(related_position)) =
-                        (context.site_position(primary_site), position.as_ref())
+                        (primary_position, position.as_ref())
                     && primary_position.byte_range.start < related_position.byte_range.start
                 {
                     Some("conflicting declaration here".to_owned())
                 } else {
                     compact_label_message_text(label.message, types, context)
                 };
-                resolved_label_fact(label.spanned, position, message, root)
+                resolved_label_fact(label.spanned, position, message, root, primary_position)
             })
             .collect()
     }

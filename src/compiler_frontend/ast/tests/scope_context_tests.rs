@@ -1144,7 +1144,7 @@ fn pending_receiver_reports_exact_contract_fact() {
     signatures
         .borrow_mut()
         .pending_receivers
-        .insert((receiver.clone(), method_name), pending);
+        .insert((receiver.clone(), method_name), pending.into());
     let context = ScopeContext::new_for_tests(
         ContextKind::Function,
         scope,
@@ -1156,7 +1156,9 @@ fn pending_receiver_reports_exact_contract_fact() {
     .with_early_const_function_signatures(signatures);
 
     assert_eq!(
-        context.pending_receiver_method(&receiver, method_name),
+        context
+            .pending_receiver_methods(&receiver, method_name)
+            .and_then(|methods| methods.iter().next().copied()),
         Some(pending)
     );
 

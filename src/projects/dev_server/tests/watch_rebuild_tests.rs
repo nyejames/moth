@@ -208,6 +208,74 @@ fn assert_edits_converge(
 fn nothing(_: &Path) {}
 
 #[test]
+fn changing_only_a_receiver_selection_invalidates_the_warmed_importer() {
+    const FULL: &str = "Message.caption, Message.summary";
+    const REORDERED: &str = "Message.summary, Message.caption";
+    const REDUCED: &str = "Message.summary";
+
+    fn write_provider(root: &Path, selectors: &str) {
+        let source = format!(
+            "\
+$export
+Message = (text String)
+
+$export
+message #{{ -> Message:
+    return Message(\"selected\")
+}}
+
+caption #{{this Message -> String:
+    return this.internal()
+}}
+
+internal #{{this Message -> String:
+    return this.text
+}}
+
+summary #{{this Message -> String:
+    return \"summary\"
+}}
+
+$export
+{selectors}
+"
+        );
+        fs::write(root.join("provider/@mod.moth"), source).expect("write provider");
+    }
+
+    assert_edits_converge(
+        "receiver publication",
+        |root| {
+            fs::create_dir(root.join("provider")).expect("create receiver provider");
+            write_provider(root, FULL);
+            fs::write(
+                root.join("@entry.moth"),
+                "@provider message\n\nvalue #= message()\ncaption #= value.caption()\n[:<main>[caption]</main>]\n",
+            )
+            .expect("write fixed importer");
+        },
+        Expected::Texts("selected"),
+        &[
+            (
+                "reorder",
+                |root| write_provider(root, REORDERED),
+                Expected::Texts("selected"),
+            ),
+            (
+                "remove used method",
+                |root| write_provider(root, REDUCED),
+                Expected::Diagnosed("MOTH-RULE-0048"),
+            ),
+            (
+                "restore method",
+                |root| write_provider(root, FULL),
+                Expected::Texts("selected"),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn editor_suffixed_selections_converge() {
     assert_edits_converge(
         "@data/*.tmp",

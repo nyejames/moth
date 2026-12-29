@@ -61,6 +61,8 @@ pub(crate) enum TokenScanFailure {
 pub struct InitializerReference {
     pub name: StringId,
     pub dot_member: Option<StringId>,
+    /// A shallow `namespace.member(...)` calls the member, not the root.
+    pub dot_member_called: bool,
     /// Exact authored source span of the referenced name, when the token belongs to a source
     /// with a retained identity.
     pub span: Option<SourceSpan>,
@@ -262,6 +264,7 @@ fn collect_symbol_references(
 
     let mut tokens = tokens.peekable();
     let mut next = tokens.next();
+    let mut following = tokens.next();
     let mut previous = None;
     let mut static_slot_target = false;
     let mut slot_type = SlotTypeScan::Outside;
@@ -270,7 +273,8 @@ fn collect_symbol_references(
     let mut directive_registry = None;
     let mut label_operand = false;
     while let Some((shape, span)) = next {
-        next = tokens.next();
+        next = following;
+        following = tokens.next();
         let token = ScannedToken::from_shape(shape, span);
         let preceding = previous.replace(token);
         // Only the immediate token belongs to a required label; a newline or another
@@ -334,7 +338,7 @@ fn collect_symbol_references(
         }
 
         let dot_member = if next == Some(TokenTag::DOT) {
-            tokens.peek().and_then(|(member, _)| {
+            following.and_then(|(member, _)| {
                 if member.tag() == TokenTag::SYMBOL {
                     member.string_id()
                 } else {
@@ -348,6 +352,10 @@ fn collect_symbol_references(
         let reference = InitializerReference {
             name,
             dot_member,
+            dot_member_called: dot_member.is_some()
+                && tokens
+                    .peek()
+                    .is_some_and(|(token, _)| token.tag() == TokenTag::OPEN_PARENTHESIS),
             span: Some(SourceSpan::new(source_id, token.span)),
             followed_by_call: next == Some(TokenTag::OPEN_PARENTHESIS),
             followed_by_choice_namespace: next == Some(TokenTag::DOUBLE_COLON),

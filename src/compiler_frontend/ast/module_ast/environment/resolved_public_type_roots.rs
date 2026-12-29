@@ -1,37 +1,47 @@
 //! Transient AST-owned resolved public type-root table.
 //!
-//! WHAT: builds one deterministic vector of directly-defined active-root public type-root
-//! records plus the receiver methods attached to directly-defined public nominal receivers,
-//! and the transient trait source facts for exported generic bounds, from the same
-//! already-resolved facts consumed by public-surface validation.
+//! Retains each facade's resolved declaration roots and selected methods, plus the complete
+//! representation dependencies behind their types. Representation dependency collection is
+//! independent of source-accessible path validation.
 //! WHY: canonical type projection needs resolved roots available immediately before HIR
 //! lowering without reconstructing public semantics from HIR or source. This is transient
 //! donor-local AST data consumed before HIR; it never enters `ModuleSemanticResult`,
 //! `Module`, or a cross-module interface.
 
+use super::resolved_public_trait_roots::ResolvedPublicTraitRoot;
 use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
+use crate::compiler_frontend::ast::const_values::store::{
+    ConstValueId, ConstValuePayload, ConstValueStore, try_visit_payload_children,
+};
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::module_ast::environment::TopLevelDeclarationTable;
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodCatalog;
 use crate::compiler_frontend::ast::receiver_methods::ReceiverMethodEntry;
-use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::ast::statements::functions::{FunctionParameter, FunctionSignature};
 use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
-use crate::compiler_frontend::canonical_type_identity::CanonicalTraitIdentity;
+use crate::compiler_frontend::canonical_type_identity::{
+    CanonicalTraitIdentity, CanonicalTypeIdentity,
+};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
-use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterListId, TypeId};
+use crate::compiler_frontend::datatypes::{
+    CallableEvaluation, FunctionReturnContract, ReceiverKey,
+};
 use crate::compiler_frontend::execution_constraints::ConstraintSet;
+use crate::compiler_frontend::folded_template::TemplateDependency;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginTraitId;
-use crate::compiler_frontend::source::SourceId;
-use crate::compiler_frontend::symbols::path_interner::PathId;
-use crate::compiler_frontend::symbols::string_interning::StringTable;
+use crate::compiler_frontend::source::{SourceId, SourceSpan};
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
+use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::traits::definitions::{
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitRequirementKind, TraitVisibility,
+};
 use crate::compiler_frontend::traits::environment::{CoreTraitKind, TraitEnvironment};
 use crate::compiler_frontend::traits::ids::TraitId;
 use std::rc::Rc;
@@ -143,26 +153,29 @@ impl ResolvedTraitSourceFact {
 /// Transient AST-owned table of resolved public type roots for the module.
 ///
 /// WHAT: `roots` holds the named declaration roots in deterministic sorted-header order;
-/// `receiver_methods` holds the receiver methods attached to directly-defined public
-/// nominal receivers, selected in a separate pass so private method headers without `$export`
-/// are admitted by receiver ownership rather than their own export binding.
-/// `trait_source_facts` retains the resolved trait identity source facts needed by generic
-/// bounds on exported free functions, Custom Types and receiver methods, so bound projection
-/// can resolve each local `TraitId` without the `TraitEnvironment`.
-/// WHY: the semantic orchestration consumes this immediately before HIR lowering. This
-/// table is type-only: direct trait-root facts and their requirement construction live in
-/// [`super::resolved_public_trait_roots`]. Donor-local `TypeId`s and `TraitId`s must not
-/// cross the module result boundary.
+/// `receiver_methods` holds only the selected methods of published receivers,
+/// including reached facades whose records must be projected here.
+/// `trait_source_facts` resolves generic bounds on callable and nominal records without the
+/// `TraitEnvironment`, including nominal definitions retained only for their representation.
+/// WHY: the semantic orchestration consumes this immediately before HIR lowering.
+/// Direct trait exports are built separately in [`super::resolved_public_trait_roots`].
+/// Donor-local `TypeId`s and `TraitId`s must not cross the module result boundary.
 /// `declared_constraints` holds a row only for a retained callable whose own head states a
 /// guarantee, so an ordinary module allocates none.
-/// Consumed by the defined public type-surface projection immediately before HIR lowering;
-/// retained as transient donor-local AST data that never crosses the module result boundary.
 #[derive(Clone, Default)]
 pub(crate) struct ResolvedPublicTypeRootTable {
     pub(crate) resolved_struct_fields_by_path: Rc<FxHashMap<PathId, Vec<Declaration>>>,
     pub(crate) choice_variant_shells_by_path: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     pub(crate) roots: Vec<ResolvedPublicTypeRoot>,
+    /// Named owners supply the origin and inherited slots even when only an inline child
+    /// is stored. Only the definitions actually reached through storage need shape records.
+    pub(crate) representation_nominals: Vec<(PathId, TypeId, SourceId)>,
+    pub(crate) stored_definitions: Vec<(PathId, TypeId)>,
+    /// Public trait contracts reached through generic limits, with no binding on this facade.
+    pub(crate) representation_traits: Vec<ResolvedPublicTraitRoot>,
     pub(crate) receiver_methods: Vec<ReceiverMethodEntry>,
+    /// Exact-name diagnostic sites only. Never a signature or a callable seed.
+    pub(crate) unselected_method_sites: FxHashMap<PathId, Vec<(StringId, SourceSpan)>>,
     pub(crate) declared_constraints: FxHashMap<PathId, ConstraintSet>,
     pub(crate) trait_source_facts: FxHashMap<TraitId, ResolvedTraitSourceFact>,
 }
@@ -208,28 +221,25 @@ pub(crate) struct BuildResolvedPublicTypeRootsInput<'a> {
     pub receiver_methods: &'a ReceiverMethodCatalog,
     pub trait_environment: &'a TraitEnvironment,
     pub type_environment: &'a TypeEnvironment,
+    pub const_values: &'a ConstValueStore,
+    pub trait_roots: &'a [ResolvedPublicTraitRoot],
+    pub trait_reexported_at_owner: &'a dyn Fn(&ResolvedTraitDefinition) -> bool,
+    pub path_fork: &'a PathInternerFork,
     pub string_table: &'a StringTable,
     /// Source declaration paths re-exported through the root's public export surface from private
     /// files in the same module.
     pub reexport_target_paths: &'a FxHashSet<PathId>,
+    pub selected_receiver_methods: &'a FxHashMap<PathId, SourceSpan>,
+    pub reached_methods: &'a FxHashSet<PathId>,
     /// The selected root surface whose directly-authored public declarations belong to this table.
     pub active_root_file_id: SourceId,
 }
 
 /// Build the resolved public type-root table from completed AST environment facts.
 ///
-/// WHAT: two passes over the same sorted headers collect every directly-defined active-root
-/// public type-root and the receiver methods attached to directly-defined public nominal
-/// receivers. Pass 1 collects declaration roots (functions, structs, choices, transparent
-/// aliases and constants) and the complete public nominal path set. Pass 2 selects receiver
-/// methods by nominal receiver ownership, independent of the method's own export binding.
-/// Trait-source facts for exported generic bounds are resolved from the `TraitEnvironment`.
-/// A missing, wrong-category or unresolvable fact is an internal `InfrastructureFailure` rather than
-/// silent omission.
-/// WHY: two passes over the same sorted headers keep a single deterministic owner and let
-/// the method pass see the complete public nominal set even when a method precedes its
-/// receiver in supplied order. One pass would miss methods that appear before their nominal
-/// receiver and would wrongly gate private methods on their own export binding.
+/// WHAT: collect ordinary public roots, then join the facade's resolved selections to the
+/// catalog and their authored guarantees. The selected method entries keep declaration order
+/// regardless of list order. No selection is implied by publishing a type.
 pub(crate) fn build_resolved_public_type_roots(
     input: BuildResolvedPublicTypeRootsInput<'_>,
 ) -> Result<ResolvedPublicTypeRootTable, InfrastructureFailure> {
@@ -245,15 +255,20 @@ pub(crate) fn build_resolved_public_type_roots(
         receiver_methods,
         trait_environment,
         type_environment,
+        const_values,
+        trait_roots,
+        trait_reexported_at_owner,
+        path_fork,
         string_table,
         reexport_target_paths,
+        selected_receiver_methods,
+        reached_methods,
         active_root_file_id,
     } = input;
 
     let mut roots = Vec::new();
     let mut declared_constraints = FxHashMap::default();
-    // Directly-defined active-root public nominal paths, collected in full before the method
-    // pass so method selection is independent of where a method appears relative to its
+    // Collect public nominal paths before joining methods, independent of declaration order.
     let mut public_nominal_paths: FxHashSet<PathId> = FxHashSet::default();
 
     // Pass 1: collect declaration roots and the complete public nominal path set.
@@ -387,8 +402,8 @@ pub(crate) fn build_resolved_public_type_roots(
                     ));
                 };
 
-                // Receiver methods are not free export bindings. They travel with their receiver
-                // surface and are selected by receiver ownership in Pass 2.
+                // Receiver methods are not free export bindings. The separate selection pass
+                // below joins them to their receiver surface.
                 if resolved.receiver.is_some() {
                     continue;
                 }
@@ -468,78 +483,405 @@ pub(crate) fn build_resolved_public_type_roots(
         }
     }
 
-    // Pass 2: select receiver methods attached to public nominal receivers owned by this module.
-    // Real methods on a public receiver are normally private headers without `$export`, so this
-    // pass ignores the method header's export mode and file role and selects by the receiver path
-    // admitted in Pass 1/1b. Imported-provider methods cannot enter because their receiver paths
-    // are not in this module's public nominal set.
-    let mut receiver_method_entries = Vec::new();
+    let mut receiver_method_entries = Vec::with_capacity(selected_receiver_methods.len());
     let mut receiver_method_list_ids = Vec::new();
-    for header in sorted_headers {
-        if !matches!(&header.kind, HeaderKind::Function { .. }) {
-            continue;
-        }
+    let mut unselected_method_sites = FxHashMap::default();
+    let mut reached_by_receiver = FxHashMap::default();
+    if !selected_receiver_methods.is_empty()
+        || !reached_methods.is_empty()
+        || (!public_nominal_paths.is_empty() && !receiver_methods.by_function_path.is_empty())
+    {
+        for header in sorted_headers {
+            let path = &header.declaration_path;
+            if !selected_receiver_methods.contains_key(path) {
+                if reached_methods.contains(path)
+                    && let Some(entry) = receiver_methods.by_function_path.get(path)
+                    && let ReceiverKey::Custom(receiver) = entry.receiver
+                {
+                    reached_by_receiver
+                        .entry(receiver)
+                        .or_insert_with(Vec::new)
+                        .push((header, entry));
+                    continue;
+                }
+                if let Some(entry) = receiver_methods.by_function_path.get(path)
+                    && let ReceiverKey::Custom(receiver) = entry.receiver
+                    && public_nominal_paths.contains(&receiver)
+                    && let (Some(name), Some(span)) =
+                        (path_fork.component(*path), entry.declaration_span)
+                {
+                    unselected_method_sites
+                        .entry(receiver)
+                        .or_insert_with(Vec::new)
+                        .push((name, span));
+                }
+                continue;
+            }
+            let Some(entry) = receiver_methods.by_function_path.get(path) else {
+                return Err(missing_public_root_fact(
+                    "receiver method catalog entry",
+                    path,
+                    string_table,
+                ));
+            };
+            if !matches!(&entry.receiver, ReceiverKey::Custom(receiver) if public_nominal_paths.contains(receiver))
+            {
+                return Err(missing_public_root_fact(
+                    "selected method's public receiver",
+                    path,
+                    string_table,
+                ));
+            }
 
-        let path = &header.declaration_path;
-        // AST environment construction resolves every function signature before this table, so
-        // a function whose receiver is selected below must have a resolved signature.
-        let Some(resolved) = resolved_function_signatures_by_path.get(path) else {
-            return Err(missing_public_root_fact(
-                "receiver method function signature",
-                path,
-                string_table,
-            ));
-        };
-        let Some(receiver) = resolved.receiver.as_ref() else {
-            continue;
-        };
-        let Some(receiver_path) = nominal_receiver_path(receiver) else {
-            continue;
-        };
-        if !public_nominal_paths.contains(receiver_path) {
-            continue;
+            // The method's own contract list carries its source generic names and limits.
+            if let Some(template) = generic_function_templates_by_path.get(path) {
+                receiver_method_list_ids.push(template.generic_parameter_list_id);
+            }
+            retain_declared_constraints(&mut declared_constraints, header);
+            receiver_method_entries.push(entry.clone());
         }
-
-        let Some(entry) = receiver_methods.by_function_path.get(path) else {
-            return Err(missing_public_root_fact(
-                "receiver method catalog entry",
-                path,
-                string_table,
+        if receiver_method_entries.len() != selected_receiver_methods.len() {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "A selected receiver method did not join exactly one module header.",
             ));
-        };
-        // A generic receiver method keeps its bounds on its own template list rather than on the
-        // nominal's list, so its bound traits must join the retained trait source facts.
-        if let Some(template) = generic_function_templates_by_path.get(path) {
-            receiver_method_list_ids.push(template.generic_parameter_list_id);
         }
-        retain_declared_constraints(&mut declared_constraints, header);
-        receiver_method_entries.push(entry.clone());
     }
 
-    // Retain the trait identities needed to project exported generic bounds.
-    let trait_source_facts = build_trait_source_facts(
-        &roots,
-        &receiver_method_list_ids,
+    let mut trait_source_facts = FxHashMap::default();
+    let mut representation_traits = Vec::new();
+    let direct_trait_paths: FxHashSet<_> =
+        trait_roots.iter().map(|root| root.canonical_path).collect();
+    let mut include_bound_traits = |list_id, representation: &mut RepresentationReachability| {
+        for trait_id in bound_traits_from_list(type_environment, list_id)? {
+            let std::collections::hash_map::Entry::Vacant(slot) =
+                trait_source_facts.entry(trait_id)
+            else {
+                continue;
+            };
+            let fact = ResolvedTraitSourceFact::classify(trait_id, trait_environment)?;
+            if let ResolvedTraitSourceFact::Source(path) = &fact
+                && !direct_trait_paths.contains(path)
+                && let Some(definition) = trait_environment.get(trait_id)
+                && (matches!(
+                    definition.visibility,
+                    TraitVisibility::Source { exported: true }
+                ) || trait_reexported_at_owner(definition))
+            {
+                // A reached facade has no draft of its own in a flattened compilation.
+                // Retain the resolved contract and follow its types, not its source binding.
+                representation.include_trait_requirements(&definition.requirements);
+                representation_traits.push(ResolvedPublicTraitRoot::from_definition(definition));
+            }
+            slot.insert(fact);
+        }
+        Ok::<_, InfrastructureFailure>(())
+    };
+
+    let mut representation = RepresentationReachability::default();
+    for root in &roots {
+        match &root.kind {
+            ResolvedPublicTypeRootKind::Custom { type_id }
+            | ResolvedPublicTypeRootKind::TransparentAlias {
+                target_type_id: type_id,
+            } => representation.types.push(*type_id),
+            ResolvedPublicTypeRootKind::Constant { type_id } => {
+                representation.include_constant(root.path, *type_id, const_values);
+            }
+            ResolvedPublicTypeRootKind::Function {
+                signature,
+                generic_parameter_list_id,
+                ..
+            } => {
+                representation.include_callable(&signature.parameters, &signature.return_contract);
+                if let Some(list_id) = generic_parameter_list_id {
+                    include_bound_traits(*list_id, &mut representation)?;
+                }
+            }
+        }
+    }
+    for method in &receiver_method_entries {
+        representation.include_callable(
+            &method.signature.parameters,
+            &method.signature.return_contract,
+        );
+    }
+    for list_id in receiver_method_list_ids {
+        include_bound_traits(list_id, &mut representation)?;
+    }
+    for trait_root in trait_roots {
+        representation.include_trait_requirements(&trait_root.requirements);
+    }
+    let mut reachable = representation.collect(
         type_environment,
-        trait_environment,
+        path_fork,
+        const_values,
+        resolved_struct_fields_by_path,
+        choice_variant_shells_by_path,
+        |new_owner, path, representation| {
+            if let Some(owner) = new_owner
+                && let Some(list_id) = nominal_generic_parameter_list_id(type_environment, owner)?
+            {
+                include_bound_traits(list_id, representation)?;
+            }
+            // An isolated inline child inherits its owner's bounds, not its methods.
+            if let Some(methods) = reached_by_receiver.remove(&path) {
+                for (header, method) in methods {
+                    representation.include_callable(
+                        &method.signature.parameters,
+                        &method.signature.return_contract,
+                    );
+                    if let Some(template) =
+                        generic_function_templates_by_path.get(&method.function_path)
+                    {
+                        include_bound_traits(template.generic_parameter_list_id, representation)?;
+                    }
+                    retain_declared_constraints(&mut declared_constraints, header);
+                    receiver_method_entries.push(method.clone());
+                }
+            }
+            Ok(())
+        },
     )?;
+    // Join only named source headers. Inline definitions are projected by member route and
+    // literal definitions by their canonical literal site, never as named dependencies.
+    let mut representation_nominals = Vec::new();
+    if !reachable.owners.is_empty() {
+        for header in sorted_headers {
+            let path = header.declaration_path;
+            if matches!(&header.kind, HeaderKind::Custom { .. })
+                && !public_nominal_paths.contains(&path)
+                && let Some(&type_id) = nominal_type_ids_by_path.get(&path)
+                && reachable.owners.remove(&type_id)
+            {
+                representation_nominals.push((path, type_id, header.tokens.source()));
+            }
+        }
+    }
+
+    let has_local_definitions =
+        !public_nominal_paths.is_empty() || !representation_nominals.is_empty();
 
     Ok(ResolvedPublicTypeRootTable {
-        resolved_struct_fields_by_path: if public_nominal_paths.is_empty() {
+        resolved_struct_fields_by_path: if !has_local_definitions {
             Default::default()
         } else {
             Rc::clone(resolved_struct_fields_by_path)
         },
-        choice_variant_shells_by_path: if public_nominal_paths.is_empty() {
+        choice_variant_shells_by_path: if !has_local_definitions {
             Default::default()
         } else {
             Rc::clone(choice_variant_shells_by_path)
         },
         roots,
+        representation_nominals,
+        stored_definitions: reachable.definitions,
+        representation_traits,
         receiver_methods: receiver_method_entries,
+        unselected_method_sites,
         declared_constraints,
         trait_source_facts,
     })
+}
+
+#[derive(Default)]
+pub(super) struct StoredTypes {
+    pub(super) owners: FxHashSet<TypeId>,
+    definitions: Vec<(PathId, TypeId)>,
+}
+
+/// Follow complete shapes and folded values, regardless of source visibility.
+#[derive(Default)]
+pub(super) struct RepresentationReachability {
+    pub(super) types: Vec<TypeId>,
+    values: Vec<ConstValueId>,
+}
+
+impl RepresentationReachability {
+    pub(super) fn include_constant(
+        &mut self,
+        path: PathId,
+        type_id: TypeId,
+        values: &ConstValueStore,
+    ) {
+        self.types.push(type_id);
+        self.values.extend(values.value_for_path(&path));
+    }
+
+    fn include_callable(
+        &mut self,
+        parameters: &[FunctionParameter],
+        contract: &FunctionReturnContract,
+    ) {
+        for parameter in parameters {
+            self.types.push(parameter.type_id);
+            self.values.extend(parameter.default);
+            if let Some(callback) = &parameter.callback {
+                self.include_callable(
+                    &callback.signature.parameters,
+                    &callback.signature.return_contract,
+                );
+            }
+        }
+        self.include_returns(contract);
+    }
+
+    fn include_trait_requirements(&mut self, requirements: &[ResolvedTraitRequirement]) {
+        for requirement in requirements {
+            match &requirement.kind {
+                TraitRequirementKind::Field(type_id) => self.types.push(*type_id),
+                TraitRequirementKind::Method(method) => {
+                    self.include_callable(&method.parameters, &method.return_contract);
+                }
+            }
+        }
+    }
+
+    fn include_returns(&mut self, contract: &FunctionReturnContract) {
+        if let Some(returns) = contract.ordinary() {
+            self.types.extend(returns.success());
+            self.types.extend(returns.error());
+        }
+    }
+
+    pub(super) fn collect(
+        mut self,
+        types: &TypeEnvironment,
+        paths: &PathInternerFork,
+        values: &ConstValueStore,
+        fields: &FxHashMap<PathId, Vec<Declaration>>,
+        variants: &FxHashMap<PathId, Vec<ChoiceVariant>>,
+        mut include_dependencies: impl FnMut(
+            Option<TypeId>,
+            PathId,
+            &mut Self,
+        ) -> Result<(), InfrastructureFailure>,
+    ) -> Result<StoredTypes, InfrastructureFailure> {
+        let mut stored = StoredTypes::default();
+        let mut seen_types = FxHashSet::default();
+        let mut seen_values = FxHashSet::default();
+        loop {
+            while let Some(value) = self.values.pop() {
+                if !seen_values.insert(value) {
+                    continue;
+                }
+                let metadata = values.metadata(value).ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "Representation dependency has no folded value metadata.",
+                    )
+                })?;
+                self.types.push(metadata.type_id);
+                self.values.extend(values.shared_allocation(value));
+                match values.owned_payload(value) {
+                    Some(ConstValuePayload::Template { template, .. }) => {
+                        template
+                            .pattern()
+                            .visit_dependencies(&mut |leaf| match leaf {
+                                TemplateDependency::Type(ty) => self.types.push(*ty),
+                                TemplateDependency::Value(child) => self.values.push(*child),
+                            });
+                    }
+                    Some(payload) => try_visit_payload_children(payload, |child| {
+                        self.values.push(child);
+                        Ok::<_, InfrastructureFailure>(())
+                    })?,
+                    None => {}
+                }
+            }
+
+            let Some(type_id) = self.types.pop() else {
+                return Ok(stored);
+            };
+            if !seen_types.insert(type_id) {
+                continue;
+            }
+            let definition = types.get(type_id).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "Representation dependency has no resolved type definition.",
+                )
+            })?;
+            match definition {
+                TypeDefinition::Custom(definition) => {
+                    match types.canonical_identity_for_type_id(type_id) {
+                        // Predefined records have declaration rows but no source owner.
+                        Some(CanonicalTypeIdentity::Builtin(_)) => continue,
+                        // A provider may supply an inline child without its parent.
+                        Some(CanonicalTypeIdentity::SourceNominal(origin))
+                            if origin.const_site().is_none() =>
+                        {
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    if let Some(declarations) = fields.get(&definition.path)
+                        && !types.is_const_site_type(type_id)
+                    {
+                        // Storing a projected child does not retain the parent's other fields.
+                        let owner = if types.is_anonymous_custom_type(type_id) {
+                            std::iter::successors(paths.parent(definition.path), |&path| {
+                                paths.parent(path)
+                            })
+                            .filter_map(|path| types.nominal_id_for_path(&path))
+                            .filter_map(|id| types.type_id_for_nominal_id(id))
+                            .find(|&id| !types.is_anonymous_custom_type(id))
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Inline representation has no registered nominal owner.",
+                                )
+                            })?
+                        } else {
+                            type_id
+                        };
+                        let new_owner = stored.owners.insert(owner).then_some(owner);
+                        include_dependencies(new_owner, definition.path, &mut self)?;
+                        stored.definitions.push((definition.path, type_id));
+                        // Declaration rows own defaults; the definition owns the field types.
+                        let members = declarations.iter().chain(
+                            variants
+                                .get(&definition.path)
+                                .into_iter()
+                                .flatten()
+                                .flat_map(|variant| variant.fields()),
+                        );
+                        self.values
+                            .extend(members.filter_map(|member| member.value.default()));
+                    }
+                    self.types
+                        .extend(types.all_custom_fields(type_id).map(|field| field.type_id));
+                }
+                TypeDefinition::GenericInstance(instance) => {
+                    // The base owns its fields, including inline descendants and defaults.
+                    // Substitution adds only information from these already-resolved arguments.
+                    let base = types.type_id_for_nominal_id(instance.base).ok_or_else(|| {
+                        InfrastructureFailure::internal(
+                            CompilerStage::AstConstruction,
+                            "Representation dependency has no resolved generic base.",
+                        )
+                    })?;
+                    self.types.push(base);
+                    self.types.extend(instance.arguments.iter().copied());
+                }
+                TypeDefinition::Constructed(container) => {
+                    self.types.extend(container.arguments.iter().copied());
+                }
+                TypeDefinition::Function(function) => {
+                    self.types.extend(
+                        function
+                            .parameters
+                            .iter()
+                            .map(|parameter| parameter.type_id),
+                    );
+                    self.include_returns(&function.return_contract);
+                }
+                TypeDefinition::Builtin(_)
+                | TypeDefinition::External(_)
+                | TypeDefinition::GenericParameter(_) => {}
+            }
+        }
+    }
 }
 
 /// Retain the guarantees one public callable's own head states, if it states any.
@@ -553,86 +895,11 @@ fn retain_declared_constraints(
     }
 }
 
-/// Build the transient resolved trait identity source facts for generic bounds on exported
-/// free-function, Custom Type roots, and receiver methods.
-///
-/// WHAT: collects every local bound `TraitId` from the roots and from the receiver-method
-/// template lists, then classifies each through `ResolvedTraitSourceFact::classify`: a core
-/// trait maps to `Core(CoreTraitKind)`, an imported trait to `Imported(origin)`, and a local
-/// source trait to `Source(canonical_path)`. A `TraitId` without a resolved definition is a
-/// `InfrastructureFailure`, never a silent omission.
-/// WHY: the transient facts let bound projection resolve each local `TraitId` without
-/// reconstructing the trait's source.
-fn build_trait_source_facts(
-    roots: &[ResolvedPublicTypeRoot],
-    receiver_method_list_ids: &[GenericParameterListId],
-    type_environment: &TypeEnvironment,
-    trait_environment: &TraitEnvironment,
-) -> Result<FxHashMap<TraitId, ResolvedTraitSourceFact>, InfrastructureFailure> {
-    let mut trait_ids = collect_bound_trait_ids_from_roots(roots, type_environment)?;
-    for list_id in receiver_method_list_ids {
-        collect_bound_trait_ids_from_list(type_environment, *list_id, &mut trait_ids)?;
-    }
-
-    let mut facts = FxHashMap::default();
-    for trait_id in trait_ids {
-        let fact = ResolvedTraitSourceFact::classify(trait_id, trait_environment)?;
-        facts.insert(trait_id, fact);
-    }
-
-    Ok(facts)
-}
-
-/// Collect every local bound `TraitId` from the exported generic parameter lists of the
-/// resolved roots.
-///
-/// Gathers `TraitId`s from resolved limits in the `TypeEnvironment` for each root's
-/// canonical generic parameter list. Function roots carry their list ID directly;
-/// Custom Type roots resolve their list ID through the `TypeEnvironment` definition.
-/// WHY: only the bounds on exported roots need stable trait identity projection; receiver-method
-/// template lists are not roots, so the caller supplies them.
-fn collect_bound_trait_ids_from_roots(
-    roots: &[ResolvedPublicTypeRoot],
-    type_environment: &TypeEnvironment,
-) -> Result<FxHashSet<TraitId>, InfrastructureFailure> {
-    let mut bound_trait_ids = FxHashSet::default();
-
-    for root in roots {
-        match &root.kind {
-            ResolvedPublicTypeRootKind::Function {
-                generic_parameter_list_id: Some(list_id),
-                ..
-            } => {
-                collect_bound_trait_ids_from_list(
-                    type_environment,
-                    *list_id,
-                    &mut bound_trait_ids,
-                )?;
-            }
-            ResolvedPublicTypeRootKind::Custom { type_id } => {
-                if let Some(list_id) =
-                    nominal_generic_parameter_list_id(type_environment, *type_id)?
-                {
-                    collect_bound_trait_ids_from_list(
-                        type_environment,
-                        list_id,
-                        &mut bound_trait_ids,
-                    )?;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(bound_trait_ids)
-}
-
-/// Collect bound `TraitId`s from one generic parameter list.
-fn collect_bound_trait_ids_from_list(
+/// Read bound traits in declared parameter order.
+fn bound_traits_from_list(
     type_environment: &TypeEnvironment,
     list_id: GenericParameterListId,
-    bound_trait_ids: &mut FxHashSet<TraitId>,
-) -> Result<(), InfrastructureFailure> {
+) -> Result<impl Iterator<Item = TraitId> + '_, InfrastructureFailure> {
     let Some(list) = type_environment.generic_parameters(list_id) else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -643,11 +910,10 @@ fn collect_bound_trait_ids_from_list(
         ));
     };
 
-    for parameter in &list.parameters {
-        bound_trait_ids.extend(parameter.limit.traits().iter().copied());
-    }
-
-    Ok(())
+    Ok(list
+        .parameters
+        .iter()
+        .flat_map(|parameter| parameter.limit.traits().iter().copied()))
 }
 
 /// Resolve the generic parameter list ID for a struct or choice root's nominal type.
@@ -696,17 +962,6 @@ fn is_active_root_public_declaration(header: &Header) -> bool {
     header.file_role.is_active_module_root()
         && header.export_mode.is_public()
         && header.kind.is_authored_public_export_declaration()
-}
-
-/// The nominal receiver path for a struct/choice receiver, if any.
-///
-/// WHAT: external and builtin-scalar receivers are not directly-defined nominal roots, so
-/// their methods are not retained by this table.
-fn nominal_receiver_path(receiver: &ReceiverKey) -> Option<&PathId> {
-    match receiver {
-        ReceiverKey::Custom(path) => Some(path),
-        ReceiverKey::External(_) | ReceiverKey::BuiltinScalar(_) => None,
-    }
 }
 
 /// Build an internal error for a public root fact that was never published.

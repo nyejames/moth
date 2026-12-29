@@ -36,3 +36,6 @@ for_display {
 :
     return DisplayBox(boxed.item)
 }
+
+$export
+DisplayBox.read, DisplayBox.display

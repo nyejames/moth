@@ -194,7 +194,7 @@ fn bind_nominal_parameters(
         validate_identifier_naming(
             field.name,
             field.name_span,
-            IdentifierNamingKind::ValueLike,
+            IdentifierNamingKind::Field,
             strings,
         )?;
         return Err(token_lexical::unexpected_token_from_tag(

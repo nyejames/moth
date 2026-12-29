@@ -167,6 +167,7 @@ unit_code! {
         DifferentChoiceTypes = 1,
         ChoiceWithNonChoice = 2,
         PayloadEqualityNotSupported = 3,
+        PrivateStorageEqualityNotSupported = 4,
     }
 }
 
@@ -181,6 +182,9 @@ impl IncompatibleChoiceComparisonCode {
             }
             IncompatibleChoiceComparisonReason::ChoiceWithNonChoice => {
                 (Self::ChoiceWithNonChoice, None, None)
+            }
+            IncompatibleChoiceComparisonReason::PrivateStorageEqualityNotSupported => {
+                (Self::PrivateStorageEqualityNotSupported, None, None)
             }
             IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
                 field_name,
@@ -363,7 +367,8 @@ pub(crate) fn incompatible_choice_comparison_field_name(
         }
         (
             IncompatibleChoiceComparisonCode::DifferentChoiceTypes
-            | IncompatibleChoiceComparisonCode::ChoiceWithNonChoice,
+            | IncompatibleChoiceComparisonCode::ChoiceWithNonChoice
+            | IncompatibleChoiceComparisonCode::PrivateStorageEqualityNotSupported,
             [],
         ) => None,
         _ => crate::compiler_bug!(

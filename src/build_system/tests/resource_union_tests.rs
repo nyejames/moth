@@ -462,20 +462,38 @@ fn package_exported_folded_resource_is_selected_but_private_unused_origin_is_not
 }
 
 #[test]
-fn exported_custom_type_keeps_common_and_variant_default_resources() {
+fn exported_custom_type_keeps_only_selected_representation_defaults() {
     let common = origin("assets/common.svg");
     let first = origin("assets/first.svg");
     let second = origin("assets/second.svg");
     let nested = origin("assets/nested.svg");
+    let state_default = origin("assets/state.svg");
     let unrelated = origin("assets/unrelated.svg");
+    let sibling = origin("assets/sibling.svg");
+    let package = StablePackageIdentity::project_local("resource-union-tests");
     let module_origin = StableModuleOriginIdentity::from_portable_path(
-        StablePackageIdentity::project_local("resource-union-tests"),
+        package.clone(),
         String::new(),
-        ModuleRootRole::Normal,
+        ModuleRootRole::Support,
+    );
+    let shared_origin = StableModuleOriginIdentity::from_portable_path(
+        package,
+        String::new(),
+        ModuleRootRole::Shared,
+    );
+    let state_origin = OriginTypeId::new(
+        shared_origin.clone(),
+        "State".to_owned(),
+        OriginTypeCategory::Custom,
+    );
+    let sibling_origin = OriginTypeId::new(
+        shared_origin,
+        "Sibling".to_owned(),
+        OriginTypeCategory::Custom,
     );
     let type_origin = OriginTypeId::new(
         module_origin.clone(),
-        "Artwork".to_owned(),
+        "Counter".to_owned(),
         OriginTypeCategory::Custom,
     );
     let details_origin = type_origin.with_member(CustomTypeMemberRouteSegment::CommonField(
@@ -493,6 +511,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
         "details".to_owned(),
     ));
     let field = |name: &str, resource: &StableResourceOriginId| PublicFieldTypeSlot {
+        private: false,
         default_sites: Default::default(),
         binding_span: None,
         name: name.to_owned(),
@@ -501,12 +520,14 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
             OwnedFoldedStringPiece::Resource(resource.clone(), 0),
         ]))),
     };
-    let interface = PublicSemanticInterface {
+    // The paired normal facade publishes State and Sibling. The support facade binds only
+    // Counter and retains State under its original, non-hidden identity.
+    let mut interface = PublicSemanticInterface {
         module_origin: module_origin.clone(),
         export_bindings: vec![ExportBinding::new(
             module_origin,
             PublicExportRoute::ROOT,
-            "Artwork".to_owned(),
+            "Counter".to_owned(),
             OriginDeclarationId::Type(type_origin.clone()),
         )],
         export_diagnostic_provenance: Vec::new(),
@@ -520,6 +541,17 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     fields: vec![
                         field("common", &common),
                         PublicFieldTypeSlot {
+                            private: true,
+                            default_sites: Default::default(),
+                            binding_span: None,
+                            name: "_state".to_owned(),
+                            type_identity: CanonicalTypeIdentity::SourceNominal(
+                                state_origin.clone(),
+                            ),
+                            folded_default: None,
+                        },
+                        PublicFieldTypeSlot {
+                            private: false,
                             default_sites: Default::default(),
                             binding_span: None,
                             name: "details".to_owned(),
@@ -540,6 +572,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                         },
                     ],
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             PublicDeclarationRecord {
@@ -549,6 +582,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     generic_parameters: Vec::new(),
                     fields: vec![
                         PublicFieldTypeSlot {
+                            private: false,
                             default_sites: Default::default(),
                             binding_span: None,
                             name: "name".to_owned(),
@@ -556,6 +590,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                             folded_default: None,
                         },
                         PublicFieldTypeSlot {
+                            private: false,
                             default_sites: Default::default(),
                             binding_span: None,
                             name: "metadata".to_owned(),
@@ -567,6 +602,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     ],
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             PublicDeclarationRecord {
@@ -577,6 +613,7 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     fields: vec![field("image", &nested)],
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             PublicDeclarationRecord {
@@ -587,18 +624,55 @@ fn exported_custom_type_keeps_common_and_variant_default_resources() {
                     fields: vec![field("image", &unrelated)],
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(state_origin.clone()),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![field("image", &state_default)],
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
+                }),
+            },
+            PublicDeclarationRecord {
+                origin: OriginDeclarationId::Type(sibling_origin),
+                synthetic_interface_provenance: Default::default(),
+                semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
+                    generic_parameters: Vec::new(),
+                    fields: vec![field("image", &sibling)],
+                    variants: Vec::new(),
+                    receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
         ],
         concrete_call_summaries: Vec::new(),
         ordered_call_descriptors: Vec::new(),
     };
+    interface
+        .declarations
+        .sort_by(|left, right| left.origin.cmp(&right.origin));
 
     let mut union = ResourceOriginUnion::new();
     append_exported_interface_resources(&mut union, &interface)
         .expect("well-formed exports should have declarations");
-    assert_eq!(union.origins(), &[common, first, second, nested]);
-    assert!(!union.origins().contains(&unrelated));
+    assert_eq!(
+        union.origins(),
+        &[common, first, second, nested, state_default],
+        "State's default is live through Counter; unselected sibling records are not"
+    );
+
+    let state_origin = OriginDeclarationId::Type(state_origin);
+    interface
+        .declarations
+        .retain(|declaration| declaration.origin != state_origin);
+    let error = append_exported_interface_resources(&mut ResourceOriginUnion::new(), &interface)
+        .expect_err("the selected representation must include State's declaration");
+    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
 }
 
 #[test]

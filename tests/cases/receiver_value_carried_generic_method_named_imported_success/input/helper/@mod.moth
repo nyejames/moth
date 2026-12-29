@@ -13,3 +13,6 @@ make_box {  -> Box of I32:
 label {this Box of T  -> String:
     return "boxed"
 }
+
+$export
+Box.label

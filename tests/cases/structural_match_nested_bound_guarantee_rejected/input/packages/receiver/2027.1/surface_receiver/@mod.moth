@@ -23,3 +23,6 @@ make_box {
 :
     return Box(value)
 }
+
+$export
+Box.describe

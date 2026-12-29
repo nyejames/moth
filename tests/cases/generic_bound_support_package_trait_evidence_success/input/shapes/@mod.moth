@@ -1,2 +1,5 @@
 $export
 @internal Item
+
+$export
+Item.label

@@ -56,6 +56,7 @@ use crate::compiler_frontend::ast::numeric_construction::{
 use crate::compiler_frontend::ast::numeric_known_shape::{
     KnownShape, KnownShapeId, pin_numeric_shape,
 };
+use crate::compiler_frontend::ast::receiver_methods::AuthoredReceiverAccess;
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::templates::template_folding::TirFoldContext;
 use crate::compiler_frontend::ast::templates::tir::{TemplateIrStore, TemplateSiteOwners};
@@ -311,19 +312,65 @@ pub(crate) struct PendingReceiverMethod {
     pub(crate) declaration_span: Option<SourceSpan>,
 }
 
+/// Pending declarations of one receiver/name. Only collisions need extra storage.
+pub(crate) struct PendingReceiverMethods {
+    first: PendingReceiverMethod,
+    additional: Vec<PendingReceiverMethod>,
+}
+
+impl From<PendingReceiverMethod> for PendingReceiverMethods {
+    fn from(first: PendingReceiverMethod) -> Self {
+        Self {
+            first,
+            additional: Vec::new(),
+        }
+    }
+}
+
+impl PendingReceiverMethods {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PendingReceiverMethod> {
+        std::iter::once(&self.first).chain(&self.additional)
+    }
+
+    pub(crate) fn insert(&mut self, method: PendingReceiverMethod) {
+        if !self.iter().any(|existing| existing.path == method.path) {
+            self.additional.push(method);
+        }
+    }
+
+    /// Remove only the published declaration. Returns true when no candidate remains.
+    pub(crate) fn remove(&mut self, path: PathId) -> bool {
+        if self.first.path == path {
+            let Some(replacement) = self.additional.pop() else {
+                return true;
+            };
+            self.first = replacement;
+        } else if let Some(index) = self
+            .additional
+            .iter()
+            .position(|method| method.path == path)
+        {
+            self.additional.swap_remove(index);
+        }
+        false
+    }
+}
+
 /// An application in a declaration-time expression, checked once the receiver catalog is ready.
 pub(crate) struct DeferredNominalBounds {
     pub(crate) type_id: TypeId,
     pub(crate) instance_name: Option<StringId>,
     pub(crate) span: Option<SourceSpan>,
+    pub(crate) source_file: Option<PathId>,
 }
 
 #[derive(Default)]
 pub(crate) struct ConstSignaturePreparation {
+    pub(crate) authored_receiver_access: Rc<AuthoredReceiverAccess>,
     pub(crate) signatures: FxHashMap<PathId, ResolvedFunctionSignature>,
     pub(crate) deferred_nominal_bounds: Vec<DeferredNominalBounds>,
-    /// An exact nominal method whose signature still needs a declaration to finish.
-    pub(crate) pending_receivers: FxHashMap<PendingReceiverKey, PendingReceiverMethod>,
+    /// Resolved receiver identities whose contracts still need a declaration to finish.
+    pub(crate) pending_receivers: FxHashMap<PendingReceiverKey, PendingReceiverMethods>,
     /// Local nominal owning-file map published by `register_nominal_identities`, used by early
     /// receiver attachment validation before the final validated catalogue exists.
     pub(crate) nominal_source_by_path: Option<Rc<FxHashMap<PathId, PathId>>>,
@@ -577,10 +624,7 @@ pub struct ScopeShared {
     pub(crate) external_package_registry: Arc<ExternalPackageRegistry>,
     generic_signatures: OnceCell<Rc<GenericCallSignatures>>,
     pub(crate) style_directives: StyleDirectiveRegistry,
-    /// Whether this body is a const function body whose operations must all be const-capable.
-    pub(crate) const_body: bool,
-    /// The authored declaration site a const-body eligibility diagnostic points back to.
-    pub(crate) const_declaration_span: Option<SourceSpan>,
+    const_body: Option<ConstBody>,
 
     // File-local visibility and resolved declarations.
     pub(crate) file_visibility: Option<Arc<FileVisibility>>,
@@ -1300,24 +1344,37 @@ impl ScopeContext {
 //  Constructors
 // --------------------------
 
+#[derive(Clone)]
+pub(in crate::compiler_frontend::ast) enum ConstBody {
+    Authored(Option<SourceSpan>),
+    /// Member access follows the source author, not the module issuing checked links.
+    Retained(Option<Arc<StableModuleOriginIdentity>>),
+}
+
 impl ScopeContext {
     /// Mark this context and every child scope as a const function body.
-    pub(crate) fn with_const_body(mut self, declaration_span: Option<SourceSpan>) -> Self {
+    pub(in crate::compiler_frontend::ast) fn with_const_body(mut self, body: ConstBody) -> Self {
         let shared = Rc::make_mut(&mut self.shared);
-        shared.const_body = true;
+        shared.const_body = Some(body);
         shared.has_const_functions = true;
-        shared.const_declaration_span = declaration_span;
         self
+    }
+
+    pub(in crate::compiler_frontend::ast) fn is_retained_const_body(&self) -> bool {
+        matches!(self.shared.const_body, Some(ConstBody::Retained(_)))
     }
 
     /// Whether expression parsing is currently validating a const function body.
     pub(crate) fn is_const_body(&self) -> bool {
-        self.shared.const_body
+        self.shared.const_body.is_some()
     }
 
     /// The const declaration that owns the currently validated body, when one exists.
     pub(crate) fn const_declaration_span(&self) -> Option<SourceSpan> {
-        self.shared.const_declaration_span
+        match self.shared.const_body {
+            Some(ConstBody::Authored(span)) => span,
+            Some(ConstBody::Retained(_)) | None => None,
+        }
     }
 
     /// Whether this const body may not read `declaration`.
@@ -1427,8 +1484,7 @@ impl ScopeContext {
             external_package_registry,
             generic_signatures: OnceCell::new(),
             style_directives: StyleDirectiveRegistry::built_ins(),
-            const_body: false,
-            const_declaration_span: None,
+            const_body: None,
             file_visibility: None,
             resolved_type_aliases: None,
             generic_declarations_by_path: None,

@@ -178,6 +178,116 @@ test("mixed source gives declarations, parameters and methods distinct authored 
         expected.map(([role, spelling, context]) => namedRange(source, role, spelling, source.indexOf(context))));
 });
 
+test("private fields and facade method selections have exact authored roles", (t) => {
+    const text = [
+        "$export",
+        "Compteur = (_état I32, : Active, Retired)",
+        "$export -- API 🦋",
+        "Compteur.count, -- next selection",
+        "    Compteur.reset",
+        "count {this Compteur -> I32:",
+        "    return this._état",
+        "}",
+        "reset {this ~Compteur:",
+        "    if this is Active |~_état as état| { ~état = 0 }",
+        "    if this is |_état as ancien| { use(ancien) }",
+        "}",
+        "$export",
+        "make_counter { -> Compteur:",
+        "    return Compteur::Active(_état = 4)",
+        "}",
+    ].join("\r\n");
+    const source = Buffer.from(text);
+    const ranges = captureRanges(parserFixture(t, "moth"), text);
+    const roles = new Set([
+        "keyword.directive", "type.definition", "type", "property",
+        "function.method", "function.method.call", "variable.member", "variable.parameter",
+    ]);
+    const expected = [
+        ["keyword.directive", "$export"],
+        ["type.definition", "Compteur"],
+        ["property", "_état"],
+        ["keyword.directive", "$export", "$export -- API"],
+        ["type", "Compteur", "Compteur.count"],
+        ["function.method", "count", ".count"],
+        ["type", "Compteur", "Compteur.reset"],
+        ["function.method", "reset", ".reset"],
+        ["function.method", "count", "count {this"],
+        ["type", "Compteur", "this Compteur"],
+        ["variable.member", "_état", "this._état"],
+        ["function.method", "reset", "reset {this"],
+        ["type", "Compteur", "this ~Compteur"],
+        ["property", "_état", "|~_état"],
+        ["variable.parameter", "état", "as état"],
+        ["property", "_état", "|_état"],
+        ["variable.parameter", "ancien", "as ancien"],
+        ["keyword.directive", "$export", "$export\r\nmake_counter"],
+        ["type", "Compteur", "-> Compteur"],
+        ["type", "Compteur", "Compteur::Active"],
+        ["property", "_état", "Active(_état"],
+    ];
+    assert.deepEqual(ranges.filter(([role]) => roles.has(role)), expected.map(([role, spelling, context]) =>
+        namedRange(source, role, spelling, context && source.indexOf(context))));
+    const selections = source.indexOf("Compteur.count");
+    const countDefinition = source.indexOf("count {this");
+    assert.deepEqual(ranges.filter(([role, start]) =>
+        role === "punctuation.delimiter" && start >= selections && start < countDefinition), [
+        namedRange(source, "punctuation.delimiter", ".", selections),
+        namedRange(source, "punctuation.delimiter", ",", selections),
+        namedRange(source, "punctuation.delimiter", ".", source.indexOf("Compteur.reset")),
+    ]);
+});
+
+test("facade method selections require bare export and complete pairs", (t) => {
+    const fixture = parserFixture(t, "moth");
+    for (const text of [
+        "Counter.count",
+        "$export @public\nCounter.count",
+        "$fast_math $export\nCounter.count",
+        "$export\n\nCounter.count",
+        "$export\nCounter.count,",
+        "$export\nCounter.count\n, Counter.reset",
+        "$export\nCounter.count, Counter\n.reset",
+        "$export\nCounter.count, Counter.\nreset",
+        "$export\nCounter.count, Counter.return",
+        "$export\nreturn.count",
+        "$export\nCounter.count, Counter.reset()",
+        "$export\nCounter.count as total",
+        "$export\nCounter.*",
+    ]) {
+        fixture.write(Buffer.from(text));
+        const parsed = fixture.run("parse", "--quiet", fixture.sourcePath);
+        assert.equal(parsed.status, 1, `${JSON.stringify(text)}\n${parsed.stdout}${parsed.stderr}`);
+    }
+    for (const invalid of ["return🦋.count", "Counter.return🦋"]) {
+        const ranges = captureRanges(fixture, `$export\n${invalid}`, 1);
+        assert.deepEqual(ranges.filter(([role]) => role === "function.method"), []);
+    }
+    const send = captureRanges(fixture, "$export\nCounter.count - 1 >> channel");
+    assert.deepEqual(send.filter(([role]) => role === "function.method"), []);
+    const valid = "$export\nCounter.returned, returné.count";
+    const ranges = captureRanges(fixture, valid);
+    const source = Buffer.from(valid);
+    assert.deepEqual(ranges.filter(([role]) => role === "function.method"), [
+        namedRange(source, "function.method", "returned"),
+        namedRange(source, "function.method", "count"),
+    ]);
+});
+
+test("common-only private captures retain field and binding roles in case and template heads", (t) => {
+    for (const [language, text] of [
+        ["moth", "if item {\n    case |~_count as current|: ~current = 0\n}"],
+        ["mtf", "[if item is |_count as current|:[current]]"],
+    ]) {
+        const ranges = captureRanges(parserFixture(t, language), text);
+        const source = Buffer.from(text);
+        assert.deepEqual(ranges.filter(([role]) => role === "property" || role === "variable.parameter"), [
+            namedRange(source, "property", "_count"),
+            namedRange(source, "variable.parameter", "current"),
+        ]);
+    }
+});
+
 test("generic captures distinguish exact family limits from unresolved names and ordinary bindings", (t) => {
     const text = `étape = 1
 Element = {}

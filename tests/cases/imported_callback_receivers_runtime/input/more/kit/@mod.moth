@@ -48,3 +48,6 @@ show {this Kid, style {must NOT_FAIL, title String -> String} -> String:
 rename {this ~Kid, choose {must NOT_FAIL, title String -> String}:
     ~this.title = choose(this.title)
 }
+
+$export
+Kid.show, Kid.rename

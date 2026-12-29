@@ -1,0 +1,17 @@
+$export
+DispatchRoute = (
+    service String,
+    enabled Bool,
+)
+
+allows_dispatch #{
+    this DispatchRoute -> Bool
+:
+    if this.enabled {
+        return this.service is "express"
+    }
+    return false
+}
+
+$export
+DispatchRoute.allows_dispatch

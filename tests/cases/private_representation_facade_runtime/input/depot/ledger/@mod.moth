@@ -1,0 +1,5 @@
+$export
+@model Stock, open_stock
+
+$export
+Stock.units, Stock.pending_units, Stock.stage, Stock.revise, Stock.commit

@@ -797,8 +797,8 @@ fn collect_reexport_bindings(
         path_fork,
     };
 
-    // Source declarations must belong to the active module. Provider selections retain their
-    // donor origins for closure to import; external targets use the binding export lane.
+    // Project prepared source locally, including flattened child re-exports. Provider
+    // selections and external bindings still use their respective interface authorities.
     if let Some(entries) = module_symbols
         .module_root_public_exports
         .get(active_root_source)
@@ -905,7 +905,7 @@ fn collect_one_reexport_binding<'a>(
         return Ok(());
     }
 
-    // Same-module re-exports join the retained local declaration header.
+    // Source re-exports join the retained declaration header.
     let Some(header) = context.header_by_path.get(target_path) else {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
@@ -916,20 +916,21 @@ fn collect_one_reexport_binding<'a>(
         ));
     };
 
-    let target_belongs_to_active_module = context
+    let Some(owner) = context
         .module_symbols
         .canonical_source_by_symbol_path
         .get(target_path)
         .and_then(|source| context.module_symbols.file_module_membership.get(source))
-        .is_some_and(|module_root| module_root == context.active_module_root);
-    if !target_belongs_to_active_module {
+    else {
+        return Ok(());
+    };
+    // A reached child has no separate draft in a flattened compilation. Its
+    // declaration is prepared here, but the child still owns its stable origin.
+    let reached =
+        owner != context.active_module_root && context.source_module_origins.is_synthetic();
+    if owner != context.active_module_root && !reached {
         return Ok(());
     }
-
-    // Only include declarations whose graph-derived owner is the active module. `FileRole::Normal`
-    // is not sufficient here because the retained header set also contains ordinary private files
-    // from imported provider modules. Provider declarations remain references to provider
-    // interfaces; they must never become consumer-owned direct bindings.
     let file_id = header.tokens.source();
     let Some(target_origin) = context.source_module_origins.origin_for(file_id)? else {
         return Ok(());
@@ -937,7 +938,7 @@ fn collect_one_reexport_binding<'a>(
     // Helper declarations keep their role-neutral defining origin. Root-private declarations
     // stay qualified to the active root, so a paired root cannot re-export the other surface's
     // private declaration merely because both share package and logical path.
-    if !target_origin.is_same_structural_module(context.module_origin) {
+    if !reached && !target_origin.is_same_structural_module(context.module_origin) {
         return Ok(());
     }
     let Some(name) = context

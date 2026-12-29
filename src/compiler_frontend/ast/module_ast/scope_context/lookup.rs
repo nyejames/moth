@@ -12,6 +12,7 @@
 use super::*;
 use crate::compiler_frontend::ast::generic_functions::GenericFunctionTemplate;
 use crate::compiler_frontend::ast::statements::functions::CallbackContract;
+use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::{
     choices_control_flow, generics_traits_api, names_declarations,
 };
@@ -22,12 +23,16 @@ use crate::compiler_frontend::compiler_messages::{
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::display::STRING_TYPE_SPELLING;
+use crate::compiler_frontend::datatypes::environment::{PrivateFieldOwner, TypeEnvironment};
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
 use crate::compiler_frontend::execution_constraints::misplaced_constraint_name;
-use crate::compiler_frontend::headers::binding_environment::SourceFunctionTarget;
+use crate::compiler_frontend::headers::binding_environment::{
+    NamespaceTypeMember, SourceFunctionTarget,
+};
 use crate::compiler_frontend::semantic_identity::GeneratedDeclarationIdentity;
 use crate::compiler_frontend::symbols::identifier_policy::compiler_owned_name_collision;
 use std::borrow::Cow;
+use std::cell::Ref;
 use std::sync::Arc;
 
 /// A local or source-visible declaration, including a pending numeric binding.
@@ -554,117 +559,175 @@ impl ScopeContext {
             && !lookups.module_symbols.module_file_paths.is_empty()
     }
 
-    /// Resolves the receiver method for `value.method_name(...)` on a value of `receiver`.
-    ///
-    /// WHAT: a file-visible binding of `method_name` wins when it names a method on this
-    /// receiver; otherwise the receiver's value-carried method is used.
-    /// WHY: a value carries its nominal's usable methods, so a file need not name the nominal
-    /// (for example a value returned from an imported function). Name-only lookup stays in
-    /// `lookup_visible_receiver_method_by_name`.
+    /// Only source projections use this check. Layout, copying and comparison keep all fields.
+    pub(crate) fn can_access_field(&self, types: &TypeEnvironment, field: PathId) -> bool {
+        match types.private_field_owner(field) {
+            None => true,
+            Some(PrivateFieldOwner::Source(owner)) => {
+                let Some(source) = self.source_file_scope else {
+                    return false;
+                };
+                source == owner
+                    || self
+                        .receiver_methods
+                        .authored_access
+                        .sources_share_owner(source, owner)
+                    || self
+                        .early_const_function_signatures
+                        .as_ref()
+                        .is_some_and(|early| {
+                            early
+                                .borrow()
+                                .authored_receiver_access
+                                .sources_share_owner(source, owner)
+                        })
+            }
+            Some(PrivateFieldOwner::Projected(owner)) => {
+                // Retained const and generated bodies use the provider's author domain.
+                // Never substitute the requester's executable origin for ordinary source.
+                let author = if let Some(ConstBody::Retained(author)) = &self.shared.const_body {
+                    let Some(author) = author.as_deref() else {
+                        return false;
+                    };
+                    author
+                } else if let Some(LiteralDomain::Generated(identity)) = self
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| services.literal_domain.as_ref())
+                {
+                    identity.declaration().module_origin()
+                } else {
+                    return false;
+                };
+                let module = match types.canonical_identity_for_type_id(owner) {
+                    Some(CanonicalTypeIdentity::SourceNominal(origin)) => origin.module_origin(),
+                    Some(CanonicalTypeIdentity::ModulePrivateNominal(origin)) => {
+                        origin.module_origin()
+                    }
+                    _ => return false,
+                };
+                author.is_same_structural_module(module)
+            }
+        }
+    }
+
+    /// Select a value-carried method in the author's scope, regardless of which name, if any,
+    /// the file has for the receiver type.
     pub(crate) fn lookup_receiver_method(
         &self,
         receiver: &ReceiverKey,
         method_name: StringId,
     ) -> Option<&ReceiverMethodEntry> {
-        // Production contexts use the header-built file visibility to determine
-        // which receiver methods are visible.
-        if let Some(file_visibility) = &self.file_visibility {
-            if let Some(paths) = file_visibility.visible_receiver_methods.get(&method_name) {
-                for visible_method in paths {
-                    // A visible entry can lack its catalogue row; see
-                    // `validate_visible_receiver_methods` for why. The miss says nothing about
-                    // this receiver, so keep searching instead of hiding a later entry or the
-                    // value-carried fallback.
-                    let Some(entry) = self
-                        .receiver_methods
-                        .by_function_path
-                        .get(visible_method.target.local_path())
-                    else {
-                        continue;
-                    };
-                    if &entry.receiver == receiver {
-                        return Some(entry);
-                    }
-                }
-            }
-            return self.receiver_methods.value_carried(receiver, method_name);
-        }
-
-        // Unit-test contexts can omit file visibility. Production calls always use
-        // header-built visibility, so the fallback keeps tests deterministic without
-        // reintroducing a separate receiver-method export flag.
-        let entries = self
-            .receiver_methods
-            .by_receiver_and_name
-            .get(&(receiver.to_owned(), method_name))?;
-
-        let current_source_file = self.source_file_scope.as_ref()?;
-        entries
-            .iter()
-            .find(|entry| &entry.source_file == current_source_file)
-            .or_else(|| entries.first())
+        self.receiver_methods.value_carried_from(
+            receiver,
+            method_name,
+            Some(self.source_file_scope?),
+        )
     }
 
-    /// The exact receiver method identity whose signature is still pending.
-    /// The ordinary lookup runs first. Pending method identities never become callable rows.
-    pub(crate) fn pending_receiver_method(
+    /// Diagnose only an exact failed lookup. Reached roots can still be scheduling the
+    /// signature, whereas a provider has already discarded its private callable contracts.
+    pub(crate) fn unselected_method_site(
+        &self,
+        receiver_path: PathId,
+        name: StringId,
+    ) -> Option<(SourceSpan, Option<FrozenIdentityHandle>)> {
+        let early = self
+            .early_const_function_signatures
+            .as_ref()
+            .map(|early| early.borrow());
+        let access = early
+            .as_ref()
+            .map_or(&self.receiver_methods.authored_access, |early| {
+                &early.authored_receiver_access
+            });
+        if let Some((span, owner)) = access.imported_unselected_sites.get(&(receiver_path, name)) {
+            return Some((*span, Some(owner.clone())));
+        }
+        let key = ReceiverKey::Custom(receiver_path);
+        let hidden =
+            |owner| !access.allows_source_method(self.source_file_scope, owner, &key, name);
+        if let Some(method) = self.receiver_methods.value_carried(&key, name)
+            && hidden(method.source_file)
+        {
+            return Some((method.declaration_span?, None));
+        }
+        early
+            .as_ref()?
+            .pending_receivers
+            .get(&(key.clone(), name))?
+            .iter()
+            .filter(|method| hidden(method.source_file))
+            .filter_map(|method| method.declaration_span)
+            .min()
+            .map(|span| (span, None))
+    }
+
+    /// A pending signature is a candidate, not a callable row. Selection considers these
+    /// declarations together with ready signatures before choosing any wait.
+    pub(crate) fn pending_receiver_methods(
         &self,
         receiver: &ReceiverKey,
         method_name: StringId,
-    ) -> Option<PendingReceiverMethod> {
+    ) -> Option<Ref<'_, PendingReceiverMethods>> {
         let preparation = self.early_const_function_signatures.as_ref()?.borrow();
-        let pending = preparation
-            .pending_receivers
-            .get(&(receiver.clone(), method_name))
-            .copied()?;
-        // Valid same-file pending methods travel with the receiver value across files.
-        let same_file_owner = matches!(receiver, ReceiverKey::Custom(path)
-            if preparation
-                .nominal_source_by_path
-                .as_deref()
-                .and_then(|sources| sources.get(path))
-                == Some(&pending.source_file));
-        if same_file_owner || self.source_file_scope.as_ref() == Some(&pending.source_file) {
-            return Some(pending);
-        }
-        let visible = self
-            .file_visibility
-            .as_ref()
-            .and_then(|visibility| visibility.visible_receiver_methods.get(&method_name))
-            .is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| entry.target.local_path() == &pending.path)
-            });
-        visible.then_some(pending)
+        Ref::filter_map(preparation, |preparation| {
+            preparation
+                .pending_receivers
+                .get(&(receiver.clone(), method_name))
+        })
+        .ok()
     }
 
+    /// Diagnose call syntax after an ordinary function lookup fails. A method on a foreign
+    /// nominal is relevant only if the file actually binds that receiver, not merely because
+    /// another file or a factory result caused the method contract to be projected.
     pub(crate) fn lookup_visible_receiver_method_by_name(
         &self,
         method_name: StringId,
     ) -> Option<&ReceiverMethodEntry> {
-        if let Some(file_visibility) = &self.file_visibility {
-            let paths = file_visibility.visible_receiver_methods.get(&method_name)?;
-            for visible_method in paths {
-                if let Some(entry) = self
+        let source = self.source_file_scope?;
+        let methods = self.receiver_methods.by_method_name.get(&method_name)?;
+        methods.iter().find(|method| {
+            if !method.value_carried
+                || !self
                     .receiver_methods
-                    .by_function_path
-                    .get(visible_method.target.local_path())
-                {
-                    return Some(entry);
-                }
+                    .allows_method_from(method, method_name, Some(source))
+            {
+                return false;
             }
-            return None;
-        }
 
-        // Unit-test contexts can omit file visibility.
-        let current_source_file = self.source_file_scope.as_ref()?;
-        let entries = self.receiver_methods.by_method_name.get(&method_name)?;
+            let binding_path = if method.imported_origin.is_some() {
+                // Imported catalogue rows are projected at the child of the binding path.
+                method.source_file
+            } else if self
+                .receiver_methods
+                .authored_access
+                .shares_method_scope(source, method.source_file)
+            {
+                return true;
+            } else if let ReceiverKey::Custom(path) = method.receiver {
+                // A reached facade in a standalone compilation keeps authored paths.
+                path
+            } else {
+                return false;
+            };
 
-        entries
-            .iter()
-            .find(|entry| &entry.source_file == current_source_file)
-            .or_else(|| entries.first())
+            self.file_visibility.as_ref().is_some_and(|visibility| {
+                visibility
+                    .visible_source_names
+                    .values()
+                    .any(|target| *target.local_path() == binding_path)
+                    || visibility.visible_namespace_records.values().any(|record| {
+                        // Source-provider namespaces are shallow. Recursive binding-package
+                        // namespaces cannot contain source declarations.
+                        record.type_members.values().any(|member| {
+                            matches!(member, NamespaceTypeMember::SourceDeclaration(target)
+                                if *target.local_path() == binding_path)
+                        })
+                    })
+            })
+        })
     }
 
     /// Look up a visible external function by its source-level name.

@@ -23,3 +23,6 @@ Other = (
 stop {this Other  -> !:
     assert(false, "other stops")
 }
+
+$export
+Other.stop

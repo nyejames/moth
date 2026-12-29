@@ -22,3 +22,6 @@ $export
 measure_box {item Item -> I32:
     return item.measure()
 }
+
+$export
+Box.measure

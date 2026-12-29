@@ -1,0 +1,19 @@
+@model Counter
+
+count {
+    this Counter -> I32
+:
+    return copy this._state.value
+}
+
+reset {
+    this ~Counter
+:
+    ~this.set_count(0)
+}
+
+snapshot_count #{
+    this Counter -> I32
+:
+    return this._state.value
+}

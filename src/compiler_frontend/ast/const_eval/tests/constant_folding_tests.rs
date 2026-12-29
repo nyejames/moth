@@ -407,6 +407,7 @@ impl FoldFixture {
             &mut self.strings,
             &self.types,
             &self.path_fork,
+            &|field| !self.types.is_private_field(field),
             self.fast_math_active,
         )
         .unwrap_or_else(|_| panic!("test operator sequence should resolve"));

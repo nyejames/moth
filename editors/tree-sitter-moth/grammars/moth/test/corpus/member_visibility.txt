@@ -1,0 +1,89 @@
+==================
+Private fields and facade method selection lists
+==================
+$export
+Counter = (
+    _count I32,
+:
+    Active,
+    Retired,
+)
+
+$export
+-- Publish the operations without exposing the storage.
+Counter.count, Counter.reset
+
+count {
+    this Counter -> I32
+:
+    return this._count
+}
+
+reset {
+    this ~Counter
+:
+    if this is Active |~_count as current| {
+        ~current = 0
+    }
+}
+
+$export
+make_counter {
+    -> Counter
+:
+    return Counter::Active(_count = 4)
+}
+---
+
+(source_file
+  (annotated_declaration
+    (export_directive)
+    target: (custom_type_declaration
+      name: (identifier)
+      definition: (type_body
+        fields: (field_list
+          (field_declaration name: (identifier) type: (type_name (builtin_type))))
+        variants: (variant_list
+          (choice_variant name: (identifier))
+          (choice_variant name: (identifier))))))
+  (annotated_declaration
+    (export_directive)
+    (comment)
+    target: (receiver_method_selection_list
+      (receiver_method_selection receiver: (identifier) method: (identifier))
+      (receiver_method_selection receiver: (identifier) method: (identifier))))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (receiver_parameter type: (type_name (identifier)))
+      returns: (return_contract success: (type_name (builtin_type))))
+    body: (return_statement
+      value: (member receiver: (identifier) name: (identifier))))
+  (function_definition
+    name: (identifier)
+    signature: (callable_head
+      (receiver_parameter type: (type_name (identifier))))
+    body: (if_statement
+      header: (if_header
+        condition: (choice_condition
+          value: (identifier)
+          pattern: (variant_pattern
+            variant: (identifier)
+            payload: (pattern_payload
+              (payload_capture field: (identifier) name: (identifier))))))
+      body: (statement_block
+        (assignment
+          target: (exclusive_access operand: (identifier))
+          value: (number)))))
+  (annotated_declaration
+    (export_directive)
+    target: (function_definition
+      name: (identifier)
+      signature: (callable_head
+        returns: (return_contract success: (type_name (identifier))))
+      body: (return_statement
+        value: (choice_expression
+          type: (identifier)
+          variant: (identifier)
+          arguments: (arguments
+            (named_argument name: (identifier) operator: (field_separator) value: (number))))))))

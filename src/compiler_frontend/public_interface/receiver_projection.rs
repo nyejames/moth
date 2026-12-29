@@ -84,6 +84,7 @@ pub(super) struct CallableSeedLookup<'a> {
     pub(super) strings: &'a StringTable,
     pub(super) paths: &'a PathInternerFork,
     pub(super) types: &'a TypeEnvironment,
+    pub(super) public_nominals: &'a FxHashMap<PathId, OriginTypeId>,
 }
 
 /// Build the one transient callable seed table at the post-AST/pre-HIR public-projection
@@ -95,7 +96,7 @@ pub(super) struct CallableSeedLookup<'a> {
 ///       Free-function seeds are built by matching function export bindings to roots for the
 ///       exact declaration path and generic-parameter classification. Receiver-method seeds are
 ///       built from `root_table.receiver_methods`, resolving each receiver path to its stable
-///       [`OriginTypeId`] through the exact local declaration origin index. Each receiver-method seed
+///       [`OriginTypeId`] through the active or reached declaration index. Each receiver-method seed
 ///       carries a narrow `method_index` into the root table so the signature is projected
 ///       exactly once by the receiver projection owner.
 /// WHY: one callable identity authority is consumed by direct projection,
@@ -119,6 +120,7 @@ pub(super) fn build_callable_seed_table(
         strings: string_table,
         paths: path_fork,
         types: type_environment,
+        public_nominals,
     } = lookup;
     let mut seeds = Vec::new();
 
@@ -128,11 +130,7 @@ pub(super) fn build_callable_seed_table(
         let OriginDeclarationId::Function(function_origin) = binding.origin() else {
             continue;
         };
-        if !function_origin
-            .module_origin()
-            .is_same_structural_module(binding.exporting_module())
-            || !seen_origins.insert(function_origin)
-        {
+        if !root_index.projects_binding(binding) || !seen_origins.insert(function_origin) {
             continue;
         }
         let root = root_index.for_binding(binding)?;
@@ -177,13 +175,17 @@ pub(super) fn build_callable_seed_table(
                 }
             };
 
-            let Some(OriginDeclarationId::Type(receiver_origin)) = local_origins.get(receiver_path)
-            else {
-                return Err(InfrastructureFailure::internal(
+            let receiver_origin = match local_origins.get(receiver_path) {
+                Some(OriginDeclarationId::Type(origin)) => Some(origin),
+                None => public_nominals.get(receiver_path),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
-                    format!("public receiver method has no local type origin at {receiver_path:?}"),
-                ));
-            };
+                    format!("public receiver method has no type origin at {receiver_path:?}"),
+                )
+            })?;
             let _receiver_definition = type_environment
                 .nominal_id_for_path(receiver_path)
                 .and_then(|id| type_environment.custom_type_definition(id))

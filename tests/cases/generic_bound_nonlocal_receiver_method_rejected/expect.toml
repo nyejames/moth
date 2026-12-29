@@ -3,7 +3,7 @@ mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0041"]
 message_contains = [
-    "Source-authored receiver methods must be declared in the same file",
+    "A root can attach methods only to types declared in that root",
 ]
 
 [[backends.html.diagnostic_assertions]]

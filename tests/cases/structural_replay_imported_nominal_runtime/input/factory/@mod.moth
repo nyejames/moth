@@ -13,3 +13,6 @@ $export
 make_inspection {-> Inspection of Meter:
     return Inspection(Meter(31))
 }
+
+$export
+Meter.read

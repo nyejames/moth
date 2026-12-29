@@ -1,0 +1,27 @@
+@depot open_stock
+
+stock ~= open_stock(12)
+untouched = open_stock(12)
+original = copy stock
+initially_equal = stock is original
+
+view = stock
+before = view.units()
+writer ~= stock
+~writer.stage(9)
+queued = writer.pending_units()
+pending_equal = writer is original
+staged_copy = copy writer
+~writer.revise(11)
+revised_equal = writer is staged_copy
+~writer.commit()
+
+after = stock.units()
+final_equal = stock is original
+defaults_equal = untouched is original
+
+$runtime
+[:stock=[before]/[after] defaults=[untouched.units()]/[original.units()] pending=[queued]/[stock.pending_units()]/[staged_copy.pending_units()]]
+
+$runtime
+[:equal=[initially_equal]/[pending_equal]/[revised_equal]/[final_equal]/[defaults_equal]]

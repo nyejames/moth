@@ -9,3 +9,6 @@ make_label {value String -> Label:
 render {this Label, heading String -> String:
     return [:[heading]:[this.text]]
 }
+
+$export
+Label.render

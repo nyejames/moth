@@ -1,0 +1,31 @@
+@operations
+
+State = (value I32)
+
+Counter = (
+    label String,
+    _state State = State(4),
+)
+
+make_counter {
+    label String -> Counter
+:
+    return Counter(label)
+}
+
+set_count {
+    this ~Counter, next I32
+:
+    ~this._state = State(next)
+}
+
+-- The Wasm consumer folds this snapshot before crossing the runtime boundary.
+snapshot_counter #{
+    label String, cleared Bool = false -> Counter
+:
+    snapshot ~= Counter(label)
+    if cleared {
+        ~snapshot._state = State(0)
+    }
+    return snapshot
+}

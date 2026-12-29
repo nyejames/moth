@@ -1,0 +1,13 @@
+@badges make_badge as issue, stamp_badge
+
+staff ~= issue("staff")
+locker_number I32 = 41
+locker ~= issue(locker_number)
+initial_staff = staff.serial()
+initial_locker = locker.serial()
+
+stamp_badge(badge = ~staff)
+stamp_badge(code = 19, badge = ~locker)
+
+$runtime
+[:badges=[staff.label]:[initial_staff]/[staff.serial()],[locker.label]:[initial_locker]/[locker.serial()]]

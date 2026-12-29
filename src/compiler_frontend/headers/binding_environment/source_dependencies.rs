@@ -1,10 +1,7 @@
-//! Source dependency registration and source receiver method binding.
+//! Registration of dependency clauses that bind source declarations.
 //!
-//! WHAT: registers dependency clauses that bind source file declarations (same-module, cross-module,
-//! source-backed package) and binds receiver methods with a dependency-bound nominal receiver type.
-//! WHY: source dependencies follow public-export visibility rules that differ from external package dependencies,
-//! so they deserve their own focused registration path.
-//! MUST NOT: register external package symbols or build namespace records.
+//! Source dependencies follow public-export rules distinct from external packages.
+//! Receiver methods are excluded from ordinary bindings before registration.
 
 use super::{
     BindingEnvironmentBuilder, BindingEnvironmentError, FileVisibility, SourceDeclarationTarget,
@@ -39,59 +36,6 @@ pub(super) struct SourceDependencyInput<'a> {
 }
 
 impl<'a> BindingEnvironmentBuilder<'a> {
-    /// Bind receiver methods for a nominal type from the file where it is declared.
-    ///
-    /// WHAT: when a struct or choice type is dependency-bound, all receiver methods declared in the same
-    ///       file whose receiver matches that type become visible through the receiver catalog.
-    /// WHY: receiver methods travel with their receiver type on the same dependency surface.
-    pub(super) fn bind_receiver_methods_for_type(
-        &self,
-        file_visibility: &mut FileVisibility,
-        nominal_type_path: &PathId,
-        target_file: &PathId,
-        access: &SourceDependencyAccess,
-    ) {
-        let Some(receiver_type_name) = self.path_fork.component(*nominal_type_path) else {
-            return;
-        };
-
-        // Walk receiver_method_paths directly and match by canonical source file.
-        // WHY: header parsing records only the parsed receiver name, not semantic
-        // receiver identity. Keeping the small scan here avoids a premature
-        // header-level index while preserving the same-file nominal rule at the
-        // dependency-preparation boundary.
-        for path in &self.module_symbols.receiver_method_paths {
-            if self.module_symbols.receiver_method_receiver_names.get(path)
-                != Some(&receiver_type_name)
-            {
-                continue;
-            }
-
-            if self
-                .module_symbols
-                .canonical_source_by_symbol_path
-                .get(path)
-                .is_some_and(|source_file| source_file == target_file)
-                && let Some(name) = self.path_fork.component(*path)
-            {
-                let is_visible =
-                    self.receiver_type_visible_for_method_surface(nominal_type_path, access);
-
-                if is_visible {
-                    Self::add_visible_receiver_method(
-                        file_visibility,
-                        name,
-                        path,
-                        self.module_symbols
-                            .declaration_spans_by_symbol_path
-                            .get(path)
-                            .copied(),
-                    );
-                }
-            }
-        }
-    }
-
     /// Whether the consumer and the target of a dependency are in the same module or source-backed package.
     ///
     /// WHAT: same-module and same-package dependencies see all authored declarations by default;
@@ -112,30 +56,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         };
 
         self.source_files_share_dependency_boundary(consumer_file, target_file)
-    }
-
-    /// Whether receiver methods can travel with a source type bound through this access path.
-    ///
-    /// WHAT: methods travel with the receiver type, not with an independent method export.
-    /// Internal dependencies and direct source exports have already proven the type is visible. Public
-    /// dependencies through public surfaces must expose the receiver type through that public surface.
-    pub(super) fn receiver_type_visible_for_method_surface(
-        &self,
-        nominal_type_path: &PathId,
-        access: &SourceDependencyAccess,
-    ) -> bool {
-        match access {
-            SourceDependencyAccess::Internal | SourceDependencyAccess::DirectSourceExport => true,
-            SourceDependencyAccess::PublicExport { exported_entries } => {
-                exported_entries.iter().any(|entry| {
-                    entry.route.is_none()
-                        && entry
-                            .target
-                            .source_path()
-                            .is_some_and(|path| path == nominal_type_path)
-                })
-            }
-        }
     }
 
     pub(super) fn register_source_dependency(
@@ -221,17 +141,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             file_visibility
                 .visible_source_names
                 .insert(local_name, SourceDeclarationTarget::Local(*symbol_path));
-        }
-
-        // Binding a nominal receiver type also binds visible receiver methods
-        // for that type from the same declaration surface.
-        if self.module_symbols.nominal_type_paths.contains(symbol_path)
-            && let Some(target_file) = self
-                .module_symbols
-                .canonical_source_by_symbol_path
-                .get(symbol_path)
-        {
-            self.bind_receiver_methods_for_type(file_visibility, symbol_path, target_file, &access);
         }
 
         Ok(())

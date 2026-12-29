@@ -12,8 +12,8 @@ use crate::compiler_frontend::declaration_syntax::signature_members::PendingSign
 use crate::compiler_frontend::headers::reusable_generics::PreparedReusableGenerics;
 use crate::compiler_frontend::headers::types::{
     DependencySelection, FileFrontendPrepareError, FileFrontendPrepareOutput, FileRole, Header,
-    HeaderKind, PreparedFilePathSyntax, RetainedDependencyClause, RetainedDocument,
-    SourceTokenOwner, TopLevelConstFragment,
+    HeaderKind, PreparedFilePathSyntax, ReceiverMethodSelection, RetainedDependencyClause,
+    RetainedDocument, SourceTokenOwner, TopLevelConstFragment,
 };
 use crate::compiler_frontend::paths::path_syntax::PathSyntaxTable;
 use crate::compiler_frontend::source::SourceSpan;
@@ -60,6 +60,7 @@ pub(super) struct HeaderFileParseState {
     pub(super) reusable_generic_syntax: PreparedReusableGenerics,
     pub(super) file_dependency_clauses: Vec<RetainedDependencyClause>,
     pub(super) dependency_selections: Vec<DependencySelection>,
+    pub(super) receiver_method_selections: Vec<ReceiverMethodSelection>,
     /// Ordinal of the next authored dependency clause in this file.
     ///
     /// WHAT: one `DependencyShellId` per authored clause regardless of selected leaf count;
@@ -89,6 +90,7 @@ impl HeaderFileParseState {
             reusable_generic_syntax: PreparedReusableGenerics::default(),
             file_dependency_clauses: Vec::new(),
             dependency_selections: Vec::new(),
+            receiver_method_selections: Vec::new(),
             dependency_clause_count: 0,
             top_level_const_fragments: Vec::new(),
             runtime_fragment_count: 0,
@@ -218,6 +220,7 @@ impl HeaderFileParseState {
             structural_file_references: Default::default(),
             qualified_references: Default::default(),
             dependency_selections: self.dependency_selections,
+            receiver_method_selections: self.receiver_method_selections,
             headers: self.headers,
             top_level_const_fragments: self.top_level_const_fragments,
             documents: self.documents,
@@ -287,6 +290,7 @@ impl HeaderFileParseState {
             structural_file_references: Default::default(),
             qualified_references: Default::default(),
             dependency_selections: self.dependency_selections,
+            receiver_method_selections: self.receiver_method_selections,
             headers: self.headers,
             top_level_const_fragments: self.top_level_const_fragments,
             documents: self.documents,

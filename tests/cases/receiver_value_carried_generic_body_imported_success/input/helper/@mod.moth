@@ -11,3 +11,6 @@ make_square {  -> Square:
 edge {this Square  -> I32:
     return this.side
 }
+
+$export
+Square.edge

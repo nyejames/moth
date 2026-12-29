@@ -6,3 +6,6 @@ Shape = (
 measure {this Shape  -> String:
     return [:shape:[this.label]]
 }
+
+$export
+Shape.measure

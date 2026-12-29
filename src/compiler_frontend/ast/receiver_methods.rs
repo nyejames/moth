@@ -1,12 +1,10 @@
-//! Shared receiver-method diagnostics and formatting helpers.
+//! Receiver-method catalogue, authored access, and shared diagnostics.
 //!
-//! WHAT: centralizes receiver-method catalog construction, validation, and error construction.
-//! WHY: parser entrypoints report the same receiver-method misuse errors, so one helper keeps
-//! diagnostics deterministic and avoids drift in wording/metadata.
+//! Pending and completed methods share the same access rules. The complete catalogue also
+//! records private methods for declaration checks and replay of exact authored calls.
 //!
-//! INVARIANT: every source-authored receiver method must belong to the same file as its
-//! user-defined struct or choice declaration. Builtin, imported, and external receiver types use
-//! free functions or builder-owned external metadata instead of source-authored receiver methods.
+//! Source-authored methods belong to the nominal's authored module, or to its own root-local
+//! file. Builtin and external receivers use compiler-owned operations or free functions.
 
 use crate::compiler_frontend::ast::ast_nodes::{ChoiceVariant, Declaration};
 use crate::compiler_frontend::ast::generic_bounds::NominalDemand;
@@ -17,7 +15,9 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::invalid_receiver_call;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::invalid_receiver_declaration;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
+    duplicate_receiver_method, invalid_receiver_declaration,
+};
 use crate::compiler_frontend::compiler_messages::{
     InvalidReceiverCallReason, InvalidReceiverDeclarationReason,
 };
@@ -26,7 +26,8 @@ use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::GenericParameterListId;
 use crate::compiler_frontend::datatypes::ids::TypeId;
-use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
+use crate::compiler_frontend::headers::module_symbols::{ModuleSymbols, share_authored_module};
+use crate::compiler_frontend::headers::parse_file_headers::{FileRole, Header, HeaderKind};
 use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -35,6 +36,7 @@ use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::{TraitId, TraitRequirementId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 pub(crate) enum ReceiverMethodCatalogError {
     Diagnostic(DiagnosticDraft),
@@ -69,12 +71,10 @@ pub(crate) struct ReceiverMethodEntry {
     /// Whether a value of `receiver` carries this method into the owning module.
     ///
     /// WHAT: true for the module's own receiver methods, for public methods projected from imported
-    /// nominals, and for methods a materialised body captured, by name or through a value; every
-    /// captured method was value-carried where the body was declared. False for
-    /// provider-internal methods installed only so materialised generic bodies can dispatch them by
-    /// function path.
+    /// nominals, and for methods that a materialised body could reach by value in its original
+    /// authored scope. False for a method installed only for exact dispatch by function path.
     /// WHY: value-carried lookup must not expose a provider-private method just because a
-    /// materialised body calls it. Name-keyed lookup still uses file visibility.
+    /// materialised body calls it. Path-only rows are also excluded from bare-call diagnostics.
     pub(crate) value_carried: bool,
     pub(crate) signature: FunctionSignature,
 }
@@ -101,10 +101,165 @@ pub(crate) enum ConversionProbeResolution {
 }
 
 type ConversionProbe = (TypeId, TraitId, ConversionProbeResolution);
+type CheckedConversion = (TypeId, Option<GenericParameterListId>, Option<PathId>);
+
+#[derive(Clone, Copy, Default)]
+struct AuthoredReceiverScope {
+    package: Option<PathId>,
+    module: Option<PathId>,
+    root_local: bool,
+}
+
+impl AuthoredReceiverScope {
+    fn shares_owner(self, other: Self) -> bool {
+        share_authored_module(self.package, self.module, other.package, other.module)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AuthoredReceiverSelection {
+    pub(super) facade: PathId,
+    pub(super) span: SourceSpan,
+}
+
+/// Source access is independent of the executable origin: a standalone executable can
+/// contain foreign facade declarations. The same selected receiver/name keys authorize
+/// pending and ready contracts; completion checks the actual catalogue before projection.
+#[derive(Default)]
+pub(crate) struct AuthoredReceiverAccess {
+    sources: FxHashMap<PathId, AuthoredReceiverScope>,
+    pub(super) selections: FxHashMap<(PathId, StringId), Vec<AuthoredReceiverSelection>>,
+    /// Only queried after member lookup failed. These names never enter the catalogue.
+    pub(super) imported_unselected_sites:
+        FxHashMap<(PathId, StringId), (SourceSpan, FrozenIdentityHandle)>,
+    pub(super) flattened: bool,
+}
+
+impl AuthoredReceiverAccess {
+    pub(super) fn from_symbols(symbols: &ModuleSymbols) -> Self {
+        // Private storage needs the same author scopes even in modules without methods.
+        // Owned bodies in an ordinary compilation already share one boundary; still retain
+        // authored root-local targets. A helper selected to run a synthetic entry remains shared,
+        // and reached facades have the same author access as when active.
+        let sources = symbols
+            .file_roles_by_source
+            .iter()
+            .map(|(&source, role)| {
+                (
+                    source,
+                    AuthoredReceiverScope {
+                        package: symbols
+                            .file_package_membership
+                            .get(&source)
+                            .and_then(|prefix| symbols.source_package_root_files.get(prefix))
+                            .copied(),
+                        module: symbols.file_module_membership.get(&source).copied(),
+                        root_local: role.is_module_root(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            sources,
+            selections: FxHashMap::default(),
+            imported_unselected_sites: FxHashMap::default(),
+            flattened: symbols
+                .file_roles_by_source
+                .values()
+                .any(|role| matches!(role, FileRole::ReachedApiFacadeRoot(_))),
+        }
+    }
+
+    pub(super) fn sources_share_owner(&self, first: PathId, second: PathId) -> bool {
+        self.sources
+            .get(&first)
+            .zip(self.sources.get(&second))
+            .is_some_and(|(&first, &second)| first.shares_owner(second))
+    }
+
+    /// Resolving aliases supplies a canonical receiver path, but grants no attachment rights.
+    pub(super) fn validate_attachment_owner(
+        &self,
+        receiver: &ReceiverKey,
+        method_source_file: PathId,
+        nominal_source_by_path: &FxHashMap<PathId, PathId>,
+        span: Option<SourceSpan>,
+    ) -> Result<PathId, DiagnosticDraft> {
+        let reason = match receiver {
+            ReceiverKey::Custom(path) => {
+                // The receiver is already resolved. A projected type has no local owner,
+                // so reject it exactly as a foreign authored type in a standalone build.
+                if let Some(&owner_file) = nominal_source_by_path.get(path)
+                    && let Some(&owner) = self.sources.get(&owner_file)
+                    && let Some(&method) = self.sources.get(&method_source_file)
+                    && (owner_file == method_source_file
+                        || (!owner.root_local && !method.root_local && method.shares_owner(owner)))
+                {
+                    return Ok(owner_file);
+                }
+                InvalidReceiverDeclarationReason::NonlocalSourceType
+            }
+            ReceiverKey::External(_) => InvalidReceiverDeclarationReason::ExternalOpaqueType,
+            ReceiverKey::BuiltinScalar(_) => InvalidReceiverDeclarationReason::BuiltinScalarType,
+        };
+        Err(invalid_receiver_declaration(reason, span))
+    }
+
+    pub(crate) fn allows_source_method(
+        &self,
+        requester: Option<PathId>,
+        owner: PathId,
+        receiver: &ReceiverKey,
+        name: StringId,
+    ) -> bool {
+        let Some(requester) = requester else {
+            return true; // complete-catalogue declaration probes
+        };
+        let Some(&owner_scope) = self.sources.get(&owner) else {
+            return true; // projected contracts and already-filtered bodies
+        };
+        self.shares_method_scope_with(requester, owner, owner_scope)
+            || self.is_selected(receiver, name)
+    }
+
+    pub(super) fn shares_method_scope(&self, requester: PathId, owner: PathId) -> bool {
+        self.sources.get(&owner).is_some_and(|&owner_scope| {
+            self.shares_method_scope_with(requester, owner, owner_scope)
+        })
+    }
+
+    fn shares_method_scope_with(
+        &self,
+        requester: PathId,
+        owner: PathId,
+        owner_scope: AuthoredReceiverScope,
+    ) -> bool {
+        requester == owner
+            || (!owner_scope.root_local
+                && self
+                    .sources
+                    .get(&requester)
+                    .is_some_and(|requester| requester.shares_owner(owner_scope)))
+    }
+
+    pub(super) fn is_selected(&self, receiver: &ReceiverKey, name: StringId) -> bool {
+        matches!(receiver, ReceiverKey::Custom(path) if self.selections.contains_key(&(*path, name)))
+    }
+
+    /// A requester-wide optional probe has no lexical authorization for an owner-private
+    /// method in a flattened executable. Such a requester may still supply exact evidence.
+    pub(super) fn allows_ambient_probe(&self, entry: &ReceiverMethodEntry, name: StringId) -> bool {
+        !self.flattened
+            || entry.imported_origin.is_some()
+            || !self.sources.contains_key(&entry.source_file)
+            || self.is_selected(&entry.receiver, name)
+    }
+}
 
 /// Receiver-method lookup tables used by parser and diagnostics.
 #[derive(Clone, Default)]
 pub(crate) struct ReceiverMethodCatalog {
+    pub(crate) authored_access: Rc<AuthoredReceiverAccess>,
     /// Successful proofs are local to this completed receiver surface. Freezing a requester
     /// copies only the selected members, never these lookup indexes.
     pub(crate) demanded: RefCell<TraitEvidenceEnvironment>,
@@ -117,7 +272,8 @@ pub(crate) struct ReceiverMethodCatalog {
     pub(crate) template_calls: RefCell<FxHashMap<SourceSpan, TemplateCall>>,
     /// Only receivers with both conventional names for a target can conflict after substitution.
     pub(crate) conversion_pairs: OnceCell<FxHashMap<PathId, Vec<BuiltinCastTarget>>>,
-    pub(crate) checked_conversions: RefCell<FxHashSet<(TypeId, Option<GenericParameterListId>)>>,
+    pub(crate) checked_conversions: RefCell<FxHashSet<CheckedConversion>>,
+    pub(crate) demanded_in_source: RefCell<FxHashSet<(TypeId, TraitId, PathId)>>,
     /// Optional receiver limits reached by conversion pairs in an open application.
     pub(crate) template_conversion_probes:
         RefCell<FxHashMap<GenericParameterListId, FxHashSet<ConversionProbe>>>,
@@ -131,14 +287,20 @@ pub(crate) struct ReceiverMethodCatalog {
     /// The conversion check uses this index to seed possible pairs, never to select a method.
     pub(crate) by_method_name: FxHashMap<StringId, Vec<ReceiverMethodEntry>>,
     /// Maps canonical function path to its receiver-method entry.
-    /// WHY: file visibility resolves source receiver methods by function path, so a path-keyed
-    /// index lets lookups avoid scanning the whole catalog.
+    /// Exact selected calls and generic replay use this index independently of name visibility.
     pub(crate) by_function_path: FxHashMap<PathId, ReceiverMethodEntry>,
     /// Provider sites never enter the locally resolved receiver signatures.
     pub(crate) imported_method_sites: FxHashMap<PathId, (SourceSpan, FrozenIdentityHandle)>,
 }
 
 impl ReceiverMethodCatalog {
+    /// Field-only proofs do not depend on which file demanded them.
+    pub(super) fn has_source_scope(&self, source: PathId) -> bool {
+        !self.by_function_path.is_empty()
+            && self.authored_access.sources.len() > 1
+            && self.authored_access.sources.contains_key(&source)
+    }
+
     pub(crate) fn imported_method_site(
         &self,
         path: PathId,
@@ -157,6 +319,33 @@ impl ReceiverMethodCatalog {
             .get(&(receiver.clone(), name))?
             .iter()
             .find(|entry| entry.value_carried)
+    }
+
+    pub(crate) fn value_carried_from(
+        &self,
+        receiver: &ReceiverKey,
+        name: StringId,
+        source: Option<PathId>,
+    ) -> Option<&ReceiverMethodEntry> {
+        self.by_receiver_and_name
+            .get(&(receiver.clone(), name))?
+            .iter()
+            .find(|entry| entry.value_carried && self.allows_method_from(entry, name, source))
+    }
+
+    pub(crate) fn allows_method_from(
+        &self,
+        entry: &ReceiverMethodEntry,
+        name: StringId,
+        source: Option<PathId>,
+    ) -> bool {
+        entry.imported_origin.is_some()
+            || self.authored_access.allows_source_method(
+                source,
+                entry.source_file,
+                &entry.receiver,
+                name,
+            )
     }
 
     /// Installs all three indexes together. A duplicate function path leaves the catalog intact.
@@ -191,14 +380,18 @@ impl ReceiverMethodCatalog {
     /// carries. Paths are sorted so the captured artefact order stays deterministic.
     pub(crate) fn value_carried_paths_named(
         &self,
+        source: PathId,
         is_referenced: impl Fn(StringId) -> bool,
     ) -> Vec<PathId> {
         let mut paths = self
             .by_receiver_and_name
             .iter()
             .filter(|((_, name), _)| is_referenced(*name))
-            .flat_map(|(_, entries)| entries.iter())
-            .filter(|entry| entry.value_carried)
+            .flat_map(|((_, name), entries)| {
+                entries.iter().filter(move |entry| {
+                    entry.value_carried && self.allows_method_from(entry, *name, Some(source))
+                })
+            })
             .map(|entry| entry.function_path)
             .collect::<Vec<_>>();
         paths.sort();
@@ -217,6 +410,7 @@ pub(crate) struct BuildReceiverMethodCatalogInput<'a> {
     pub(crate) resolved_function_signatures_by_path:
         &'a FxHashMap<PathId, ResolvedFunctionSignature>,
     pub(crate) type_environment: &'a TypeEnvironment,
+    pub(crate) authored_access: &'a Rc<AuthoredReceiverAccess>,
     pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) source_file_by_symbol_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) path_fork: &'a PathInternerFork,
@@ -273,53 +467,6 @@ pub(crate) fn free_function_receiver_method_call_error(
     )
 }
 
-/// Validate that a source-authored receiver method belongs to the same file as its receiver type.
-///
-/// WHAT: enforces the same-file nominal rule: receiver methods are valid only for user-defined
-/// structs or choices declared in the same source file as the method.
-/// WHY: receiver methods travel with the type that owns them, so source files cannot attach local
-/// receiver methods to values owned by another file, package, or builtin surface.
-pub(super) fn validate_source_receiver_method_declaration(
-    receiver: &ReceiverKey,
-    method_source_file: &PathId,
-    nominal_source_by_path: &FxHashMap<PathId, PathId>,
-    span: Option<SourceSpan>,
-) -> Result<(), DiagnosticDraft> {
-    match receiver {
-        ReceiverKey::Custom(path) => {
-            let Some(source_file) = nominal_source_by_path.get(path) else {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::UnknownStructTarget,
-                    span,
-                ));
-            };
-
-            if source_file != method_source_file {
-                return Err(invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::NonlocalSourceType,
-                    span,
-                ));
-            }
-        }
-
-        ReceiverKey::External(_) => {
-            return Err(invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::ExternalOpaqueType,
-                span,
-            ));
-        }
-
-        ReceiverKey::BuiltinScalar(_) => {
-            return Err(invalid_receiver_declaration(
-                InvalidReceiverDeclarationReason::BuiltinScalarType,
-                span,
-            ));
-        }
-    }
-
-    Ok(())
-}
-
 /// Validate that a source-authored receiver method may legally attach to its receiver and does not
 /// collide with any common or payload field name.
 ///
@@ -329,8 +476,9 @@ pub(crate) struct ReceiverMethodAttachment<'a> {
     pub(crate) receiver: &'a ReceiverKey,
     pub(crate) receiver_type_id: Option<TypeId>,
     pub(crate) method_name: StringId,
-    pub(crate) method_source_file: &'a PathId,
+    pub(crate) method_source_file: PathId,
     pub(crate) declaration_span: Option<SourceSpan>,
+    pub(crate) authored_access: &'a AuthoredReceiverAccess,
     pub(crate) nominal_source_by_path: &'a FxHashMap<PathId, PathId>,
     pub(crate) type_environment: &'a TypeEnvironment,
     pub(crate) resolved_struct_fields_by_path: Option<&'a FxHashMap<PathId, Vec<Declaration>>>,
@@ -341,7 +489,7 @@ pub(crate) struct ReceiverMethodAttachment<'a> {
 pub(crate) fn validate_source_receiver_method_attachment(
     input: ReceiverMethodAttachment<'_>,
 ) -> Result<(), DiagnosticDraft> {
-    validate_source_receiver_method_declaration(
+    input.authored_access.validate_attachment_owner(
         input.receiver,
         input.method_source_file,
         input.nominal_source_by_path,
@@ -396,7 +544,10 @@ pub(crate) fn build_receiver_method_catalog(
     // WHAT: materializes receiver methods into lookup tables keyed by receiver/name and by name.
     // WHY: parser diagnostics and dot-call lowering both need stable, deterministic method lookup
     // without scanning declaration vectors at call sites.
-    let mut catalog = ReceiverMethodCatalog::default();
+    let mut catalog = ReceiverMethodCatalog {
+        authored_access: Rc::clone(input.authored_access),
+        ..ReceiverMethodCatalog::default()
+    };
 
     // ----------------------------
     //  Filter function headers with receivers
@@ -448,8 +599,9 @@ pub(crate) fn build_receiver_method_catalog(
                     .first()
                     .map(|parameter| parameter.type_id),
                 method_name,
-                method_source_file: &method_source_file,
+                method_source_file,
                 declaration_span: header.name_span,
+                authored_access: input.authored_access,
                 nominal_source_by_path: input.nominal_source_by_path,
                 type_environment: input.type_environment,
                 resolved_struct_fields_by_path: None,
@@ -457,20 +609,10 @@ pub(crate) fn build_receiver_method_catalog(
                 path_fork: input.path_fork,
             })?;
 
-            // ----------------------------
-            //  Check for duplicate receiver methods
-            // ----------------------------
-            let key = (receiver.to_owned(), method_name);
-            if let Some(existing_entries) = catalog.by_receiver_and_name.get(&key) {
-                for existing_entry in existing_entries {
-                    if existing_entry.source_file == method_source_file {
-                        return Err(invalid_receiver_declaration(
-                            InvalidReceiverDeclarationReason::DuplicateMethod,
-                            header.name_span,
-                        )
-                        .into());
-                    }
-                }
+            if let Some(previous) = catalog.value_carried(receiver, method_name) {
+                return Err(
+                    duplicate_receiver_method(previous.declaration_span, header.name_span).into(),
+                );
             }
         }
 
@@ -501,18 +643,9 @@ pub(crate) fn build_receiver_method_catalog(
         }
     }
 
-    for entries in catalog.by_method_name.values_mut() {
-        entries.sort_by(|left, right| {
-            input
-                .path_fork
-                .render_portable(left.function_path, input.string_table, &mut Vec::new())
-                .cmp(&input.path_fork.render_portable(
-                    right.function_path,
-                    input.string_table,
-                    &mut Vec::new(),
-                ))
-        });
-    }
-
     Ok(catalog)
 }
+
+#[cfg(test)]
+#[path = "tests/receiver_access_proof_tests.rs"]
+mod receiver_access_proof_tests;

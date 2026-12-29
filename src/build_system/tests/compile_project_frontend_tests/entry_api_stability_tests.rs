@@ -7,6 +7,7 @@ use crate::compiler_frontend::ast::generic_functions::reuse_probe;
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::external_packages::ExternalFunctionId;
 use crate::compiler_frontend::folded_value::PublicFoldedValue;
+use crate::compiler_frontend::hir::expression_store::HirExpressionStore;
 use crate::compiler_frontend::hir::expressions::HirExpressionKind;
 use crate::compiler_frontend::hir::hir_datatypes::{HirTypeClass, classify_hir_type};
 use crate::compiler_frontend::hir::ids::FunctionId;
@@ -1148,7 +1149,7 @@ fn imported_const_closure_budget_refusal_points_to_consumer_import() {
 
 #[test]
 fn imported_const_receiver_budget_refusal_points_to_type_import() {
-    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\nParcel = (size I32)\nread #{this Parcel -> I32:\n    return items.length()\n}\n";
+    let source = "row #[I32] = [1, 2, 3, 4]\nitems #[I32] = [loop 0 to 64 |i|:[row]]\n$export\nParcel = (size I32)\nread #{this Parcel -> I32:\n    return items.length()\n}\n\n$export\nParcel.read\n";
     let result = compile_with_ordered_limits(
         &[
             ("src/@entry.moth", "@data Parcel\n"),
@@ -1960,7 +1961,7 @@ fn declared_guarantees_distinguish_otherwise_equal_public_interfaces() {
              $export\nread {{{function}value I32 -> I32:\n    return value\n}}\n\n\
              get {{{method}this Cell -> I32:\n    return this.value\n}}\n\n\
              $export\nREADS = {{{trait_wide}first {{{requirement}This}}, second {{This}}}}\n\n\
-             $export\nREADS_ONE = {{{trait_wide}first {{{requirement}This}}}}\n"
+             $export\nREADS_ONE = {{{trait_wide}first {{{requirement}This}}}}\n\n$export\nCell.get\n"
         );
         let compiled = compile_fixture(&[
             ("src/@mod.moth", &provider),
@@ -2199,6 +2200,479 @@ fn reexported_field_bound_retains_canonical_type_and_changes_fingerprint() {
     );
 }
 
+#[test]
+fn reached_child_reexports_preserve_the_defining_surface_and_selected_methods() {
+    use crate::compiler_frontend::semantic_identity::ModuleRootRole;
+    for (facade, role) in [
+        ("@mod.moth", ModuleRootRole::Normal),
+        ("@package.moth", ModuleRootRole::Support),
+    ] {
+        let selected = format!("src/study/{facade}");
+        let project = write_project_fixture(&[
+            (
+                "src/@entry.moth",
+                "@study Counter, make\nmeter #Counter = make()\n$runtime\n[:[meter.read()]]\n",
+            ),
+            (
+                &selected,
+                "$export\n@child/api Meter as Counter, make_meter as make, COUNTED as MEASURED, note as message\n",
+            ),
+            (
+                "src/study/child/@mod.moth",
+                r#"$export @api
+Meter = (_level I32)
+
+$export @api
+make_meter #{ -> Meter:
+    return Meter(7)
+}
+
+read {this Meter -> I32:
+    return this._level
+}
+
+hidden {this Meter -> I32:
+    return 0
+}
+
+$export
+Meter.read
+
+$export @api
+COUNTED = { count I32 }
+
+$export @api
+note #= "child"
+"#,
+            ),
+        ]);
+        for mode in [None, Some(selected.as_str())] {
+            let compiled = successful_compilation_value(
+                super::receiver_facade_visibility_tests::direct_or_directory(project.path(), mode),
+            );
+            let interface = compiled
+                .project
+                .successful_artefacts_in_module_id_order()
+                .filter_map(|artifact| {
+                    if role == ModuleRootRole::Support {
+                        artifact.support_interface.as_ref()
+                    } else {
+                        artifact.normal_interface.as_ref()
+                    }
+                })
+                .find(|interface| {
+                    !interface
+                        .module_origin
+                        .logical_module_path()
+                        .ends_with("child")
+                })
+                .expect("published study facade");
+            let mut names = interface
+                .export_bindings
+                .iter()
+                .map(|binding| binding.public_name())
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            assert_eq!(names, ["Counter", "MEASURED", "make", "message"]);
+            let binding = interface
+                .export_bindings
+                .iter()
+                .find(|binding| binding.public_name() == "Counter")
+                .unwrap();
+            let OriginDeclarationId::Type(origin) = binding.origin() else {
+                panic!("Counter is a type");
+            };
+            assert_eq!(origin.defining_name(), "Meter");
+            assert_eq!(origin.module_origin().role(), ModuleRootRole::Normal);
+            assert_eq!(
+                origin.module_origin().logical_module_path(),
+                if mode.is_some() {
+                    "child"
+                } else {
+                    "src/study/child"
+                }
+            );
+            let record = interface
+                .declarations
+                .iter()
+                .find(|row| &row.origin == binding.origin())
+                .expect("retained child declaration");
+            let PublicDeclarationSemantics::Custom(custom) = &record.semantics else {
+                panic!("Meter is a custom type");
+            };
+            let [method] = custom.receiver_methods.as_slice() else {
+                panic!("only read is selected");
+            };
+            assert_eq!(method.method_origin.defining_name(), "read");
+            assert_eq!(method.method_origin.receiver(), Some(origin));
+            assert_eq!(exported_constant_text(interface, "note"), "child");
+            if role == ModuleRootRole::Support && mode.is_some() {
+                let artifact = only_project_artifact(&compiled);
+                let read =
+                    artifact.module.executable.hir.function_ids_by_origin[&method.method_origin];
+                crate::build_system::build::validate_frontend_facade_boundaries(&compiled)
+                    .expect("check resolves every reached export");
+                let build = crate::build_system::build::ProjectCompilation::from_frontend(compiled)
+                    .expect("build resolves the same facade and its runtime methods");
+                let package = build.package_assembly().expect("selected support facade");
+                assert!(package.selected_modules().is_empty());
+                assert!(package.linked_modules().is_empty());
+                let selection = package.facade_reachability().backend_selection();
+                assert!(selection.contains_function(read));
+                assert_eq!(selection.function_count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn reached_child_stored_generic_keeps_unbound_trait_closure() {
+    use crate::compiler_frontend::canonical_type_identity::CanonicalTraitIdentity;
+
+    let files = [
+        (
+            "src/study/@mod.moth",
+            "\
+@child Box, Stamp, Tag
+
+$export
+Data = (count I32)
+
+$export
+Wrap = (_box Box of Data)
+
+make_stamp {
+    this Data -> Stamp of Tag
+:
+    return Stamp(value = Tag(this.count))
+}
+",
+        ),
+        (
+            "src/study/child/@mod.moth",
+            "\
+$export
+Tag = (level I32)
+
+rank #{this Tag -> I32:
+    return this.level
+}
+
+$export
+Tag.rank
+
+$export
+TAGGED = {
+    level I32,
+}
+
+Tagged = TAGGED
+
+$export
+Stamp of Tagged = (value Tagged)
+
+$export
+COUNTED = {
+    count I32,
+    make_stamp {This -> Stamp of Tag},
+}
+
+Counted = COUNTED
+
+$export
+Box of Counted = (child = (value Counted))
+
+$export
+UNUSED = {
+    label String,
+}
+",
+        ),
+    ];
+    let project = write_project_fixture(&files);
+    let selected = successful_compilation_value(
+        super::super::stage0_filesystem_identity_tests::compile_single_file_for_filesystem_test(
+            &Config::new(project.path().join("src/study/@mod.moth")),
+            &mut BuilderSurface::with_mandatory_core(),
+            std::ffi::OsStr::new("moth"),
+            &mut StringTable::new(),
+        ),
+    );
+    let directory = compile_fixture(&files);
+    let selected_interface = only_project_artifact(&selected)
+        .normal_interface
+        .as_ref()
+        .expect("the selected facade publishes its normal interface");
+    for interface in [
+        selected_interface,
+        normal_interface_for(&directory, "study"),
+    ] {
+        let mut bindings: Vec<_> = interface
+            .export_bindings
+            .iter()
+            .map(|binding| binding.public_name())
+            .collect();
+        bindings.sort_unstable();
+        assert_eq!(bindings, ["Data", "Wrap"]);
+
+        let mut traits: Vec<_> = interface
+            .declarations
+            .iter()
+            .filter_map(|row| match &row.origin {
+                OriginDeclarationId::Trait(origin) => Some(origin.defining_name()),
+                _ => None,
+            })
+            .collect();
+        traits.sort_unstable();
+        assert_eq!(traits, ["COUNTED", "TAGGED"]);
+        let tag = interface
+            .declarations
+            .iter()
+            .find_map(|row| match (&row.origin, &row.semantics) {
+                (OriginDeclarationId::Type(origin), PublicDeclarationSemantics::Custom(custom))
+                    if origin.defining_name() == "Tag" =>
+                {
+                    Some(custom)
+                }
+                _ => None,
+            })
+            .expect("the reached trait signature retains Tag");
+        let [method] = tag.receiver_methods.as_slice() else {
+            panic!("only the selected method should survive");
+        };
+        assert_eq!(method.method_origin.defining_name(), "rank");
+
+        // Unlike Box, Stamp is reachable only through COUNTED's method contract. The
+        // unselected source method that satisfies it cannot seed public projection.
+        for (nominal_name, trait_name) in [("Box", "COUNTED"), ("Stamp", "TAGGED")] {
+            let nominal = interface
+                .declarations
+                .iter()
+                .find_map(|row| match (&row.origin, &row.semantics) {
+                    (
+                        OriginDeclarationId::Type(origin),
+                        PublicDeclarationSemantics::Custom(custom),
+                    ) if origin.defining_name() == nominal_name
+                        && origin.member_route().is_empty() =>
+                    {
+                        Some(custom)
+                    }
+                    _ => None,
+                })
+                .expect("the facade retains the required nominal definition");
+            let [parameter] = nominal.generic_parameters.as_slice() else {
+                panic!("the retained nominal still has its generic slot");
+            };
+            let [limit] = parameter.limit.traits() else {
+                panic!("the retained nominal has one source trait bound");
+            };
+            let CanonicalTraitIdentity::Source(origin) = limit else {
+                panic!("expected a source trait bound");
+            };
+            assert_eq!(origin.defining_name(), trait_name);
+            assert!(
+                origin
+                    .module_origin()
+                    .logical_module_path()
+                    .ends_with("child")
+            );
+            assert!(interface.declarations.iter().any(|row| {
+                row.origin == OriginDeclarationId::Trait(origin.clone())
+                    && matches!(&row.semantics, PublicDeclarationSemantics::Trait(_))
+            }));
+        }
+    }
+}
+
+/// Exercise replay with the child compiled locally, then through the ordinary provider boundary.
+/// In both builds `run` must link to the actual sidecar.
+fn assert_reached_generic_replay(
+    files: &[(&str, &str)],
+    assert_result: impl Fn(&HirExpressionStore, &HirExpressionKind),
+) {
+    let project = write_project_fixture(files);
+    let selected = successful_compilation_value(
+        super::super::stage0_filesystem_identity_tests::compile_single_file_for_filesystem_test(
+            &Config::new(project.path().join("src/study/@mod.moth")),
+            &mut BuilderSurface::with_mandatory_core(),
+            std::ffi::OsStr::new("moth"),
+            &mut StringTable::new(),
+        ),
+    );
+    let directory = compile_fixture(files);
+    for compiled in [&selected, &directory] {
+        let (module, origin) = compiled
+            .project
+            .successful_artefacts_in_module_id_order()
+            .find_map(|artifact| {
+                let interface = artifact.normal_interface.as_ref()?;
+                let binding = interface
+                    .export_bindings
+                    .iter()
+                    .find(|binding| binding.public_name() == "run")?;
+                let OriginDeclarationId::Function(run) = binding.origin() else {
+                    return None;
+                };
+                Some((&artifact.module, run))
+            })
+            .expect("study must publish run");
+        let root = module.executable.hir.function_ids_by_origin[origin];
+        let reachable =
+            collect_reachability_from_function_link_facts(&module.link_facts.functions, &[root])
+                .expect("run must have complete link facts");
+        let replay = reachable
+            .reachable_generated_functions
+            .iter()
+            .find(|identity| identity.declaration().defining_name() == "replay")
+            .expect("run must call the generated replay");
+        let sidecar = compiled
+            .project
+            .generated
+            .sidecars()
+            .find(|sidecar| &sidecar.identity == replay)
+            .expect("the reachable replay must have a published sidecar");
+        let hir = &sidecar.module.executable.hir;
+        let root = hir.function_ids_by_generated[replay];
+        let function = hir
+            .functions
+            .iter()
+            .find(|function| function.id == root)
+            .expect("replay must have a validated HIR function");
+        let block = hir.block(function.entry).expect("replay entry block");
+        let HirTerminator::Return(values) = &block.terminator else {
+            panic!("replay must return its result");
+        };
+        let [result] = hir.expressions.values(*values) else {
+            panic!("replay must return one value");
+        };
+        assert_result(&hir.expressions, &hir.expressions.expression(*result).kind);
+    }
+}
+
+#[test]
+fn reached_child_bound_keeps_its_public_identity_in_generic_replay() {
+    assert_reached_generic_replay(
+        &[
+            (
+                "src/@entry.moth",
+                "@study run\n\nresult = run(7)\n$runtime\n[:[result]]\n",
+            ),
+            (
+                "src/study/@mod.moth",
+                "\
+@child Box
+
+$export
+Data = (count I32)
+
+$export
+Wrap = (_box Box of Data)
+
+Seed = {}
+
+replay {
+    seed Seed, data Data -> I32
+:
+    box Box of Data = Box(data)
+    return box.value.count
+}
+
+$export
+run {
+    seed I32 -> I32
+:
+    return replay(seed, Data(seed))
+}
+",
+            ),
+            (
+                "src/study/child/@mod.moth",
+                "\
+$export
+COUNTED = {
+    count I32,
+}
+
+Counted = COUNTED
+
+$export
+Box of Counted = (value Counted)
+",
+            ),
+        ],
+        |expressions, result| {
+            assert!(matches!(
+                result,
+                HirExpressionKind::Load(place) if expressions.projections(place.projections).len() == 2
+            ));
+        },
+    );
+}
+
+#[test]
+fn reached_child_selected_const_methods_replay_only_retained_calls() {
+    assert_reached_generic_replay(
+        &[
+            (
+                "src/@entry.moth",
+                "@study run\n\nresult = run(7)\n$runtime\n[:[result]]\n",
+            ),
+            (
+                "src/study/@mod.moth",
+                "\
+@child State
+
+$export
+Wrap = (_state State)
+
+Seed = {}
+
+replay {
+    seed Seed -> I32
+:
+    return State(42).read()
+}
+
+$export
+run {
+    seed I32 -> I32
+:
+    return replay(seed)
+}
+",
+            ),
+            (
+                "src/study/child/@mod.moth",
+                "\
+$export
+State = (value I32)
+
+read #{
+    this State -> I32
+:
+    return this.value
+}
+
+unused #{
+    this State -> I32
+:
+    return 0
+}
+
+$export
+State.read, State.unused
+",
+            ),
+        ],
+        |_, result| {
+            assert!(matches!(
+                result,
+                HirExpressionKind::FixedScalar(value) if value.as_i64() == Some(42)
+            ));
+        },
+    );
+}
+
 const STRUCTURAL_PROVIDER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/cases/structural_match_carried_guarantee_rejected/input/provider/@mod.moth"
@@ -2313,6 +2787,9 @@ number {
 :
     return Number(0, tag)
 }
+
+$export
+Number.read
 ";
     let contract = r"$export
 READS = {
@@ -2854,10 +3331,204 @@ write_notice {{
     );
 }
 
-/// WHAT: a receiver method on an exported struct publishes its constraint bits.
-/// WHY:  a method is not independently exported, so its only public evidence is the summary
-///       attached to the exported receiver declaration. Dropping it would leave method consumers
-///       without an invalidation fact.
+#[test]
+fn selected_receiver_method_sets_key_the_interface_not_their_list_order() {
+    let run = |selection: &str, call: &str| {
+        let facade = format!(
+            "$export\nBox = (value I32)\n\n\
+             $export\nmake_box {{-> Box:\n    return Box(4)\n}}\n\n\
+             read {{this Box -> I32:\n    return this.value\n}}\n\n\
+             inspect {{this Box -> I32:\n    return this.value\n}}\n\n{selection}"
+        );
+        let entry = format!("@child make_box\n\nitem = make_box()\n$runtime\n[:[{call}]]\n");
+        compile_fixture_result(
+            &[
+                ("src/@entry.moth", &entry),
+                ("src/child/@mod.moth", &facade),
+            ],
+            false,
+        )
+    };
+
+    let original =
+        successful_compilation_value(run("$export\nBox.read, Box.inspect\n", "item.read()"));
+    let reordered =
+        successful_compilation_value(run("$export\nBox.inspect,\n    Box.read\n", "item.read()"));
+    let reduced = successful_compilation_value(run("$export\nBox.read\n", "item.read()"));
+    let selected_origin = |compiled: &ProjectFrontendCompilation| {
+        normal_interface_for(compiled, "child")
+            .concrete_call_summaries
+            .iter()
+            .find(|record| {
+                record.origin.defining_name() == "read" && record.origin.receiver().is_some()
+            })
+            .expect("read remains a selected callable of Box")
+            .origin
+            .clone()
+    };
+    assert_eq!(selected_origin(&original), selected_origin(&reordered));
+    assert_eq!(selected_origin(&original), selected_origin(&reduced));
+    let original = interface_fingerprint_content(normal_interface_for(&original, "child"));
+    let reordered = interface_fingerprint_content(normal_interface_for(&reordered, "child"));
+    let reduced = interface_fingerprint_content(normal_interface_for(&reduced, "child"));
+    let private_addition = successful_compilation_value(run(
+        "$export\nBox.read\n\nextra {this Box -> I32:\n    return this.value\n}\n",
+        "item.read()",
+    ));
+    assert_eq!(
+        reduced,
+        interface_fingerprint_content(normal_interface_for(&private_addition, "child")),
+        "private diagnostic sites are not public API changes"
+    );
+    assert_eq!(original, reordered);
+    assert_ne!(
+        original, reduced,
+        "removing a selection changes the interface reuse key"
+    );
+    assert_eq!(original.export_bindings, reduced.export_bindings);
+
+    let stale = run("$export\nBox.read\n", "item.inspect()");
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&stale);
+    let reasons = reports
+        .iter()
+        .map(|(_, diagnostic)| diagnostic.reason_key())
+        .collect::<Vec<_>>();
+    assert_eq!(reasons, [Some("invalid_field_access.unselected_method")]);
+}
+
+#[test]
+fn facade_selections_diagnose_non_methods_duplicates_and_foreign_receivers() {
+    let model = "Box = (value I32)\n\nread {this Box -> I32:\n    return this.value\n}\n";
+    let local_exports = "$export\n@model Box as Crate\n\n$export\n@model Box as Parcel\n";
+    let foreign_exports = "$export\n@provider Box as Crate\n";
+    for (exports, selector, suffix) in [
+        (
+            local_exports,
+            "Box.read",
+            "method_selection_requires_published_nominal",
+        ),
+        (local_exports, "Crate.value", "method_selection_is_field"),
+        (
+            local_exports,
+            "Crate.missing",
+            "method_selection_unknown_method",
+        ),
+        (
+            local_exports,
+            "Crate.read, Parcel.read",
+            "duplicate_method_selection",
+        ),
+        (
+            foreign_exports,
+            "Crate.read",
+            "method_selection_foreign_nominal",
+        ),
+        (
+            "$export\n@model Box\n\n$export\nCrate as Box\n",
+            "Crate.read",
+            "method_selection_requires_published_nominal",
+        ),
+    ] {
+        let root = format!("{exports}\n$export\n{selector}\n");
+        let provider = format!("$export\n{model}\n$export\nBox.read\n");
+        let result = compile_fixture_result(
+            &[
+                ("src/@entry.moth", "[: no consumers]\n"),
+                ("src/@mod.moth", &root),
+                ("src/model.moth", model),
+                ("src/provider/@mod.moth", &provider),
+            ],
+            false,
+        );
+        let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+        let mut diagnostics = reports.iter();
+        let (_, diagnostic) = diagnostics
+            .next()
+            .expect("the facade selection must be diagnosed");
+        assert!(diagnostics.next().is_none(), "{selector}");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0041", "{selector}");
+        let reason = format!("invalid_receiver_declaration.{suffix}");
+        assert_eq!(diagnostic.reason_key(), Some(reason.as_str()), "{selector}");
+        if matches!(
+            suffix,
+            "method_selection_is_field" | "duplicate_method_selection"
+        ) {
+            assert_eq!(diagnostic.durable_labels().count(), 1, "{selector}");
+        }
+    }
+}
+
+#[test]
+fn paired_facades_require_matching_method_selections_without_a_consumer() {
+    let model = "Box = (value I32)\n\nread {this Box -> I32:\n    return this.value\n}\n";
+    let selecting = "$export\n@model Box as Counter\n\n$export\nCounter.read\n";
+    let unselected = "$export\n@model Box\n";
+    for (normal, support) in [(selecting, unselected), (unselected, selecting)] {
+        let result = compile_fixture_result(
+            &[
+                ("src/@entry.moth", "[: no consumers]\n"),
+                ("src/@mod.moth", normal),
+                ("src/@package.moth", support),
+                ("src/model.moth", model),
+            ],
+            false,
+        );
+        let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+        let mut diagnostics = reports.iter();
+        let (_, diagnostic) = diagnostics
+            .next()
+            .expect("the paired method mismatch must be diagnosed");
+        assert!(diagnostics.next().is_none());
+        assert_eq!(
+            diagnostic.reason_key(),
+            Some("invalid_receiver_declaration.paired_facade_method_selection_mismatch",)
+        );
+        let mut labels = diagnostic.durable_labels();
+        let related = labels
+            .next()
+            .expect("the mismatch labels the other facade's type export");
+        assert!(labels.next().is_none());
+        use crate::compiler_frontend::compiler_messages::diagnostics::foreign::SiteRef;
+        let (SiteRef::Local(related_span), SiteRef::Local(primary)) =
+            (related.site, diagnostic.primary_site())
+        else {
+            panic!("both facade sites belong to this module");
+        };
+        assert_ne!(related_span.source(), primary.source());
+    }
+}
+
+#[test]
+fn support_only_selected_method_closes_implicit_failure_without_a_consumer() {
+    let result = compile_fixture_result(
+        &[
+            ("src/@entry.moth", "[: no consumers]\n"),
+            ("src/@mod.moth", "$export\nnormal #= 1\n"),
+            (
+                "src/@package.moth",
+                "\
+                $export\nBox = (value I32)\n\n\
+                $export\nBox.read\n\n\
+                read {this Box -> I32:\n    return this.value + 1\n}\n",
+            ),
+        ],
+        false,
+    );
+    let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+    let reasons = reports
+        .iter()
+        .map(|(_, diagnostic)| diagnostic.reason_key())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [Some(
+            "invalid_fallible_handling.unhandled_builtin_failure_in_exported_function"
+        )]
+    );
+}
+
+/// A selected method publishes its constraint bits through its receiver declaration, not
+/// through an independent callable binding.
 #[test]
 fn public_receiver_method_constraint_bits_are_published() {
     let files = [
@@ -2867,7 +3538,7 @@ fn public_receiver_method_constraint_bits_are_published() {
         ),
         (
             "src/child/@mod.moth",
-            "$export\nBox = (\n    value I32,\n)\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n",
+            "$export\nBox = (\n    value I32,\n)\n\n$fast_math\npeek {this Box  -> I32:\n    return this.value + 1\n}\n\n$export\nBox.peek\n",
         ),
     ];
     let compiled = compile_fixture(&files);

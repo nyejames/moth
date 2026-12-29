@@ -19,7 +19,9 @@ use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraft
 use crate::compiler_frontend::compiler_messages::trait_keyword_diagnostics::{
     reserved_trait_keyword_error, reserved_trait_keyword_for_tag,
 };
-use crate::compiler_frontend::compiler_messages::{CapacityResource, CompilerStage};
+use crate::compiler_frontend::compiler_messages::{
+    CapacityResource, CompilerStage, DiagnosticToken,
+};
 use crate::compiler_frontend::compiler_messages::{
     InvalidConstraintUseReason, InvalidDocumentationReason, InvalidReceiverDeclarationReason,
     InvalidStatementPositionReason, InvalidTemplateDirectiveReason,
@@ -50,10 +52,11 @@ use crate::compiler_frontend::headers::top_level_classifier::{
     HeaderFileItem, SymbolStatementStart, classify_current_item_ref,
     classify_symbol_statement_start_at_source,
 };
+use crate::compiler_frontend::headers::trait_headers::skip_cursor_newlines;
 use crate::compiler_frontend::headers::types::{
     FileFrontendPrepareFailure, FileFrontendPrepareOutput, FileRole, HeaderBuildContext,
-    HeaderExportMode, HeaderKind, HeaderParseContext, HeaderParseFailure, RetainedDocument,
-    SourceTokenOwner,
+    HeaderExportMode, HeaderKind, HeaderParseContext, HeaderParseFailure, ReceiverMethodSelection,
+    RetainedDocument, SourceTokenOwner,
 };
 use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::paths::file_references::classify_prepared_file_references;
@@ -351,7 +354,7 @@ fn source_directive_allowed_in_file(
         SourceDirectiveKind::Config | SourceDirectiveKind::FastMath => true,
         SourceDirectiveKind::Region => !context.is_config_file,
         SourceDirectiveKind::Runtime => {
-            !context.is_config_file && context.file_role == FileRole::ActiveEntryRoot
+            !context.is_config_file && context.file_role.is_executable_entry()
         }
         SourceDirectiveKind::Export => {
             !context.is_config_file && context.file_role.is_export_capable()
@@ -486,8 +489,7 @@ fn parse_headers_in_file_inner(
     // Declarations consume their own complete ranges. A brace opened in the retained
     // entry body keeps every nested declaration, directive and template in that body.
     let mut runtime_delimiters = RetainedDelimiters::default();
-    // One source-modifier run awaiting the next eligible top-level declaration or dependency
-    // clause.
+    // One source-modifier run awaiting its next eligible top-level item.
     let mut pending_source_directive: Option<PendingSourceDirectiveRun> = None;
     // Set by the first token that isn't documentation. Only documentation before it can describe
     // the file.
@@ -583,6 +585,57 @@ fn parse_headers_in_file_inner(
                 return Err(diagnostic_failure(pending.first().wrong_target()));
             }
 
+            if pending.saw_line_break
+                && matches!(
+                    item,
+                    HeaderFileItem::Symbol(_)
+                        | HeaderFileItem::ReservedTraitSyntax
+                        | HeaderFileItem::ConstraintPrefix
+                )
+                && cursor.peek_next().map(TokenRef::tag) == Some(TokenTag::DOT)
+            {
+                let is_bare_export = |annotation: &PrefixAnnotation| {
+                    matches!(
+                        annotation.kind,
+                        PrefixAnnotationKind::Directive {
+                            kind: SourceDirectiveKind::Export,
+                            operand: SourceDirectiveOperand::None,
+                            ..
+                        }
+                    )
+                };
+                let targets_method_list = if matches!(item, HeaderFileItem::Symbol(_)) {
+                    pending
+                        .annotations
+                        .iter()
+                        .any(|annotation| annotation.is_directive(SourceDirectiveKind::Export))
+                } else {
+                    // Only a bare export makes a reserved keyword a potential receiver.
+                    // Otherwise preserve the directive and trait/constraint dispatch below.
+                    matches!(
+                        pending.annotations.as_slice(),
+                        [annotation] if is_bare_export(annotation)
+                    )
+                };
+                if targets_method_list {
+                    if let Some(annotation) = pending
+                        .annotations
+                        .iter()
+                        .find(|annotation| !is_bare_export(annotation))
+                    {
+                        return Err(diagnostic_failure(annotation.wrong_target()));
+                    }
+                    parse_receiver_method_selections(
+                        cursor,
+                        pending.first(),
+                        &mut state.receiver_method_selections,
+                        context.string_table,
+                    )?;
+                    pending_source_directive = None;
+                    continue;
+                }
+            }
+
             match &item {
                 // The next prefix is handled by its own arm so a repeat can cite both authored
                 // spans.
@@ -663,7 +716,7 @@ fn parse_headers_in_file_inner(
                     cursor
                         .set_position(end)
                         .map_err(|_| invalid_candidate_range())?;
-                    super::trait_headers::skip_cursor_newlines(cursor);
+                    skip_cursor_newlines(cursor);
                     let statement =
                         retained_candidate_range(canonical, statement_start, cursor.position())?;
                     let (prefix_range, annotations) = if let Some(pending) = pending {
@@ -866,6 +919,111 @@ fn parse_headers_in_file_inner(
     }
 
     Ok(())
+}
+
+/// Retain one facade list without installing bindings or discovering a provider.
+fn parse_receiver_method_selections(
+    cursor: &mut TokenCursor<'_>,
+    export: &PrefixAnnotation,
+    selections: &mut Vec<ReceiverMethodSelection>,
+    string_table: &mut StringTable,
+) -> FileParserResult<()> {
+    let missing_token = || {
+        InfrastructureFailure::internal(
+            CompilerStage::HeaderParsing,
+            "facade method selection cursor exceeded its source token owner",
+        )
+    };
+    loop {
+        let receiver_token = cursor.advance().ok_or_else(missing_token)?;
+        let receiver = receiver_selection_name(receiver_token, string_table)?;
+        let dot = cursor.advance().ok_or_else(missing_token)?;
+        if dot.tag() != TokenTag::DOT {
+            return Err(receiver_selection_syntax_error(
+                dot,
+                Some(TokenTag::DOT),
+                string_table,
+            ));
+        }
+        let method_token = cursor.advance().ok_or_else(missing_token)?;
+        let method = receiver_selection_name(method_token, string_table)?;
+        selections.push(ReceiverMethodSelection {
+            receiver,
+            receiver_span: receiver_token.source_span(),
+            method,
+            method_span: method_token.source_span(),
+        });
+
+        let separator = cursor.current().ok_or_else(missing_token)?;
+        match separator.tag() {
+            TokenTag::NEWLINE | TokenTag::EOF => return Ok(()),
+            // Calls and writes are runtime items, not a facade list. Retain the directive's
+            // established wrong-target diagnostic rather than reporting a missing comma.
+            TokenTag::OPEN_PARENTHESIS | TokenTag::ASSIGN => {
+                return Err(diagnostic_failure(export.wrong_target()));
+            }
+            TokenTag::COMMA => {
+                cursor.advance();
+                skip_cursor_newlines(cursor);
+                // As with direct dependency selections, only a comma crosses a newline,
+                // and it always requires another item.
+                let next = cursor.current().ok_or_else(missing_token)?;
+                if matches!(next.tag(), TokenTag::END | TokenTag::EOF) {
+                    return Err(token_lexical::unexpected_trailing_comma(Some(
+                        separator.source_span(),
+                    ))
+                    .into());
+                }
+            }
+            _ => {
+                return Err(receiver_selection_syntax_error(
+                    separator,
+                    Some(TokenTag::COMMA),
+                    string_table,
+                ));
+            }
+        }
+    }
+}
+
+fn receiver_selection_name(
+    token: TokenRef<'_>,
+    string_table: &mut StringTable,
+) -> FileParserResult<StringId> {
+    if token.tag() == TokenTag::SYMBOL
+        && let Some(name) = token.string_id()
+    {
+        return Ok(name);
+    }
+    handle_trait_keyword_header_item(token.tag(), token.source_span())?;
+    Err(receiver_selection_syntax_error(token, None, string_table))
+}
+
+fn receiver_selection_syntax_error(
+    token: TokenRef<'_>,
+    expected: Option<TokenTag>,
+    string_table: &mut StringTable,
+) -> HeaderParseFailure {
+    let found = match DiagnosticToken::try_from_token_ref_in(token, None, string_table) {
+        Ok(found) => found,
+        Err(error) => {
+            return InfrastructureFailure::malformed_token_projection(
+                "facade method selection",
+                error,
+            )
+            .into();
+        }
+    };
+    let span = Some(token.source_span());
+    match expected {
+        Some(tag) => token_lexical::expected_token_from_projections(
+            DiagnosticToken::from_static_tag(tag),
+            Some(found),
+            span,
+        ),
+        None => token_lexical::unexpected_token_from_tag(found, span),
+    }
+    .into()
 }
 
 fn potential_reusable_reference(
@@ -1172,7 +1330,7 @@ fn require_root_fragment_line_end(
     cursor: &TokenCursor<'_>,
     file_role: FileRole,
 ) -> FileParserResult<()> {
-    if file_role != FileRole::ActiveEntryRoot {
+    if !file_role.is_executable_entry() {
         return Ok(());
     }
     let next = cursor.current().ok_or_else(|| {

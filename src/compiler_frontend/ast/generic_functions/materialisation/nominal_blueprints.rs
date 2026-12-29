@@ -68,6 +68,7 @@ pub(super) struct NominalMaterialisationDefinition {
 
 #[derive(Clone)]
 pub(super) struct NominalFieldBlueprint {
+    pub(super) private: bool,
     pub(super) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
     pub(super) name: String,
     pub(super) field_type: MaterialisationTypeBlueprint,
@@ -81,6 +82,7 @@ impl PartialEq for NominalFieldBlueprint {
         // WHY: `location` is diagnostic provenance only; it never decides semantic agreement,
         // because imported projections legitimately carry the default range.
         self.name == other.name
+            && self.private == other.private
             && self.field_type == other.field_type
             && self.folded_default == other.folded_default
     }
@@ -673,6 +675,7 @@ impl ModuleMaterialisationCapture {
                     .map(|declaration| declaration.binding_span)
                     .unwrap_or(field.span);
                 Ok(NominalFieldBlueprint {
+                    private: self.type_environment.is_private_field(field.name),
                     default_sites,
                     name: self.string_table.resolve(name).to_owned(),
                     field_type: self
@@ -1223,6 +1226,10 @@ fn materialisation_nominal_path(
             } else {
                 push_component("source")?;
                 append_materialisation_module_origin(origin.module_origin(), &mut push_component)?;
+                if let Some(source) = origin.private_source() {
+                    push_component("<private-source>")?;
+                    push_component(source.relative_source_path())?;
+                }
                 push_component(origin_type_category_name(origin.category()))?;
                 push_component(origin.defining_name())?;
             }
@@ -1421,6 +1428,9 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
                 )
                 .into());
             };
+            if field.private {
+                type_environment.register_projected_private_field(name, type_id);
+            }
             Ok(FieldDefinition {
                 name,
                 type_id: intern_materialisation_type_blueprint(
@@ -1468,6 +1478,9 @@ fn intern_materialisation_nominal<N: MaterialisationNominalSource>(
                         )
                         .into());
                     };
+                    if field.private {
+                        type_environment.register_projected_private_field(name, type_id);
+                    }
                     Ok(FieldDefinition {
                         name,
                         type_id: intern_materialisation_type_blueprint(

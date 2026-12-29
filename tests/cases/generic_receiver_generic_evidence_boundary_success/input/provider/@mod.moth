@@ -13,3 +13,6 @@ Box of T = (
 display {this Box of T  -> String:
     return "generic receiver evidence"
 }
+
+$export
+Box.display

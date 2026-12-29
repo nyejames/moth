@@ -1134,7 +1134,7 @@ impl ModuleMaterialisationCapture {
         &self,
         source_file: &PathId,
         referenced_names: &FxHashSet<String>,
-        member_calls: &FxHashSet<String>,
+        receiver_paths: &[PathId],
         path_fork: &PathInternerFork,
         calls: Option<(&StableBodyNames, &mut FxHashSet<PathId>)>,
     ) -> Result<FxHashSet<PathId>, InfrastructureFailure> {
@@ -1160,15 +1160,7 @@ impl ModuleMaterialisationCapture {
                 .filter(|(name, _)| referenced_names.contains(self.string_table.resolve(**name)))
                 .map(|(_, target)| *target.local_path()),
         );
-        for (name, methods) in &visibility.visible_receiver_methods {
-            let name = self.string_table.resolve(*name);
-            if referenced_names.contains(name) || member_calls.contains(name) {
-                selected.extend(methods.iter().map(|method| *method.target.local_path()));
-            }
-        }
-        // WHY: a value-carried method reaches the body through its receiver value, so a referenced
-        // name selects it whether or not the name is visible in the body's file.
-        selected.extend(self.value_carried_paths_for_names(referenced_names, member_calls));
+        selected.extend(receiver_paths);
         for (name, record) in &visibility.visible_namespace_records {
             let namespace = self.string_table.resolve(*name);
             if referenced_names.contains(namespace) {
@@ -1204,34 +1196,20 @@ impl ModuleMaterialisationCapture {
         Ok(selected)
     }
 
-    /// Function paths of the value-carried receiver methods that a body's referenced names select.
-    ///
-    /// WHAT: a referenced name selects each value-carried method with that name, whether or not the
-    /// name is visible in the body's file.
-    /// WHY: a value-carried method reaches a body through its receiver value, so file visibility
-    /// must not decide whether it is captured.
-    pub(super) fn value_carried_paths_for_names(
+    /// Candidate methods reached through a value in the declaring file. Keeping the author's
+    /// surface grants no ordinary name binding and does not import requester-selected evidence.
+    pub(super) fn receiver_paths_for_member_calls(
         &self,
-        referenced_names: &FxHashSet<String>,
+        source_file: PathId,
         member_calls: &FxHashSet<String>,
     ) -> Vec<PathId> {
-        self.receiver_methods.value_carried_paths_named(|name| {
-            let name = self.string_table.resolve(name);
-            referenced_names.contains(name) || member_calls.contains(name)
-        })
-    }
-
-    /// Stable target of a function reached through a visible name or a value-carried method.
-    ///
-    /// WHAT: a source target that carries its own identity wins; otherwise the path decides.
-    /// WHY: a visible-name entry already carries its target, while a value-carried entry is known
-    /// only by its path.
-    pub(super) fn stable_target_for_path(
-        &self,
-        target: &SourceFunctionTarget,
-    ) -> Option<StableFunctionTarget> {
-        StableFunctionTarget::capture(target)
-            .or_else(|| self.stable_target_for_local_path(target.local_path()))
+        if member_calls.is_empty() {
+            return Vec::new();
+        }
+        self.receiver_methods
+            .value_carried_paths_named(source_file, |name| {
+                member_calls.contains(self.string_table.resolve(name))
+            })
     }
 
     /// Stable target of the function at one canonical path.

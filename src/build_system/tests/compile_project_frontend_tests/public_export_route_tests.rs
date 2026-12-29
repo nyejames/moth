@@ -4495,7 +4495,7 @@ fn private_implementation_body_edit_preserves_the_routed_interface_and_consumer_
 }
 
 /// One routed provider facade exporting every declaration category that must survive a route.
-const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = (\n    value I32,\n)\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\nT = {}\n$export @forms\ntwice {value T  -> T:\n    return value\n}\n\n$export @forms\nroute_label #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n";
+const ROUTED_SHAPES_FACADE: &str = "$export @forms\nBox = (\n    value I32,\n)\n\npeek {this Box  -> I32:\n    return this.value + 1 catch then 0\n}\n\nT = {}\n$export @forms\ntwice {value T  -> T:\n    return value\n}\n\n$export @forms\nroute_label #= \"route constant\"\n\n$export @forms\nwrap #{label String  -> String:\n    return label\n}\n\n$export @forms\nCrate as Box\n\n$export\nBox.peek\n";
 
 /// One re-exporting facade that republishes the routed declarations under a second route and
 /// aliases their leaf names.

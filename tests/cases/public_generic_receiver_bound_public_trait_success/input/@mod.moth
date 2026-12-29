@@ -1,2 +1,5 @@
 $export
 @impl Label, Box, LeftBox, RightBox
+
+$export
+Label.left_text, Label.right_text, LeftBox.first_text, RightBox.second_text

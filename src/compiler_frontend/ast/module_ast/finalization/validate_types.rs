@@ -8,6 +8,7 @@
 //! Template expression payloads are validated through one required finalized
 //! `TirView` authority; there is no raw same-store fallback after normalization.
 
+use super::super::environment::AstModuleLookups;
 use super::finalizer::AstFinalizer;
 use crate::compiler_frontend::ast::ast_nodes::{
     AstNode, Declaration, LoopBindings, MultiBindTarget, NodeKind,
@@ -44,6 +45,7 @@ use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 #[cfg(feature = "benchmark_counters")]
 use crate::compiler_frontend::instrumentation::{FrontendCounter, increment_frontend_counter};
+use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 
 /// Context shared by every check in this type-boundary validation pass.
 ///
@@ -61,12 +63,16 @@ pub(super) struct TypeValidationContext<'a> {
     pub(super) template_ir_store: &'a TemplateIrStore,
 }
 
+/// Only interpreter bodies may retain a default application until each execution.
+type ConstDefaults<'a> = (&'a AstModuleLookups, &'a PathInternerFork);
+
 impl AstFinalizer<'_, '_> {
-    pub(crate) fn validate_no_unresolved_executable_types(
+    pub(super) fn validate_no_unresolved_executable_types(
         &self,
         ast: &[AstNode],
-        const_values: &ConstValueStore,
+        defaults: Option<ConstDefaults<'_>>,
     ) -> Result<(), InfrastructureFailure> {
+        let const_values = &self.context.const_values;
         let template_ir_store = self.context.template_ir_store.borrow();
         let context = TypeValidationContext {
             expression_builder: &self.context.expression_builder,
@@ -78,6 +84,7 @@ impl AstFinalizer<'_, '_> {
 
         validate_roots(
             context,
+            defaults,
             |children| {
                 push_nodes(ast, &context, children);
                 Ok(())
@@ -134,6 +141,7 @@ const VISITED_RECOVERING: u8 = 2;
 /// expanded, because a duplicate inside that row's own subtree would make the row its own child.
 fn validate_roots<'a>(
     context: TypeValidationContext<'a>,
+    defaults: Option<ConstDefaults<'_>>,
     expand_roots: impl FnOnce(&mut Vec<Step<'a>>) -> Result<(), InfrastructureFailure>,
     count_expression: &mut impl FnMut(),
 ) -> Result<(), InfrastructureFailure> {
@@ -155,7 +163,9 @@ fn validate_roots<'a>(
             Work::Node(node) => expand_node(node, &context, &mut children),
             Work::Expression(id) => {
                 match enter_expression(id, &context, &mut visited, count_expression) {
-                    Ok(Some(expression)) => expand_expression(expression, &context, &mut children),
+                    Ok(Some(expression)) => {
+                        expand_expression(expression, &context, defaults, &mut children)
+                    }
                     Ok(None) => Ok(()),
                     Err(error) => Err(error),
                 }
@@ -386,6 +396,7 @@ fn expand_node<'a>(
 fn expand_expression<'a>(
     expression: ExpressionView<'a>,
     context: &TypeValidationContext<'a>,
+    defaults: Option<ConstDefaults<'_>>,
     out: &mut Vec<Step<'a>>,
 ) -> Result<(), InfrastructureFailure> {
     validate_type_ids(expression.success_types(), context)?;
@@ -404,11 +415,20 @@ fn expand_expression<'a>(
             })?;
         }
         Operation::Reference(_) | Operation::Closure(_) => {}
-        Operation::PendingDefault(_) => {
-            return Err(InfrastructureFailure::internal(
-                CompilerStage::AstConstruction,
-                "pending field default reached completed AST validation",
-            ));
+        Operation::PendingDefault(path) => {
+            // A prepared const body can precede publication of its field defaults. Its
+            // interpreter instantiates a fresh graph per call, never at validation time.
+            let prototype =
+                defaults.and_then(|(lookups, paths)| lookups.published_field_default(path, paths));
+            if prototype
+                .and_then(|id| context.const_values.value(id))
+                .is_none()
+            {
+                return Err(InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "pending field default reached completed AST validation",
+                ));
+            }
         }
         Operation::GenericNumericLiteral => {
             return Err(InfrastructureFailure::internal(
@@ -1058,6 +1078,7 @@ pub(super) fn validate_debug_roots(
     };
     validate_roots(
         context,
+        None,
         |children| {
             push_nodes(nodes, &context, children);
             Ok(())

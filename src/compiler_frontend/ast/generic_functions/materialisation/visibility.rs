@@ -1,7 +1,4 @@
 //! Stable visibility and namespace capture for generated materialisation.
-use super::stable_types::{
-    StableFunctionSignature, StableFunctionTarget, StableGenericParameter, StableReceiverKey,
-};
 use crate::compiler_frontend::builtins::record_types::visible_builtin_types;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -11,9 +8,7 @@ use crate::compiler_frontend::headers::binding_environment::{
     FileVisibility, NamespaceRecord, NamespaceRecordSource, NamespaceTypeMember,
     NamespaceValueMember, SourceDeclarationTarget,
 };
-use crate::compiler_frontend::public_call_summary::PublicCallSummary;
 use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
-use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathIdRemap};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,7 +20,6 @@ pub(super) struct StableFileVisibility {
     pub(super) trait_names: Box<[StableVisibleDeclaration]>,
     pub(super) external_symbols: Box<[StableExternalSymbol]>,
     pub(super) namespace_records: Box<[StableNamespaceBinding]>,
-    pub(super) receiver_methods: Box<[StableReceiverMethod]>,
 }
 
 #[derive(Clone)]
@@ -79,25 +73,6 @@ pub(super) enum StableNamespaceTypeMember {
     },
 }
 
-/// One receiver method captured from the declaring module for a materialised body.
-///
-/// WHAT: `visible_name` and `span` are set only for a method the body's file names.
-/// WHY: a value-carried method reaches the body through its receiver value, so its name must not
-/// enter file visibility.
-#[derive(Clone)]
-pub(super) struct StableReceiverMethod {
-    pub(super) evaluation: crate::compiler_frontend::datatypes::CallableEvaluation,
-    pub(super) visible_name: Option<String>,
-    pub(super) local_path: PathId,
-    pub(super) target: StableFunctionTarget,
-    pub(super) receiver: StableReceiverKey,
-    pub(super) signature: StableFunctionSignature,
-    pub(super) summary: Option<PublicCallSummary>,
-    pub(super) generic_parameters: Box<[StableGenericParameter]>,
-    /// Definition owner, independent of the local name's visibility site.
-    pub(super) declaration: Option<(SourceSpan, FrozenIdentityHandle)>,
-    pub(super) span: Option<SourceSpan>,
-}
 impl StableFileVisibility {
     pub(super) fn remap_path_ids(&mut self, remap: &PathIdRemap) {
         for declaration in self
@@ -110,9 +85,6 @@ impl StableFileVisibility {
         }
         for namespace in &mut self.namespace_records {
             namespace.remap_path_ids(remap);
-        }
-        for method in &mut self.receiver_methods {
-            method.remap_path_ids(remap);
         }
     }
 }
@@ -159,13 +131,6 @@ impl StableNamespaceTypeMember {
         if let Self::Source(declaration) = self {
             declaration.remap_path_ids(remap);
         }
-    }
-}
-
-impl StableReceiverMethod {
-    fn remap_path_ids(&mut self, remap: &PathIdRemap) {
-        self.local_path = remap.get(self.local_path);
-        self.receiver.remap_path_ids(remap);
     }
 }
 
@@ -479,22 +444,6 @@ impl StableFileVisibility {
                 )?,
             );
         }
-        for method in &self.receiver_methods {
-            // WHY: a value-carried capture has no visible name, so it stays out of file visibility
-            // and reaches the body through its receiver value alone.
-            let Some(visible_name) = &method.visible_name else {
-                continue;
-            };
-            let local_path = method.local_path;
-            visibility
-                .visible_receiver_methods
-                .entry(string_table.intern(visible_name))
-                .or_default()
-                .push(crate::compiler_frontend::headers::binding_environment::ReceiverMethodVisibility {
-                    target: method.target.materialise(local_path),
-                    span: method.span,
-                });
-        }
 
         Ok(visibility)
     }
@@ -506,7 +455,6 @@ impl StableFileVisibility {
             .chain(self.trait_names.iter())
             .map(|binding| binding.local_path)
             .collect::<FxHashSet<_>>();
-        selected.extend(self.receiver_methods.iter().map(|method| method.local_path));
         for namespace in &self.namespace_records {
             Self::collect_namespace_source_paths(&namespace.record, &mut selected);
         }

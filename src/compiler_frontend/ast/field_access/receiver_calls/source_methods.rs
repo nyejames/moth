@@ -56,7 +56,9 @@ use crate::compiler_frontend::ast::generic_functions::{
     choose_retained_argument_destination, instantiate_generic_receiver_method,
     shared_call_signature, verify_completed_error_return, verify_retained_propagation_error,
 };
-use crate::compiler_frontend::ast::module_ast::scope_context::RequiredFact;
+use crate::compiler_frontend::ast::module_ast::scope_context::{
+    ConstSignaturePreparation, PendingReceiverMethod, RequiredFact,
+};
 use crate::compiler_frontend::ast::numeric_construction::{
     CallCompletion, CompletedExpression, DeferredCall, DeferredCallArgument, DeferredCallHandling,
     DeferredExpressionCompletion, DeferredExpressionServices,
@@ -76,13 +78,14 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_control_flow;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::duplicate_receiver_method;
 use crate::compiler_frontend::compiler_messages::{
     CompileTimeEvaluationErrorReason, InvalidReceiverCallReason, ValueReceiverContext,
 };
 use crate::compiler_frontend::datatypes::CallableEvaluation;
-use crate::compiler_frontend::datatypes::CallableReturnShape;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
+use crate::compiler_frontend::datatypes::{CallableReturnShape, ReceiverKey};
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -109,37 +112,26 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
     let Some(receiver_key) = type_environment.receiver_key_for_type_id(receiver_type_id) else {
         return Ok(None);
     };
-    let validate_early = |method_source_file: &PathId, declaration_span: Option<SourceSpan>| {
-        // Once the final catalogue exists (`context.lookups.is_some()`), every source receiver
-        // method has already passed `build_receiver_method_catalog(validate_declarations = true)`
-        // and materialised donor methods may refer to nominals outside this module.
-        if context.lookups.is_some() {
-            return Ok(());
-        }
-        let Some(early) = context.early_const_function_signatures.as_ref() else {
-            return Ok(());
-        };
-        let preparation = early.borrow();
-        let Some(nominal_source_by_path) = preparation.nominal_source_by_path.as_deref() else {
-            return Ok(());
-        };
-        validate_source_receiver_method_attachment(ReceiverMethodAttachment {
-            receiver: &receiver_key,
-            receiver_type_id: Some(receiver_type_id),
-            method_name: member_name,
-            method_source_file,
-            declaration_span,
-            nominal_source_by_path,
+    // Retained bodies already proved the exact receiver calls. Their signature and executor
+    // tables are shared with the requester, but its pending declarations and author are not.
+    if !context.is_retained_const_body()
+        && context.lookups.is_none()
+        && let Some(early) = context.early_const_function_signatures.as_ref()
+    {
+        return select_early_receiver_method(
+            context,
+            &early.borrow(),
+            (receiver_key, receiver_type_id),
+            member_name,
+            member_span,
             type_environment,
-            resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
-            choice_variant_shells_by_path: context.choice_variant_shells_by_path.as_deref(),
             path_fork,
-        })
-    };
+        );
+    }
+
     if let Some(method) = context.lookup_receiver_method(&receiver_key, member_name) {
-        if method.imported_origin.is_none() {
-            validate_early(&method.source_file, method.declaration_span)?;
-        } else if context.generic_template_validation
+        if method.imported_origin.is_some()
+            && context.generic_template_validation
             && let Some(active) = context.active_generic_type_context()
             && context
                 .lookup_generic_function_template(&method.function_path)
@@ -157,10 +149,136 @@ pub(in crate::compiler_frontend::ast::field_access) fn lookup_receiver_method<'a
         }
         return Ok(Some(SelectedReceiverMethod::Ready(method)));
     }
-    let Some(pending) = context.pending_receiver_method(&receiver_key, member_name) else {
+    Ok(None)
+}
+
+enum EarlyReceiverMethod<'a> {
+    Ready(&'a ReceiverMethodEntry),
+    Pending(PendingReceiverMethod),
+}
+
+impl EarlyReceiverMethod<'_> {
+    fn site(&self) -> (Option<SourceSpan>, PathId) {
+        match self {
+            Self::Ready(method) => (method.declaration_span, method.function_path),
+            Self::Pending(method) => (method.declaration_span, method.path),
+        }
+    }
+
+    fn source_file(&self) -> PathId {
+        match self {
+            Self::Ready(method) => method.source_file,
+            Self::Pending(method) => method.source_file,
+        }
+    }
+}
+
+/// Join ready and pending contracts before choosing a call or wait. An illegitimate attachment
+/// cannot mask a legal declaration; it still gets its own diagnostic if it is the only candidate.
+fn select_early_receiver_method<'a>(
+    context: &'a ScopeContext,
+    preparation: &ConstSignaturePreparation,
+    (receiver, receiver_type_id): (ReceiverKey, TypeId),
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
+    type_environment: &TypeEnvironment,
+    path_fork: &PathInternerFork,
+) -> Result<Option<SelectedReceiverMethod<'a>>, ExpressionParseError> {
+    let ready = context
+        .receiver_methods
+        .by_receiver_and_name
+        .get(&(receiver.clone(), member_name))
+        .into_iter()
+        .flatten()
+        .filter(|method| method.value_carried);
+    if let Some(imported) = ready
+        .clone()
+        .find(|method| method.imported_origin.is_some())
+    {
+        // Provider projection already validated this attachment. A source candidate cannot
+        // acquire that receiver just because both resolve to the same nominal in this scope.
+        return Ok(Some(SelectedReceiverMethod::Ready(imported)));
+    }
+
+    let Some(nominal_source_by_path) = preparation.nominal_source_by_path.as_deref() else {
         return Ok(None);
     };
-    validate_early(&pending.source_file, pending.declaration_span)?;
+    let pending = context.pending_receiver_methods(&receiver, member_name);
+    let pending = pending.iter().flat_map(|methods| methods.iter()).copied();
+    let authored_access = &preparation.authored_receiver_access;
+    let mut selected: Option<EarlyReceiverMethod<'_>> = None;
+    let mut duplicate: Option<EarlyReceiverMethod<'_>> = None;
+    let mut invalid = None;
+    for method in ready
+        .map(EarlyReceiverMethod::Ready)
+        .chain(pending.map(EarlyReceiverMethod::Pending))
+    {
+        let source_file = method.source_file();
+        let site = method.site();
+        if let Err(diagnostic) =
+            validate_source_receiver_method_attachment(ReceiverMethodAttachment {
+                receiver: &receiver,
+                receiver_type_id: Some(receiver_type_id),
+                method_name: member_name,
+                method_source_file: source_file,
+                declaration_span: site.0,
+                authored_access,
+                nominal_source_by_path,
+                type_environment,
+                resolved_struct_fields_by_path: context.resolved_struct_fields_by_path.as_deref(),
+                choice_variant_shells_by_path: context.choice_variant_shells_by_path.as_deref(),
+                path_fork,
+            })
+        {
+            if invalid
+                .as_ref()
+                .is_none_or(|(previous, _)| site < *previous)
+            {
+                invalid = Some((site, diagnostic));
+            }
+            continue;
+        }
+
+        // A foreign attachment is not an owner's hidden method. Validate before
+        // filtering, but never wait on diagnostic-only identities without a schedule.
+        if (preparation.declaration_schedule.is_none()
+            && matches!(method, EarlyReceiverMethod::Pending(_)))
+            || !authored_access.allows_source_method(
+                context.source_file_scope,
+                source_file,
+                &receiver,
+                member_name,
+            )
+        {
+            continue;
+        }
+
+        // Earlier source sites win the label ordering, not how far each contract resolved.
+        if selected
+            .as_ref()
+            .is_none_or(|previous| site < previous.site())
+        {
+            duplicate = selected.replace(method);
+        } else if duplicate.as_ref().is_none_or(|other| site < other.site()) {
+            duplicate = Some(method);
+        }
+    }
+
+    let Some(selected) = selected else {
+        return match invalid {
+            Some((_, diagnostic)) => Err(diagnostic.into()),
+            None => Ok(None),
+        };
+    };
+    if let Some(duplicate) = duplicate {
+        return Err(duplicate_receiver_method(selected.site().0, duplicate.site().0).into());
+    }
+    let pending = match selected {
+        EarlyReceiverMethod::Ready(method) => {
+            return Ok(Some(SelectedReceiverMethod::Ready(method)));
+        }
+        EarlyReceiverMethod::Pending(method) => method,
+    };
     validate_const_receiver_call(context, pending.evaluation, member_name, member_span)?;
     // A generic runtime contract needs final nominal limits. Ordinary signatures can
     // wait on capacities and must still diagnose bad arguments before const refusal.

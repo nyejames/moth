@@ -10,3 +10,6 @@ total {
 :
     return read_secondary(true, this.value)
 }
+
+$export
+Parcel.total

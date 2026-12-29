@@ -14,7 +14,6 @@ mod namespace_bindings;
 mod provider_dependencies;
 mod public_export_resolution;
 mod qualified_targets;
-mod receiver_bindings;
 mod source_dependencies;
 mod target_resolution;
 mod visible_names;
@@ -26,8 +25,7 @@ pub(crate) use diagnostics::{
 pub(crate) use bindings::{
     FileVisibility, HeaderBindingEnvironment, ImportedFunctionContract, NamespaceMemberLookup,
     NamespaceRecord, NamespaceRecordSource, NamespaceTypeMember, NamespaceValueMember,
-    ReceiverMethodVisibility, SourceDeclarationTarget, SourceFunctionTarget,
-    lookup_namespace_member,
+    SourceDeclarationTarget, SourceFunctionTarget, lookup_namespace_member,
 };
 pub(crate) use public_export_resolution::{
     ModuleBoundaryCheckInput, PublicExportLookupResult, PublicExportResolutionInput,

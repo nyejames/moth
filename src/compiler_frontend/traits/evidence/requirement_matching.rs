@@ -73,7 +73,7 @@ pub(crate) fn select_members<'a>(
     receiver: TypeId,
     definition: &'a ResolvedTraitDefinition,
     traits: &TraitEnvironment,
-    receivers: &ReceiverMethodCatalog,
+    (receivers, source): (&ReceiverMethodCatalog, Option<PathId>),
     (types, paths, strings): (&TypeEnvironment, &PathInternerFork, &StringTable),
     span: Option<SourceSpan>,
     mut check_receiver_limits: impl FnMut(PathId) -> RequirementValidationResult<bool>,
@@ -100,9 +100,9 @@ pub(crate) fn select_members<'a>(
                     };
                     // Only probe the other kind after the required kind has no candidate.
                     // In particular, a method retained for dispatch by path is not visible here.
-                    let method = key
-                        .as_ref()
-                        .and_then(|key| receivers.value_carried(key, requirement.name));
+                    let method = key.as_ref().and_then(|key| {
+                        receivers.value_carried_from(key, requirement.name, source)
+                    });
                     if let Some(method) = method {
                         let diagnostic = diagnostics.requirement_mismatch(requirement, reason);
                         return Err(with_method_label(
@@ -135,7 +135,8 @@ pub(crate) fn select_members<'a>(
             }
             TraitRequirementKind::Method(_) => {
                 if let Some(key) = &key {
-                    let Some(entry) = receivers.value_carried(key, requirement.name) else {
+                    let Some(entry) = receivers.value_carried_from(key, requirement.name, source)
+                    else {
                         if let Some(field) = types.field_for(receiver, requirement.name, paths) {
                             let reason = InvalidTraitConformanceReason::FieldInsteadOfMethod {
                                 requirement_name: requirement.name,

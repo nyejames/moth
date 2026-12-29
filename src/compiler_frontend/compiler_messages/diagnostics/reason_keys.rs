@@ -715,18 +715,22 @@ define_stable_reason_keys! {
         @delegate(reason => InvalidReceiverDeclarationCode::of(reason).stable_reason_key());
     },
     InvalidReceiverDeclarationCode => {
-        &InvalidReceiverDeclarationCode::UnknownStructTarget => "invalid_receiver_declaration.unknown_struct_target",
         &InvalidReceiverDeclarationCode::NonlocalSourceType => "invalid_receiver_declaration.nonlocal_source_type",
         &InvalidReceiverDeclarationCode::BuiltinScalarType => "invalid_receiver_declaration.builtin_scalar_type",
         &InvalidReceiverDeclarationCode::ExternalOpaqueType => "invalid_receiver_declaration.external_opaque_type",
         &InvalidReceiverDeclarationCode::FieldNameConflict => "invalid_receiver_declaration.field_name_conflict",
         &InvalidReceiverDeclarationCode::DuplicateMethod => "invalid_receiver_declaration.duplicate_method",
-        &InvalidReceiverDeclarationCode::DuplicateVisibleMethod => "invalid_receiver_declaration.duplicate_visible_method",
         &InvalidReceiverDeclarationCode::GenericReceiverType => "invalid_receiver_declaration.generic_receiver_type",
         &InvalidReceiverDeclarationCode::UnsupportedType => "invalid_receiver_declaration.unsupported_type",
         &InvalidReceiverDeclarationCode::ReceiverMethodImportOrExportNotAllowed => "invalid_receiver_declaration.receiver_method_import_or_export_not_allowed",
         &InvalidReceiverDeclarationCode::GenericOwnerAlignment => "invalid_receiver_declaration.generic_owner_alignment",
         &InvalidReceiverDeclarationCode::GenericParameterAlignment => "invalid_receiver_declaration.generic_parameter_alignment",
+        &InvalidReceiverDeclarationCode::MethodSelectionRequiresPublishedNominal => "invalid_receiver_declaration.method_selection_requires_published_nominal",
+        &InvalidReceiverDeclarationCode::MethodSelectionForeignNominal => "invalid_receiver_declaration.method_selection_foreign_nominal",
+        &InvalidReceiverDeclarationCode::MethodSelectionIsField => "invalid_receiver_declaration.method_selection_is_field",
+        &InvalidReceiverDeclarationCode::MethodSelectionUnknownMethod => "invalid_receiver_declaration.method_selection_unknown_method",
+        &InvalidReceiverDeclarationCode::DuplicateMethodSelection => "invalid_receiver_declaration.duplicate_method_selection",
+        &InvalidReceiverDeclarationCode::PairedFacadeMethodSelectionMismatch => "invalid_receiver_declaration.paired_facade_method_selection_mismatch",
     },
 
     InvalidControlFlowStatementReason => {
@@ -937,6 +941,10 @@ define_stable_reason_keys! {
     &InvalidFieldAccessReason::UnknownExternalMember => "invalid_field_access.unknown_external_member",
     &InvalidFieldAccessReason::UnknownMember => "invalid_field_access.unknown_member",
     &InvalidFieldAccessReason::AmbiguousGenericBoundField => "invalid_field_access.ambiguous_generic_bound_field",
+    &InvalidFieldAccessReason::PrivateField => "invalid_field_access.private_field",
+    &InvalidFieldAccessReason::PrivateConstructor => "invalid_field_access.private_constructor",
+    &InvalidFieldAccessReason::PrivateCaptureNeedsAlias => "invalid_field_access.private_capture_needs_alias",
+    &InvalidFieldAccessReason::UnselectedMethod => "invalid_field_access.unselected_method",
     },
 
     InvalidMatchPatternReason => {
@@ -1078,6 +1086,7 @@ define_stable_reason_keys! {
     &IncompatibleChoiceComparisonCode::DifferentChoiceTypes => "incompatible_choice_comparison.different_choice_types",
     &IncompatibleChoiceComparisonCode::ChoiceWithNonChoice => "incompatible_choice_comparison.choice_with_non_choice",
     &IncompatibleChoiceComparisonCode::PayloadEqualityNotSupported => "incompatible_choice_comparison.payload_equality_not_supported",
+    &IncompatibleChoiceComparisonCode::PrivateStorageEqualityNotSupported => "incompatible_choice_comparison.private_storage_equality_not_supported",
     },
 
 

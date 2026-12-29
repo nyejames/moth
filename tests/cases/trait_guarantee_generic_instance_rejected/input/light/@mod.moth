@@ -8,3 +8,6 @@ weigh {this Light -> I32:
     return this.grams
 }
 
+$export
+Light.weigh
+

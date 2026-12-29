@@ -854,15 +854,16 @@ pub(crate) enum FunctionOriginKind {
     Receiver(Box<OriginTypeId>),
 }
 
-/// Owned, hashable, cross-build origin identity for one exported source type.
-///
-/// WHAT: derives a stable type origin from the owning [`StableModuleOriginIdentity`], the exact
-/// defining declaration name and the [`OriginTypeCategory`]. It stores no `StringId`,
-/// `PathId`, `SourceId`, source location, ordinary source-file path, declaration order,
-/// export alias or dense build-local ID, so identity is stable when source moves between files,
-/// reordered or aliased at export time.
-/// WHY: cross-module type references and generated instances key off this origin so changing a
-/// declaration's name, category or module alters identity while cosmetic moves do not.
+/// Only hidden roots require a site. Two helpers can each own a private `State`,
+/// whereas a published name must remain stable when its declaration moves between files.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum HiddenTypeSite {
+    Literal(ConstSiteOrigin),
+    Private(StableOwnedSourceIdentity),
+}
+
+/// Stable declaration identity for an interface type, not a grant of name visibility.
+/// Inline children inherit the root's identity, including its site when hidden.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct OriginTypeId {
     // Member paths and generic applications clone their origin. Share the immutable
@@ -871,15 +872,11 @@ pub(crate) struct OriginTypeId {
     defining_name: String,
     category: OriginTypeCategory,
     member_route: Vec<CustomTypeMemberRouteSegment>,
-    const_site: Option<Box<ConstSiteOrigin>>,
+    site: Option<Arc<HiddenTypeSite>>,
 }
 
 impl OriginTypeId {
     /// Construct the stable origin identity for one exported source type.
-    ///
-    /// Compiler-internal: only declarations admitted to a consumer-visible or exported surface
-    /// receive an origin ID. Private source types remain without origin IDs by policy, so
-    /// private headers carry no identity fields.
     pub(crate) fn new(
         module_origin: StableModuleOriginIdentity,
         defining_name: String,
@@ -890,7 +887,18 @@ impl OriginTypeId {
             defining_name,
             category,
             member_route: Vec::new(),
-            const_site: None,
+            site: None,
+        }
+    }
+
+    /// A private declaration reachable through stored representation, never a binding.
+    pub(crate) fn from_private_source(source: StableOwnedSourceIdentity, name: String) -> Self {
+        Self {
+            module_origin: source.module_origin().clone().into(),
+            defining_name: name,
+            category: OriginTypeCategory::Custom,
+            member_route: Vec::new(),
+            site: Some(Arc::new(HiddenTypeSite::Private(source))),
         }
     }
 
@@ -911,13 +919,38 @@ impl OriginTypeId {
             defining_name: defining_name.to_owned(),
             category: OriginTypeCategory::Custom,
             member_route: Vec::new(),
-            const_site: Some(Box::new(site)),
+            site: Some(Arc::new(HiddenTypeSite::Literal(site))),
         }
     }
 
     /// The required-const literal site, absent for a named declaration.
     pub(crate) fn const_site(&self) -> Option<&ConstSiteOrigin> {
-        self.const_site.as_deref()
+        match self.site.as_deref()? {
+            HiddenTypeSite::Literal(site) => Some(site),
+            HiddenTypeSite::Private(_) => None,
+        }
+    }
+
+    pub(crate) fn private_source(&self) -> Option<&StableOwnedSourceIdentity> {
+        match self.site.as_deref()? {
+            HiddenTypeSite::Private(source) => Some(source),
+            HiddenTypeSite::Literal(_) => None,
+        }
+    }
+
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.site.is_some() || !self.member_route.is_empty()
+    }
+
+    /// A declaration's inline children share its generic parameter slots.
+    pub(crate) fn named_owner(&self) -> Self {
+        Self {
+            module_origin: Arc::clone(&self.module_origin),
+            defining_name: self.defining_name.clone(),
+            category: self.category,
+            site: self.site.clone(),
+            member_route: Vec::new(),
+        }
     }
 
     /// Append a semantic member step without introducing a source-visible binding.

@@ -9,3 +9,6 @@ try_to_i32 {this Box of T  -> I32, Error!:
     return cast this.value
 }
 
+$export
+Box.try_to_i32
+

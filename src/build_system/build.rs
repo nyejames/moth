@@ -1287,32 +1287,7 @@ fn add_package_function_root(
         .insert(function_id);
     Ok(())
 }
-fn add_package_receiver_method_roots(
-    roots_by_module: &mut FxHashMap<CompiledModuleRef, FxHashSet<FunctionId>>,
-    function_owner_by_origin: &FxHashMap<OriginFunctionId, (CompiledModuleRef, FunctionId)>,
-    declaration: Option<&crate::compiler_frontend::public_interface::PublicDeclarationRecord>,
-    label: &str,
-) -> Result<(), InfrastructureFailure> {
-    let Some(declaration) = declaration else {
-        return Ok(());
-    };
-    let methods = match &declaration.semantics {
-        PublicDeclarationSemantics::Custom(custom) => &custom.receiver_methods,
-        _ => return Ok(()),
-    };
-    for method in methods {
-        if !method.has_concrete_runtime_body() {
-            continue;
-        }
-        add_package_function_root(
-            roots_by_module,
-            function_owner_by_origin,
-            &method.method_origin,
-            label,
-        )?;
-    }
-    Ok(())
-}
+
 struct FacadeRootPlan {
     selected_base_modules: FxHashSet<CompiledModuleRef>,
     roots_by_module: FxHashMap<CompiledModuleRef, FxHashSet<FunctionId>>,
@@ -1351,61 +1326,51 @@ fn plan_facade_roots(
             })?;
         selected_base_modules.insert(module_ref);
 
-        let declaration = facade_interface.declaration(binding.origin());
-        match binding.origin() {
-            OriginDeclarationId::Function(origin) => {
-                let Some(PublicDeclarationRecord {
-                    semantics: PublicDeclarationSemantics::Function(function),
-                    ..
-                }) = declaration
-                else {
-                    return Err(InfrastructureFailure::internal(
-                        CompilerStage::ProjectBuildAssembly,
-                        format!(
-                            "{label} export {:?} has no published function declaration",
-                            binding.origin()
-                        ),
-                    ));
-                };
-                // Only a concrete runtime function owns executable work. A generic template is
-                // materialised per consumer and a compile-time function has no runtime body, so
-                // neither seeds facade reachability.
-                if matches!(function.category, PublicFunctionCategory::ConcreteLocal)
-                    && function.evaluation.has_runtime_body()
-                {
-                    add_package_function_root(
-                        &mut roots_by_module,
-                        function_owner_by_origin,
-                        origin,
-                        label,
-                    )?;
-                }
-            }
-            OriginDeclarationId::Type(_) => {
-                add_package_receiver_method_roots(
-                    &mut roots_by_module,
-                    function_owner_by_origin,
-                    declaration,
-                    label,
-                )?;
-            }
-            OriginDeclarationId::Constant(_) | OriginDeclarationId::Trait(_) => {}
-        }
-    }
-
-    // A public nominal declaration can carry receiver methods selected through a signature even
-    // when its type name is not itself an exported binding. Those methods are executable facade
-    // roots, while unselected descendant-interface exports remain outside the closed surface.
-    for declaration in &facade_interface.declarations {
-        if matches!(&declaration.origin, OriginDeclarationId::Type(_)) {
-            add_package_receiver_method_roots(
+        let OriginDeclarationId::Function(origin) = binding.origin() else {
+            continue;
+        };
+        let Some(PublicDeclarationRecord {
+            semantics: PublicDeclarationSemantics::Function(function),
+            ..
+        }) = facade_interface.declaration(binding.origin())
+        else {
+            return Err(InfrastructureFailure::internal(
+                CompilerStage::ProjectBuildAssembly,
+                format!(
+                    "{label} export {:?} has no published function declaration",
+                    binding.origin()
+                ),
+            ));
+        };
+        // Generic templates are materialised per consumer and compile-time functions have no
+        // runtime body, so neither seeds facade reachability.
+        if matches!(function.category, PublicFunctionCategory::ConcreteLocal)
+            && function.evaluation.has_runtime_body()
+        {
+            add_package_function_root(
                 &mut roots_by_module,
                 function_owner_by_origin,
-                Some(declaration),
+                origin,
                 label,
             )?;
         }
     }
+
+    facade_interface.visit_exposed_declarations(|declaration| {
+        if let PublicDeclarationSemantics::Custom(custom) = &declaration.semantics {
+            for method in &custom.receiver_methods {
+                if method.has_concrete_runtime_body() {
+                    add_package_function_root(
+                        &mut roots_by_module,
+                        function_owner_by_origin,
+                        &method.method_origin,
+                        label,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })?;
 
     Ok(FacadeRootPlan {
         selected_base_modules,
@@ -1633,6 +1598,7 @@ fn build_module_owner_by_origin(
         ]
         .into_iter()
         .flatten()
+        .chain(project.structure.flattened_origins())
         {
             if module_owner_by_origin
                 .insert(origin.clone(), module_ref)
@@ -1752,7 +1718,7 @@ pub(crate) fn validate_frontend_facade_boundaries(
 /// Build-owned link plan for the optional project package facade.
 ///
 /// The facade has no implicit `start`. Its exported concrete runtime function origins and
-/// exported-type receiver methods seed reachability, while exported folded values and selected
+/// source-exposed receiver methods seed reachability, while exported folded values and selected
 /// descendant interfaces contribute metadata-only resources.
 /// The assembly owns the facade's role and the selected module roots, and resolves the facade's
 /// interface and each module's external package registry through the owning compilation. Those

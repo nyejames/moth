@@ -53,7 +53,6 @@ fn build_input_names_follow_the_lower_snake_case_policy() {
         "api_url",
         "build_number",
         "value2",
-        "_hidden",
         "a",
         "café",
     ] {
@@ -68,6 +67,7 @@ fn build_input_names_follow_the_lower_snake_case_policy() {
         "2fast",
         "bad-name",
         "value name",
+        "_hidden",
         "_",
     ] {
         assert_eq!(

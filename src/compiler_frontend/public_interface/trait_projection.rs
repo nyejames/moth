@@ -1,8 +1,7 @@
-//! Direct trait-requirement projection.
+//! Trait-requirement projection for authored exports and representation dependencies.
 //!
-//! WHAT: owns [`DirectTraitProjection`], which projects one direct trait export binding at a
-//! time into its final [`PublicTraitSemantics`]. Each trait binding joins exactly one resolved
-//! trait root and preserves authored requirement order.
+//! Each direct trait binding joins exactly one resolved trait root. A trait reached through a
+//! generic limit can contribute the same semantic record without an export binding.
 //!
 //! WHY: the trait-requirement projection validates method receiver `this_type`, maps direct
 //! self-type occurrences to [`TraitSurfaceTypeIdentity::SelfType`] and projects field types and
@@ -73,6 +72,7 @@ impl GenericParameterOriginResolver for TraitRequirementGenericParameterResolver
 /// projects one declaration; other bindings of the same origin remain aliases in the draft.
 pub(super) struct DirectTraitProjection<'a> {
     roots_by_origin: FxHashMap<&'a OriginTraitId, &'a ResolvedPublicTraitRoot>,
+    public_source_trait_origins: &'a FxHashMap<PathId, OriginTraitId>,
     public_source_nominal_type_origins:
         &'a FxHashMap<PathId, crate::compiler_frontend::semantic_identity::OriginTypeId>,
     type_environment: &'a TypeEnvironment,
@@ -112,17 +112,7 @@ impl<'a> DirectTraitProjection<'a> {
         } = input;
         let mut roots_by_origin = FxHashMap::default();
         for root in trait_roots {
-            let origin = public_source_trait_origins
-                .get(&root.canonical_path)
-                .ok_or_else(|| {
-                    InfrastructureFailure::internal(
-                        CompilerStage::AstConstruction,
-                        format!(
-                            "public trait root at {:?} has no retained public source-trait origin",
-                            root.canonical_path
-                        ),
-                    )
-                })?;
+            let origin = trait_origin_for(root, public_source_trait_origins)?;
             if roots_by_origin.insert(origin, root).is_some() {
                 return Err(InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
@@ -132,12 +122,17 @@ impl<'a> DirectTraitProjection<'a> {
         }
         Ok(Self {
             roots_by_origin,
+            public_source_trait_origins,
             public_source_nominal_type_origins,
             type_environment,
             external_registry,
             string_table,
             path_fork,
         })
+    }
+
+    pub(super) fn has_root(&self, origin: &OriginTraitId) -> bool {
+        self.roots_by_origin.contains_key(origin)
     }
 
     /// Project one direct trait export binding into its final [`PublicTraitSemantics`].
@@ -173,6 +168,21 @@ impl<'a> DirectTraitProjection<'a> {
             )
         })?;
 
+        self.project_requirements(root)
+    }
+
+    pub(super) fn representation_origin(
+        &self,
+        root: &ResolvedPublicTraitRoot,
+    ) -> Result<OriginDeclarationId, InfrastructureFailure> {
+        let origin = trait_origin_for(root, self.public_source_trait_origins)?;
+        Ok(OriginDeclarationId::Trait(origin.clone()))
+    }
+
+    pub(super) fn project_requirements(
+        &self,
+        root: &ResolvedPublicTraitRoot,
+    ) -> Result<PublicTraitSemantics, InfrastructureFailure> {
         // Validate the trait root this_type before projecting requirements.
         validate_trait_root_this_type(
             root,
@@ -230,6 +240,21 @@ impl<'a> DirectTraitProjection<'a> {
         origins.sort_unstable();
         origins
     }
+}
+
+fn trait_origin_for<'a>(
+    root: &ResolvedPublicTraitRoot,
+    origins: &'a FxHashMap<PathId, OriginTraitId>,
+) -> Result<&'a OriginTraitId, InfrastructureFailure> {
+    origins.get(&root.canonical_path).ok_or_else(|| {
+        InfrastructureFailure::internal(
+            CompilerStage::AstConstruction,
+            format!(
+                "public trait root at {:?} has no retained public source-trait origin",
+                root.canonical_path
+            ),
+        )
+    })
 }
 
 /// Validate that a trait root's `this_type` is the trait-local synthetic generic.

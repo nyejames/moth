@@ -10,3 +10,6 @@ weigh {this Light -> I32:
 label {this Light, unit String -> String:
     return [:[this.grams][unit]]
 }
+
+$export
+Light.weigh, Light.label

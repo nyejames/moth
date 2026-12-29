@@ -116,6 +116,12 @@ fn canonical_argument_text(
             CanonicalBuiltinType::FixedScalar(scalar) => scalar.name().to_owned(),
             CanonicalBuiltinType::Number(scale) => scale.to_string(),
         },
+        CanonicalTypeIdentity::SourceNominal(origin)
+        | CanonicalTypeIdentity::GenericInstance { base: origin, .. }
+            if origin.private_source().is_some() =>
+        {
+            "<private type>".to_owned()
+        }
         CanonicalTypeIdentity::SourceNominal(origin) => {
             let mut text = canonical_nominal_name(
                 origin.module_origin(),
@@ -206,6 +212,12 @@ fn anonymous_origin_description(environment: &TypeEnvironment, type_id: TypeId) 
             environment.canonical_identity_for_type_id(base)
         })?;
     let (module, name, route, site) = match identity {
+        CanonicalTypeIdentity::SourceNominal(origin)
+        | CanonicalTypeIdentity::GenericInstance { base: origin, .. }
+            if origin.private_source().is_some() =>
+        {
+            return Some("<private type>".to_owned());
+        }
         CanonicalTypeIdentity::SourceNominal(origin)
         | CanonicalTypeIdentity::GenericInstance { base: origin, .. } => (
             origin.module_origin(),

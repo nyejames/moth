@@ -515,6 +515,10 @@
         "required": true,
         "types": [
           {
+            "type": "pattern_payload",
+            "named": true
+          },
+          {
             "type": "variant_pattern",
             "named": true
           }

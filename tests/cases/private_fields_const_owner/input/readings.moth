@@ -1,0 +1,17 @@
+@model Reading
+
+read_baseline #{
+    -> I32
+:
+    reading ~= Reading::Present()
+    ~reading._count = 4
+    if reading is Present |~_audit as audit| {
+        ~audit = 9
+    }
+    return if reading {
+        case Present |_audit as observed|:
+            then observed + reading._count
+        case Missing:
+            then 0
+    }
+}

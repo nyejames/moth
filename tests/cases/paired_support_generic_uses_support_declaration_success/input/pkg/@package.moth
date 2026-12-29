@@ -16,3 +16,6 @@ show {value T  -> String:
 display {this Box  -> String:
     return this.value
 }
+
+$export
+Box.display

@@ -1,2 +1,5 @@
 $export
 @internal DISPLAY_TEXT, Label, Box, DisplayBox, wrap
+
+$export
+Label.display, DisplayBox.render

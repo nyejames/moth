@@ -37,3 +37,6 @@ shared #{this Parcel  -> [I32], [I32]:
     values ~= [this.size]
     return values, values
 }
+
+$export
+Parcel.bounds, Parcel.shared, Status.rank

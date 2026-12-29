@@ -16,3 +16,6 @@ label {this Wrapper of T -> String:
 description {this Wrapper of T -> String:
     return "generic package receiver"
 }
+
+$export
+Wrapper.label

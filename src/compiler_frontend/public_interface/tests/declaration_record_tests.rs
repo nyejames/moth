@@ -410,7 +410,11 @@ fn root_table(
     ResolvedPublicTypeRootTable {
         declared_constraints: Default::default(),
         roots,
+        representation_nominals: Vec::new(),
+        stored_definitions: Vec::new(),
+        representation_traits: Vec::new(),
         receiver_methods,
+        unselected_method_sites: Default::default(),
         trait_source_facts,
         resolved_struct_fields_by_path: Rc::new(fields),
         choice_variant_shells_by_path: Rc::new(variants),
@@ -2195,6 +2199,7 @@ fn receiver_methods_join_by_exact_origin_not_rendered_name() {
             strings: &string_table,
             paths: &path_fork,
             types: &env,
+            public_nominals: &FxHashMap::default(),
         },
     )
     .expect("callable seed table should build");
@@ -2288,6 +2293,7 @@ fn duplicate_receiver_method_entry_is_infrastructure_failure() {
             strings: &string_table,
             paths: &path_fork,
             types: &env,
+            public_nominals: &FxHashMap::default(),
         },
     );
     assert!(
@@ -2352,6 +2358,7 @@ fn duplicate_exact_seed_path_with_distinct_origins_is_infrastructure_failure() {
             strings: &string_table,
             paths: &path_fork,
             types: &env,
+            public_nominals: &FxHashMap::default(),
         },
     );
     assert!(

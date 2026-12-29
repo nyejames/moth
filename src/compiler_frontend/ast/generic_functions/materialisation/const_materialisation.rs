@@ -37,8 +37,8 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     ResolvedConstantSet, TopLevelDeclarationTable,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, EnclosingCallableOwner,
-    FileValueResolutionServices, ScopeContext,
+    ConstBody, ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures,
+    EnclosingCallableOwner, FileValueResolutionServices, ScopeContext,
 };
 use crate::compiler_frontend::ast::receiver_methods::{ReceiverMethodCatalog, ReceiverMethodEntry};
 use crate::compiler_frontend::ast::statements::functions::{
@@ -60,7 +60,7 @@ use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::module_compilation::ProviderMaterialisationRegistry;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::semantic_identity::OriginFunctionId;
+use crate::compiler_frontend::semantic_identity::{OriginFunctionId, StableModuleOriginIdentity};
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -157,23 +157,15 @@ pub(crate) fn materialise_retained_const_function(
     let (indices, entry_position) =
         reachable_const_row_indices(context.published_const_functions(), row_index)?;
     let selected = select_reachable_const_rows(context, rebase_required, &indices, target)?;
-    let declaring = selected.rebased_context.as_ref().unwrap_or(context);
-    let entry_path = selected.rows[entry_position].function_path;
+    let entry_path = selected[entry_position].function_path;
     if !target
         .materialised_const_function_paths
         .contains(&entry_path)
     {
-        materialise_provider_const_functions(declaring, &selected.rows, target)?;
+        materialise_provider_const_functions(&selected, context.module_origin.as_ref(), target)?;
     }
     reuse_materialised_const_function(entry_path, local_path, target)?;
     Ok(entry_path)
-}
-
-/// Reachable provider rows one consumer import will materialise, in the consumer's path domain.
-struct SelectedConstRows {
-    /// Rebased declaring context when the provider needed spelling-based rebasing.
-    rebased_context: Option<ModuleMaterialisationContext>,
-    rows: Box<[ConstFunctionArtefact]>,
 }
 
 /// Copy the entry's reachable rows into the consumer's path and string domain.
@@ -187,32 +179,22 @@ fn select_reachable_const_rows(
     rebase_required: bool,
     reachable_indices: &[usize],
     target: &mut ConstFunctionMaterialisationTarget<'_>,
-) -> Result<SelectedConstRows, InfrastructureFailure> {
+) -> Result<Box<[ConstFunctionArtefact]>, InfrastructureFailure> {
     if let Some(rows) = published_context.rebased_const_closure_for_requester(
         reachable_indices,
         target.path_fork,
         target.string_table,
     )? {
-        return Ok(SelectedConstRows {
-            rebased_context: None,
-            rows,
-        });
+        return Ok(rows);
     }
     if !rebase_required {
-        return Ok(SelectedConstRows {
-            rebased_context: None,
-            rows: reachable_const_rows_from(published_context, reachable_indices)?,
-        });
+        return reachable_const_rows_from(published_context, reachable_indices);
     }
     // Same-boundary providers without an issuing const identity pair rebase through the generic
     // identity pair, which already remaps every retained row.
     let rebased_context =
         published_context.rebased_for_requester(target.path_fork, target.string_table)?;
-    let rows = reachable_const_rows_from(&rebased_context, reachable_indices)?;
-    Ok(SelectedConstRows {
-        rebased_context: Some(rebased_context),
-        rows,
-    })
+    reachable_const_rows_from(&rebased_context, reachable_indices)
 }
 
 /// Clone the reachable rows out of a declaring context that is already in the consumer domain.
@@ -529,16 +511,16 @@ fn materialisation_module_resources(
 ///      `rows` is the entry's complete reachable closure in donor preparation order, already rebased into
 ///      the consumer's path domain.
 fn materialise_provider_const_functions(
-    context: &ModuleMaterialisationContext,
     rows: &[ConstFunctionArtefact],
+    resource_origin: Option<&StableModuleOriginIdentity>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), ExpressionParseError> {
-    let closure = register_materialised_const_rows(rows, target)?;
+    let closure = register_materialised_const_rows(rows, resource_origin, target)?;
     #[cfg(test)]
     reuse_probe::record_preparations(&closure.rows, target.path_fork, target.string_table);
     materialise_dependent_constants(&closure.rows, target)?;
     materialise_foreign_const_callees(&closure.rows, target)?;
-    install_materialised_const_executables(context, closure, target)
+    install_materialised_const_executables(closure, target)
 }
 
 /// One provider row whose declaration, signature and member types the consumer now owns.
@@ -550,6 +532,7 @@ struct MaterialisedConstRow<'rows> {
 /// One registered provider closure plus the member tables every body in it resolves against.
 struct MaterialisedProviderClosure<'rows> {
     rows: Vec<MaterialisedConstRow<'rows>>,
+    resource_origin: Option<&'rows StableModuleOriginIdentity>,
     struct_fields: Rc<FxHashMap<PathId, Vec<Declaration>>>,
     variants: Rc<FxHashMap<PathId, Vec<ChoiceVariant>>>,
     type_aliases: Rc<FxHashMap<PathId, ResolvedTypeAlias>>,
@@ -563,6 +546,7 @@ struct MaterialisedProviderClosure<'rows> {
 ///      collected once here and shared rather than rebuilt per body.
 fn register_materialised_const_rows<'rows>(
     rows: &'rows [ConstFunctionArtefact],
+    resource_origin: Option<&'rows StableModuleOriginIdentity>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<MaterialisedProviderClosure<'rows>, ExpressionParseError> {
     let mut materialised_rows = Vec::with_capacity(rows.len());
@@ -583,6 +567,7 @@ fn register_materialised_const_rows<'rows>(
     }
     Ok(MaterialisedProviderClosure {
         rows: materialised_rows,
+        resource_origin,
         struct_fields: Rc::new(struct_fields),
         variants: Rc::new(variants),
         type_aliases: Rc::new(type_aliases),
@@ -814,15 +799,14 @@ fn materialise_foreign_const_callees(
 /// shared callable lookup must already classify that name as const. The maps are shared live with
 /// every body scope, so no per-closure snapshot is needed.
 fn install_materialised_const_executables(
-    context: &ModuleMaterialisationContext,
     closure: MaterialisedProviderClosure<'_>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
 ) -> Result<(), ExpressionParseError> {
     for materialised in &closure.rows {
         let first_value = target.const_values.value_count();
         let donor = &materialised.row.body.frozen_identity_handle;
-        let result = materialise_const_executable(context, materialised, &closure, target)
-            .and_then(|mut executable| {
+        let result = materialise_const_executable(materialised, &closure, target).and_then(
+            |mut executable| {
                 if target.const_values.value_count() != first_value {
                     let (_, work) =
                         standalone_template_budget(target.const_values, target.budget_span);
@@ -841,7 +825,8 @@ fn install_materialised_const_executables(
                 }
                 executable.set_donor_identity(donor.clone());
                 Ok(executable)
-            });
+            },
+        );
         let executable = match result {
             Ok(executable) => executable,
             Err(error) => {
@@ -902,7 +887,6 @@ fn materialised_const_receiver_catalog(
 
 /// Reparse one retained provider body against the consumer's stores and prepare its executor.
 fn materialise_const_executable(
-    context: &ModuleMaterialisationContext,
     materialised: &MaterialisedConstRow<'_>,
     closure: &MaterialisedProviderClosure<'_>,
     target: &mut ConstFunctionMaterialisationTarget<'_>,
@@ -923,12 +907,9 @@ fn materialise_const_executable(
             stage0_resolution_facts: Some(Arc::clone(&materialised_body.resolution_facts)),
             module_resources: Rc::clone(&services.module_resources),
             qualified_reference_targets: qualified_targets,
-            // The retained body belongs to the provider. Resource identity must use the
-            // declaring module's stable origin, not the consuming requester's origin.
-            module_origin: context
-                .module_origin
-                .clone()
-                .or_else(|| services.module_origin.clone()),
+            // Keep the original file-value domain even when the provider flattened
+            // a child whose member access has a different structural author.
+            module_origin: closure.resource_origin.cloned(),
             literal_domain: None,
             public_source_trait_origins: Arc::clone(&services.public_source_trait_origins),
             frozen_identity_handle: materialised_body.frozen_identity_handle.clone(),
@@ -963,7 +944,7 @@ fn materialise_const_executable(
     .with_declaring_file_id(source_id)
     // A provider body owns no consumer-domain declaration span. The const-body marker routes
     // dispatch; only resource exhaustion during replay is a consumer diagnostic.
-    .with_const_body(None);
+    .with_const_body(ConstBody::Retained(row.author.clone()));
     if let Some(services) = body_services {
         scope = scope.with_file_value_resolution(services);
     }

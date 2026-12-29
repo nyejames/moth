@@ -1,3 +1,6 @@
 @internal Box
 $export
 @internal Box
+
+$export
+Box.render

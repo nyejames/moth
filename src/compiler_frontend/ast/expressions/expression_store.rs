@@ -322,8 +322,8 @@ pub(crate) enum ExpressionOp<E = ExprId> {
     Reference(PathId),
     /// Forms the closure whose body is the function node at this path, without running it.
     Closure(PathId),
-    /// Build-only omitted field default occupying its real constructor slot until declaration
-    /// completion substitutes the folded graph. Rejected before AST freeze / HIR.
+    /// Omitted field slot. Const bodies instantiate the published prototype on each call.
+    /// A runtime root must not retain this operation at validation, freeze or HIR.
     PendingDefault(PathId),
     /// Build-only contextual numeric literal leaf in a generic template body. Concrete replay
     /// materialises from retained source tokens; never a published constant or pending value.

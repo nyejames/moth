@@ -33,7 +33,6 @@ use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::ValueReceiverContext;
-use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::generic_bindings::GenericTypeBindings;
 use crate::compiler_frontend::datatypes::ids::{GenericParameterId, TypeId};
@@ -1329,85 +1328,6 @@ fn envelope_shape(
     state.intern_declared_substitution(declared, &edges)
 }
 
-/// Project one declared common field through a declared-substitution origin's bindings.
-///
-/// WHAT: finds the named common field on the declared Custom Type, or on the base of a generic
-///       instance. A generic instance first substitutes its arguments for the base parameters.
-///       The field's type then envelopes through `range`, keeping its generic, non-numeric, and
-///       capacity facts and its authored span.
-/// WHY: a retained `origin.field` must not collapse to an ordinary field read before its numeric
-///      origin settles.
-/// MUST NOT: report visibility or member errors. A missing field or non-Custom Type owner
-///      returns `None` so the ordinary field finisher still owns those diagnostics.
-/// MUST NOT: accept choice payload fields. Choice payloads project through `declared_capture_shape`.
-pub(crate) fn declared_field_shape(
-    state: &mut NumericConstructionState,
-    environment: &mut TypeEnvironment,
-    path_fork: &PathInternerFork,
-    declared_owner: TypeId,
-    field_name: StringId,
-    range: KnownShapeBindingRange,
-    span: Option<SourceSpan>,
-) -> Result<Option<KnownShapeId>, ExpressionParseError> {
-    // Every environment read ends before substitution and envelope interning take `&mut` access.
-    let (declared_field_type, field_span, mapping) = {
-        let (definition, instance) = match environment.get(declared_owner) {
-            Some(TypeDefinition::Custom(definition)) => (definition, None),
-            Some(TypeDefinition::GenericInstance(instance)) => {
-                let Some(definition) = environment.custom_type_definition(instance.base) else {
-                    return Ok(None);
-                };
-                (definition, Some(instance))
-            }
-            _ => return Ok(None),
-        };
-        let Some(field) = definition
-            .fields
-            .iter()
-            .find(|field| path_fork.component(field.name) == Some(field_name))
-        else {
-            return Ok(None);
-        };
-        let mapping = match instance {
-            None => None,
-            Some(instance) => {
-                let parameters = definition
-                    .generic_parameters
-                    .and_then(|list| environment.generic_parameters(list));
-                let parameter_count = parameters.map_or(0, |list| list.parameters.len());
-                if parameter_count != instance.arguments.len() {
-                    return Err(infrastructure(
-                        "generic instance arguments do not match their base struct's parameters",
-                    ));
-                }
-                let mut mapping: FxHashMap<GenericParameterId, TypeId> = FxHashMap::default();
-                if let Some(list) = parameters {
-                    for (parameter, argument) in
-                        list.parameters.iter().zip(instance.arguments.iter())
-                    {
-                        mapping.insert(parameter.id, *argument);
-                    }
-                }
-                Some(mapping)
-            }
-        };
-        (field.type_id, field.span.or(span), mapping)
-    };
-
-    let field_type = match &mapping {
-        Some(mapping) => environment.substitute_type_id(declared_field_type, mapping),
-        None => declared_field_type,
-    };
-    envelope_shape(
-        state,
-        environment,
-        field_type,
-        ParameterShapes::Range(range),
-        field_span,
-    )
-    .map(Some)
-}
-
 /// A declared generic Custom Type behind one retained subject shape, with the bindings that map its
 /// parameters.
 ///
@@ -1461,12 +1381,12 @@ pub(crate) fn optional_subject_inner(
     }
 }
 
-/// The pattern parser selected this field on the declared owner. Reuse its exact type
-/// so a later use of the capture can constrain the original constructor arguments.
-pub(crate) fn declared_capture_shape(
+/// Carry a resolved member type through the subject's pending generic bindings, so a later use
+/// of the projection can constrain the original constructor arguments.
+pub(crate) fn declared_projection_shape(
     state: &mut NumericConstructionState,
     environment: &mut TypeEnvironment,
-    subject: DeclaredCustomSubject,
+    bindings: KnownShapeBindingRange,
     field_type: TypeId,
     field_span: Option<SourceSpan>,
 ) -> Result<KnownShapeId, ExpressionParseError> {
@@ -1474,7 +1394,7 @@ pub(crate) fn declared_capture_shape(
         state,
         environment,
         field_type,
-        ParameterShapes::Range(subject.bindings),
+        ParameterShapes::Range(bindings),
         field_span,
     )
 }

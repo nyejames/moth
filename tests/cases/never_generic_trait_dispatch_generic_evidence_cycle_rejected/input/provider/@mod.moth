@@ -18,3 +18,6 @@ Box of T = (
 stop {this Box of T  -> !:
     this.value.stop()
 }
+
+$export
+Box.stop

@@ -12,3 +12,6 @@ $export
 make_box {value I32 -> Box of String:
     return Box("imported", value)
 }
+
+$export
+Box.read

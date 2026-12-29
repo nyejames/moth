@@ -337,8 +337,7 @@ impl AstExpressionBuilder {
         self.append_completed(input)
     }
 
-    /// Build a temporary omitted-field slot leaf carrying the canonical field identity and exact
-    /// receiving type until declaration completion substitutes the folded default graph.
+    /// Retain the exact receiving type and field for per-application default instantiation.
     pub(crate) fn pending_default(
         &mut self,
         path: PathId,

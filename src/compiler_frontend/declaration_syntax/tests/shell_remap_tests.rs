@@ -72,6 +72,7 @@ fn initializer_reference_remaps_names() {
     let mut reference = InitializerReference {
         name: ref_name,
         dot_member: Some(member_name),
+        dot_member_called: false,
         span: None,
         followed_by_call: false,
         followed_by_choice_namespace: false,
@@ -108,6 +109,7 @@ fn declaration_syntax_remaps_all_fields() {
         initializer_references: vec![InitializerReference {
             name: ref_name,
             dot_member: None,
+            dot_member_called: false,
             span: None,
             followed_by_call: true,
             followed_by_choice_namespace: false,

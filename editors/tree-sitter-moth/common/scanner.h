@@ -22,7 +22,7 @@ enum {
     ANNOTATION_GAP, ANNOTATION_BREAK, ANNOTATION_STOP, CONFIGURATION_BREAK, ANNOTATION_OPERAND_END,
     DEPENDENCY_START, DEPENDENCY_AS, DEPENDENCY_COMMA, DEPENDENCY_NAMESPACE_END,
     DEPENDENCY_CONTINUATION_COMMA,
-    INVALID_DEPENDENCY_NAME, DEPENDENCY_RESERVED_PREFIX,
+    INVALID_DEPENDENCY_NAME, DEPENDENCY_RESERVED_PREFIX, RECEIVER_SELECTION_START,
 };
 
 // Unicode White_Space is also Rust char::is_whitespace; it excludes U+FEFF.
@@ -645,7 +645,7 @@ static bool finish_invalid_documentation(TSLexer *lexer) {
 
 // Literal text admits the extra but no other scanner token.
 static bool expects_code(const bool *valid) {
-    for (int symbol = 0; symbol <= DEPENDENCY_RESERVED_PREFIX; symbol++) {
+    for (int symbol = 0; symbol <= RECEIVER_SELECTION_START; symbol++) {
         if (valid[symbol] && symbol != COMMENT && symbol != INVALID_DOCUMENTATION_COMMENT) return true;
     }
     return false;
@@ -828,6 +828,24 @@ static bool scan_moth_expression(TSLexer *lexer, const bool *valid, bool horizon
         }
     }
 #ifdef SCAN_MOTH_BINDINGS
+    // Look through one same-line pair. Ordinary calls and writes still use the
+    // expression grammar; the generated lexer owns the exact identifier ranges.
+    if (valid[RECEIVER_SELECTION_START] && possible_label_start(ch)) {
+        lexer->mark_end(lexer);
+        if (!advance_source_name(lexer)) return false;
+        advance_horizontal_whitespace(lexer);
+        if (lexer->lookahead != '.') return false;
+        lexer->advance(lexer, false);
+        advance_horizontal_whitespace(lexer);
+        if (!advance_source_name(lexer)) return false;
+        advance_horizontal_whitespace(lexer);
+        lexer->result_symbol = RECEIVER_SELECTION_START;
+        if (lexer->lookahead == '-') {
+            lexer->advance(lexer, false);
+            return lexer->lookahead == '-';
+        }
+        return lexer->eof(lexer) || is_line_ending(lexer->lookahead) || lexer->lookahead == ',';
+    }
     // At file scope, a leading path is a clause, not a standalone path expression.
     if (ch == '@' && valid[DEPENDENCY_START]) return scan_gap(lexer, DEPENDENCY_START);
 #endif

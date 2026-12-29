@@ -39,6 +39,7 @@ module.exports = grammar({
         $._dependency_start, $._dependency_as, $._dependency_comma, $._dependency_namespace_end,
         $._dependency_continuation_comma,
         $._invalid_dependency_name, $._dependency_reserved_prefix,
+        $._receiver_selection_start,
     ],
     word: $ => $.identifier,
     conflicts: $ => [

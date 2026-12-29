@@ -1,0 +1,5 @@
+$export
+@warehouse manifest, reserved
+
+$export @archive
+@warehouse manifest as previous_manifest

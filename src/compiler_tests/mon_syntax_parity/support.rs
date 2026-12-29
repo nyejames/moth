@@ -31,7 +31,8 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::choices_
     CompileTimeEvaluationErrorView, InvalidChoiceVariantView, InvalidControlFlowStatementView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
-    DuplicateDeclarationView, ReservedNameCollisionView, UnknownTypeNameView, UnknownValueNameView,
+    DuplicateDeclarationView, IdentifierNamingConventionView, ReservedNameCollisionView,
+    UnknownTypeNameView, UnknownValueNameView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::token_lexical::{
     CommonSyntaxMistakeCode, CommonSyntaxMistakeView, ExpectedTokenView, InvalidCharLiteralView,
@@ -44,8 +45,8 @@ use crate::compiler_frontend::compiler_messages::render::DiagnosticRenderContext
 use crate::compiler_frontend::compiler_messages::{
     CommonSyntaxMistakeReason, CompileTimeEvaluationErrorReason, DiagnosticToken,
     InvalidCallShapeReason, InvalidChoiceVariantReason, InvalidControlFlowStatementReason,
-    InvalidExpressionReason, InvalidMapLiteralReason, InvalidStringEscapeReason, ReservedNameOwner,
-    TypeMismatchContext,
+    InvalidExpressionReason, InvalidMapLiteralReason, InvalidStringEscapeReason, NamingConvention,
+    ReservedNameOwner, TypeMismatchContext,
 };
 use crate::compiler_frontend::source::ExtendedSpanBuilder;
 use crate::compiler_frontend::tests::parse_support::{
@@ -104,6 +105,7 @@ pub(super) struct SourceSite {
 
 pub(super) enum SourceReason {
     ReservedName,
+    FieldNaming,
     UnknownName,
     UnknownTypeName,
     UnknownVariant,
@@ -129,6 +131,7 @@ impl SourceReason {
     fn stable_reason_key(&self) -> Option<&'static str> {
         match self {
             Self::ReservedName
+            | Self::FieldNaming
             | Self::UnknownName
             | Self::UnknownTypeName
             | Self::ExpectedToken
@@ -742,6 +745,12 @@ fn assert_source_payload_facts(
                 .family_view::<ReservedNameCollisionView>()
                 .expect("reserved-name diagnostic should retain typed facts");
             assert_eq!(facts.reserved_by, ReservedNameOwner::Keyword);
+        }
+        SourceReason::FieldNaming => {
+            let facts = diagnostic
+                .family_view::<IdentifierNamingConventionView>()
+                .expect("field naming diagnostic");
+            assert_eq!(facts.expected_style, NamingConvention::FieldSnakeCase);
         }
         SourceReason::UnknownName => {
             diagnostic

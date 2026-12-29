@@ -13,8 +13,8 @@ use super::model::{
     ConcreteCallSummaryRecord, LocalPublicInterface, PublicCallableReturnContract,
     PublicCustomSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
     PublicFunctionCategory, PublicFunctionSemantics, PublicGenericParameterSurface,
-    PublicInterfaceDraft, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicSemanticInterface, PublicTraitSemantics,
+    PublicInterfaceDraft, PublicParameterTypeSlot, PublicReceiverMethodCategory,
+    PublicReceiverMethodSemantics, PublicSemanticInterface, PublicTraitSemantics,
 };
 use super::{ProviderInterfaceId, SourceProviderDependencySet};
 use crate::compiler_frontend::canonical_type_identity::{
@@ -295,6 +295,14 @@ impl<'direct, 'provider> ClosureIndex<'direct, 'provider> {
     }
 }
 
+/// Publication and replay need complete representation records. A facade's callable surface
+/// instead follows types that consumers can reach without inspecting private storage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClosureReachability {
+    Representation,
+    Source,
+}
+
 /// Mutable closure queue and selection sets.
 ///
 /// Kept separate from [`ClosureIndex`] so dependency walking can borrow records from the state
@@ -338,18 +346,26 @@ impl ClosureWork {
         Ok(())
     }
 
-    fn enqueue_declaration_dependencies(&mut self, declaration: &PublicDeclarationRecord) {
+    fn enqueue_declaration_dependencies(
+        &mut self,
+        declaration: &PublicDeclarationRecord,
+        reachability: ClosureReachability,
+    ) {
         match &declaration.semantics {
             PublicDeclarationSemantics::Function(function) => {
-                self.enqueue_function_dependencies(function)
+                self.enqueue_function_dependencies(function, reachability)
             }
-            PublicDeclarationSemantics::Custom(custom) => self.enqueue_custom_dependencies(custom),
+            PublicDeclarationSemantics::Custom(custom) => {
+                self.enqueue_custom_dependencies(custom, reachability)
+            }
             PublicDeclarationSemantics::TransparentAlias(alias) => {
                 self.enqueue_type(&alias.target_type_identity)
             }
             PublicDeclarationSemantics::Constant(constant) => {
                 self.enqueue_type(&constant.type_identity);
-                self.enqueue_folded_value(&constant.folded_value);
+                if reachability == ClosureReachability::Representation {
+                    self.enqueue_folded_value(&constant.folded_value);
+                }
             }
             PublicDeclarationSemantics::Trait(trait_semantics) => {
                 self.enqueue_trait_dependencies(trait_semantics)
@@ -357,25 +373,26 @@ impl ClosureWork {
         }
     }
 
-    fn enqueue_function_dependencies(&mut self, function: &PublicFunctionSemantics) {
-        for parameter in &function.parameters {
-            parameter.visit_type_identities(&mut |identity| self.enqueue_canonical_type(identity));
-        }
-        if let PublicCallableReturnContract::Returns { success, error } = &function.return_contract
-        {
-            for return_slot in success {
-                self.enqueue_type(&return_slot.type_identity);
-            }
-            if let Some(error_return) = error {
-                self.enqueue_type(error_return);
-            }
-        }
+    fn enqueue_function_dependencies(
+        &mut self,
+        function: &PublicFunctionSemantics,
+        reachability: ClosureReachability,
+    ) {
+        self.enqueue_callable_dependencies(
+            &function.parameters,
+            &function.return_contract,
+            reachability,
+        );
         if let PublicFunctionCategory::GenericTemplate(template) = &function.category {
             self.enqueue_generic_parameters(&template.generic_parameters);
         }
     }
 
-    fn enqueue_custom_dependencies(&mut self, custom: &PublicCustomSemantics) {
+    fn enqueue_custom_dependencies(
+        &mut self,
+        custom: &PublicCustomSemantics,
+        reachability: ClosureReachability,
+    ) {
         self.enqueue_generic_parameters(&custom.generic_parameters);
         for field in custom.fields.iter().chain(
             custom
@@ -383,30 +400,48 @@ impl ClosureWork {
                 .iter()
                 .flat_map(|variant| variant.payload_fields.iter()),
         ) {
+            if reachability == ClosureReachability::Source && field.private {
+                continue;
+            }
             self.enqueue_type(&field.type_identity);
-            if let Some(default) = &field.folded_default {
+            if reachability == ClosureReachability::Representation
+                && let Some(default) = &field.folded_default
+            {
                 self.enqueue_folded_value(default);
             }
         }
         for method in &custom.receiver_methods {
-            self.enqueue_receiver_method_dependencies(method);
+            self.enqueue_callable_dependencies(
+                &method.parameters,
+                &method.return_contract,
+                reachability,
+            );
+            if let PublicReceiverMethodCategory::GenericTemplate(descriptor) = &method.category {
+                self.enqueue_generic_parameters(&descriptor.generic_parameters);
+            }
         }
     }
 
-    fn enqueue_receiver_method_dependencies(&mut self, method: &PublicReceiverMethodSemantics) {
-        for parameter in &method.parameters {
-            parameter.visit_type_identities(&mut |identity| self.enqueue_canonical_type(identity));
+    fn enqueue_callable_dependencies(
+        &mut self,
+        parameters: &[PublicParameterTypeSlot],
+        return_contract: &PublicCallableReturnContract,
+        reachability: ClosureReachability,
+    ) {
+        for parameter in parameters {
+            match reachability {
+                ClosureReachability::Representation => parameter
+                    .visit_type_identities(&mut |identity| self.enqueue_canonical_type(identity)),
+                ClosureReachability::Source => self.enqueue_type(&parameter.type_identity),
+            }
         }
-        if let PublicCallableReturnContract::Returns { success, error } = &method.return_contract {
+        if let PublicCallableReturnContract::Returns { success, error } = return_contract {
             for return_slot in success {
                 self.enqueue_type(&return_slot.type_identity);
             }
             if let Some(error_return) = error {
                 self.enqueue_type(error_return);
             }
-        }
-        if let PublicReceiverMethodCategory::GenericTemplate(descriptor) = &method.category {
-            self.enqueue_generic_parameters(&descriptor.generic_parameters);
         }
     }
 
@@ -463,6 +498,142 @@ impl ClosureWork {
     }
 }
 
+impl PublicSemanticInterface {
+    /// Visit declarations reachable through this facade's source contracts, bindings first.
+    ///
+    /// A factory can expose a receiver without binding its type name. Conversely, a private
+    /// field or a folded payload can retain another facade's selected methods without exposing
+    /// a value of that type to consumers.
+    pub(crate) fn visit_exposed_declarations<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a PublicDeclarationRecord) -> Result<(), InfrastructureFailure>,
+    ) -> Result<(), InfrastructureFailure> {
+        let mut work = ClosureWork::new();
+        for binding in &self.export_bindings {
+            work.enqueue_declaration(binding.origin().clone());
+        }
+        while let Some(origin) = work.pending.pop_front() {
+            let declaration = self.declaration(&origin).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::ProjectBuildAssembly,
+                    format!(
+                        "source-reachable origin {origin:?} has no matching public declaration"
+                    ),
+                )
+            })?;
+            visit(declaration)?;
+            work.enqueue_declaration_dependencies(declaration, ClosureReachability::Source);
+            // Projection reserves one row per template even without source spans.
+            // Ordinary constants need no second walk of their folded graph.
+            if let PublicDeclarationSemantics::Constant(constant) = &declaration.semantics
+                && !constant.template_sites.is_empty()
+            {
+                self.enqueue_template_contracts(
+                    &mut work,
+                    &constant.type_identity,
+                    &constant.folded_value,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A stored wrapper's String type omits the slot types callers must supply. Look
+    /// through exposed values only, using the same slot contracts as source validation.
+    fn enqueue_template_contracts(
+        &self,
+        work: &mut ClosureWork,
+        ty: &CanonicalTypeIdentity,
+        root: &PublicFoldedValue,
+    ) {
+        use PublicFoldedValue as Value;
+        let mut definitions = None;
+        let mut visited = FxHashSet::default();
+        let mut pending = Vec::new();
+        let mut next = Some((ty, root));
+        while let Some((ty, value)) = next.take().or_else(|| pending.pop()) {
+            match value {
+                Value::ConstTemplate { template, .. } => {
+                    template.find_contract_type(|identity| {
+                        work.enqueue_type(identity);
+                        None::<()>
+                    });
+                }
+                Value::Record(fields) | Value::Choice { fields, .. } => {
+                    let (CanonicalTypeIdentity::SourceNominal(base)
+                    | CanonicalTypeIdentity::GenericInstance { base, .. }) = ty
+                    else {
+                        continue;
+                    };
+                    let Some(PublicDeclarationRecord {
+                        semantics: PublicDeclarationSemantics::Custom(custom),
+                        ..
+                    }) = self.declaration(&OriginDeclarationId::Type(base.clone()))
+                    else {
+                        continue;
+                    };
+                    let payload = match value {
+                        Value::Choice { variant_name, .. } => custom
+                            .variants
+                            .iter()
+                            .find(|variant| variant.name == *variant_name)
+                            .map_or(&[][..], |variant| variant.payload_fields.as_slice()),
+                        _ => &[],
+                    };
+                    for (field, slot) in fields.iter().zip(custom.fields.iter().chain(payload)) {
+                        if !slot.private {
+                            pending.push((&field.type_identity, &field.value));
+                        }
+                    }
+                }
+                Value::Collection(items) => {
+                    if let CanonicalTypeIdentity::Collection { element, .. } = ty {
+                        pending.extend(items.iter().rev().map(|item| (element.as_ref(), item)));
+                    }
+                }
+                Value::Map(entries) => {
+                    if let CanonicalTypeIdentity::OrderedMap { value, .. } = ty {
+                        pending.extend(
+                            entries
+                                .iter()
+                                .rev()
+                                .map(|entry| (value.as_ref(), &entry.value)),
+                        );
+                    }
+                }
+                Value::OptionSome(inner) => {
+                    if let CanonicalTypeIdentity::Option(element) = ty {
+                        next = Some((element, inner));
+                    }
+                }
+                Value::AllocationCoercion {
+                    inner_type, value, ..
+                } => next = Some((inner_type, value)),
+                Value::AllocationDefinition { index, definition } => {
+                    if visited.insert(*index) {
+                        next = Some((&definition.type_identity, &definition.value));
+                    }
+                }
+                Value::AllocationReference { index, .. } => {
+                    // A private occurrence may have owned the graph's physical definition.
+                    if visited.insert(*index) {
+                        let definition = definitions
+                            .get_or_insert_with(|| root.allocation_definitions())[*index];
+                        next = Some((&definition.type_identity, &definition.value));
+                    }
+                }
+                Value::Number(_)
+                | Value::FixedScalar(_)
+                | Value::Bool(_)
+                | Value::Char(_)
+                | Value::String(_)
+                | Value::Range { .. }
+                | Value::OptionNone => {}
+            }
+        }
+    }
+}
+
 /// Find concrete receiver contracts below the declaration roots replay will project.
 ///
 /// The declaring capture already indexes its available records. Follow the same public
@@ -479,7 +650,7 @@ pub(in crate::compiler_frontend) fn reachable_receiver_summary_origins<'a>(
         let Some(record) = declaration(&origin) else {
             continue;
         };
-        work.enqueue_declaration_dependencies(record);
+        work.enqueue_declaration_dependencies(record, ClosureReachability::Representation);
         if let PublicDeclarationSemantics::Custom(custom) = &record.semantics {
             work.selected_summaries
                 .extend(concrete_receiver_origins(&custom.receiver_methods).cloned());
@@ -510,7 +681,8 @@ impl<'direct, 'provider> InterfaceClosure<'direct, 'provider> {
     fn compute(&mut self) -> Result<(), InfrastructureFailure> {
         while let Some(origin) = self.work.pending.pop_front() {
             let declaration = self.state.find_declaration(&origin)?;
-            self.work.enqueue_declaration_dependencies(declaration);
+            self.work
+                .enqueue_declaration_dependencies(declaration, ClosureReachability::Representation);
             self.work
                 .copy_callable_summaries(&self.state, declaration)?;
         }

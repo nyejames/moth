@@ -460,7 +460,12 @@ fn build_module_root_public_dependencies(
     string_table: &mut StringTable,
     path_fork: &mut PathInternerFork,
 ) -> PublicExportDataResult<()> {
-    let root_sources: Vec<_> = module_symbols
+    let facade_pairs = module_symbols.collect_receiver_selection_facade_pairs();
+    let paired_facades = facade_pairs
+        .iter()
+        .flat_map(|&(normal, support)| [normal, support])
+        .collect::<FxHashSet<_>>();
+    let mut root_sources: Vec<_> = module_symbols
         .file_dependency_clauses_by_source
         .keys()
         .filter(|source_file| {
@@ -472,6 +477,9 @@ fn build_module_root_public_dependencies(
         .copied()
         .collect();
 
+    // A flattened facade can re-export a descendant's clause-only route. Such
+    // cross-module edges always descend, so finish the deepest surfaces first.
+    root_sources.sort_by_key(|&root| std::cmp::Reverse(path_fork.depth(root)));
     for root_source in root_sources {
         let dependencies = module_symbols
             .file_dependency_clauses_by_source
@@ -551,10 +559,48 @@ fn build_module_root_public_dependencies(
             }
         }
 
+        let (exports, locations) = collector.into_parts();
         module_symbols
             .module_root_public_exports
-            .insert(root_source, collector.exports);
+            .insert(root_source, exports);
+        if paired_facades.contains(&root_source) {
+            export_locations.insert(root_source, locations);
+        }
     }
+
+    // Keep only the source sites the paired-method comparison can cite. The selector itself
+    // remains separate from ordinary bindings and contributes no discovery or order edges.
+    for root in paired_facades {
+        let Some(locations) = export_locations.remove(&root) else {
+            continue;
+        };
+        let exports = &module_symbols.module_root_public_exports[&root];
+        let mut sites = FxHashMap::default();
+        for entry in exports {
+            let Some(path) = entry.target.source_path() else {
+                continue;
+            };
+            if !module_symbols.nominal_type_paths.contains(path) {
+                continue;
+            }
+            let key = PublicExportKey {
+                route: entry.route,
+                export_name: entry.export_name,
+            };
+            if let Some(&span) = locations.get(&key) {
+                sites
+                    .entry(*path)
+                    .and_modify(|first: &mut SourceSpan| *first = (*first).min(span))
+                    .or_insert(span);
+            }
+        }
+        if !sites.is_empty() {
+            module_symbols
+                .paired_nominal_export_sites
+                .insert(root, sites);
+        }
+    }
+    module_symbols.receiver_selection_facade_pairs = facade_pairs;
 
     Ok(())
 }
@@ -800,6 +846,7 @@ fn resolve_public_export_dependency(
         ExternalPackageSymbolLookup::NoMatch => {}
     }
 
+    let mut source_path = selected_path;
     // 2. Try public export boundary resolution.
     let mut public_boundary_input = PublicExportResolutionInput {
         consumer_file: root_file,
@@ -865,12 +912,20 @@ fn resolve_public_export_dependency(
                     ));
                 }
             }
-            PublicExportLookupResult::NotAPublicExportBoundary => {}
+            PublicExportLookupResult::UnpublishedRoute => {
+                return Err(HeaderParseFailure::Diagnostic(
+                    imports::cross_module_import_not_exported(
+                        dependency.dependency.path,
+                        Some(dependency.dependency.span),
+                    ),
+                ));
+            }
+            PublicExportLookupResult::NotAPublicExportBoundary(path) => source_path = path,
         }
     }
 
     let target = resolve_dependency_target(DependencyTargetResolutionInput {
-        dependency_path: &selected_path,
+        dependency_path: &source_path,
         span: Some(selection.source_span),
         module_file_paths: &module_symbols.module_file_paths,
         dependency_bindable_symbol_paths: &module_symbols.dependency_bindable_source_symbol_paths,

@@ -140,6 +140,7 @@ pub(crate) fn prepare_moth_template_file(
         structural_file_references,
         qualified_references,
         dependency_selections: Vec::new(),
+        receiver_method_selections: Vec::new(),
         headers,
         top_level_const_fragments: Vec::new(),
         documents: Vec::new(),

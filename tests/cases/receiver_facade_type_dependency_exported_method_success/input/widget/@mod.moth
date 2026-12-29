@@ -1,2 +1,5 @@
 $export
 @impl Counter
+
+$export
+Counter.tick

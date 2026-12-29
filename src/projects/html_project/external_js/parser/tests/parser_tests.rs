@@ -1,5 +1,5 @@
 use crate::compiler_frontend::compiler_messages::{
-    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, ReservedNameOwner,
+    ExternalJsAnnotationDirective, ExternalJsDeclarationKind, NamingConvention, ReservedNameOwner,
 };
 use crate::projects::html_project::external_js::parser::{
     parse_js_module, parsed_js_module::JsDiagnosticKind, parsed_js_module::JsSourceSpan,
@@ -137,20 +137,28 @@ fn assert_no_diagnostics(
 
 #[test]
 fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
-    for (name, reserved) in [("into", true), ("_INTO", true), ("BadName", false)] {
+    for (name, convention) in [
+        ("into", None),
+        ("_INTO", None),
+        ("BadName", Some(NamingConvention::LowercaseWithUnderscores)),
+        (
+            "_value",
+            Some(NamingConvention::LeadingUnderscoreReservedForFields),
+        ),
+    ] {
         let source = format!(
             "/** @moth.sig identity {{ {name} I32 -> I32}} */\nexport function hostIdentity(value) {{ return value; }}"
         );
         let parsed = parse(&source);
-        let expected = if reserved {
+        let expected = if let Some(expected) = convention {
+            JsDiagnosticKind::InvalidMothName {
+                name: name.to_owned(),
+                expected,
+            }
+        } else {
             JsDiagnosticKind::ReservedMothName {
                 name: name.to_owned(),
                 reserved_by: ReservedNameOwner::Keyword,
-            }
-        } else {
-            JsDiagnosticKind::InvalidMothName {
-                name: name.to_owned(),
-                expected: crate::compiler_frontend::compiler_messages::NamingConvention::LowercaseWithUnderscores,
             }
         };
         assert_diagnostic_kinds(&parsed, &[expected]);
@@ -162,10 +170,10 @@ fn annotation_parameter_names_use_moth_policy_and_exact_spans() {
     }
 
     let source = "/** @moth.sig identity {valid_name I32, 名称 I32 -> I32} */\n\
-                  export function hostIdentity(first, second) { return first; }";
+                  export function _hostIdentity(first, second) { return first; }";
     let parsed = parse(source);
     assert_no_diagnostics(&parsed);
-    assert_eq!(parsed.free_functions[0].js_name, "hostIdentity");
+    assert_eq!(parsed.free_functions[0].js_name, "_hostIdentity");
     assert_eq!(
         parsed.free_functions[0].signature.parameters[1].name,
         "名称"
@@ -182,24 +190,27 @@ fn annotation_value_names_use_moth_policy_and_exact_name_spans() {
         ),
         ("const", "U32 */\nexport const HOST_NAME = 4;"),
     ] {
-        for (name, reserved) in [
-            ("badName", false),
-            ("VALUE", false),
-            ("_", false),
-            ("_when", true),
-            ("dec01", true),
+        for (name, convention) in [
+            ("badName", Some(NamingConvention::LowercaseWithUnderscores)),
+            ("VALUE", Some(NamingConvention::LowercaseWithUnderscores)),
+            (
+                "_",
+                Some(NamingConvention::LeadingUnderscoreReservedForFields),
+            ),
+            ("_when", None),
+            ("dec01", None),
         ] {
             let source = format!("/** @moth.{directive} {name} {declaration}");
             let parsed = parse(&source);
-            let expected = if reserved {
-                JsDiagnosticKind::ReservedMothName {
-                    name: name.to_string(),
-                    reserved_by: ReservedNameOwner::Keyword,
+            let expected = if let Some(expected) = convention {
+                JsDiagnosticKind::InvalidMothName {
+                    name: name.to_owned(),
+                    expected,
                 }
             } else {
-                JsDiagnosticKind::InvalidMothName {
-                    expected: crate::compiler_frontend::compiler_messages::NamingConvention::LowercaseWithUnderscores,
-                    name: name.to_string(),
+                JsDiagnosticKind::ReservedMothName {
+                    name: name.to_owned(),
+                    reserved_by: ReservedNameOwner::Keyword,
                 }
             };
             assert_diagnostic_kinds(&parsed, &[expected]);

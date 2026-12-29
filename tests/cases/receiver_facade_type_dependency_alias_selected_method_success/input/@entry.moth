@@ -1,0 +1,5 @@
+@widget Counter as Meter
+
+value Meter = Meter(41)
+result = value.tick()
+io.line([:result=[result]])

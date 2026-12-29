@@ -45,3 +45,6 @@ tag {value Item -> String:
     tagged Tag of Item = Tag(value)
     return name_of(tagged)
 }
+
+$export
+Envelope.wrapped

@@ -1,6 +1,6 @@
 //! Postfix entry rejects foreign receiver handles before their owner token is erased.
 
-use super::parse_chain::unknown_member_reason;
+use super::parse_chain::unknown_member_diagnostic;
 use super::{
     ParsedPostfixExpression, PostfixChainAccess, StoredTemplateUse, parse_postfix_chain_expression,
 };
@@ -16,7 +16,9 @@ use crate::compiler_frontend::ast::expressions::expression_store::{
 use crate::compiler_frontend::ast::type_interner::AstTypeInterner;
 use crate::compiler_frontend::ast::{ContextKind, ScopeContext, TopLevelDeclarationTable};
 use crate::compiler_frontend::compiler_errors::InfrastructureFailureKind;
-use crate::compiler_frontend::compiler_messages::InvalidFieldAccessReason;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data::InvalidFieldAccessView;
+use crate::compiler_frontend::compiler_messages::diagnostics::test_support::compact_bag_for_test;
+use crate::compiler_frontend::compiler_messages::{DiagnosticBag, InvalidFieldAccessReason};
 use crate::compiler_frontend::datatypes::definitions::CustomTypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
@@ -91,29 +93,36 @@ fn unpublished_shell_payloads_remain_distinct_from_unknown_members() {
     let mut cache = TypeCompatibilityCache::new();
     let interner = AstTypeInterner::new(&mut types, &mut cache);
 
+    let reason = |name, next| {
+        let ExpressionParseError::Diagnostic(diagnostic) =
+            unknown_member_diagnostic(receiver, name, None, next, &context, &interner, &paths)
+        else {
+            panic!("expected a field access diagnostic");
+        };
+        let report = compact_bag_for_test(
+            DiagnosticBag::from(diagnostic),
+            Some(interner.environment()),
+        );
+        report
+            .first()
+            .unwrap()
+            .family_view::<InvalidFieldAccessView>()
+            .unwrap()
+            .reason
+    };
     assert_eq!(
-        unknown_member_reason(receiver, payload_name, None, &context, &interner, &paths),
+        reason(payload_name, None),
         InvalidFieldAccessReason::ChoicePayloadProjection
     );
     assert_eq!(
-        unknown_member_reason(
-            receiver,
-            payload_name,
-            Some(TokenTag::ASSIGN),
-            &context,
-            &interner,
-            &paths
-        ),
+        reason(payload_name, Some(TokenTag::ASSIGN)),
         InvalidFieldAccessReason::ChoicePayloadMutation
     );
     for (name, next) in [
         (missing_name, None),
         (payload_name, Some(TokenTag::OPEN_PARENTHESIS)),
     ] {
-        assert_eq!(
-            unknown_member_reason(receiver, name, next, &context, &interner, &paths),
-            InvalidFieldAccessReason::UnknownMember
-        );
+        assert_eq!(reason(name, next), InvalidFieldAccessReason::UnknownMember);
     }
 }
 

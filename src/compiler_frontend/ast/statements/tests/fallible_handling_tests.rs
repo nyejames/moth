@@ -462,14 +462,18 @@ fn parses_inline_catch_fallback_that_reads_error_binding() {
 }
 
 #[test]
-fn catch_binding_rejects_wrong_case() {
-    let source = "can_error { -> I32, Error!:\n    return 1\n}\nrecover { -> I32:\n    return can_error() catch |BadError| { then 2 }\n}\n";
-    let failure = parse_single_file_ast_diagnostic(source);
-    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
-    assert_eq!(
-        ast_error_primary_span(diagnostic),
-        Some(LayoutSite::first("BadError").span_in(source))
-    );
+fn catch_binding_rejects_invalid_names() {
+    for name in ["BadError", "_error"] {
+        let source = format!(
+            "load {{ -> I32, Error!:\n    return 1\n}}\nrecover {{ -> I32:\n    return load() catch |{name}| {{ then 2 }}\n}}\n"
+        );
+        let failure = parse_single_file_ast_diagnostic(&source);
+        let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0021", None);
+        assert_eq!(
+            ast_error_primary_span(diagnostic),
+            Some(LayoutSite::first(name).span_in(&source))
+        );
+    }
 }
 
 #[test]

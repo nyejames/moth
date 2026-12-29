@@ -77,7 +77,7 @@ use crate::compiler_frontend::public_interface::{
     build_public_source_trait_origin_index,
 };
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, OriginFunctionId, StableModuleOriginIdentity,
+    ModuleRootRole, OriginFunctionId, OriginTypeId, StableModuleOriginIdentity,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::source_module_origin::SourceModuleOriginTable;
@@ -521,7 +521,7 @@ fn run_semantic_stages(
     // entry targets its canonical source path, so a privately-authored nominal exposed
     // through a public alias resolves to its graph-derived module origin. The retained
     // `module_symbols` is borrowed before `sorted` moves into AST construction.
-    let public_source_nominal_type_origins = build_public_source_nominal_origin_index(
+    let mut public_source_nominal_type_origins = build_public_source_nominal_origin_index(
         &source_module_origins,
         &sorted.headers,
         &sorted.module_symbols,
@@ -559,7 +559,7 @@ fn run_semantic_stages(
             capacity_estimate,
             resolved_file_references,
             module_origin: Some(module_origin.clone()),
-            source_module_origins: Some(source_module_origins),
+            source_module_origins: Some(Arc::clone(&source_module_origins)),
             public_source_trait_origins: Arc::clone(&public_source_trait_origins),
             build_config_values: Arc::clone(&context.build_config_values),
             builder_root_slots: context.builder_root_slots,
@@ -640,7 +640,66 @@ fn run_semantic_stages(
                     )
                 })?
         };
+        // Use the published origin when there is one, even if its facade will not have a
+        // draft in this compilation. Only genuinely private types need a source-qualified origin.
+        for &(path, _, source) in &projection_input.root_table.representation_nominals {
+            let std::collections::hash_map::Entry::Vacant(slot) =
+                public_source_nominal_type_origins.entry(path)
+            else {
+                continue;
+            };
+            let owner = source_module_origins
+                .owned_source_for(source)?
+                .ok_or_else(|| {
+                    InfrastructureFailure::internal(
+                        CompilerStage::AstConstruction,
+                        "representation dependency has no stable owned source",
+                    )
+                })?;
+            let name = compiler.path_fork.component(path).ok_or_else(|| {
+                InfrastructureFailure::internal(
+                    CompilerStage::AstConstruction,
+                    "representation dependency has no defining name",
+                )
+            })?;
+            slot.insert(OriginTypeId::from_private_source(
+                owner.clone(),
+                compiler.string_table.resolve(name).to_owned(),
+            ));
+        }
         surface_specs.push((role, seed, projection_input));
+    }
+
+    let mut cross_facade_storage = false;
+    if let [(_, first_seed, first_input), (_, second_seed, second_input)] =
+        surface_specs.as_mut_slice()
+    {
+        // A real sibling draft supplies the named record, including selected methods. A
+        // reached child in a flattened build has no draft, so project its storage here.
+        for (seed, sibling, input) in [
+            (&*first_seed, &*second_seed, first_input),
+            (&*second_seed, &*first_seed, second_input),
+        ] {
+            let supplied_by_sibling = |path: &PathId| {
+                sibling.local_origins().contains_key(path)
+                    && !seed.local_origins().contains_key(path)
+            };
+            // A detached inline child inherits its parent's limits without retaining
+            // the entire parent. Join on owners, but replace only exact records.
+            let roots = &mut input.root_table;
+            cross_facade_storage |= roots
+                .representation_nominals
+                .iter()
+                .any(|(path, _, _)| supplied_by_sibling(path));
+            roots
+                .stored_definitions
+                .retain(|(path, _)| !supplied_by_sibling(path));
+            roots.representation_traits.retain(|root| {
+                let supplied = supplied_by_sibling(&root.canonical_path);
+                cross_facade_storage |= supplied;
+                !supplied
+            });
+        }
     }
 
     let mut surface_builds = Vec::with_capacity(surface_specs.len());
@@ -801,25 +860,40 @@ fn run_semantic_stages(
     // Materialisation is module-wide, not surface-local. A support generic body may depend on a
     // support-only public declaration that the normal draft does not export, so detach
     // the deduplicated union of both validated drafts in surface order.
-    let mut materialisation_declarations = Vec::new();
-
-    for (_, build) in &surface_builds {
-        for declaration in &build.draft.declarations {
-            if !materialisation_declarations.iter().any(
-                |existing: &crate::compiler_frontend::public_interface::PublicDeclarationRecord| {
-                    existing.origin == declaration.origin
-                },
-            ) {
-                materialisation_declarations.push(declaration.clone());
-            }
+    let declarations = match surface_builds.as_slice() {
+        [] => std::borrow::Cow::Borrowed(&[][..]),
+        [(_, build)] => std::borrow::Cow::Borrowed(build.draft.declarations.as_slice()),
+        paired => {
+            let mut seen = rustc_hash::FxHashSet::default();
+            std::borrow::Cow::Owned(
+                paired
+                    .iter()
+                    .flat_map(|(_, build)| &build.draft.declarations)
+                    .filter(|record| seen.insert(&record.origin))
+                    .cloned()
+                    .collect(),
+            )
         }
-    }
+    };
     let mut materialisation_context_builder = materialisation_context_builder.detach(
         &module_ast.const_values,
-        &materialisation_declarations,
+        &declarations,
         &module_resources.borrow(),
         &compiler.path_fork,
     )?;
+    if cross_facade_storage {
+        // Finalise against complete declarations (including the sibling's signatures
+        // and method summaries). Closure still starts at each facade's own bindings.
+        let joined = declarations.into_owned();
+        let [(_, first), (_, second)] = surface_builds.as_mut_slice() else {
+            crate::compiler_bug!(
+                CompilerStage::AstConstruction,
+                "paired storage projection did not produce both drafts"
+            );
+        };
+        first.draft.declarations.clone_from(&joined);
+        second.draft.declarations = joined;
+    }
 
     let mut function_origin_seeds = Vec::new();
     let mut function_seed_origins = FxHashMap::<PathId, OriginFunctionId>::default();

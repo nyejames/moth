@@ -8,3 +8,6 @@ Box of T = (
 to_string {this Box of T  -> String:
     return cast this.value
 }
+
+$export
+Box.to_string

@@ -4026,8 +4026,22 @@
               "type": "FIELD",
               "name": "pattern",
               "content": {
-                "type": "SYMBOL",
-                "name": "variant_pattern"
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "variant_pattern"
+                  },
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_common_payload"
+                    },
+                    "named": true,
+                    "value": "pattern_payload"
+                  }
+                ]
               }
             }
           ]
@@ -4114,6 +4128,56 @@
             "name": "_capture_open"
           },
           "named": false,
+          "value": "|"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "payload_capture"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "payload_capture"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": ","
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "|"
+        }
+      ]
+    },
+    "_common_payload": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
           "value": "|"
         },
         {

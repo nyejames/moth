@@ -15,6 +15,7 @@ use crate::compiler_frontend::headers::binding_environment::target_resolution::s
 use crate::compiler_frontend::headers::module_symbols::{
     ModuleRootBoundary, PublicExportEntry, PublicExportTarget,
 };
+use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::source_packages::match_package_prefix;
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
@@ -30,17 +31,19 @@ type BoundaryCheckResult<T> = Result<T, DiagnosticDraft>;
 
 /// Result of looking up a dependency path against a module public export.
 pub(crate) enum PublicExportLookupResult {
-    /// This dependency does not target a public export; use normal file-based resolution.
-    NotAPublicExportBoundary,
+    /// File-based lookup must stay relative to the authoring module, even when
+    /// multiple reached modules contain helpers with the same basename.
+    NotAPublicExportBoundary(PathId),
+    /// No route on the visible child matches the dependency clause. Unlike
+    /// a missing selection, the error belongs to the whole authored path.
+    UnpublishedRoute,
     /// The public export surface exports a source symbol with this canonical path.
-    ExportedSource {
-        path: PathId,
-        exported_entries: FxHashSet<PublicExportEntry>,
-    },
+    ExportedSource { path: PathId },
     /// The public surface exports one provider-backed selection. Its shell and selected provider
     /// name must be joined against the completed provider interface by the binding consumer.
     ExportedProviderSelection {
         selection: DependencySelectionId,
+        local_path: PathId,
         source_name: StringId,
         diagnostic_path: PathId,
     },
@@ -113,7 +116,9 @@ fn try_resolve_package_public_export(
     // Internal dependencies within the same package use normal file-based resolution.
     let consumer_package = input.file_package_membership.get(input.consumer_file);
     if consumer_package == Some(package_prefix) {
-        return Some(PublicExportLookupResult::NotAPublicExportBoundary);
+        return Some(PublicExportLookupResult::NotAPublicExportBoundary(
+            *input.header_path,
+        ));
     }
 
     // Dependencies from outside the source-backed package must request exactly one public symbol from the
@@ -133,10 +138,7 @@ fn try_resolve_package_public_export(
         if entry.route.is_none() && entry.export_name == symbol_name {
             match &entry.target {
                 PublicExportTarget::SourceDeclaration { path } => {
-                    return Some(PublicExportLookupResult::ExportedSource {
-                        path: *path,
-                        exported_entries: exports.clone(),
-                    });
+                    return Some(PublicExportLookupResult::ExportedSource { path: *path });
                 }
                 PublicExportTarget::ProviderSelection {
                     selection,
@@ -145,6 +147,7 @@ fn try_resolve_package_public_export(
                 } => {
                     return Some(PublicExportLookupResult::ExportedProviderSelection {
                         selection: *selection,
+                        local_path: *input.header_path,
                         source_name: *source_name,
                         diagnostic_path: *diagnostic_path,
                     });
@@ -223,41 +226,95 @@ fn try_resolve_module_root_public_export(
     Ok(lookup_module_root_public_export(input, effective_path))
 }
 
-/// Finds the public surface of the longest module-root boundary that owns the effective path.
+/// The caller has matched the module prefix. Require the whole remaining path to
+/// match one declared route; a suffix alone must not expose a nested export.
+pub(super) fn matches_facade_route(
+    paths: &PathInternerFork,
+    prefix: PathId,
+    provider: PathId,
+    route: Option<PathId>,
+) -> bool {
+    match route {
+        None => provider == prefix,
+        Some(route) => {
+            paths.depth(provider).checked_sub(paths.depth(prefix)) == Some(paths.depth(route))
+                && paths.ends_with(provider, route)
+        }
+    }
+}
+
+/// Discovery stops at the first child below the consumer. Any remaining
+/// components are a route on that facade, even if a grandchild has the same path.
+pub(super) fn visible_child_prefix(
+    boundaries: &[ModuleRootBoundary],
+    paths: &PathInternerFork,
+    authored: PathId,
+    effective: PathId,
+) -> Option<PathId> {
+    let consumer_depth = paths.depth(effective) - paths.depth(authored);
+    boundaries
+        .iter()
+        .map(|boundary| boundary.dependency_prefix)
+        .filter(|&prefix| {
+            paths.depth(prefix) > consumer_depth && paths.starts_with(effective, prefix)
+        })
+        .min_by_key(|&prefix| paths.depth(prefix))
+}
+
+/// Synthetic discovery enters a descendant through its normal facade, even from a support
+/// consumer. Scoped support and registered packages already carry a resolved provider interface.
+pub(super) fn is_selected_child_surface(boundary: &ModuleRootBoundary, child: PathId) -> bool {
+    boundary.dependency_prefix == child && boundary.surface == ModuleRootRole::Normal
+}
+
+/// Resolve public declarations on the visible facade, not its descendants.
 fn lookup_module_root_public_export(
     input: &mut PublicExportResolutionInput<'_>,
     effective_path: PathId,
 ) -> Option<PublicExportLookupResult> {
-    // Find the longest matching module root prefix.
+    let provider = input.path_fork.parent(effective_path)?;
+    let authored = input.path_fork.parent(*input.header_path)?;
+    let child = visible_child_prefix(
+        input.module_root_boundaries,
+        input.path_fork,
+        authored,
+        provider,
+    );
     for boundary in input.module_root_boundaries {
-        if input
-            .path_fork
-            .starts_with(effective_path, boundary.dependency_prefix)
-        {
+        if child.map_or_else(
+            || {
+                input
+                    .path_fork
+                    .starts_with(provider, boundary.dependency_prefix)
+            },
+            |prefix| is_selected_child_surface(boundary, prefix),
+        ) {
             // Internal dependencies within the same module root use normal resolution.
             let consumer_root = input.file_module_membership.get(input.consumer_file);
             if consumer_root == Some(&boundary.module_root) {
-                return Some(PublicExportLookupResult::NotAPublicExportBoundary);
+                return Some(PublicExportLookupResult::NotAPublicExportBoundary(
+                    effective_path,
+                ));
             }
 
             // Named module roots use the root path as their public API prefix. The entry root
             // has no prefix, so its public re-exports stay addressable at their real
             // source paths, but arbitrary paths with the same final name must not match.
-            let prefix_len = input.path_fork.depth(boundary.dependency_prefix) as usize;
-            let mut effective_components_buf = Vec::new();
-            let effective_components = input
-                .path_fork
-                .resolve_components(effective_path, &mut effective_components_buf);
-            let public_suffix = &effective_components[prefix_len..];
-            let exports = input.module_root_public_exports.get(&boundary.root_file)?;
+            let exports = input.module_root_public_exports.get(&boundary.root_file);
+            if child.is_none() && exports.is_none() {
+                return None;
+            }
+            // A selected child with no export entries still owns the path. Do not let an
+            // ordinary file with a matching suffix stand in for the empty facade.
+            let exports = exports.into_iter().flatten();
 
-            if prefix_len == 0 {
+            if boundary.dependency_prefix == PathId::ROOT {
                 // The entry root has no module prefix. Source declarations retain their
                 // canonical path matching below; provider selections have no source path by
                 // design, so their public API name is the only semantic lookup key available.
-                if effective_components.len() == 1 {
-                    let public_name = effective_components[0];
-                    for entry in exports {
+                if input.path_fork.depth(effective_path) == 1 {
+                    let public_name = input.path_fork.component(effective_path)?;
+                    for entry in exports.clone() {
                         if entry.route.is_some() || entry.export_name != public_name {
                             continue;
                         }
@@ -270,6 +327,7 @@ fn lookup_module_root_public_export(
                             } => {
                                 return Some(PublicExportLookupResult::ExportedProviderSelection {
                                     selection: *selection,
+                                    local_path: effective_path,
                                     source_name: *source_name,
                                     diagnostic_path: *diagnostic_path,
                                 });
@@ -296,10 +354,7 @@ fn lookup_module_root_public_export(
                             &*input.path_fork,
                         )
                     {
-                        return Some(PublicExportLookupResult::ExportedSource {
-                            path: *path,
-                            exported_entries: exports.clone(),
-                        });
+                        return Some(PublicExportLookupResult::ExportedSource { path: *path });
                     }
                 }
 
@@ -313,30 +368,25 @@ fn lookup_module_root_public_export(
                 });
             }
 
-            let symbol_name = if public_suffix.len() == 1 {
-                Some(public_suffix[0])
-            } else {
-                None
-            };
-            let Some(symbol_name) = symbol_name else {
-                return Some(PublicExportLookupResult::NotExported {
-                    public_surface_name: input.path_fork.render_portable(
-                        boundary.dependency_prefix,
-                        input.string_table,
-                        &mut Vec::new(),
-                    ),
-                    public_surface_type: PublicExportSurfaceType::ModuleRoot,
-                });
-            };
-
+            let symbol_name = input.path_fork.component(effective_path)?;
+            let mut has_route = provider == boundary.dependency_prefix;
             for entry in exports {
-                if entry.route.is_none() && entry.export_name == symbol_name {
+                if has_route && entry.export_name != symbol_name {
+                    continue;
+                }
+                if !matches_facade_route(
+                    input.path_fork,
+                    boundary.dependency_prefix,
+                    provider,
+                    entry.route,
+                ) {
+                    continue;
+                }
+                has_route = true;
+                if entry.export_name == symbol_name {
                     match &entry.target {
                         PublicExportTarget::SourceDeclaration { path } => {
-                            return Some(PublicExportLookupResult::ExportedSource {
-                                path: *path,
-                                exported_entries: exports.clone(),
-                            });
+                            return Some(PublicExportLookupResult::ExportedSource { path: *path });
                         }
                         PublicExportTarget::ProviderSelection {
                             selection,
@@ -345,6 +395,7 @@ fn lookup_module_root_public_export(
                         } => {
                             return Some(PublicExportLookupResult::ExportedProviderSelection {
                                 selection: *selection,
+                                local_path: effective_path,
                                 source_name: *source_name,
                                 diagnostic_path: *diagnostic_path,
                             });
@@ -356,6 +407,9 @@ fn lookup_module_root_public_export(
                         }
                     }
                 }
+            }
+            if !has_route {
+                return Some(PublicExportLookupResult::UnpublishedRoute);
             }
             return Some(PublicExportLookupResult::NotExported {
                 public_surface_name: input.path_fork.render_portable(

@@ -1,2 +1,5 @@
 $export
 @provider open, closed
+
+$export @provider
+@provider open, closed

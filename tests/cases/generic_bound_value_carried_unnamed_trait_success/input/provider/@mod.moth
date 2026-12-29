@@ -9,3 +9,6 @@ make_label {text String -> Label:
 label {this Label -> String:
     return [:provider [this.text]]
 }
+
+$export
+Label.label

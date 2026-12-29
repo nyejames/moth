@@ -6,3 +6,6 @@ Label = (
 render {this Label  -> String:
     return this.text
 }
+
+$export
+Label.render

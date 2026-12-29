@@ -21,11 +21,11 @@ use crate::compiler_frontend::ast::generic_functions::{
     GenericFunctionBody, GenericFunctionTemplate,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    PendingReceiverKey, PendingReceiverMethod, ReceiverMethodCatalog, ScopeContext,
+    PendingReceiverMethod, ReceiverMethodCatalog, ScopeContext,
 };
 use crate::compiler_frontend::ast::receiver_methods::{
     BuildReceiverMethodCatalogInput, ReceiverMethodCatalogError, ReceiverMethodEntry,
-    build_receiver_method_catalog, validate_source_receiver_method_declaration,
+    build_receiver_method_catalog,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     FunctionParameter, FunctionSignature, SignatureDefaultMode, SignatureTypeFallbackPolicy,
@@ -67,9 +67,7 @@ use crate::compiler_frontend::declaration_syntax::type_syntax::{
     ParsedNamedTypeReference, collect_capacity_references_in_parsed_ref,
     for_each_named_type_in_parsed_ref,
 };
-use crate::compiler_frontend::headers::binding_environment::{
-    FileVisibility, ReceiverMethodVisibility,
-};
+use crate::compiler_frontend::headers::binding_environment::FileVisibility;
 use crate::compiler_frontend::headers::module_symbols::DeclarationId;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::headers::{
@@ -79,13 +77,14 @@ use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::public_interface::PublicDeclarationSemantics;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::SourceTokens;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
 use crate::compiler_frontend::type_coercion::compatibility::TypeCompatibilityCache;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 /// All parameter-default ranges are bounded within the header's one canonical source owner.
@@ -133,10 +132,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 self.const_body_receiver_catalog(sorted_headers, string_table)?;
             }
         }
-        self.early_const_function_signatures
-            .borrow_mut()
-            .pending_receivers
-            .clear();
         for &declaration_id in &declaration_lanes.functions {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             self.resolve_one_function_signature(
@@ -146,7 +141,12 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 string_table,
             )?;
         }
-
+        // Unscheduled identities remain diagnostic witnesses through the last default,
+        // irrespective of whether the method or the default came first in source order.
+        self.early_const_function_signatures
+            .borrow_mut()
+            .pending_receivers
+            .clear();
         Ok(())
     }
 
@@ -349,8 +349,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             string_table,
         )?;
         // The module root's surface decides which functions are public, so a function
-        // re-exported from another file is checked too. Receiver methods are never exported;
-        // the receiver gate below checks their bounds once the receiver type is known.
+        // re-exported from another file is checked too. Selected receiver methods are checked
+        // against each selecting facade after the receiver catalog is complete.
         if !generic_parameters.is_empty() {
             for public_root_file in self.public_export_roots_for_header(header) {
                 self.validate_public_generic_bounds(
@@ -358,7 +358,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &public_root_file,
                     PublicGenericOwnerKind::Function,
                     generic_parameters,
-                    &resolved_bounds_by_local,
+                    |id| resolved_bounds_by_local.get(&id).copied(),
                     trait_environment,
                 )?;
             }
@@ -469,39 +469,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 &signature_cursor(&owner_tokens)?,
             )?;
         }
-        // Receiver methods are never exported, so the export gate above never reaches them.
-        // Their bounds still project onto a public nominal, so a public receiver checks them
-        // here, before any projection can publish them.
-        if let Some(ReceiverKey::Custom(receiver_path)) = &resolved_signature.receiver {
-            let header_source = self.header_source_path(header);
-            let receiver_roots = self.public_export_roots_for_path(receiver_path, header_source);
-            if receiver_roots.is_empty() {
-                // An imported receiver can be public through its provider interface without a
-                // local exporting root; preserve the provider-root check for that path.
-                if self.source_path_is_public_from_root_file(receiver_path, &header_source) {
-                    self.validate_public_generic_bounds(
-                        header,
-                        &header_source,
-                        PublicGenericOwnerKind::ReceiverMethod,
-                        generic_parameters,
-                        &resolved_bounds_by_local,
-                        trait_environment,
-                    )?;
-                }
-            } else {
-                for public_root_file in receiver_roots {
-                    self.validate_public_generic_bounds(
-                        header,
-                        &public_root_file,
-                        PublicGenericOwnerKind::ReceiverMethod,
-                        generic_parameters,
-                        &resolved_bounds_by_local,
-                        trait_environment,
-                    )?;
-                }
-            }
-        }
-
         let mut used_generic_parameters = FxHashSet::default();
         if let Some(registered_generic_parameters) = self
             .generic_parameter_lists_by_path
@@ -586,27 +553,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         if resolved_signature.receiver.is_some() {
             self.resolved_receiver_signature_count += 1;
         }
-        if default_mode == SignatureDefaultMode::DeferParameterDefaults
-            || resolved_signature.receiver.is_some()
-        {
+        if default_mode == SignatureDefaultMode::DeferParameterDefaults {
             let mut early = self.early_const_function_signatures.borrow_mut();
             if let Some(receiver) = resolved_signature.receiver.as_ref()
                 && let Some(name) = self.path_fork.component(header.declaration_path)
+                && let Entry::Occupied(mut entry) =
+                    early.pending_receivers.entry((receiver.clone(), name))
+                && entry.get_mut().remove(header.declaration_path)
             {
-                early.pending_receivers.remove(&(receiver.clone(), name));
+                entry.remove();
             }
-            if default_mode == SignatureDefaultMode::DeferParameterDefaults {
-                if signature.has_defaults {
-                    for parameter in &signature.parameters {
-                        if parameter.default.is_some() {
-                            early.pending_defaults.insert(parameter.id, None);
-                        }
+            if signature.has_defaults {
+                for parameter in &signature.parameters {
+                    if parameter.default.is_some() {
+                        early.pending_defaults.insert(parameter.id, None);
                     }
                 }
-                early
-                    .signatures
-                    .insert(header.declaration_path, resolved_signature.clone());
             }
+            early
+                .signatures
+                .insert(header.declaration_path, resolved_signature.clone());
         }
         self.resolved_function_signatures_by_path
             .insert(header.declaration_path.to_owned(), resolved_signature);
@@ -698,12 +664,17 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             strings,
             &mut TypeResolutionFailureKind::Other,
         )?;
-        validate_source_receiver_method_declaration(
-            &ReceiverKey::Custom(base_path),
-            &self.header_source_path(header),
-            &self.nominal_source_by_path,
-            receiver.span,
-        )?;
+        let method_source_file = self.header_source_path(header);
+        let nominal_source_file = self
+            .early_const_function_signatures
+            .borrow()
+            .authored_receiver_access
+            .validate_attachment_owner(
+                &ReceiverKey::Custom(base_path),
+                method_source_file,
+                &self.nominal_source_by_path,
+                receiver.span,
+            )?;
         let owner = self
             .generic_parameter_lists_by_path
             .get(&base_path)
@@ -749,9 +720,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             if *name != method.name {
                 return Err(alignment_error(*span).into());
             }
-            // A different reusable name can describe this position, but an authored
-            // nominal parameter still refers to its own position, not another one.
-            if *name != nominal.name
+            // Within one file the same reusable declaration cannot mean a different slot.
+            // In another file, even an identically spelled parameter is a different declaration.
+            if method_source_file == nominal_source_file
+                && *name != nominal.name
                 && nominal_names
                     .get_or_insert_with(|| {
                         nominal_parameters
@@ -810,7 +782,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     SignatureDefaultMode::DeferParameterDefaults,
                 )?;
             } else {
-                let _ = self.record_pending_receiver(header, signature, traits, strings)?;
+                self.record_pending_receiver(header, signature, traits, strings)?;
             }
         }
         // Publish runtime receiver contracts without their defaults so compile-time consumers see
@@ -821,34 +793,34 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     }
 
     /// Resolve only the receiver identity while the rest of the signature awaits type
-    /// prerequisites or a default that suspended during an early probe. Reuse normal
-    /// nominal/type-alias resolution and the same-file check.
+    /// prerequisites or a default that suspended during an early probe. Keep candidates
+    /// until lookup can check attachment against the selected nominal and its field shells.
     pub(super) fn record_pending_receiver(
         &mut self,
         header: &Header,
         signature: &FunctionSignatureSyntax,
         traits: &TraitEnvironment,
         strings: &mut StringTable,
-    ) -> Result<Option<PendingReceiverKey>, ExpressionParseError> {
+    ) -> Result<bool, ExpressionParseError> {
         if !self
             .module_symbols
             .receiver_method_paths
             .contains(&header.declaration_path)
         {
-            return Ok(None);
+            return Ok(false);
         }
         let HeaderKind::Function {
             generic_parameters, ..
         } = &header.kind
         else {
-            return Ok(None);
+            return Ok(false);
         };
         let Some(parameter) = signature.parameters.first() else {
-            return Ok(None);
+            return Ok(false);
         };
         let annotation = match &parameter.kind {
             SignatureMemberKind::DeclaredType(annotation) => annotation,
-            SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(None),
+            SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return Ok(false),
         };
         let is_const_contract = signature.evaluation == CallableEvaluation::Const;
         if is_const_contract
@@ -859,12 +831,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     ParsedTypeRef::Named { .. } | ParsedTypeRef::Qualified { .. }
                 ))
         {
-            return Ok(None);
+            return Ok(false);
         }
         let visibility = self.header_visibility(header)?;
-        let function_name = match self.path_fork.component(header.declaration_path) {
-            Some(name) => name,
-            None => strings.intern("<function>"),
+        let Some(name) = self.path_fork.component(header.declaration_path) else {
+            return Ok(false);
         };
         // A generic runtime method needs only its owner identity for early lookup.
         // Its nominal's final limits may not exist until after the capacity walk.
@@ -875,10 +846,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 span,
             } = annotation
             else {
-                return Ok(None);
+                return Ok(false);
             };
             let ParsedTypeRef::Named { name, .. } = base.as_ref() else {
-                return Ok(None);
+                return Ok(false);
             };
             resolve_generic_base_type(
                 *name,
@@ -899,7 +870,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .and_then(|annotation| annotation.type_id)
                 .and_then(|ty| {
                     receiver_key_for_resolved_parameter(
-                        function_name,
+                        name,
                         ty,
                         None,
                         context.type_environment,
@@ -909,36 +880,23 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 })
         };
         let Some(receiver) = receiver else {
-            return Ok(None);
+            return Ok(false);
         };
-        let Some(name) = self.path_fork.component(header.declaration_path) else {
-            return Ok(None);
-        };
-        let key = (receiver.clone(), name);
         let source_file = self.header_source_path(header);
-        let mut early = self.early_const_function_signatures.borrow_mut();
-        // Preserve a legal same-file pending method if an invalid declaration shares its key.
-        let preserve_existing = early.pending_receivers.get(&key).is_some_and(|existing| {
-            matches!(&receiver, ReceiverKey::Custom(path)
-                if early
-                    .nominal_source_by_path
-                    .as_deref()
-                    .and_then(|sources| sources.get(path))
-                    == Some(&existing.source_file))
-        });
-        if !preserve_existing {
-            early.pending_receivers.insert(
-                key.clone(),
-                PendingReceiverMethod {
-                    generic: !generic_parameters.is_empty(),
-                    evaluation: signature.evaluation,
-                    path: header.declaration_path,
-                    source_file,
-                    declaration_span: header.name_span,
-                },
-            );
-        }
-        Ok(Some(key))
+        let method = PendingReceiverMethod {
+            generic: !generic_parameters.is_empty(),
+            evaluation: signature.evaluation,
+            path: header.declaration_path,
+            source_file,
+            declaration_span: header.name_span,
+        };
+        self.early_const_function_signatures
+            .borrow_mut()
+            .pending_receivers
+            .entry((receiver, name))
+            .and_modify(|candidates| candidates.insert(method))
+            .or_insert_with(|| method.into());
+        Ok(true)
     }
 
     pub(super) fn unresolved_const_signature_type_dependencies(
@@ -1240,6 +1198,10 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             sorted_headers,
             resolved_function_signatures_by_path: &self.resolved_function_signatures_by_path,
             type_environment: &self.type_environment,
+            authored_access: &self
+                .early_const_function_signatures
+                .borrow()
+                .authored_receiver_access,
             nominal_source_by_path: &self.nominal_source_by_path,
             source_file_by_symbol_path: &self.module_symbols.canonical_source_by_symbol_path,
             path_fork: &*self.path_fork,
@@ -1326,6 +1288,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             }
         }
 
+        // Provider aliases can share one receiver and declaration. Reuse the canonical
+        // projection path chosen for that origin, not a path visible in the caller's file.
+        for entries in catalog.by_receiver_and_name.values_mut() {
+            if entries.len() > 1 {
+                entries.sort_unstable_by_key(|entry| {
+                    let noncanonical = entry.imported_origin.as_ref().is_some_and(|origin| {
+                        self.imported_receiver_method_paths_by_origin.get(origin)
+                            != Some(&entry.function_path)
+                    });
+                    (noncanonical, entry.function_path)
+                });
+            }
+        }
+
         for entries in catalog.by_method_name.values_mut() {
             entries.sort_by(|left, right| {
                 self.path_fork
@@ -1344,71 +1320,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
         Ok(Rc::new(catalog))
     }
-
-    /// Validate source receiver-method visibility against the resolved receiver catalog.
-    ///
-    /// WHAT: catches impossible duplicate visible methods for the same receiver and method name.
-    /// WHY: source methods travel with receiver type visibility, so this is a defensive
-    /// Stage 4 check over the Stage 2 visibility package rather than a dependency-alias validator.
-    pub(in crate::compiler_frontend::ast) fn validate_receiver_method_visibility_invariants(
-        &self,
-        receiver_methods: &ReceiverMethodCatalog,
-    ) -> Result<(), ExpressionParseError> {
-        for file_visibility in self.binding_environment.file_visibility_by_source.values() {
-            validate_visible_receiver_methods(
-                &file_visibility.visible_receiver_methods,
-                receiver_methods,
-            )?;
-        }
-
-        Ok(())
-    }
-}
-
-/// Validate one file's visible receiver methods against the resolved receiver catalog.
-///
-/// WHAT: rejects a visible name that binds two different declarations on the same receiver.
-/// WHY: one imported declaration can be visible through several consumer-local aliases. Those
-///      aliases share a stable origin and are not a collision; only different declarations are.
-pub(in crate::compiler_frontend::ast) fn validate_visible_receiver_methods(
-    visible_receiver_methods: &FxHashMap<StringId, Vec<ReceiverMethodVisibility>>,
-    receiver_methods: &ReceiverMethodCatalog,
-) -> Result<(), ExpressionParseError> {
-    for visible_methods in visible_receiver_methods.values() {
-        for visible_method in visible_methods {
-            // A generated materialisation validates the restored file visibility before
-            // `install_closed_environment` registers the captured methods, so a visible entry can
-            // lack its catalogue row here. A missing row carries no receiver fact for the
-            // duplicate guard, so keep checking the others.
-            let Some(method_entry) = receiver_methods
-                .by_function_path
-                .get(visible_method.target.local_path())
-            else {
-                continue;
-            };
-
-            // Two different methods for the same receiver key were made visible under the same
-            // local name. This should not happen for source methods because they travel with
-            // their type, but we keep the guard.
-            if visible_methods.iter().any(|other| {
-                !other
-                    .target
-                    .same_function_declaration(&visible_method.target)
-                    && receiver_methods
-                        .by_function_path
-                        .get(other.target.local_path())
-                        .is_some_and(|entry| entry.receiver == method_entry.receiver)
-            }) {
-                let diagnostic = generics_traits_api::invalid_receiver_declaration(
-                    InvalidReceiverDeclarationReason::DuplicateVisibleMethod,
-                    visible_method.span,
-                );
-                return Err(diagnostic.into());
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// Constructs a generic function template from a resolved header and signature.

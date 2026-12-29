@@ -1,2 +1,5 @@
 $export
 @counter Counter
+
+$export
+Counter.scaled

@@ -18,7 +18,7 @@ use crate::compiler_frontend::datatypes::ids::builtin_type_ids;
 use crate::compiler_frontend::datatypes::numeric_operators::comparison_supported;
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::type_coercion::compatibility::is_type_compatible;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -41,6 +41,7 @@ pub(super) fn resolve_comparison_operator_type(
     span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    can_access_field: &dyn Fn(PathId) -> bool,
 ) -> Result<TypeId, ExpressionTypingError> {
     let builtins = type_environment.builtins();
 
@@ -110,7 +111,13 @@ pub(super) fn resolve_comparison_operator_type(
         if type_environment.custom_type_for(lhs).is_some() {
             return match op {
                 Operator::Equality | Operator::NotEqual => {
-                    validate_custom_equality_support(lhs, rhs, span, type_environment, path_fork)?;
+                    validate_custom_equality_support(
+                        lhs,
+                        span,
+                        type_environment,
+                        path_fork,
+                        can_access_field,
+                    )?;
                     Ok(builtins.bool)
                 }
                 _ => invalid_comparison_types(lhs, rhs, op, span),
@@ -162,33 +169,35 @@ pub(super) fn resolve_comparison_operator_type(
 /// Returns `Ok(())` when the type can participate in equality comparisons,
 /// or an error pointing to the first unsupported field.
 fn validate_custom_equality_support(
-    lhs_type_id: TypeId,
-    rhs_type_id: TypeId,
+    type_id: TypeId,
     span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    can_access_field: &dyn Fn(PathId) -> bool,
 ) -> Result<(), ExpressionTypingError> {
-    for field in type_environment.all_custom_fields(lhs_type_id) {
-        if !type_environment.supports_runtime_equality(field.type_id) {
-            let Some(field_name_id) = path_fork.component(field.name) else {
-                return Err(InfrastructureFailure::internal(
+    for field in type_environment.all_custom_fields(type_id) {
+        if type_environment.supports_runtime_equality(field.type_id) {
+            continue;
+        }
+        // Eligibility uses complete storage. Only the diagnostic depends on the author.
+        let reason = if can_access_field(field.name) {
+            let field_name = path_fork.component(field.name).ok_or_else(|| {
+                InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     "Custom Type field has no name in equality check",
                 )
-                .into());
-            };
-
-            return Err(types_borrows_targets::incompatible_choice_comparison(
-                IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
-                    field_name: field_name_id,
-                    field_type: field.type_id,
-                },
-                lhs_type_id,
-                rhs_type_id,
-                span,
-            )
-            .into());
-        }
+            })?;
+            IncompatibleChoiceComparisonReason::PayloadEqualityNotSupported {
+                field_name,
+                field_type: field.type_id,
+            }
+        } else {
+            IncompatibleChoiceComparisonReason::PrivateStorageEqualityNotSupported
+        };
+        return Err(types_borrows_targets::incompatible_choice_comparison(
+            reason, type_id, type_id, span,
+        )
+        .into());
     }
 
     Ok(())

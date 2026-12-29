@@ -20,8 +20,8 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     build_resolved_public_trait_roots, build_resolved_public_type_roots,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, PendingReceiverKey,
-    ReceiverMethodCatalog, ScopeContext,
+    ConstFunctionExecutables, ContextKind, EarlyConstFunctionSignatures, ReceiverMethodCatalog,
+    ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     deferred_callback_slots, unsupported_callback_parameters,
@@ -73,12 +73,13 @@ use crate::compiler_frontend::public_interface::{
     PublicReceiverMethodCategory,
 };
 use crate::compiler_frontend::semantic_identity::{
-    OriginDeclarationId, OriginFunctionId, OriginTypeId,
+    ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeId,
 };
 use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::traits::definitions::ResolvedTraitDefinition;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 use crate::compiler_frontend::traits::evidence::TraitEvidenceEnvironment;
 use crate::compiler_frontend::traits::ids::TraitId;
@@ -94,18 +95,12 @@ pub(in crate::compiler_frontend::ast) mod import_projection;
 #[cfg(test)]
 pub(crate) use import_projection::imported_nominal_path;
 
-/// Collect the set of source declaration paths re-exported through the root's public export
-/// surface from private files in the same module.
-///
-/// WHAT: iterates the header-built public export maps and collects every
-/// `PublicExportTarget::SourceDeclaration`
-/// path whose canonical source file belongs to the active module. These are declarations from
-/// private files re-exported through the root's public surface.
-/// WHY: the resolved public type-root table needs to include re-exported declarations so the
-/// public-interface draft builder can project their semantic facts into the published interface.
+/// Locally prepared re-exports need resolved roots. In a flattened compilation
+/// this includes reached facade targets, but never external provider selections.
 fn collect_reexport_target_paths(
     active_root_source: &PathId,
     module_symbols: &ModuleSymbols,
+    flattened: bool,
 ) -> FxHashSet<PathId> {
     let mut paths = FxHashSet::default();
 
@@ -129,7 +124,11 @@ fn collect_reexport_target_paths(
                 continue;
             };
 
-            if module_symbols.file_module_membership.get(target_source) == Some(module_root) {
+            if module_symbols
+                .file_module_membership
+                .get(target_source)
+                .is_some_and(|owner| owner == module_root || flattened)
+            {
                 paths.insert(*path);
             }
         }
@@ -303,7 +302,7 @@ pub(super) struct CachedReceiverCatalog {
 #[derive(Clone, Debug)]
 pub(super) struct DeferredReceiverProbe {
     pub(super) declaration_id: DeclarationId,
-    pub(super) pending_key: Option<PendingReceiverKey>,
+    pub(super) pending_receiver_registered: bool,
 }
 
 pub(crate) struct AstModuleEnvironmentBuilder<'context, 'services> {
@@ -551,6 +550,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         self.declaration_table = Rc::new(declaration_table);
         self.generic_declarations_by_path = Rc::new(generic_declarations_by_path);
         self.nominal_source_by_path = Rc::new(nominal_source_by_path);
+        let mut receiver_access = prepare!(self.prepare_authored_receiver_access())?;
 
         timing_scope_attributed!(
             timing_guard,
@@ -562,16 +562,26 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         //  Register builtin semantic types
         // ------------------------------------
         prepare!(self.register_builtin_records(string_table))?;
-        prepare!(self.project_imported_nominal_declarations(string_table))?;
+        prepare!(self.project_imported_nominal_declarations(string_table, &mut receiver_access))?;
+        self.early_const_function_signatures
+            .borrow_mut()
+            .authored_receiver_access = Rc::new(receiver_access);
         prepare!(self.project_imported_alias_declarations())?;
         prepare!(self.resolve_root_receiver_types())?;
         prepare!(self.project_imported_constant_declarations(string_table))?;
         prepare!(self.project_imported_function_declarations(string_table))?;
-        prepare!(self.project_imported_receiver_method_declarations(string_table))?;
-        if let Some((declaring, callables)) = declaring_const_callables {
+        prepare!(
+            self.project_imported_receiver_method_declarations(
+                declaring_const_callables
+                    .as_ref()
+                    .map(|calls| &calls.provider_methods),
+                string_table
+            )
+        )?;
+        if let Some(calls) = declaring_const_callables {
             prepare!(self.materialise_declaring_const_callables(
-                declaring,
-                callables,
+                calls.context,
+                calls.rows,
                 string_table
             ))?;
         }
@@ -588,7 +598,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // nominal identity -> local aliases may target the nominal
         // resolved aliases -> nominal members may use aliases
         // ```
-        prepare!(self.register_nominal_identities(&declaration_lanes, sorted_headers,))?;
+        prepare!(self.register_nominal_identities(
+            &declaration_lanes,
+            sorted_headers,
+            string_table
+        ))?;
         self.early_const_function_signatures
             .borrow_mut()
             .nominal_source_by_path = Some(Rc::clone(&self.nominal_source_by_path));
@@ -704,7 +718,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // ------------------------
         let receiver_methods =
             prepare!(self.build_receiver_catalog(sorted_headers, string_table, true))?;
-        prepare!(self.validate_receiver_method_visibility_invariants(&receiver_methods))?;
+        let completed_selections =
+            prepare!(self.complete_public_receiver_selections(&receiver_methods))?;
 
         // Only intrinsic conversions are known before a bound is demanded.
         let mut trait_evidence_environment = TraitEvidenceEnvironment::new();
@@ -743,7 +758,19 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             &receiver_methods,
             string_table,
         ))?;
-        prepare!(self.validate_public_export_surfaces(sorted_headers, &trait_environment,))?;
+        prepare!(self.validate_public_export_surfaces(
+            sorted_headers,
+            &trait_environment,
+            &completed_selections
+        ))?;
+        prepare!(self.validate_representation_limits(sorted_headers, &trait_environment))?;
+        let root = self.context.entry_dir;
+        let support_root_source = self
+            .module_symbols
+            .active_public_facade(ModuleRootRole::Support)
+            .filter(|&source| source != root);
+        let empty_selections = FxHashMap::default();
+        let selected_methods = completed_selections.get(&root).unwrap_or(&empty_selections);
 
         // ---------------------------------------------
         //  Build resolved public type-root handoff
@@ -754,11 +781,9 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // by public export entries are also included. Donor-local TypeIds stay inside the Ast
         // handoff and never enter a cross-module artefact.
 
-        // Build the set of re-exported source declaration paths targeted by public export entries.
-        // These are declarations from private files re-exported through the root's public
-        // export surface. They are not in the active root file, so the directly-defined pass excludes them.
+        let flattened = receiver_methods.authored_access.flattened;
         let reexport_target_paths =
-            collect_reexport_target_paths(&self.context.entry_dir, &self.module_symbols);
+            collect_reexport_target_paths(&self.context.entry_dir, &self.module_symbols, flattened);
         let active_root_file_id = self
             .module_symbols
             .source_ids_by_source
@@ -785,6 +810,29 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         // public projection or downstream HIR construction.
         prepare!(self.validate_environment_finalisation())?;
 
+        let resolved_public_trait_roots = prepare!(build_resolved_public_trait_roots(
+            sorted_headers,
+            &reexport_target_paths,
+            active_root_file_id,
+            &trait_environment,
+        ))?;
+        let trait_reexported_at_owner = |definition: &ResolvedTraitDefinition| {
+            self.context
+                .file_value_resolution
+                .as_ref()
+                .is_some_and(|services| {
+                    services
+                        .public_source_trait_origins
+                        .contains_key(&definition.canonical_path)
+                })
+        };
+        // Active sibling drafts supply their own methods. Only flattened child
+        // selections can become dependencies of a stored definition here.
+        let reached_methods: FxHashSet<_> = completed_selections
+            .iter()
+            .filter(|&(&facade, _)| facade != root && Some(facade) != support_root_source)
+            .flat_map(|(_, selections)| selections.keys().copied())
+            .collect();
         let resolved_public_type_roots = prepare!(build_resolved_public_type_roots(
             BuildResolvedPublicTypeRootsInput {
                 sorted_headers,
@@ -798,45 +846,43 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 receiver_methods: receiver_methods.as_ref(),
                 trait_environment: &trait_environment,
                 type_environment: &self.type_environment,
+                const_values: &self.context.const_values,
+                trait_roots: &resolved_public_trait_roots,
+                trait_reexported_at_owner: &trait_reexported_at_owner,
+                path_fork: self.path_fork,
                 string_table,
                 reexport_target_paths: &reexport_target_paths,
+                selected_receiver_methods: selected_methods,
+                reached_methods: &reached_methods,
                 active_root_file_id,
             }
-        ))?;
-
-        // Build the transient direct public trait-root vector from the same sorted headers.
-        // The type-root table stays type-only; trait-root facts live in their own owner.
-        let resolved_public_trait_roots = prepare!(build_resolved_public_trait_roots(
-            sorted_headers,
-            &reexport_target_paths,
-            active_root_file_id,
-            &trait_environment,
         ))?;
 
         // A paired module has a second active API-only root. Project its re-export targets and
         // public roots independently from the normal surface so neither root can leak the other's
         // private declarations into its interface.
-        let support_root_source =
-            self.module_symbols
-                .file_roles_by_source
-                .iter()
-                .find_map(|(source, role)| {
-                    (role.active_surface()
-                        == Some(
-                            crate::compiler_frontend::semantic_identity::ModuleRootRole::Support,
-                        ))
-                    .then_some(*source)
-                });
         let (support_type_roots, support_trait_roots) = match support_root_source {
-            Some(support_root_source) if support_root_source != self.context.entry_dir => {
-                let support_reexport_target_paths =
-                    collect_reexport_target_paths(&support_root_source, &self.module_symbols);
+            Some(support_root_source) => {
+                let selected_methods = completed_selections
+                    .get(&support_root_source)
+                    .unwrap_or(&empty_selections);
+                let support_reexport_target_paths = collect_reexport_target_paths(
+                    &support_root_source,
+                    &self.module_symbols,
+                    flattened,
+                );
                 let support_root_file_id = self
                     .module_symbols
                     .source_ids_by_source
                     .get(&support_root_source)
                     .copied()
                     .unwrap_or(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT);
+                let support_trait_roots = prepare!(build_resolved_public_trait_roots(
+                    sorted_headers,
+                    &support_reexport_target_paths,
+                    support_root_file_id,
+                    &trait_environment,
+                ))?;
                 let support_type_roots = prepare!(build_resolved_public_type_roots(
                     BuildResolvedPublicTypeRootsInput {
                         sorted_headers,
@@ -852,26 +898,30 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         receiver_methods: receiver_methods.as_ref(),
                         trait_environment: &trait_environment,
                         type_environment: &self.type_environment,
+                        const_values: &self.context.const_values,
+                        trait_roots: &support_trait_roots,
+                        trait_reexported_at_owner: &trait_reexported_at_owner,
+                        path_fork: self.path_fork,
                         string_table,
                         reexport_target_paths: &support_reexport_target_paths,
+                        selected_receiver_methods: selected_methods,
+                        reached_methods: &reached_methods,
                         active_root_file_id: support_root_file_id,
                     }
                 ))?;
-                let support_trait_roots = prepare!(build_resolved_public_trait_roots(
-                    sorted_headers,
-                    &support_reexport_target_paths,
-                    support_root_file_id,
-                    &trait_environment,
-                ))?;
                 (Some(support_type_roots), Some(support_trait_roots))
             }
-            _ => (None, None),
+            None => (None, None),
         };
 
         Ok(self.finish_environment(
             receiver_methods,
             trait_environment,
             trait_evidence_environment,
+            completed_selections
+                .into_values()
+                .flat_map(|methods| methods.into_keys())
+                .collect(),
             ResolvedPublicSurfaceOutputs {
                 type_roots: resolved_public_type_roots,
                 trait_roots: resolved_public_trait_roots,
@@ -955,21 +1005,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         receiver_methods: Rc<ReceiverMethodCatalog>,
         trait_environment: TraitEnvironment,
         trait_evidence_environment: TraitEvidenceEnvironment,
-
+        mut exported_callable_paths: FxHashSet<PathId>,
         resolved_public_surface_outputs: ResolvedPublicSurfaceOutputs,
     ) -> AstModuleEnvironment {
         let source_nominal_paths = self.nominal_source_by_path.keys().cloned().collect();
-        // Reuse the completed public-surface owner, including methods exported with their nominal
-        // receiver. Calls need this closed-contract gate before body parsing begins.
-        let public_roots = &resolved_public_surface_outputs.type_roots;
-        let mut exported_callable_paths = FxHashSet::default();
-        for root in &public_roots.roots {
-            if matches!(&root.kind, ResolvedPublicTypeRootKind::Function { .. }) {
-                exported_callable_paths.insert(root.path);
+        // A reached standalone facade also closes selected callable failure contracts,
+        // without adding any of its callables to the active root's projected origins.
+        for public_roots in std::iter::once(&resolved_public_surface_outputs.type_roots)
+            .chain(resolved_public_surface_outputs.support_type_roots.as_ref())
+        {
+            for root in &public_roots.roots {
+                if matches!(&root.kind, ResolvedPublicTypeRootKind::Function { .. }) {
+                    exported_callable_paths.insert(root.path);
+                }
             }
-        }
-        for method in &public_roots.receiver_methods {
-            exported_callable_paths.insert(method.function_path);
         }
 
         AstModuleEnvironment {
@@ -1368,7 +1417,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     ///
     /// WHY: every public generic owner (function, receiver method, struct, choice) reports an
     /// unnameable bound under this name, so all of them resolve it the same way.
-    fn public_generic_declaration_name(
+    pub(super) fn public_generic_declaration_name(
         &self,
         header: &Header,
     ) -> Result<StringId, InfrastructureFailure> {
@@ -1382,20 +1431,120 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             })
     }
 
+    // Stored generic definitions carry their limits across the interface. Check those
+    // limits even in flattened builds, where a reached facade has no publication pass.
+    fn validate_representation_limits(
+        &self,
+        headers: &[Header],
+        traits: &TraitEnvironment,
+    ) -> Result<(), ExpressionParseError> {
+        use super::resolved_public_type_roots::RepresentationReachability;
+        use crate::compiler_frontend::traits::definitions::TraitVisibility;
+
+        let mut candidates = FxHashMap::default();
+        for (order, header) in headers.iter().enumerate() {
+            let HeaderKind::Custom {
+                generic_parameters, ..
+            } = &header.kind
+            else {
+                continue;
+            };
+            let Some(registration) = self
+                .generic_parameter_lists_by_path
+                .get(&header.declaration_path)
+            else {
+                continue;
+            };
+            let has_private_limit = registration
+                .canonical_by_local
+                .values()
+                .filter_map(|&parameter| self.type_environment.generic_parameter_limit(parameter))
+                .flat_map(GenericLimit::traits)
+                .filter_map(|&id| traits.get(id))
+                .any(|definition| {
+                    matches!(
+                        definition.visibility,
+                        TraitVisibility::Source { exported: false }
+                    )
+                });
+            if has_private_limit
+                && self.public_export_roots_for_header(header).is_empty()
+                && let Some(&id) = self.nominal_type_ids_by_path.get(&header.declaration_path)
+            {
+                candidates.insert(id, (order, header, generic_parameters, registration));
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+
+        // Only a public Custom Type or inferred constant can introduce private storage.
+        let mut surfaces = std::collections::BTreeMap::<PathId, RepresentationReachability>::new();
+        for header in headers {
+            let path = &header.declaration_path;
+            let type_id = match &header.kind {
+                HeaderKind::Custom { .. } => self.nominal_type_ids_by_path.get(path).copied(),
+                HeaderKind::Constant { .. } => self
+                    .declaration_table
+                    .get_by_path(path)
+                    .map(|row| row.type_id),
+                _ => None,
+            };
+            if let Some(type_id) = type_id {
+                for facade in self.public_export_roots_for_header(header) {
+                    let surface = surfaces.entry(facade).or_default();
+                    if matches!(header.kind, HeaderKind::Constant { .. }) {
+                        surface.include_constant(*path, type_id, &self.context.const_values);
+                    } else {
+                        surface.types.push(type_id);
+                    }
+                }
+            }
+        }
+        let mut limits: Vec<&_> = Vec::new();
+        for (facade, surface) in surfaces {
+            let reached = surface.collect(
+                &self.type_environment,
+                self.path_fork,
+                &self.context.const_values,
+                &self.resolved_struct_fields_by_path,
+                &self.choice_variant_shells_by_path,
+                |_, _, _| Ok(()),
+            )?;
+            // A flattened build can reach many unrelated facades. Join on stored owners
+            // only, then restore header order for deterministic first-error selection.
+            limits.extend(reached.owners.iter().filter_map(|id| candidates.get(id)));
+            limits.sort_unstable_by_key(|candidate| candidate.0);
+            for &(_, header, parameters, registration) in limits.drain(..) {
+                self.validate_public_generic_bounds(
+                    header,
+                    &facade,
+                    PublicGenericOwnerKind::Custom,
+                    parameters,
+                    |id| {
+                        self.type_environment
+                            .generic_parameter_limit(*registration.canonical_by_local.get(&id)?)
+                            .copied()
+                    },
+                    traits,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::compiler_frontend::ast) fn validate_public_generic_bounds(
         &self,
         header: &Header,
         public_root_file: &PathId,
         owner_kind: PublicGenericOwnerKind,
         generic_parameters: &GenericParameterList,
-        resolved_bounds_by_local: &FxHashMap<TypeParameterId, GenericLimit<TraitId>>,
+        resolved_bound: impl Fn(TypeParameterId) -> Option<GenericLimit<TraitId>>,
         trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
         for parameter in &generic_parameters.parameters {
-            if let Some(GenericLimit::Trait { identity, .. }) =
-                resolved_bounds_by_local.get(&parameter.id)
-            {
-                let Some(trait_definition) = trait_environment.get(*identity) else {
+            if let Some(GenericLimit::Trait { identity, .. }) = resolved_bound(parameter.id) {
+                let Some(trait_definition) = trait_environment.get(identity) else {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
                         "Generic bound resolved to missing trait definition.",

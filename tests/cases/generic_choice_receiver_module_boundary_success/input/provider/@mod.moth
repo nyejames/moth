@@ -13,3 +13,6 @@ make_result {value T  -> Maybe of T:
 label {this Maybe of T  -> String:
     return "generic choice receiver"
 }
+
+$export
+Maybe.label

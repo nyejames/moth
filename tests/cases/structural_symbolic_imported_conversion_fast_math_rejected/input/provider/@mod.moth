@@ -14,3 +14,6 @@ to_string {
     item = this.item
     return item.heading()
 }
+
+$export
+Card.to_string

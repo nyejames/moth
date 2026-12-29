@@ -15,3 +15,6 @@ stamp {
 :
     return [:[prefix]stock:[this.title][suffix]]
 }
+
+$export
+Draft.stamp

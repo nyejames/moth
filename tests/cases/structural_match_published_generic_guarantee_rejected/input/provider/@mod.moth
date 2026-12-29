@@ -17,3 +17,6 @@ $export
 read_here {value I32 -> I32:
     return make_box(value).read()
 }
+
+$export
+Box.read

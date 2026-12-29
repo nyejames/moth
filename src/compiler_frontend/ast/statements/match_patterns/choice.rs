@@ -6,6 +6,7 @@
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::cursor::AstCursor;
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::field_access::private_field_error;
 use crate::compiler_frontend::ast::numeric_construction::PendingChoicePattern;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
@@ -14,7 +15,7 @@ use crate::compiler_frontend::compiler_messages::diagnostics::families::{
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::labels::LabelDraftMessage;
 use crate::compiler_frontend::compiler_messages::{
-    DeferredFeatureReason, InvalidMatchPatternReason,
+    DeferredFeatureReason, InvalidFieldAccessReason, InvalidMatchPatternReason,
 };
 use crate::compiler_frontend::datatypes::definitions::{CustomVariantDefinition, FieldDefinition};
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
@@ -93,6 +94,8 @@ pub fn parse_custom_pattern(
         token_stream,
         common_fields,
         payload,
+        match_context,
+        type_environment,
         string_table,
         path_fork,
     )?;
@@ -152,6 +155,8 @@ fn parse_custom_captures(
     token_stream: &mut AstCursor,
     common_fields: &[FieldDefinition],
     payload_fields: &[FieldDefinition],
+    context: &ScopeContext,
+    type_environment: &TypeEnvironment,
     string_table: &mut StringTable,
     path_fork: &PathInternerFork,
 ) -> ChoicePatternResult<Vec<ParsedCustomCapture>> {
@@ -213,7 +218,8 @@ fn parse_custom_captures(
                 )
             })?;
         token_stream.advance();
-        let (binding_name, binding_span) = if token_stream.current_tag() == TokenTag::AS {
+        let has_alias = token_stream.current_tag() == TokenTag::AS;
+        let (binding_name, binding_span) = if has_alias {
             token_stream.advance();
             let binding_span = Some(token_stream.current_span());
             if token_stream.current_tag() != TokenTag::SYMBOL {
@@ -264,16 +270,6 @@ fn parse_custom_captures(
             .with_label(previous, Some(LabelDraftMessage::EarlierSelectedField))
             .into());
         }
-        if let Some(previous) = seen_names.insert(binding_name, binding_span) {
-            return Err(choices_control_flow::invalid_match_pattern(
-                InvalidMatchPatternReason::DuplicateCaptureBinding,
-                Some(binding_name),
-                None,
-                binding_span,
-            )
-            .with_label(previous, Some(LabelDraftMessage::EarlierCaptureBinding))
-            .into());
-        }
         let common = common_fields
             .iter()
             .position(|field| path_fork.component(field.name) == Some(name));
@@ -294,6 +290,33 @@ fn parse_custom_captures(
             )
             .into());
         };
+        let rejection = if !context.can_access_field(type_environment, field.name) {
+            Some(InvalidFieldAccessReason::PrivateField)
+        } else if !has_alias && type_environment.is_private_field(field.name) {
+            Some(InvalidFieldAccessReason::PrivateCaptureNeedsAlias)
+        } else {
+            None
+        };
+        if let Some(reason) = rejection {
+            return Err(private_field_error(
+                type_environment,
+                field.name,
+                field.span,
+                field_span,
+                reason,
+            )
+            .into());
+        }
+        if let Some(previous) = seen_names.insert(binding_name, binding_span) {
+            return Err(choices_control_flow::invalid_match_pattern(
+                InvalidMatchPatternReason::DuplicateCaptureBinding,
+                Some(binding_name),
+                None,
+                binding_span,
+            )
+            .with_label(previous, Some(LabelDraftMessage::EarlierCaptureBinding))
+            .into());
+        }
         ensure_bindable_name(binding_name, binding_span, string_table)?;
         validate_identifier_naming(
             binding_name,

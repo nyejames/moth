@@ -66,11 +66,12 @@ use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
 use crate::compiler_frontend::paths::resource_identity::{
     PortableResourcePath, StableResourceOriginId,
 };
+use crate::compiler_frontend::public_call_summary::PublicCallParameterAccess;
 use crate::compiler_frontend::public_interface::{
     PublicCallableReturnContract, PublicConstantSemantics, PublicCustomSemantics,
     PublicDeclarationRecord, PublicDeclarationSemantics, PublicFunctionCategory,
-    PublicFunctionSemantics, PublicReceiverMethodCategory, PublicReceiverMethodSemantics,
-    PublicReturnTypeSlot, PublicSemanticInterface,
+    PublicFunctionSemantics, PublicParameterTypeSlot, PublicReceiverMethodCategory,
+    PublicReceiverMethodSemantics, PublicReturnTypeSlot, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{
     ExportBinding, ModulePrivateExecutableCategory, ModulePrivateExecutableIdentity,
@@ -1135,7 +1136,7 @@ fn package_union_follows_facade_export_and_excludes_hidden_child_export() {
 }
 
 #[test]
-fn package_union_roots_receiver_method_from_facade_closed_nominal() {
+fn package_union_keeps_factory_only_receiver_body_and_default() {
     let package = StablePackageIdentity::project_local("assembly-nominal-project");
     let facade_origin = StableModuleOriginIdentity::from_portable_path(
         package.clone(),
@@ -1159,21 +1160,47 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
         card_origin.clone(),
     );
     let card_resource = resource(&child_origin, "assets/card.svg");
+    let default_resource = resource(&child_origin, "assets/default.svg");
+    let field_resource = resource(&child_origin, "assets/field.svg");
 
     let card_declaration = PublicDeclarationRecord {
         origin: OriginDeclarationId::Type(card_origin.clone()),
         synthetic_interface_provenance: Default::default(),
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
-            fields: Vec::new(),
+            fields: vec![
+                crate::compiler_frontend::public_interface::PublicFieldTypeSlot {
+                    private: true,
+                    default_sites: Default::default(),
+                    binding_span: None,
+                    name: "_icon".into(),
+                    type_identity: CanonicalTypeIdentity::string(),
+                    folded_default: Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(
+                        vec![OwnedFoldedStringPiece::Resource(field_resource.clone(), 0)],
+                    ))),
+                },
+            ],
             variants: Vec::new(),
+            unselected_method_sites: Box::new([]),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 declaration_span: None,
                 constraints: Default::default(),
                 evaluation: CallableEvaluation::Runtime,
                 method_origin: render_origin.clone(),
                 category: PublicReceiverMethodCategory::ConcreteLocal,
-                parameters: Vec::new(),
+                parameters: vec![PublicParameterTypeSlot {
+                    default_sites: Default::default(),
+                    name: Some("image".to_owned()),
+                    type_identity: CanonicalTypeIdentity::string(),
+                    access: PublicCallParameterAccess::Shared,
+                    folded_default: Some(PublicFoldedValue::String(OwnedFoldedString::Pieces(
+                        vec![OwnedFoldedStringPiece::Resource(
+                            default_resource.clone(),
+                            0,
+                        )],
+                    ))),
+                    callback: None,
+                }],
                 return_contract: PublicCallableReturnContract::Returns {
                     success: vec![PublicReturnTypeSlot {
                         type_identity: CanonicalTypeIdentity::string(),
@@ -1276,14 +1303,108 @@ fn package_union_roots_receiver_method_from_facade_closed_nominal() {
         0
     );
 
-    let paths = assembly
+    assert_eq!(
+        assembly.resource_union().origins(),
+        &[field_resource, default_resource, card_resource],
+        "the factory's result exposes its selected method and parameter default"
+    );
+}
+
+#[test]
+fn package_union_keeps_private_storage_but_only_reached_receiver_work() {
+    use super::successful_compilation_value;
+    use crate::build_system::create_project_modules::compile_project_frontend;
+    use crate::builder_surface::BuilderSurface;
+    use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
+    use crate::projects::settings::Config;
+    use std::fs;
+
+    let temporary_directory = tempfile::tempdir().expect("create paired facade fixture");
+    let root = temporary_directory.path();
+    fs::create_dir(root.join("assets")).expect("create asset directory");
+    for name in [
+        "stored",
+        "exposed-default",
+        "call-default",
+        "called",
+        "normal-default",
+        "normal-body",
+    ] {
+        fs::write(root.join(format!("assets/{name}.svg")), "<svg/>").expect("write fixture asset");
+    }
+
+    for (name, source) in [
+        ("@config.moth", "[in project_name:counter]\n"),
+        ("@entry.moth", "[:entry]\n"),
+        (
+            "@mod.moth",
+            "$export\n@model State\n\n$export\nState.preview, State.decorate\n",
+        ),
+        (
+            "@package.moth",
+            "$export\n@model Counter, make_counter\n\n$export\nCounter.show\n",
+        ),
+        (
+            "model.moth",
+            "\
+State = (icon String = [:[@assets/stored.svg]])
+Counter = (_state State)
+
+make_counter {
+    -> Counter
+:
+    return Counter(State(icon = \"local\"))
+}
+
+show {
+    this Counter, prefix String = [:[@assets/exposed-default.svg]] -> String
+:
+    return [:[prefix] [this._state.preview()]]
+}
+
+preview {
+    this State, caption String = [:[@assets/call-default.svg]] -> String
+:
+    return [:[caption] [this.icon] [@assets/called.svg]]
+}
+
+decorate {
+    this State, caption String = [:[@assets/normal-default.svg]] -> String
+:
+    return [:[caption] [this.icon] [@assets/normal-body.svg]]
+}
+",
+        ),
+    ] {
+        fs::write(root.join(name), source).expect("write fixture source");
+    }
+
+    let frontend = successful_compilation_value(compile_project_frontend(
+        &mut Config::new(root.to_path_buf()),
+        None,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut BuilderSurface::with_mandatory_core(),
+        &mut BoundaryAccumulator::with_root_string_table(StringTable::new()),
+    ));
+    let compilation = ProjectCompilation::from_frontend(frontend).expect("assemble paired facade");
+    let assembly = compilation
+        .package_assembly()
+        .expect("support facade is published");
+    let mut paths: Vec<_> = assembly
         .resource_union()
         .iter()
-        .map(|origin| origin.logical_path().as_str().to_owned())
-        .collect::<Vec<_>>();
-    assert!(
-        paths.iter().any(|path| path == "assets/card.svg"),
-        "receiver method reachable from the facade's closed nominal should be rooted: {paths:?}"
+        .map(|origin| origin.logical_path().as_str())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "assets/call-default.svg",
+            "assets/called.svg",
+            "assets/exposed-default.svg",
+            "assets/stored.svg",
+        ],
+        "storage keeps field defaults and the real call keeps its resources; the unused normal method is not a root"
     );
 }
 
@@ -1450,6 +1571,18 @@ fn package_facade_rejects_private_project_context_through_const_generic_and_reex
             "@project name\nvalue #{-> String: return name}\n",
             "@helper value\n$export\nrendered #{-> String: return value()}\n",
             "@renderer rendered\n[:DONOR=[rendered()]]\n",
+        ),
+        (
+            "omitted private payload default in an unused const helper",
+            "@project name\nvalue #{-> String:\n    item = Item::Full()\n    return if item {\n        case Full |_text as text|: then text\n    }\n}\nItem = (: Full = (_text String = name))\n",
+            "$export\n@helper value\n",
+            "[:OK]\n",
+        ),
+        (
+            "unused hidden representation default",
+            "@project name\nState = (text String = name)\nCounter = (_state State)\n",
+            "$export\n@helper Counter\n",
+            "[:OK]\n",
         ),
         (
             "indirect const helper unused",

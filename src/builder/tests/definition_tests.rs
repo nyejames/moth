@@ -251,6 +251,11 @@ fn finish_rejects_host_signatures_outside_the_v1_profile() {
                 .returns(HostType::I32),
         ),
         (
+            "private field spelling on a function",
+            "_read",
+            HostFunction::new("_read"),
+        ),
+        (
             "function name with a path separator",
             "read/file",
             HostFunction::new("read/file"),

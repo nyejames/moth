@@ -1156,6 +1156,18 @@ pub(crate) fn invalid_field_access_message(
             // at the dot, so there is no authored member name to echo back to the user.
             "Expected a field or method name after '.', but this access ends here.".to_owned()
         }
+        InvalidFieldAccessReason::UnselectedMethod => {
+            format!("The defining module does not export the receiver method {field_text}. Use an exported operation instead.")
+        }
+        InvalidFieldAccessReason::PrivateField => {
+            "Only the defining module can access this private field. Use an exported operation instead.".to_owned()
+        }
+        InvalidFieldAccessReason::PrivateConstructor => {
+            "Only the defining module can construct this value because it has a private field. Use an exported factory instead.".to_owned()
+        }
+        InvalidFieldAccessReason::PrivateCaptureNeedsAlias => {
+            "A private field capture needs a local name without a leading underscore. Write `as local_name` after the field.".to_owned()
+        }
         InvalidFieldAccessReason::AmbiguousGenericBoundField => {
             format!("More than one limit requires the field {field_text}. Keep one limit that specifies its type.")
         }

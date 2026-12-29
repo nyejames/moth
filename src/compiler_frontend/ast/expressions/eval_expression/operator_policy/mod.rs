@@ -26,7 +26,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::{
 };
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 
 /// Resolve only open numeric operands. An ordinary trait or unrestricted slot
 /// supplies no numeric guarantee; those pairs retain the ordinary diagnostic.
@@ -114,6 +114,7 @@ pub(super) fn resolve_binary_operator_type(
     span: Option<SourceSpan>,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    can_access_field: &dyn Fn(PathId) -> bool,
 ) -> Result<TypeId, ExpressionTypingError> {
     if logical::is_logical_operator(op) {
         return logical::resolve_logical_operator_type(lhs, rhs, op, span, type_environment);
@@ -127,6 +128,7 @@ pub(super) fn resolve_binary_operator_type(
             span,
             type_environment,
             path_fork,
+            can_access_field,
         );
     }
 

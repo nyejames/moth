@@ -81,7 +81,7 @@ fn nested_module_root_same_module_dependency_bypasses_public_surface() {
     assert!(
         matches!(
             result,
-            Some(PublicExportLookupResult::NotAPublicExportBoundary)
+            Some(PublicExportLookupResult::NotAPublicExportBoundary(_))
         ),
         "nested module root depending on its own file should bypass the public surface"
     );
@@ -313,7 +313,9 @@ fn cross_module_provider_selection_preserves_shell_name_and_diagnostic_path() {
             selection: result_selection,
             source_name: result_source_name,
             diagnostic_path: result_diagnostic_path,
+            local_path,
         }) if result_selection == selection
+            && local_path == header_path
             && result_source_name == source_name
             && result_diagnostic_path == diagnostic_path
     ));
@@ -368,7 +370,7 @@ fn source_package_nested_module_root_same_module_dependency_bypasses_public_surf
     assert!(
         matches!(
             result,
-            Some(PublicExportLookupResult::NotAPublicExportBoundary)
+            Some(PublicExportLookupResult::NotAPublicExportBoundary(_))
         ),
         "source-package nested module root depending on its own file should bypass the public surface"
     );

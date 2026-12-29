@@ -36,7 +36,9 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileRole, Header, HeaderKind, RetainedDependencyClause,
 };
 use crate::compiler_frontend::headers::qualified_references::QualifiedReferenceOccurrence;
-use crate::compiler_frontend::headers::types::{DependencySelection, RequiredDependency};
+use crate::compiler_frontend::headers::types::{
+    DependencySelection, ReceiverMethodSelection, RequiredDependency,
+};
 use crate::compiler_frontend::source::{SourceDatabase, SourceId, SourceSlot, SourceSpan};
 use crate::compiler_frontend::symbols::identity::DependencySelectionId;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
@@ -233,6 +235,9 @@ pub(crate) struct ModuleSymbols {
     pub(crate) qualified_references_by_source: FxHashMap<PathId, Vec<QualifiedReferenceOccurrence>>,
     // One flat selection table per prepared source file. Clause ranges index this table.
     pub(crate) dependency_selections_by_source: FxHashMap<PathId, Vec<DependencySelection>>,
+    /// Facade method selections for AST to resolve against the completed public bindings.
+    pub(crate) receiver_method_selections_by_source:
+        FxHashMap<PathId, Vec<ReceiverMethodSelection>>,
     // Source declarations eligible for dependency-binding surfaces. Private root-file
     // declarations are intentionally absent because they are reachable only inside the root
     // file that authored them.
@@ -261,23 +266,15 @@ pub(crate) struct ModuleSymbols {
 
     // Builtin data merged during header parsing.
     pub(crate) builtin_visible_symbol_paths: FxHashSet<PathId>,
+    /// Builtin owners seed the AST nominal map; authored owners come from declaration headers.
     pub(crate) nominal_source_by_path: FxHashMap<PathId, PathId>,
 
-    // Receiver-method paths detected during header parsing.
-    // WHAT: every function whose first parameter is named `this` is recorded here so binding
-    //       preparation can route receiver methods to the receiver-catalog visibility path
-    //       instead of treating them as free-function value members.
-    // WHY: header stage needs to distinguish receiver methods from ordinary functions for
-    //      namespace-record shape and direct-selection dependency routing without re-resolving signatures.
+    /// Syntactic receiver candidates are excluded from ordinary bindings and namespace values.
+    /// Only the AST catalogue resolves their receiver identity and call surface.
     pub(crate) receiver_method_paths: FxHashSet<PathId>,
     /// Hard Stage 3 prerequisites keyed by declaration or const parameter-default slot.
     /// Typed call demands separately schedule callable bodies and omitted defaults.
     pub(crate) const_declaration_prerequisites: Option<FxHashMap<PathId, Vec<RequiredDependency>>>,
-    // Best-effort receiver type name from the parsed signature.
-    // WHY: binding a struct also binds same-surface methods for that struct only. The header
-    //      stage has not resolved semantic receiver types yet, but the parsed receiver name is
-    //      enough to avoid binding unrelated methods from the same source file.
-    pub(crate) receiver_method_receiver_names: FxHashMap<PathId, StringId>,
 
     // Public export data: maps source-backed package prefixes to exported root-file entries.
     // Each entry records the export name (which may differ from the target path name via alias)
@@ -295,13 +292,105 @@ pub(crate) struct ModuleSymbols {
     pub(crate) file_module_membership: FxHashMap<PathId, PathId>,
     // Public exports for module roots, keyed by module root path.
     pub(crate) module_root_public_exports: FxHashMap<PathId, FxHashSet<PublicExportEntry>>,
+    /// Prepared normal/support pairs where at least one facade selects methods.
+    pub(crate) receiver_selection_facade_pairs: Vec<(PathId, PathId)>,
+    /// Diagnostic sites keyed by facade and local nominal, retained only for paired facades.
+    pub(crate) paired_nominal_export_sites: FxHashMap<PathId, FxHashMap<PathId, SourceSpan>>,
     // Prepared entry-root boundary identities, sorted by dependency prefix longest first.
     // Used for intercepting cross-module dependencies before file resolution and for resolving the
     // actual prepared root file for namespace bindings.
     pub(crate) module_root_boundaries: Vec<ModuleRootBoundary>,
 }
 
+/// The nearest module root takes precedence over registered package containment.
+pub(crate) fn share_authored_module<Package: Eq>(
+    first_package: Option<Package>,
+    first_module: Option<PathId>,
+    second_package: Option<Package>,
+    second_module: Option<PathId>,
+) -> bool {
+    if first_module.is_some() || second_module.is_some() {
+        first_module == second_module
+    } else {
+        first_package == second_package
+    }
+}
+
 impl ModuleSymbols {
+    /// A standalone executable can contain several authored modules. Only the prepared
+    /// structural module/package membership, not that executable's identity, determines ownership.
+    pub(crate) fn source_files_share_authored_module(
+        &self,
+        consumer: &PathId,
+        target: &PathId,
+    ) -> bool {
+        share_authored_module(
+            self.file_package_membership.get(consumer),
+            self.file_module_membership.get(consumer).copied(),
+            self.file_package_membership.get(target),
+            self.file_module_membership.get(target).copied(),
+        )
+    }
+
+    /// Pair prepared facades once during export setup, only when method selections need it.
+    pub(super) fn collect_receiver_selection_facade_pairs(&self) -> Vec<(PathId, PathId)> {
+        let selections = &self.receiver_method_selections_by_source;
+        if selections.is_empty() {
+            return Vec::new();
+        }
+
+        // The boundary table covers the project. A single-surface compilation never
+        // needs to index it, even when that surface selects methods.
+        let has_facade = |surface| {
+            self.file_roles_by_source
+                .values()
+                .any(|role| role.is_export_capable() && role.consumer_surface() == Some(surface))
+        };
+        if !has_facade(ModuleRootRole::Normal) || !has_facade(ModuleRootRole::Support) {
+            return Vec::new();
+        }
+        let mut support_by_module = FxHashMap::default();
+        for boundary in &self.module_root_boundaries {
+            if boundary.surface == ModuleRootRole::Support
+                && self.file_roles_by_source.contains_key(&boundary.root_file)
+            {
+                support_by_module
+                    .entry(boundary.module_root)
+                    .or_insert(boundary.root_file);
+            }
+        }
+
+        let active_normal = self.active_public_facade(ModuleRootRole::Normal);
+        let mut pairs = Vec::new();
+        for (&normal, role) in &self.file_roles_by_source {
+            if role.consumer_surface() != Some(ModuleRootRole::Normal) || !role.is_export_capable()
+            {
+                continue;
+            }
+            let support = self
+                .file_module_membership
+                .get(&normal)
+                .and_then(|owner| support_by_module.get(owner).copied())
+                .or_else(|| {
+                    (active_normal == Some(normal))
+                        .then(|| self.active_public_facade(ModuleRootRole::Support))
+                        .flatten()
+                });
+            if let Some(support) = support
+                && (selections.contains_key(&normal) || selections.contains_key(&support))
+            {
+                pairs.push((normal, support));
+            }
+        }
+        pairs
+    }
+
+    pub(crate) fn active_public_facade(&self, surface: ModuleRootRole) -> Option<PathId> {
+        self.file_roles_by_source
+            .iter()
+            .find_map(|(&source, role)| (role.active_surface() == Some(surface)).then_some(source))
+    }
+
     /// The active root role that owns `file`, when its authored declarations are root-local.
     ///
     /// WHAT: `Some(role)` only for a root file of the module currently being compiled.
@@ -425,6 +514,7 @@ impl ModuleSymbols {
             file_dependency_clauses_by_source: FxHashMap::default(),
             qualified_references_by_source: FxHashMap::default(),
             dependency_selections_by_source: FxHashMap::default(),
+            receiver_method_selections_by_source: FxHashMap::default(),
             dependency_bindable_source_symbol_paths: FxHashSet::default(),
             declared_paths_by_file: FxHashMap::default(),
             declared_names_by_file: FxHashMap::default(),
@@ -435,7 +525,6 @@ impl ModuleSymbols {
             nominal_source_by_path: FxHashMap::default(),
             receiver_method_paths: FxHashSet::default(),
             const_declaration_prerequisites: None,
-            receiver_method_receiver_names: FxHashMap::default(),
             type_alias_paths: FxHashSet::default(),
             nominal_type_paths: FxHashSet::default(),
             trait_paths: FxHashSet::default(),
@@ -445,6 +534,8 @@ impl ModuleSymbols {
             file_package_membership: FxHashMap::default(),
             file_module_membership: FxHashMap::default(),
             module_root_public_exports: FxHashMap::default(),
+            receiver_selection_facade_pairs: Vec::new(),
+            paired_nominal_export_sites: FxHashMap::default(),
             module_root_boundaries: Vec::new(),
         }
     }

@@ -18,7 +18,7 @@ use super::support::{
 fn identifier_shape_fixtures() -> Vec<ParityFixture> {
     let mut fixtures = Vec::new();
 
-    let accepted_literal = "ascii9 = 1, _leading = 2, __field_name = 3, é2 = 4, λ7 = 5";
+    let accepted_literal = "ascii9 = 1, _leading = 2, field_name = 3, é2 = 4, λ7 = 5";
     fixtures.push(fixture(
         "ascii_underscores_unicode_starts_and_alphanumeric_continuations",
         accepted_literal,
@@ -26,7 +26,7 @@ fn identifier_shape_fixtures() -> Vec<ParityFixture> {
         Schema::record(vec![
             Field::required("ascii9", SchemaType::I32),
             Field::required("_leading", SchemaType::I32),
-            Field::required("__field_name", SchemaType::I32),
+            Field::required("field_name", SchemaType::I32),
             Field::required("é2", SchemaType::I32),
             Field::required("λ7", SchemaType::I32),
         ]),
@@ -34,11 +34,29 @@ fn identifier_shape_fixtures() -> Vec<ParityFixture> {
         MonExpectation::Accept(Value::Record(vec![
             ("ascii9".into(), Value::I32(1)),
             ("_leading".into(), Value::I32(2)),
-            ("__field_name".into(), Value::I32(3)),
+            ("field_name".into(), Value::I32(3)),
             ("é2".into(), Value::I32(4)),
             ("λ7".into(), Value::I32(5)),
         ])),
     ));
+
+    // Both lexers read this token. Only source declarations apply field naming rules.
+    let repeated_prefix = "__field_name = 3";
+    fixtures.push(
+        fixture(
+            "source_only_private_field_prefix_rule",
+            repeated_prefix,
+            "",
+            Schema::record(vec![Field::required("__field_name", SchemaType::I32)]),
+            SourceExpectation::Reject {
+                code: "MOTH-RULE-0021",
+                reason: SourceReason::FieldNaming,
+                site: in_literal(repeated_prefix, "__field_name", 1),
+            },
+            MonExpectation::Accept(Value::Record(vec![("__field_name".into(), Value::I32(3))])),
+        )
+        .with_outcome_difference("literal-data-versus-source-syntax"),
+    );
 
     let invalid_start = "1name = 1".to_owned();
     fixtures.push(fixture(

@@ -47,7 +47,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 #[derive(Clone)]
-pub(crate) struct GenericTemplateArtefact {
+pub(super) struct GenericTemplateArtefact {
     pub(super) declaration_identity: GeneratedDeclarationIdentity,
     pub(super) generic_parameter_owner: Option<GenericDeclarationOrigin>,
     pub(super) receiver: Option<StableReceiverKey>,
@@ -65,6 +65,8 @@ pub(crate) struct GenericTemplateArtefact {
     /// WHY: a consumer materialises this body through the artefact. The frozen template must
     ///      build every instance body under the declaration's arithmetic mode, not the caller's.
     pub(super) fast_math: bool,
+    /// A reached facade closes the implicit failure lane without changing this artefact's origin.
+    pub(super) closes_failure_boundary: bool,
     /// Constraints every instance must prove: the provider head's own and those the provider's
     /// conformances add.
     ///
@@ -77,6 +79,7 @@ pub(crate) struct GenericTemplateArtefact {
     /// Conditional conversion limits, independent of executable trait evidence.
     pub(super) conversion_probes: Box<[StableConversionProbe]>,
     pub(super) visibility: StableFileVisibility,
+    pub(super) receiver_methods: Box<[StableReceiverMethod]>,
     pub(super) declarations: Box<[StableDeclarationBinding]>,
     /// Selected provider receivers that the declaring file did not bind by name.
     pub(super) unnamed_receiver_roots: Box<[OriginTypeId]>,
@@ -92,6 +95,23 @@ pub(crate) struct GenericTemplateArtefact {
     pub(super) nominals: Box<[StableNominalBinding]>,
     pub(super) nominal_blueprints:
         FxHashMap<CanonicalTypeIdentity, NominalMaterialisationBlueprint>,
+}
+
+/// A method contract retained by a template, never a file-local binding.
+///
+/// A body can only select the method anew if it was value-carried in its original scope.
+/// A path retained to replay exact evidence is not itself authority to look the method up.
+#[derive(Clone)]
+pub(super) struct StableReceiverMethod {
+    pub(super) evaluation: crate::compiler_frontend::datatypes::CallableEvaluation,
+    pub(super) local_path: PathId,
+    pub(super) target: StableFunctionTarget,
+    pub(super) receiver: StableReceiverKey,
+    pub(super) signature: StableFunctionSignature,
+    pub(super) summary: Option<PublicCallSummary>,
+    pub(super) generic_parameters: Box<[StableGenericParameter]>,
+    pub(super) declaration: Option<(SourceSpan, FrozenIdentityHandle)>,
+    pub(super) value_carried: bool,
 }
 
 #[derive(Clone)]
@@ -112,6 +132,8 @@ pub(super) struct StableConversionProbe {
 pub(crate) struct ConstFunctionArtefact {
     /// Public origin for an exported entry; `None` for a private transitive helper.
     pub(crate) origin: Option<OriginFunctionId>,
+    /// A flattened provider can retain bodies from several structural modules.
+    pub(super) author: Option<Arc<StableModuleOriginIdentity>>,
     /// Provider-local declaration path, rebased to the consumer domain on materialisation.
     pub(crate) function_path: PathId,
     /// Donor body preparation order, independent of the path-sorted publication index.
@@ -172,6 +194,10 @@ impl GenericTemplateArtefact {
         }
         self.body.remap_path_ids(remap);
         self.visibility.remap_path_ids(remap);
+        for method in &mut self.receiver_methods {
+            method.local_path = remap.get(method.local_path);
+            method.receiver.remap_path_ids(remap);
+        }
         for declaration in &mut self.declarations {
             declaration.remap_path_ids(remap);
         }

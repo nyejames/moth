@@ -1,0 +1,7 @@
+@widget as controls
+
+value controls.Counter = controls.make_counter()
+result = value.read()
+
+$runtime
+[:[result]]

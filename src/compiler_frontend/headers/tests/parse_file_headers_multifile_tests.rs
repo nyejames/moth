@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_frontend::compiler_messages::NamingConvention;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
 };
@@ -91,6 +92,47 @@ fn multi_file_parsing_stops_at_the_first_naming_error_in_a_file() {
     assert!(errors.views().any(|error| {
         diagnostic_has_family::<names_declarations::IdentifierNamingConventionView>(&error)
     }));
+}
+
+#[test]
+fn namespace_binding_rejects_private_prefix_without_restricting_provider_path() {
+    let entry_path = "src/@entry.moth";
+    let mut sources = [
+        (String::new(), entry_path.to_owned()),
+        ("value #= 1\n".to_owned(), "src/_helper.moth".to_owned()),
+    ];
+    for (source, site) in [("@_helper\n", "@_helper"), ("@_helper as _util\n", "_util")] {
+        sources[0].0 = source.to_owned();
+        let (result, _) = parse_multi_file_headers_with_result(&sources, entry_path);
+        let errors = compact_bag_for_test(result.err().expect("invalid namespace name"), None);
+        let diagnostic = errors.first().expect("expected a naming error");
+        let facts = diagnostic
+            .family_view::<names_declarations::IdentifierNamingConventionView>()
+            .expect("expected naming error after provider resolution");
+        assert_eq!(
+            facts.expected_style,
+            NamingConvention::LeadingUnderscoreReservedForFields
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, site, 0))
+        );
+    }
+
+    sources[0].0 = "@_helper as util\n".to_owned();
+    let (result, mut strings) = parse_multi_file_headers_with_result(&sources, entry_path);
+    let headers = result.expect("an explicit valid alias can bind the same provider");
+    let source_file = headers.module_symbols.source_paths_by_source_id[&SourceId::COMPILATION_ROOT];
+    let visibility = headers
+        .binding_environment
+        .visibility_for(&source_file)
+        .expect("entry file visibility");
+    let namespace = &visibility.visible_namespace_records[&strings.intern("util")];
+    assert!(
+        namespace
+            .value_members
+            .contains_key(&strings.intern("value"))
+    );
 }
 
 #[test]

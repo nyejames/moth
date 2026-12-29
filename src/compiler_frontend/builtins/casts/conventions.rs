@@ -320,10 +320,11 @@ impl<'a> Conversions<'a> {
         metadata: &CoreCastTraitMetadata,
     ) -> Option<ConversionMethod<'a>> {
         let (trait_id, requirement) = self.contract(metadata)?;
-        let entry = self
-            .lookup
-            .receivers
-            .value_carried(&ReceiverKey::Custom(path), requirement.name)?;
+        let entry = self.lookup.receivers.value_carried_from(
+            &ReceiverKey::Custom(path),
+            requirement.name,
+            self.lookup.source_file,
+        )?;
         Some(ConversionMethod {
             trait_id,
             requirement,
@@ -358,7 +359,12 @@ impl<'a> Conversions<'a> {
         method: ConversionMethod<'_>,
         mode: SelectionMode,
     ) -> bool {
-        self.lookup
+        let lookup = if mode == SelectionMode::NominalProbe {
+            self.lookup.with_source(Some(method.entry.source_file))
+        } else {
+            self.lookup
+        };
+        lookup
             .probing(mode)
             .check_receiver_limits(
                 method.entry.function_path,

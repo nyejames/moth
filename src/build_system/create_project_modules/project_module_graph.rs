@@ -44,7 +44,7 @@ use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -231,6 +231,8 @@ pub(crate) struct ProjectModuleGraph {
     nodes: Vec<ProjectModuleGraphNode>,
     entry_modules: Vec<ModuleId>,
     dependencies: ProjectModuleDependencies,
+    /// Reached source owners compiled into a selected facade, not separate graph nodes.
+    flattened_origins: Box<[StableModuleOriginIdentity]>,
 }
 
 impl ProjectModuleGraph {
@@ -269,11 +271,41 @@ impl ProjectModuleGraph {
         Self {
             nodes,
             entry_modules,
+            flattened_origins: Box::default(),
             dependencies: ProjectModuleDependencies::Frozen {
                 dependency_providers: vec![Vec::new(); node_count],
                 provider_consumers: vec![Vec::new(); node_count],
             },
         }
+    }
+
+    /// Attach only the distinct source origins from the synthetic preparation.
+    /// These are assembly owners, not additional active surfaces or access grants.
+    pub(super) fn register_flattened_origins(
+        &mut self,
+        origins: &crate::compiler_frontend::source_module_origin::SourceModuleOriginTable,
+        sources: &[crate::compiler_frontend::source::SourceId],
+    ) -> Result<(), InfrastructureFailure> {
+        let [node] = self.nodes.as_slice() else {
+            return Err(InfrastructureFailure::internal(
+                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
+                "flattened sources require exactly one synthetic module",
+            ));
+        };
+        let mut reached = FxHashSet::default();
+        for &source in sources {
+            if let Some(origin) = origins.origin_for(source)?
+                && !node.owns_origin(origin)
+            {
+                reached.insert(origin);
+            }
+        }
+        self.flattened_origins = reached.into_iter().cloned().collect();
+        Ok(())
+    }
+
+    pub(crate) fn flattened_origins(&self) -> &[StableModuleOriginIdentity] {
+        &self.flattened_origins
     }
 
     /// Build the graph directly from the Stage 0 source-tree index.
@@ -321,6 +353,7 @@ impl ProjectModuleGraph {
         Self {
             nodes,
             entry_modules,
+            flattened_origins: Box::default(),
             dependencies: ProjectModuleDependencies::UnderConstruction {
                 dependency_providers,
                 provider_consumers,
@@ -359,6 +392,7 @@ impl ProjectModuleGraph {
         Self {
             nodes,
             entry_modules,
+            flattened_origins: Box::default(),
             dependencies: ProjectModuleDependencies::Frozen {
                 dependency_providers: vec![Vec::new(); node_count],
                 provider_consumers: vec![Vec::new(); node_count],

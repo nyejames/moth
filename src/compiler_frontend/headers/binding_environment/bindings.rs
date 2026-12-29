@@ -168,18 +168,6 @@ pub(crate) fn lookup_namespace_member<'a>(
     NamespaceMemberLookup::Missing
 }
 
-/// One receiver method made visible to a source file.
-///
-/// WHAT: stores the canonical function path plus the dependency/declaration span that made the
-/// method visible.
-/// WHY: receiver methods live in the receiver-call namespace rather than the ordinary value
-/// namespace, so they need their own visibility entries and diagnostics.
-#[derive(Clone, Debug)]
-pub(crate) struct ReceiverMethodVisibility {
-    pub(crate) target: SourceFunctionTarget,
-    pub(crate) span: Option<SourceSpan>,
-}
-
 /// One source declaration visible in a consumer file.
 ///
 /// Local declarations retain their module-local path handle. Imported declarations retain the
@@ -243,21 +231,6 @@ impl SourceFunctionTarget {
             | Self::ModulePrivate {
                 local_path: path, ..
             } => path,
-        }
-    }
-
-    /// Whether both targets name the same executable declaration.
-    ///
-    /// WHAT: imported targets compare by stable provider origin; every other target compares by
-    ///       its canonical local path.
-    /// WHY: one imported method declaration can be bound through several consumer-local aliases,
-    ///      so an imported target's local path identifies a binding, not the method.
-    pub(crate) fn same_function_declaration(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Imported { origin: left, .. }, Self::Imported { origin: right, .. }) => {
-                left == right
-            }
-            _ => self.local_path() == other.local_path(),
         }
     }
 }
@@ -327,22 +300,8 @@ pub(crate) struct FileVisibility {
     ///      label at the authored binding instead of an unknown-name diagnostic.
     pub(crate) start_body_binding_spans: FxHashMap<StringId, SourceSpan>,
 
-    /// Namespace namespace binding records visible in this file.
-    /// Populated by bare `@path` and `@path as alias` syntax.
+    /// Namespace records visible through `@path` and `@path as alias` bindings.
     pub(crate) visible_namespace_records: FxHashMap<StringId, NamespaceRecord>,
-
-    /// Receiver methods visible in this file.
-    /// Key is the source method name.
-    /// Value is the list of canonical function paths with that local name.
-    /// WHY: receiver methods are callable only through receiver syntax, not as free
-    ///      functions or dependency-namespace value members. Binding preparation derives
-    ///      this map from visible receiver types so AST lookup can filter the
-    ///      module-wide catalog by file.
-    ///      Multiple paths per name are needed because different receiver types can
-    ///      share a method name (e.g. Person.name and Company.name).
-    ///      Only same-file nominal receiver types contribute source-authored methods;
-    ///      builtins, external types, and types declared in other files do not.
-    pub(crate) visible_receiver_methods: FxHashMap<StringId, Vec<ReceiverMethodVisibility>>,
 }
 
 impl FileVisibility {

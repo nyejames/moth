@@ -1,0 +1,7 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """stock=4/11 defaults=4/4 pending=9/0/9
+equal=true/false/false/false/true"""

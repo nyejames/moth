@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::compiler_frontend::ast::ast_nodes::ChoiceVariantPayload;
+use crate::compiler_frontend::ast::receiver_methods::AuthoredReceiverAccess;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
@@ -148,6 +149,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
     pub(in crate::compiler_frontend::ast::module_ast::environment::builder) fn project_imported_nominal_declarations(
         &mut self,
         string_table: &mut StringTable,
+        receiver_access: &mut AuthoredReceiverAccess,
     ) -> Result<(), ExpressionParseError> {
         let (reachable_origins, consumer_spans) = self.reachable_imported_type_origins();
         self.imported_nominal_consumer_spans = consumer_spans;
@@ -202,20 +204,37 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 imported_nominal_path(origin, string_table, self.path_fork)?
             };
             let (generic_parameters, variants) = match &record.semantics {
-                PublicDeclarationSemantics::Custom(semantics) => (
-                    &semantics.generic_parameters,
-                    semantics
-                        .variants
-                        .iter()
-                        .enumerate()
-                        .map(|(tag, variant)| CustomVariantDefinition {
-                            name: string_table.intern(&variant.name),
-                            tag,
-                            payload: Box::new([]),
-                            span: None,
-                        })
-                        .collect(),
-                ),
+                PublicDeclarationSemantics::Custom(semantics) => {
+                    let mut owner = None;
+                    for (name, span) in &semantics.unselected_method_sites {
+                        // All source tokens have already been interned. Do not introduce
+                        // a provider-private spelling into an unrelated consumer.
+                        if let Some(name) = string_table.existing(name) {
+                            let owner = owner.get_or_insert_with(|| {
+                                FrozenIdentityHandle::for_domain(
+                                    origin.module_origin().package().clone(),
+                                )
+                            });
+                            receiver_access
+                                .imported_unselected_sites
+                                .insert((nominal_path, name), (*span, owner.clone()));
+                        }
+                    }
+                    (
+                        &semantics.generic_parameters,
+                        semantics
+                            .variants
+                            .iter()
+                            .enumerate()
+                            .map(|(tag, variant)| CustomVariantDefinition {
+                                name: string_table.intern(&variant.name),
+                                tag,
+                                payload: Box::new([]),
+                                span: None,
+                            })
+                            .collect(),
+                    )
+                }
                 _ => {
                     return Err(InfrastructureFailure::internal(
                         CompilerStage::AstConstruction,
@@ -551,7 +570,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         let fields = self.project_imported_field_definitions(
             nominal_path,
             &semantics.fields,
-            Some(package),
+            type_id,
+            package,
             string_table,
         )?;
         let mut variants = Vec::with_capacity(semantics.variants.len());
@@ -568,7 +588,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             let payload = self.project_imported_field_definitions(
                 variant_path,
                 &variant.payload_fields,
-                None,
+                type_id,
+                package,
                 string_table,
             )?;
             variants.push(CustomVariantDefinition {
@@ -590,7 +611,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         parent_path: PathId,
         fields: &[PublicFieldTypeSlot],
-        common_field_package: Option<&StablePackageIdentity>,
+        owner_type: TypeId,
+        package: &StablePackageIdentity,
         string_table: &mut StringTable,
     ) -> Result<Vec<FieldDefinition>, ExpressionParseError> {
         let mut source_owner = None;
@@ -601,9 +623,11 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .try_intern_child(parent_path, string_table.intern(&field.name))
                 .ok_or_else(token_lexical::logical_path_capacity)?;
             let type_id = self.intern_imported_canonical_type(&field.type_identity)?;
-            if let Some(package) = common_field_package
-                && let Some(span) = field.binding_span
-            {
+            if field.private {
+                self.type_environment
+                    .register_projected_private_field(name, owner_type);
+            }
+            if let Some(span) = field.binding_span {
                 let owner = source_owner
                     .get_or_insert_with(|| FrozenIdentityHandle::for_domain(package.clone()));
                 self.type_environment
@@ -798,6 +822,12 @@ pub(crate) fn imported_nominal_path(
         .chain(std::iter::once(package_key.as_ref()))
         .chain(std::iter::once(root_role))
         .chain(origin.module_origin().logical_module_path().split('/'))
+        .chain(
+            origin
+                .private_source()
+                .into_iter()
+                .flat_map(|source| ["<private-source>", source.relative_source_path()]),
+        )
         .chain(["<type>", origin.defining_name()])
     {
         if !component.is_empty() {

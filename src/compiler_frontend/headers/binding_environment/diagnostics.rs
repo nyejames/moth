@@ -89,7 +89,9 @@ pub(super) fn direct_special_file_dependency(
 /// Map an active root file role to the authored root role a diagnostic names.
 fn root_local_declaration_role(role: FileRole) -> RootLocalDeclarationRole {
     match role {
-        FileRole::ActiveEntryRoot => RootLocalDeclarationRole::EntryRoot,
+        FileRole::ActiveEntryRoot | FileRole::SyntheticEntryRoot => {
+            RootLocalDeclarationRole::EntryRoot
+        }
         FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal) => {
             RootLocalDeclarationRole::NormalFacade
         }

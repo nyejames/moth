@@ -136,6 +136,7 @@ fn struct_record(
             fields,
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     }
 }
@@ -279,6 +280,7 @@ impl DeepReexportFixture {
                     &alpha,
                     "Card",
                     vec![PublicFieldTypeSlot {
+                        private: false,
                         default_sites: Default::default(),
                         binding_span: None,
                         name: "label".to_owned(),
@@ -471,6 +473,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
             fields: Vec::new(),
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let box_origin = type_origin(&module, "Box");
@@ -523,6 +526,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                 &module,
                 "Container",
                 vec![PublicFieldTypeSlot {
+                    private: false,
                     default_sites: Default::default(),
                     binding_span: None,
                     name: "child".to_owned(),
@@ -539,6 +543,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                     fields: Vec::new(),
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             PublicDeclarationRecord {
@@ -549,6 +554,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                     fields: Vec::new(),
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             PublicDeclarationRecord {
@@ -624,6 +630,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                     fields: Vec::new(),
                     variants: Vec::new(),
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             struct_record(&module, "Argument", Vec::new()),
@@ -638,6 +645,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                         name: "WithMap".to_owned(),
                         payload_fields: vec![
                             PublicFieldTypeSlot {
+                                private: false,
                                 default_sites: Default::default(),
                                 binding_span: None,
                                 name: "entries".to_owned(),
@@ -645,6 +653,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                                 folded_default: None,
                             },
                             PublicFieldTypeSlot {
+                                private: false,
                                 default_sites: Default::default(),
                                 binding_span: None,
                                 name: "defaulted".to_owned(),
@@ -664,6 +673,7 @@ fn nested_canonical_and_folded_identities_select_origins() {
                         ],
                     }],
                     receiver_methods: Vec::new(),
+                    unselected_method_sites: Box::new([]),
                 }),
             },
             struct_record(&module, "MapValue", Vec::new()),

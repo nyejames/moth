@@ -9,3 +9,6 @@ weigh {this Heavy -> I32:
     return this.grams
 }
 
+$export
+Heavy.weigh
+

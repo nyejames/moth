@@ -17,3 +17,6 @@ make_box {
 :
     return Box(seed)
 }
+
+$export
+Box.read

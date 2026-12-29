@@ -936,7 +936,10 @@ fn classify_namespace_value_member(
                 constant_positions,
                 struct_or_choice_paths,
                 module_symbols,
-                reference,
+                &InitializerReference {
+                    followed_by_call: reference.dot_member_called,
+                    ..*reference
+                },
                 imported_declarations,
                 imported_declarations_by_origin,
             )

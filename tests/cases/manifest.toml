@@ -8662,11 +8662,11 @@ contract = "language.structs.receiver_method_call_acceptance"
 role = "primary"
 
 [[case]]
-id = "receiver_method_nonlocal_imported_type_rejected"
-path = "receiver_method_nonlocal_imported_type_rejected"
-tags = ["const", "integration", "receivers", "receiver-methods", "dependencies", "diagnostics"]
-contract = "language.generics.nonlocal_receiver_method_rejected"
-role = "boundary"
+id = "receiver_method_cross_file_const_success"
+path = "receiver_method_cross_file_const_success"
+tags = ["const", "integration", "receivers", "receiver-methods", "dependencies"]
+contract = "language.custom_types.same_module_cross_file_const_receiver_method"
+role = "primary"
 
 [[case]]
 id = "receiver_method_field_name_conflict_rejected"
@@ -12815,10 +12815,10 @@ contract = "language.structs.receiver_method_auto_imported_with_type_acceptance"
 role = "primary"
 
 [[case]]
-id = "receiver_facade_type_dependency_no_private_method"
-path = "receiver_facade_type_dependency_no_private_method"
-tags = ["integration", "receiver-methods", "dependencies", "facade", "diagnostics"]
-contract = "language.structs.receiver_method_facade_private_not_visible_acceptance"
+id = "receiver_facade_type_dependency_alias_selected_method_success"
+path = "receiver_facade_type_dependency_alias_selected_method_success"
+tags = ["integration", "receiver-methods", "dependencies", "facade", "aliases"]
+contract = "language.custom_types.selected_method_available_through_direct_type_alias"
 role = "primary"
 
 [[case]]
@@ -12843,10 +12843,10 @@ contract = "language.structs.receiver_method_authored_export_rejected"
 role = "primary"
 
 [[case]]
-id = "receiver_facade_namespace_no_private_method"
-path = "receiver_facade_namespace_no_private_method"
-tags = ["integration", "receiver-methods", "dependencies", "namespace-bindings", "facade", "diagnostics"]
-contract = "language.structs.receiver_method_facade_namespace_private_not_visible_acceptance"
+id = "receiver_facade_namespace_alias_selected_method_success"
+path = "receiver_facade_namespace_alias_selected_method_success"
+tags = ["integration", "receiver-methods", "dependencies", "namespace-bindings", "facade", "aliases"]
+contract = "language.custom_types.selected_method_available_through_namespace_alias"
 role = "primary"
 
 [[case]]
@@ -12876,6 +12876,48 @@ path = "receiver_facade_type_alias_value_methods_success"
 tags = ["integration", "receiver-methods", "dependencies", "facade"]
 contract = "language.structs.receiver_method_facade_type_alias_acceptance"
 role = "primary"
+
+[[case]]
+id = "receiver_facade_explicit_publication_runtime"
+path = "receiver_facade_explicit_publication_runtime"
+tags = ["integration", "receiver-methods", "dependencies", "facade"]
+contract = "language.custom_types.explicit_facade_method_publication"
+role = "primary"
+
+[[case]]
+id = "receiver_facade_selected_const_method_runtime_parity"
+path = "receiver_facade_selected_const_method_runtime_parity"
+tags = ["integration", "receiver-methods", "dependencies", "facade", "const", "runtime", "html-wasm"]
+contract = "language.custom_types.explicit_facade_method_publication"
+role = "backend"
+
+[[case]]
+id = "receiver_facade_private_counter_runtime"
+path = "receiver_facade_private_counter_runtime"
+tags = ["integration", "receiver-methods", "private-representation", "facade", "runtime"]
+contract = "language.custom_types.selected_factory_methods_update_private_state"
+role = "primary"
+
+[[case]]
+id = "receiver_facade_unselected_method_rejected"
+path = "receiver_facade_unselected_method_rejected"
+tags = ["integration", "receiver-methods", "dependencies", "facade", "diagnostics"]
+contract = "language.custom_types.explicit_facade_method_publication"
+role = "boundary"
+
+[[case]]
+id = "receiver_facade_type_dependency_alias_unselected_method_rejected"
+path = "receiver_facade_type_dependency_alias_unselected_method_rejected"
+tags = ["integration", "receiver-methods", "dependencies", "facade", "aliases", "diagnostics"]
+contract = "language.custom_types.explicit_facade_method_publication"
+role = "boundary"
+
+[[case]]
+id = "receiver_facade_namespace_alias_unselected_method_rejected"
+path = "receiver_facade_namespace_alias_unselected_method_rejected"
+tags = ["integration", "receiver-methods", "dependencies", "namespace-bindings", "facade", "aliases", "diagnostics"]
+contract = "language.custom_types.explicit_facade_method_publication"
+role = "boundary"
 
 [[case]]
 id = "receiver_value_carried_imported_struct_success"
@@ -30629,4 +30671,46 @@ id = "symbolic_family_nested_raw_last_pinned_rejected"
 path = "symbolic_family_nested_raw_last_pinned_rejected"
 tags = ["integration", "generics", "numeric", "generic-families", "diagnostics"]
 contract = "language.generics.numeric_family.sibling_receivers"
+role = "boundary"
+
+[[case]]
+id = "private_representation_facade_runtime"
+path = "private_representation_facade_runtime"
+tags = ["integration", "private-representation", "custom-types", "facade", "runtime"]
+contract = "language.custom_types.private_representation.facade_copy_equality_and_defaults"
+role = "primary"
+
+[[case]]
+id = "private_representation_const_only"
+path = "private_representation_const_only"
+tags = ["integration", "private-representation", "constants", "facade", "runtime", "html-wasm"]
+contract = "language.custom_types.private_representation.folded_record_reexport"
+role = "primary"
+
+[[case]]
+id = "private_representation_generic_replay"
+path = "private_representation_generic_replay"
+tags = ["integration", "private-representation", "generics", "packages", "runtime"]
+contract = "language.custom_types.private_representation.generated_body_access"
+role = "primary"
+
+[[case]]
+id = "private_representation_readonly_child_rejected"
+path = "private_representation_readonly_child_rejected"
+tags = ["integration", "private-representation", "borrows", "facade", "diagnostics"]
+contract = "language.custom_types.private_representation.imported_child_access_permission"
+role = "primary"
+
+[[case]]
+id = "private_fields_owner_runtime"
+path = "private_fields_owner_runtime"
+tags = ["integration", "private-fields", "custom-types", "modules", "runtime"]
+contract = "language.custom_types.private_fields"
+role = "primary"
+
+[[case]]
+id = "private_fields_const_owner"
+path = "private_fields_const_owner"
+tags = ["integration", "private-fields", "custom-types", "constants", "runtime"]
+contract = "language.custom_types.private_fields"
 role = "boundary"

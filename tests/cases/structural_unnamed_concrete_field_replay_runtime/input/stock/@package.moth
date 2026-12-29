@@ -48,3 +48,6 @@ make_envelope {
     boxed Box of Bin = Box(Bin(count))
     return Envelope(boxed, batch)
 }
+
+$export
+Bin.item_count, Box.bin_count, Envelope.dispatch_note

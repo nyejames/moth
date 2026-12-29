@@ -40,7 +40,7 @@ use crate::compiler_frontend::datatypes::numeric_operators::{
 use crate::compiler_frontend::datatypes::numeric_scalar::NumericScalar;
 use crate::compiler_frontend::instrumentation::{AstCounter, add_ast_counter};
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 pub(crate) struct ResolvedExpressionType {
@@ -58,7 +58,7 @@ pub(crate) struct ResolvedExpressionType {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "result-type resolution keeps the output queue, span, literal destination, expression builder, const store, string table, type environment, and path fork as separate borrows"
+    reason = "result-type resolution borrows semantic stores separately and receives author access without owning the evaluating scope"
 )]
 pub(crate) fn resolve_expression_result_type(
     output_queue: &mut [ExpressionRpnItem],
@@ -69,6 +69,7 @@ pub(crate) fn resolve_expression_result_type(
     string_table: &mut StringTable,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    can_access_field: &dyn Fn(PathId) -> bool,
     fast_math_active: bool,
 ) -> Result<ResolvedExpressionType, ExpressionTypingError> {
     add_ast_counter(AstCounter::ExpressionTypedStackItems, output_queue.len());
@@ -93,6 +94,7 @@ pub(crate) fn resolve_expression_result_type(
             string_table,
             type_environment,
             path_fork,
+            can_access_field,
             fast_math_active,
             &mut fast_operation_spans,
         )?;
@@ -264,6 +266,7 @@ fn resolve_indexed_expression(
     string_table: &mut StringTable,
     type_environment: &TypeEnvironment,
     path_fork: &PathInternerFork,
+    can_access_field: &dyn Fn(PathId) -> bool,
     fast_math_active: bool,
     fast_operation_spans: &mut Vec<Option<SourceSpan>>,
 ) -> Result<(), ExpressionTypingError> {
@@ -538,6 +541,7 @@ fn resolve_indexed_expression(
                             *span,
                             type_environment,
                             path_fork,
+                            can_access_field,
                         )?,
                         None => resolve_unary_operator_type(
                             operator,

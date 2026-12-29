@@ -1,0 +1,79 @@
+@stock Bin, Dispatch, Wrapper, Ticket
+
+quantity {
+    this Bin -> I32
+:
+    return this._quantity
+}
+
+set_quantity {
+    target ~I32, amount I32
+:
+    ~target = copy amount
+}
+
+advance {
+    bin ~Bin
+:
+    ~bin._quantity = 6
+    if bin._quantity is 6 {
+        set_quantity(~bin._quantity, 8)
+    }
+    current ~= bin._quantity
+    if current is 8 {
+        ~current = 12
+    }
+}
+
+adjust_dispatch {
+    dispatch ~Dispatch
+:
+    if dispatch {
+        case Loaded |~_units as units| if units is 1:
+            ~units = 99
+        case Loaded |~_units as active, _priority as priority| if active is 5:
+            ~active = copy priority
+        else:
+            return
+    }
+
+    loop dispatch is Loaded |~_units as remaining| {
+        if remaining is 7 {
+            ~remaining = 10
+        }
+        break
+    }
+}
+
+inspect_dispatch {
+    dispatch Dispatch -> String
+:
+    return [:lane=[dispatch.lane] [if dispatch is Loaded |_units as units|:units=[units]]]
+}
+
+reserve_from {
+    layout Wrapper -> I32
+:
+    return layout.settings.limits._reserve
+}
+
+Item = {}
+stamp_from {
+    ticket Ticket of Item -> I32
+:
+    return ticket._stamp
+}
+
+read_with {
+    reader {must NOT_FAIL, -> I32} -> I32
+:
+    return reader()
+}
+
+inspect_bin {
+    bin Bin -> I32
+:
+    return read_with({: return bin._quantity})
+}
+
+audit_rows #String = [:[loop from [Bin] |row|:[row.label]=[row._quantity][if row._available:+];]]

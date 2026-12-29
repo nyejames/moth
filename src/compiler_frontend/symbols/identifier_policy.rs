@@ -24,6 +24,7 @@ pub(crate) enum IdentifierNamingKind {
     TypeLike,
     ValueLike,
     Trait,
+    Field,
 }
 
 fn is_cased(character: char) -> bool {
@@ -43,8 +44,7 @@ fn is_pascal_case_name(name: &str) -> bool {
             .is_none_or(char::is_uppercase)
 }
 
-/// Shared snake_case predicate also used for configuration names.
-pub(crate) fn is_lowercase_with_underscores_name(name: &str) -> bool {
+fn is_lowercase_with_underscores_name(name: &str) -> bool {
     is_identifier(name)
         && name.chars().any(char::is_alphabetic)
         && name
@@ -79,6 +79,10 @@ pub(crate) fn naming_violation(
     identifier: &str,
     naming_kind: IdentifierNamingKind,
 ) -> Option<NamingConvention> {
+    if naming_kind != IdentifierNamingKind::Field && identifier.starts_with('_') {
+        return Some(NamingConvention::LeadingUnderscoreReservedForFields);
+    }
+
     let (valid, expected) = match naming_kind {
         IdentifierNamingKind::TypeLike => {
             (is_pascal_case_name(identifier), NamingConvention::CamelCase)
@@ -91,6 +95,13 @@ pub(crate) fn naming_violation(
             is_uppercase_with_underscores_name(identifier),
             NamingConvention::UppercaseWithUnderscores,
         ),
+        IdentifierNamingKind::Field => {
+            let name = identifier.strip_prefix('_').unwrap_or(identifier);
+            (
+                !name.starts_with('_') && is_lowercase_with_underscores_name(name),
+                NamingConvention::FieldSnakeCase,
+            )
+        }
     };
     (!valid).then_some(expected)
 }

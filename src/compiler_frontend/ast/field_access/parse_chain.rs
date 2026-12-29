@@ -39,7 +39,7 @@ use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
-use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
+use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::TokenTag;
 use crate::compiler_frontend::value_mode::ValueMode;
@@ -52,7 +52,7 @@ use super::receiver_calls::{
 };
 use super::{
     MemberStepContext, ParsedBuiltinMemberCall, PostfixChainAccess, ReceiverAccessMode,
-    resume_retained_operand_member_access,
+    private_field_error, resume_retained_operand_member_access,
 };
 
 /// One parsed postfix/member chain in an operand or place position.
@@ -94,47 +94,87 @@ pub(super) fn previous_token_span(token_stream: &AstCursor<'_>) -> Option<Source
 fn next_token_tag(token_stream: &AstCursor<'_>) -> Option<TokenTag> {
     token_stream.token_ref_at_offset(1).map(|token| token.tag())
 }
-/// Classify only declared payload names as inaccessible payload projections.
-pub(super) fn unknown_member_reason(
+
+fn payload_member(
     receiver_type_id: TypeId,
     member_name: StringId,
+    context: &ScopeContext,
+    environment: &TypeEnvironment,
+    path_fork: &PathInternerFork,
+) -> Option<(PathId, Option<SourceSpan>)> {
+    if environment.custom_members_published(receiver_type_id) {
+        environment
+            .variants_for(receiver_type_id)
+            .and_then(|variants| {
+                variants
+                    .iter()
+                    .flat_map(|variant| variant.payload.iter())
+                    .find(|field| path_fork.component(field.name) == Some(member_name))
+                    .map(|field| (field.name, field.span))
+            })
+    } else {
+        environment
+            .nominal_path(receiver_type_id)
+            .and_then(|path| context.choice_variant_shells_by_path.as_ref()?.get(path))
+            .and_then(|variants| {
+                variants
+                    .iter()
+                    .flat_map(|variant| variant.fields())
+                    .find(|field| path_fork.component(field.id) == Some(member_name))
+                    .map(|field| (field.id, field.binding_span))
+            })
+    }
+}
+
+/// Report a rejected member consistently for immediate and retained chains.
+pub(super) fn unknown_member_diagnostic(
+    receiver_type_id: TypeId,
+    member_name: StringId,
+    member_span: Option<SourceSpan>,
     next_token: Option<TokenTag>,
     context: &ScopeContext,
     type_interner: &AstTypeInterner<'_>,
     path_fork: &PathInternerFork,
-) -> InvalidFieldAccessReason {
+) -> ExpressionParseError {
     let environment = type_interner.environment();
-    let is_payload = next_token != Some(TokenTag::OPEN_PARENTHESIS)
-        && if environment.custom_members_published(receiver_type_id) {
-            environment
-                .variants_for(receiver_type_id)
-                .is_some_and(|variants| {
-                    variants.iter().any(|variant| {
-                        variant
-                            .payload
-                            .iter()
-                            .any(|field| path_fork.component(field.name) == Some(member_name))
-                    })
-                })
-        } else {
-            environment
-                .nominal_path(receiver_type_id)
-                .is_some_and(|path| {
-                    context
-                        .choice_variant_shells_by_path
-                        .as_ref()
-                        .and_then(|shells| shells.get(path))
-                        .is_some_and(|variants| {
-                            variants.iter().any(|variant| {
-                                variant
-                                    .fields()
-                                    .iter()
-                                    .any(|field| path_fork.component(field.id) == Some(member_name))
-                            })
-                        })
-                })
-        };
-    if is_payload {
+    let payload = payload_member(
+        receiver_type_id,
+        member_name,
+        context,
+        environment,
+        path_fork,
+    );
+    // Only suggest capturing a payload when the author can actually do so.
+    if let Some((field, declaration)) = payload
+        && !context.can_access_field(environment, field)
+    {
+        return private_field_error(
+            environment,
+            field,
+            declaration,
+            member_span,
+            InvalidFieldAccessReason::PrivateField,
+        )
+        .into();
+    }
+    if let Some(&receiver) = environment.nominal_path(receiver_type_id)
+        && let Some((span, owner)) = context.unselected_method_site(receiver, member_name)
+    {
+        let diagnostic = calls_data::invalid_field_access(
+            InvalidFieldAccessReason::UnselectedMethod,
+            Some(member_name),
+            None,
+            Vec::new(),
+            member_span,
+        )
+        .with_label(Some(span), None);
+        return match owner {
+            Some(owner) => diagnostic.with_label_frozen_identity_handle(0, owner),
+            None => diagnostic,
+        }
+        .into();
+    }
+    let reason = if payload.is_some() && next_token != Some(TokenTag::OPEN_PARENTHESIS) {
         if next_token.is_some_and(TokenTag::is_assignment_operator) {
             InvalidFieldAccessReason::ChoicePayloadMutation
         } else {
@@ -144,7 +184,22 @@ pub(super) fn unknown_member_reason(
         InvalidFieldAccessReason::UnknownExternalMember
     } else {
         InvalidFieldAccessReason::UnknownMember
-    }
+    };
+    let known_fields = environment
+        .fields_for(receiver_type_id)
+        .unwrap_or_default()
+        .iter()
+        .filter(|field| context.can_access_field(environment, field.name))
+        .filter_map(|field| path_fork.component(field.name))
+        .collect();
+    calls_data::invalid_field_access(
+        reason,
+        Some(member_name),
+        Some(receiver_type_id),
+        known_fields,
+        member_span,
+    )
+    .into()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,7 +274,7 @@ impl StoredTemplateUse {
         let (boundary, complete) = token_stream.after_transparent_groups(position, self.groups);
         let tag_at = |position| token_stream.token_ref_at(position).map(|token| token.tag());
         let next = tag_at(boundary);
-        if next == Some(TokenTag::DOT) && tag_at(boundary + 2) != Some(TokenTag::OPEN_PARENTHESIS) {
+        if next == Some(TokenTag::DOT) {
             return Self::PROJECTION_BASE;
         }
         if !complete {
@@ -292,14 +347,14 @@ impl StoredTemplateUse {
     ) -> Result<(), ExpressionParseError> {
         if matches!(
             self,
-            Self::ORDINARY | Self::SPREAD | Self::BODY_INTERPOLATION
+            Self::ORDINARY | Self::SPREAD | Self::BODY_INTERPOLATION | Self::PROJECTION_BASE
         ) {
             let reason = expression_template_escape(
                 expression,
                 context,
                 expression_builder,
                 const_values,
-                true,
+                self != Self::PROJECTION_BASE,
             )?;
             let span = if reason == Some(InvalidTemplateStructureReason::HelperOutsideWrapperSlot)
                 && let ExpressionOperationView::Template(template) =
@@ -1017,24 +1072,15 @@ fn parse_postfix_chain_typed(
 
         // Distinguish declared payloads from misspelled or unknown members.
         let next_token = next_token_tag(token_stream);
-        let reason = unknown_member_reason(
+        return Err(unknown_member_diagnostic(
             receiver_type_id,
             member_name,
+            member_span,
             next_token,
             context,
             type_interner,
             path_fork,
-        );
-
-        let known_fields = collect_known_member_names(receiver_type_id, type_interner, path_fork);
-        return Err(calls_data::invalid_field_access(
-            reason,
-            Some(member_name),
-            Some(receiver_type_id),
-            known_fields,
-            member_span,
-        )
-        .into());
+        ));
     }
 
     // ----------------------------
@@ -1317,13 +1363,6 @@ fn parse_field_access_with_receiver_access(
     }
 
     let base_span = previous_token_span(token_stream).or_else(|| Some(token_stream.current_span()));
-    let stored_template_use = if token_stream.token_ref_at_offset(2).map(|token| token.tag())
-        == Some(TokenTag::OPEN_PARENTHESIS)
-    {
-        StoredTemplateUse::ORDINARY
-    } else {
-        StoredTemplateUse::PROJECTION_BASE
-    };
 
     // `parse_field_access` completes the chain at the expression-statement boundary, which allows
     // an authored boundary catch there.
@@ -1338,7 +1377,7 @@ fn parse_field_access_with_receiver_access(
             path_fork,
             type_interner.environment(),
             base_span,
-            stored_template_use,
+            StoredTemplateUse::PROJECTION_BASE,
         )?,
         chain_access,
         true,
@@ -1380,7 +1419,7 @@ pub(crate) fn parse_field_access_expression_with_receiver_access(
         path_fork,
         type_interner.environment(),
         base_span,
-        StoredTemplateUse::ORDINARY,
+        StoredTemplateUse::PROJECTION_BASE,
     )?;
 
     parse_postfix_chain_expression(
@@ -1453,31 +1492,4 @@ pub(crate) fn pending_numeric_member_access_error(
         CompilerStage::AstConstruction,
         "a pending numeric receiver entered member parsing without an authored dot",
     )
-}
-
-/// Collect accessible common field names for a receiver type.
-///
-/// WHAT: gathers the member names that are valid on the receiver so the diagnostic renderer
-/// can offer a "did you mean?" suggestion when a name is misspelled.
-/// WHY: the most helpful thing a compiler can do for a typo'd field access is suggest the
-/// correct field name. The type environment already has this information.
-pub(super) fn collect_known_member_names(
-    receiver_type_id: TypeId,
-    type_interner: &AstTypeInterner<'_>,
-    path_fork: &PathInternerFork,
-) -> Vec<StringId> {
-    let environment = type_interner.environment();
-    let mut names = Vec::new();
-
-    // Struct field names are stored as PathId; the field name is the last
-    // path component, not the first (which may be a source-file prefix).
-    if let Some(fields) = environment.fields_for(receiver_type_id) {
-        for field in fields {
-            if let Some(name) = path_fork.component(field.name) {
-                names.push(name);
-            }
-        }
-    }
-
-    names
 }

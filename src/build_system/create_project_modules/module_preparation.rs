@@ -564,16 +564,23 @@ impl ModulePreparationContext<'_> {
         let contains_moth_template = module
             .iter()
             .any(|source| source_is_moth_template(self.source_files, source.source_id()));
-        // A standalone synthetic module selects exactly one source. Its role comes from the
-        // synthetic module origin so the header stage can classify start/export capability
-        // without inventing a filesystem root inventory.
-        let selected_role =
-            FileRole::for_standalone_root(stable_origin.role()).ok_or_else(|| {
+        // Entry origins are used for both explicitly selected helpers and authored entry roots.
+        // Keep that distinction from discovery without changing the executable's stable origin.
+        let selected_role = match stable_origin.role() {
+            ModuleRootRole::Entry
+                if module_roots
+                    .root_role_for_standalone_selection(entry_file_path)
+                    .is_none() =>
+            {
+                FileRole::SyntheticEntryRoot
+            }
+            role => FileRole::for_active_module_root(role).ok_or_else(|| {
                 InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                "module preparation: a synthetic module origin cannot be a shared helper origin",
-            )
-            })?;
+                    CompilerStage::ProjectBuildAssembly,
+                    "module preparation: a synthetic module origin cannot be a shared helper origin",
+                )
+            })?,
+        };
         let selected_file = Some((entry_file_path.to_path_buf(), selected_role));
         // A flattened synthetic unit also prepares the module roots its dependency clauses
         // reached. Stage 0's bounded inventory classifies each one; the selected source keeps its
@@ -606,9 +613,8 @@ impl ModulePreparationContext<'_> {
             }
         )?;
 
-        // The final source IDs are mapped to the stable module origin used by this compilation.
-        // Directory discovery supplies the same boundary table through `begin_syntax_discovery`;
-        // single-file discovery has already finalized it before calling this phase.
+        // Single-file discovery has finalized the source IDs and bounded module inventory.
+        // Use it to preserve the authored owners of declarations in the flattened unit.
         let root = entry_file_path.parent().ok_or_else(|| {
             InfrastructureFailure::internal(
                 crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
@@ -617,7 +623,7 @@ impl ModulePreparationContext<'_> {
         })?;
         let source_module_origins = Arc::new(
             SourceModuleOriginTable::from_synthetic_origin(self.source_files, &stable_origin)
-                .with_synthetic_sources(self.source_files, root)?,
+                .with_synthetic_sources(self.source_files, root, module_roots)?,
         );
 
         // Resolve the selected source's `SourceId` through the boundary source database once and

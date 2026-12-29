@@ -1564,6 +1564,15 @@ impl DependencySelection {
     }
 }
 
+/// One authored facade method selection, still unresolved against the facade's bindings.
+#[derive(Clone, Debug)]
+pub(crate) struct ReceiverMethodSelection {
+    pub(crate) receiver: StringId,
+    pub(crate) receiver_span: SourceSpan,
+    pub(crate) method: StringId,
+    pub(crate) method_span: SourceSpan,
+}
+
 #[derive(Clone, Debug)]
 pub struct RetainedDependencyClause {
     /// The consolidated path authority: one shell, one structural path and one path location.
@@ -1670,10 +1679,13 @@ impl RetainedDependencyClause {
 ///       The role is derived from Stage 0's root inventory, never from the file name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileRole {
-    /// The entry root. It owns the implicit start, root runtime and direct output, and it never
-    /// publishes an export surface. A standalone synthetic application selection also takes this
-    /// role because the selected file is that unit's explicit entry.
+    /// An authored entry root. It owns the implicit start, root runtime and direct output.
     ActiveEntryRoot,
+    /// An ordinary source explicitly selected to run as a standalone entry.
+    ///
+    /// It takes the entry parsing and ordinary binding roles without becoming an authored
+    /// root for receiver attachment or method access.
+    SyntheticEntryRoot,
     /// An API-only facade root in the module currently being compiled. The carried role is any
     /// non-entry module root role.
     ///
@@ -1702,18 +1714,20 @@ pub enum FileRole {
 }
 
 impl FileRole {
-    /// Whether this file is a structural module root, including a foreign root reached by a
+    /// Whether this file is an authored module root, including a foreign root reached by a
     /// flattened synthetic unit.
     pub(crate) fn is_module_root(self) -> bool {
-        self.is_active_module_root() || matches!(self, Self::ReachedApiFacadeRoot(_))
-    }
-
-    /// Whether this root belongs to the module currently being compiled.
-    pub(crate) fn is_active_module_root(self) -> bool {
         matches!(
             self,
-            Self::ActiveEntryRoot | Self::ActiveApiOnlyModuleRoot(_)
+            Self::ActiveEntryRoot
+                | Self::ActiveApiOnlyModuleRoot(_)
+                | Self::ReachedApiFacadeRoot(_)
         )
+    }
+
+    /// Whether this file takes the active root role in the current compilation.
+    pub(crate) fn is_active_module_root(self) -> bool {
+        self.is_executable_entry() || matches!(self, Self::ActiveApiOnlyModuleRoot(_))
     }
 
     /// Whether this root may author an export surface.
@@ -1730,13 +1744,17 @@ impl FileRole {
         )
     }
 
+    pub(crate) fn is_executable_entry(self) -> bool {
+        matches!(self, Self::ActiveEntryRoot | Self::SyntheticEntryRoot)
+    }
+
     /// Whether this file synthesizes the compiler-owned entry start.
     ///
     /// `ConfigBootstrap` is included because the config service captures the authored top-level
     /// statements through the same start-shaped body lane before applying its own dialect
     /// validator. It publishes no executable entry.
     pub(crate) fn synthesizes_entry_start(self) -> bool {
-        matches!(self, Self::ActiveEntryRoot | Self::ConfigBootstrap)
+        self.is_executable_entry() || self == Self::ConfigBootstrap
     }
 
     /// The active public surface this file role declares, when it declares one.
@@ -1752,6 +1770,7 @@ impl FileRole {
             // never projects it as its own public surface.
             Self::ReachedApiFacadeRoot(_)
             | Self::ActiveEntryRoot
+            | Self::SyntheticEntryRoot
             | Self::ConfigBootstrap
             | Self::Normal => None,
         }
@@ -1767,7 +1786,9 @@ impl FileRole {
     ///      surface.
     pub(crate) fn consumer_surface(self) -> Option<ModuleRootRole> {
         match self {
-            Self::ActiveEntryRoot | Self::Normal => Some(ModuleRootRole::Normal),
+            Self::ActiveEntryRoot | Self::SyntheticEntryRoot | Self::Normal => {
+                Some(ModuleRootRole::Normal)
+            }
             Self::ActiveApiOnlyModuleRoot(role) | Self::ReachedApiFacadeRoot(role) => match role {
                 ModuleRootRole::Normal | ModuleRootRole::Support => Some(role),
                 ModuleRootRole::Entry
@@ -1778,15 +1799,8 @@ impl FileRole {
         }
     }
 
-    /// The role used for a standalone source compiled as its own synthetic module root.
-    ///
-    /// WHAT: an ordinary explicitly selected file takes the entry role because the single-file
-    ///       application command selected it as that unit's executable output. A selected
-    ///       canonical root keeps its authored facade role instead.
-    /// WHY: single-file compilation has no authored root inventory, so the synthetic selection
-    ///      contract is the source of entry eligibility. A selected `@mod.moth`, `@package.moth`
-    ///      or project-context root stays API-only and publishes no start.
-    pub(crate) fn for_standalone_root(role: ModuleRootRole) -> Option<Self> {
+    /// The preparation role of an active module root, including a selected authored root.
+    pub(crate) fn for_active_module_root(role: ModuleRootRole) -> Option<Self> {
         match role {
             ModuleRootRole::Entry => Some(Self::ActiveEntryRoot),
             ModuleRootRole::Normal
@@ -1875,6 +1889,8 @@ pub struct FileFrontendPrepareOutput {
     pub qualified_references: Vec<QualifiedReferenceOccurrence>,
     /// One flat selection store for all dependency clauses authored by this file.
     pub dependency_selections: Vec<DependencySelection>,
+    /// Facade method selections in authored order, separate from declaration exports and imports.
+    pub(crate) receiver_method_selections: Vec<ReceiverMethodSelection>,
     pub headers: Vec<Header>,
     pub top_level_const_fragments: Vec<TopLevelConstFragment>,
     /// Documentation of this file and its top-level declarations, in source order.
@@ -2079,6 +2095,7 @@ impl FileFrontendPrepareOutput {
             structural_file_references: Default::default(),
             qualified_references: Vec::new(),
             dependency_selections: Vec::new(),
+            receiver_method_selections: Vec::new(),
             headers: Vec::new(),
             top_level_const_fragments: Vec::new(),
             documents: Vec::new(),
@@ -2131,6 +2148,11 @@ impl FileFrontendPrepareOutput {
             if let Some(alias) = &mut selection.local_alias {
                 alias.remap_string_ids(remap);
             }
+        }
+
+        for selection in &mut self.receiver_method_selections {
+            selection.receiver = remap.get(selection.receiver);
+            selection.method = remap.get(selection.method);
         }
 
         for header in &mut self.headers {
@@ -2278,6 +2300,11 @@ impl FileFrontendPrepareOutput {
         for selection in &mut self.dependency_selections {
             selection.rebind_source_identity(final_file_id);
         }
+        for selection in &mut self.receiver_method_selections {
+            selection.receiver_span =
+                SourceSpan::new(final_file_id, selection.receiver_span.local());
+            selection.method_span = SourceSpan::new(final_file_id, selection.method_span.local());
+        }
         for header in &mut self.headers {
             header.rebind_source_identity(
                 final_file_id,
@@ -2424,6 +2451,19 @@ impl FileFrontendPrepareOutput {
             string_table,
             path_fork,
         )?;
+
+        for selection in &self.receiver_method_selections {
+            validate_source_span(
+                Some(selection.receiver_span),
+                self.file_id,
+                "facade method selection receiver",
+            )?;
+            validate_source_span(
+                Some(selection.method_span),
+                self.file_id,
+                "facade method selection method",
+            )?;
+        }
 
         for header in &self.headers {
             validate_header(

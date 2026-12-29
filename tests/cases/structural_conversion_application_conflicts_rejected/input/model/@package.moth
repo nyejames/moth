@@ -3,3 +3,6 @@ $export @typing
 
 $export @multi
 @parcel Parcel
+
+$export
+Box.to_string, Box.try_to_string, Parcel.to_string, Parcel.try_to_string

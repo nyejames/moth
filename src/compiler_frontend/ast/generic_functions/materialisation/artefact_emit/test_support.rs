@@ -59,6 +59,10 @@ impl ModuleMaterialisationContext {
         let artefacts = identities
             .into_iter()
             .map(|declaration_identity| GenericTemplateArtefact {
+                closes_failure_boundary: matches!(
+                    &declaration_identity,
+                    GeneratedDeclarationIdentity::Public(_)
+                ),
                 declaration_identity,
                 generic_parameter_owner: None,
                 receiver: None,
@@ -78,6 +82,7 @@ impl ModuleMaterialisationContext {
                 generic_parameters: Box::new([]),
                 conversion_probes: Box::new([]),
                 visibility: StableFileVisibility::default(),
+                receiver_methods: Box::new([]),
                 declarations: Box::new([]),
                 unnamed_receiver_roots: Box::new([]),
                 receiver_summary_origins: Box::new([]),
@@ -118,6 +123,7 @@ impl ModuleMaterialisationContext {
             .into_iter()
             .map(|origin| ConstFunctionArtefact {
                 origin,
+                author: None,
                 function_path: PathId::ROOT,
                 preparation_order: 0,
                 has_receiver: false,

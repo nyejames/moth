@@ -152,6 +152,8 @@ pub(super) struct CollectedReachableInputs {
     pub(super) source_package_dependencies: Vec<ResolvedSourcePackageDependency>,
     /// Keys of the direct root inserts, which may demand a package no clause names.
     pub(super) root_insert_keys: Vec<StringId>,
+    /// Membership-only cuts for reached helpers when no bounded index was built.
+    pub(super) reached_module_directories: BTreeSet<PathBuf>,
 }
 /// Stage 0 boundary error for the single-file tail: the failure plus the finished source
 /// database when finalization had already produced one. See `FinalizedDiscoveryFailure`.
@@ -269,6 +271,7 @@ pub(super) fn collect_reachable_input_files(
         resolved_file_references,
         source_package_dependencies,
         root_insert_keys,
+        reached_module_directories,
     } = discovery;
     Ok(CollectedReachableInputs {
         source_files,
@@ -276,6 +279,7 @@ pub(super) fn collect_reachable_input_files(
         resolved_file_references,
         source_package_dependencies,
         root_insert_keys,
+        reached_module_directories,
     })
 }
 

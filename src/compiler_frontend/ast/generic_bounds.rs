@@ -85,6 +85,7 @@ pub(crate) struct BoundLookup<'a> {
     probe_templates: Option<&'a FxHashMap<PathId, GenericFunctionTemplate>>,
     parameters: Option<GenericParameterListId>,
     scope: Option<&'a ScopeContext>,
+    pub(crate) source_file: Option<PathId>,
     pub(crate) demand_slot: Option<usize>,
     occurrence: Option<SourceSpan>,
     constructor: bool,
@@ -375,6 +376,11 @@ impl<'a> BoundLookup<'a> {
         self
     }
 
+    pub(crate) fn with_source(mut self, source: Option<PathId>) -> Self {
+        self.source_file = source.filter(|&source| self.receivers.has_source_scope(source));
+        self
+    }
+
     pub(crate) fn at_occurrence(mut self, span: Option<SourceSpan>) -> Self {
         self.occurrence = span;
         self
@@ -405,6 +411,9 @@ impl<'a> BoundLookup<'a> {
                 .active_generic_type_context()
                 .map(|active| active.parameter_list_id),
             scope: Some(context),
+            source_file: context
+                .source_file_scope
+                .filter(|&source| context.receiver_methods.has_source_scope(source)),
             demand_slot: None,
             occurrence: None,
             constructor: false,
@@ -428,6 +437,7 @@ impl<'a> BoundLookup<'a> {
             probe_templates: None,
             parameters,
             scope: None,
+            source_file: None,
             demand_slot: None,
             occurrence: None,
             constructor: false,
@@ -450,10 +460,8 @@ pub(crate) fn validate_nominal_generic_bound_evidence(
     span: Option<SourceSpan>,
     context: &GenericBoundEvidenceContext<'_>,
 ) -> GenericBoundValidationResult<()> {
-    if let Some(preparation) = context
-        .lookup
-        .and_then(|lookup| lookup.scope)
-        .and_then(|scope| scope.early_const_function_signatures.as_ref())
+    if let Some(scope) = context.lookup.and_then(|lookup| lookup.scope)
+        && let Some(preparation) = &scope.early_const_function_signatures
     {
         // Declaration expressions can run before local or imported nominal limits, receiver
         // contracts or conversion evidence are installed. Keep the exact application and its
@@ -465,6 +473,7 @@ pub(crate) fn validate_nominal_generic_bound_evidence(
                 type_id,
                 instance_name,
                 span,
+                source_file: scope.source_file_scope,
             });
         return Ok(());
     }
@@ -708,7 +717,12 @@ pub(crate) fn select_bound(
         target_type_id,
         trait_id,
     };
-    {
+    let proof_scope = lookup
+        .source_file
+        .map(|source| (target_type_id, trait_id, source));
+    // A receiver's evidence is canonical, but availability of that same proof is not. In
+    // particular, checking only the root member would miss a private limit of that method.
+    if proof_scope.is_none_or(|key| lookup.receivers.demanded_in_source.borrow().contains(&key)) {
         let demanded = lookup.receivers.demanded.borrow();
         if let Some(row) = demanded
             .lookup(target_type_id, trait_id)
@@ -773,7 +787,7 @@ pub(crate) fn select_bound(
             target_type_id,
             definition,
             traits,
-            lookup.receivers,
+            (lookup.receivers, lookup.source_file),
             (types, lookup.paths, strings),
             span,
             |path| lookup.check_receiver_limits(path, target_type_id, types, traits, strings, span),
@@ -802,7 +816,13 @@ pub(crate) fn select_bound(
     }
     lookup.retain_template_selection(&row, &lookup.receivers.demanded.borrow(), types);
     if !types.contains_generic_parameter(target_type_id) {
-        lookup.receivers.demanded.borrow_mut().insert(row);
+        let mut demanded = lookup.receivers.demanded.borrow_mut();
+        if demanded.lookup(target_type_id, trait_id).is_none() {
+            demanded.insert(row);
+        }
+        if let Some(key) = proof_scope {
+            lookup.receivers.demanded_in_source.borrow_mut().insert(key);
+        }
     }
     Ok(Some(matched))
 }
@@ -913,7 +933,7 @@ fn validate_type_recursive(
                     .filter(|_| context.type_environment.contains_generic_parameter(type_id));
                 // Retention is per template. Cache only complete successful field walks;
                 // a failure always belongs to this application site.
-                let key = (type_id, owner);
+                let key = (type_id, owner, pairs.lookup.source_file);
                 if !methods.checked_conversions.borrow().contains(&key) {
                     pairs.validate_application(type_id, span)?;
                     if let Some(owner) = owner {

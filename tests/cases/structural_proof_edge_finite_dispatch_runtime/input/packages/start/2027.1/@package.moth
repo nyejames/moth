@@ -10,3 +10,6 @@ step {this Seed of Value -> I32:
     wrapped Wrap of Value = Wrap(this.value)
     return relay(make_middle(wrapped))
 }
+
+$export
+Seed.step

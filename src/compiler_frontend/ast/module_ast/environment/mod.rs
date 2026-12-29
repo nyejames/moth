@@ -30,11 +30,9 @@ pub(in crate::compiler_frontend::ast) use builder::AstModuleEnvironmentBuilder;
 pub(crate) use builder::DeclarationPassLanes;
 pub(in crate::compiler_frontend::ast) use declaration_table::ResolvedConstantSet;
 pub(crate) use declaration_table::TopLevelDeclarationTable;
-#[cfg(test)]
-pub(in crate::compiler_frontend::ast) use function_signatures::validate_visible_receiver_methods;
-pub(in crate::compiler_frontend::ast) use input::AstEnvironmentInput;
+pub(in crate::compiler_frontend::ast) use input::{AstEnvironmentInput, RetainedConstCallables};
 pub(in crate::compiler_frontend::ast) use lookups::{
-    AstModuleEnvironment, AstModuleLookups, PreparedConstFunctionBodies,
+    AstModuleEnvironment, AstModuleLookups, PreparedConstFunctionBodies, constructor_field,
 };
 pub(crate) use resolved_public_trait_roots::{
     AstPublicInterfaceProjectionInput, ResolvedPublicTraitRoot, build_resolved_public_trait_roots,

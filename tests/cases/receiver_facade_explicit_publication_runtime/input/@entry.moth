@@ -1,0 +1,8 @@
+@relay make_meter, limit
+
+meter ~= make_meter()
+initial = meter.read()
+~meter.reset()
+
+$runtime
+[:initial=[initial] reset=[meter.read()] limit=[limit]]

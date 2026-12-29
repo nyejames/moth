@@ -1,20 +1,17 @@
 //! Receiver method catalog and dispatch regression tests.
 //!
-//! WHAT: validates how receiver methods are indexed, resolved, and dispatched across same-file
-//!       nominal types plus compiler-owned builtin scalar receivers.
-//! WHY: source-authored receiver methods travel with their declaring receiver type, while builtin
-//!      receiver behavior stays compiler-owned; catalog drift breaks both call paths.
+//! Receiver dispatch follows the nominal's surface. Bare call diagnostics use the author's
+//! scope and type bindings without publishing an ordinary method name.
 
 use super::environment::TopLevelDeclarationTable;
 use super::scope_context::{ContextKind, ScopeContext};
 use super::*;
-use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::receiver_methods::{
+    AuthoredReceiverAccess, AuthoredReceiverSelection,
+};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
 use crate::compiler_frontend::ast::type_resolution::validate_no_recursive_custom_types;
 use crate::compiler_frontend::compiler_messages::DiagnosticBag;
-use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
-    InvalidReceiverDeclarationCode, InvalidReceiverDeclarationView,
-};
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations::{
     InvalidDeclarationCode, InvalidDeclarationView,
 };
@@ -25,20 +22,23 @@ use crate::compiler_frontend::datatypes::definitions::{
 };
 use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::NominalTypeId;
-use crate::compiler_frontend::datatypes::{BuiltinScalarReceiver, ReceiverKey, builtin_type_ids};
 use crate::compiler_frontend::datatypes::{CallableReturnShape, FunctionReturnContract};
+use crate::compiler_frontend::datatypes::{ReceiverKey, builtin_type_ids};
 use crate::compiler_frontend::external_packages::ExternalPackageRegistry;
 use crate::compiler_frontend::headers::binding_environment::{
-    FileVisibility, ReceiverMethodVisibility, SourceFunctionTarget,
+    FileVisibility, NamespaceRecord, NamespaceRecordSource, NamespaceTypeMember,
+    SourceDeclarationTarget,
 };
+use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
+use crate::compiler_frontend::headers::parse_file_headers::FileRole;
 use crate::compiler_frontend::semantic_identity::{
-    ModuleRootRole, OriginFunctionId, OriginTypeCategory, OriginTypeId, StableModuleOriginIdentity,
-    StablePackageIdentity,
+    ModuleRootRole, OriginDeclarationId, OriginFunctionId, OriginTypeCategory, OriginTypeId,
+    StableModuleOriginIdentity, StablePackageIdentity,
 };
+use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -94,387 +94,207 @@ fn context_for_source_file(
 }
 
 #[test]
-fn lookup_receiver_method_prefers_exact_source_file_before_catalog_fallback() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("reset");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
-    let key = (receiver.to_owned(), method_name);
-    let local_source = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-    let package_source = interned_path(&["lib", "shared.moth"], &mut string_table, &mut path_fork);
-    assert_ne!(
-        local_source, package_source,
-        "local and package source files must intern to distinct paths in one fork domain"
+fn source_receiver_dispatch_checks_authored_scope_and_facade_selection() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut path = |text| paths.try_intern_portable_path(text, &mut strings).unwrap();
+    let owner = path("library/methods.moth");
+    let sibling = path("library/factory.moth");
+    let facade = path("library/@mod.moth");
+    let consumer = path("@entry.moth");
+    let nominal_path = path("library/model.moth/Box");
+    let public_path = path("library/methods.moth/read");
+    let private_path = path("library/methods.moth/internal");
+    let public_name = strings.intern("read");
+    let private_name = strings.intern("internal");
+    let receiver = ReceiverKey::Custom(nominal_path);
+
+    let mut symbols = ModuleSymbols::empty();
+    symbols
+        .receiver_method_paths
+        .extend([public_path, private_path]);
+    for source in [owner, sibling] {
+        symbols
+            .file_roles_by_source
+            .insert(source, FileRole::Normal);
+        symbols.file_module_membership.insert(source, facade);
+    }
+    symbols.file_roles_by_source.insert(
+        facade,
+        FileRole::ReachedApiFacadeRoot(ModuleRootRole::Normal),
     );
-
-    let local_entry = empty_receiver_entry(
-        interned_path(&["src", "reset"], &mut string_table, &mut path_fork),
-        local_source.to_owned(),
-        receiver.to_owned(),
-    );
-    let package_entry = empty_receiver_entry(
-        interned_path(&["lib", "reset"], &mut string_table, &mut path_fork),
-        package_source,
-        receiver.to_owned(),
-    );
-    assert_ne!(
-        local_entry.function_path, package_entry.function_path,
-        "local and package receiver methods must intern to distinct function paths"
-    );
-
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog
-        .by_receiver_and_name
-        .insert(key, vec![package_entry, local_entry.to_owned()]);
-
-    let exact_context = context_for_source_file(local_source, catalog, &path_fork);
-    let resolved = exact_context
-        .lookup_receiver_method(&receiver, method_name)
-        .expect("same-file receiver method should be visible");
-    assert_eq!(
-        resolved.function_path, local_entry.function_path,
-        "same-file receiver methods should be preferred when file visibility is omitted"
-    );
-}
-
-#[test]
-fn production_lookup_rejects_provider_private_entry_through_value_carried_fallback() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("reset");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
-    let key = (receiver.to_owned(), method_name);
-    let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-    let function_path = interned_path(&["src", "reset"], &mut string_table, &mut path_fork);
-
-    let public_entry = empty_receiver_entry(function_path, source_file, receiver.to_owned());
-    let mut private_entry = empty_receiver_entry(function_path, source_file, receiver.to_owned());
-    private_entry.value_carried = false;
-
-    // Production always attaches file visibility, so lookup takes the name-visible walk and then
-    // the value-carried fallback. The name-visible set is empty here, so only the value-carried
-    // filter decides whether an entry dispatches.
-    let mut public_catalog = ReceiverMethodCatalog::default();
-    public_catalog
-        .by_receiver_and_name
-        .insert(key.to_owned(), vec![public_entry]);
-    let public_context = context_for_source_file(source_file, public_catalog, &path_fork)
-        .with_file_visibility(Arc::new(FileVisibility::default()));
-    let resolved = public_context
-        .lookup_receiver_method(&receiver, method_name)
-        .expect("value-carried receiver method should dispatch through the fallback");
-    assert_eq!(
-        resolved.function_path, function_path,
-        "the value-carried entry should be the one that dispatches"
-    );
-
-    let mut private_catalog = ReceiverMethodCatalog::default();
-    private_catalog
-        .by_receiver_and_name
-        .insert(key, vec![private_entry]);
-    let private_context = context_for_source_file(source_file, private_catalog, &path_fork)
-        .with_file_visibility(Arc::new(FileVisibility::default()));
-    assert!(
-        private_context
-            .lookup_receiver_method(&receiver, method_name)
-            .is_none(),
-        "provider-private receiver methods must not dispatch through the value-carried fallback"
-    );
-}
-
-#[test]
-fn receiver_method_lookup_skips_a_visible_entry_absent_from_the_catalog() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("label");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
-    let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-
-    // A visible entry can lack its catalogue row. That absence cannot prove the receiver lacks
-    // the method and must not end the search for a later entry.
-    let absent_visible_path = interned_path(
-        &["src", "pending", "label"],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let matching_path = interned_path(&["src", "label"], &mut string_table, &mut path_fork);
-    assert_ne!(absent_visible_path, matching_path);
-
-    let mut matching_entry = empty_receiver_entry(matching_path, source_file, receiver.to_owned());
-    // Name visibility and value carriage are independent, so the fallback must not be able to
-    // resolve this entry; only the visible walk can.
-    matching_entry.value_carried = false;
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog.by_receiver_and_name.insert(
-        (receiver.to_owned(), method_name),
-        vec![matching_entry.to_owned()],
-    );
-    catalog
-        .by_method_name
-        .insert(method_name, vec![matching_entry.to_owned()]);
-    catalog
-        .by_function_path
-        .insert(matching_path, matching_entry.to_owned());
-
-    let mut visibility = FileVisibility::default();
-    visibility.visible_receiver_methods.insert(
-        method_name,
-        vec![
-            ReceiverMethodVisibility {
-                target: SourceFunctionTarget::Local(absent_visible_path),
-                span: None,
-            },
-            ReceiverMethodVisibility {
-                target: SourceFunctionTarget::Local(matching_path),
-                span: None,
-            },
-        ],
-    );
-
-    let context = context_for_source_file(source_file, catalog, &path_fork)
-        .with_file_visibility(Arc::new(visibility));
-    let resolved = context
-        .lookup_receiver_method(&receiver, method_name)
-        .expect("a missing catalogue row must not hide a later visible method on the receiver");
-    assert_eq!(
-        resolved.function_path, matching_entry.function_path,
-        "lookup should resolve the receiver's own visible entry after skipping the absent one"
-    );
-}
-
-#[test]
-fn receiver_method_lookup_keeps_value_carried_fallback_past_an_absent_visible_entry() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("label");
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
-    let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-
-    let absent_visible_path = interned_path(
-        &["src", "pending", "label"],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let value_carried_path = interned_path(
-        &["src", "carried", "label"],
-        &mut string_table,
-        &mut path_fork,
-    );
-    assert_ne!(absent_visible_path, value_carried_path);
-
-    // The value-carried entry is not the absent visible path, so only a continued visible
-    // walk reaches the fallback.
-    let value_carried_entry =
-        empty_receiver_entry(value_carried_path, source_file, receiver.to_owned());
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog.by_receiver_and_name.insert(
-        (receiver.to_owned(), method_name),
-        vec![value_carried_entry.to_owned()],
-    );
-    catalog
-        .by_method_name
-        .insert(method_name, vec![value_carried_entry.to_owned()]);
-    catalog
-        .by_function_path
-        .insert(value_carried_path, value_carried_entry);
-
-    let mut visibility = FileVisibility::default();
-    visibility.visible_receiver_methods.insert(
-        method_name,
-        vec![ReceiverMethodVisibility {
-            target: SourceFunctionTarget::Local(absent_visible_path),
-            span: None,
+    symbols.file_module_membership.insert(facade, facade);
+    symbols
+        .file_roles_by_source
+        .insert(consumer, FileRole::ActiveEntryRoot);
+    let mut access = AuthoredReceiverAccess::from_symbols(&symbols);
+    access.selections.insert(
+        (nominal_path, public_name),
+        vec![AuthoredReceiverSelection {
+            facade,
+            span: SourceSpan::new(SourceId::COMPILATION_ROOT, LocalSpan::source_start()),
         }],
     );
+    let mut catalog = ReceiverMethodCatalog {
+        authored_access: Rc::new(access),
+        ..ReceiverMethodCatalog::default()
+    };
+    catalog.insert_unique(
+        public_name,
+        empty_receiver_entry(public_path, owner, receiver.clone()),
+    );
+    catalog.insert_unique(
+        private_name,
+        empty_receiver_entry(private_path, owner, receiver.clone()),
+    );
 
-    let context = context_for_source_file(source_file, catalog, &path_fork)
-        .with_file_visibility(Arc::new(visibility));
-    let resolved = context
-        .lookup_receiver_method(&receiver, method_name)
-        .expect("a missing catalogue row must not discard the value-carried fallback");
+    let sibling = context_for_source_file(sibling, catalog.clone(), &paths)
+        .with_file_visibility(Arc::new(FileVisibility::default()));
     assert_eq!(
-        resolved.function_path, value_carried_path,
-        "the value-carried method should dispatch when the visible entry has no catalogue row"
+        sibling
+            .lookup_receiver_method(&receiver, private_name)
+            .map(|method| method.function_path),
+        Some(private_path),
+        "the module's factory need not bind the receiver name to use its own method"
     );
-}
-
-#[test]
-fn visible_method_lookup_prefers_same_file_before_catalog_fallback() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("render");
-
-    let local_source = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-    let exported_source = interned_path(&["lib", "shared.moth"], &mut string_table, &mut path_fork);
-    assert_ne!(
-        local_source, exported_source,
-        "local and exported source files must intern to distinct paths in one fork domain"
-    );
-
-    let local_entry = empty_receiver_entry(
-        interned_path(&["src", "render_local"], &mut string_table, &mut path_fork),
-        local_source.to_owned(),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
-    );
-    let package_entry = empty_receiver_entry(
-        interned_path(&["lib", "render"], &mut string_table, &mut path_fork),
-        exported_source,
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
-    );
-    assert_ne!(
-        local_entry.function_path, package_entry.function_path,
-        "local and exported receiver methods must intern to distinct function paths"
-    );
-
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog
-        .by_method_name
-        .insert(method_name, vec![package_entry, local_entry.to_owned()]);
-
-    let context = context_for_source_file(local_source, catalog, &path_fork);
-    let resolved = context
-        .lookup_visible_receiver_method_by_name(method_name)
-        .expect("same-file receiver method should be visible");
     assert_eq!(
-        resolved.function_path, local_entry.function_path,
-        "same-file methods must be preferred over exported fallback entries"
+        sibling
+            .lookup_visible_receiver_method_by_name(private_name)
+            .map(|method| method.function_path),
+        Some(private_path)
     );
-}
 
-#[test]
-fn visible_method_lookup_uses_stable_catalog_fallback_order() {
-    let mut path_fork = PathInternerFork::empty();
-    let mut string_table = StringTable::new();
-    let method_name = string_table.intern("render");
-    let context_source = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-
-    let first_entry = empty_receiver_entry(
-        interned_path(&["lib", "a_render"], &mut string_table, &mut path_fork),
-        interned_path(&["lib", "a.moth"], &mut string_table, &mut path_fork),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
-    );
-    let second_entry = empty_receiver_entry(
-        interned_path(&["lib", "z_render"], &mut string_table, &mut path_fork),
-        interned_path(&["lib", "z.moth"], &mut string_table, &mut path_fork),
-        ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char),
-    );
-    assert_ne!(
-        first_entry.function_path, second_entry.function_path,
-        "stable-order entries must intern to distinct function paths in one fork domain"
+    let factory_consumer = context_for_source_file(consumer, catalog.clone(), &paths)
+        .with_file_visibility(Arc::new(FileVisibility::default()));
+    assert_eq!(
+        factory_consumer
+            .lookup_receiver_method(&receiver, public_name)
+            .map(|method| method.function_path),
+        Some(public_path)
     );
     assert!(
-        path_fork.contains(first_entry.function_path)
-            && path_fork.contains(second_entry.function_path)
-            && path_fork.contains(context_source),
-        "all catalog and context paths must belong to the caller-owned fork"
+        factory_consumer
+            .lookup_visible_receiver_method_by_name(public_name)
+            .is_none()
     );
 
-    let mut catalog = ReceiverMethodCatalog::default();
-    catalog
-        .by_method_name
-        .insert(method_name, vec![first_entry.to_owned(), second_entry]);
-
-    let context = context_for_source_file(context_source, catalog, &path_fork);
-    let resolved = context
-        .lookup_visible_receiver_method_by_name(method_name)
-        .expect("catalog fallback receiver method should be visible");
+    let mut visibility = FileVisibility::default();
+    visibility.visible_source_names.insert(
+        strings.intern("Renamed"),
+        SourceDeclarationTarget::Local(nominal_path),
+    );
+    let type_consumer = context_for_source_file(consumer, catalog, &paths)
+        .with_file_visibility(Arc::new(visibility));
     assert_eq!(
-        resolved.function_path, first_entry.function_path,
-        "catalog fallback lookup should resolve using stable catalog order"
+        type_consumer
+            .lookup_visible_receiver_method_by_name(public_name)
+            .map(|method| method.function_path),
+        Some(public_path)
+    );
+    assert!(
+        type_consumer
+            .lookup_receiver_method(&receiver, private_name)
+            .is_none()
+    );
+    assert!(
+        type_consumer
+            .lookup_visible_receiver_method_by_name(private_name)
+            .is_none()
     );
 }
 
 #[test]
-fn visible_receiver_methods_compare_declaration_origins_not_alias_paths() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
-    let method_name = string_table.intern("reset");
-    let source_file = interned_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-    let receiver = ReceiverKey::BuiltinScalar(BuiltinScalarReceiver::Char);
-    let first_path = interned_path(
-        &["src", "first", "reset"],
-        &mut string_table,
-        &mut path_fork,
-    );
-    let second_path = interned_path(
-        &["src", "second", "reset"],
-        &mut string_table,
-        &mut path_fork,
-    );
-
-    let mut catalog = ReceiverMethodCatalog::default();
-    for function_path in [first_path, second_path] {
-        catalog.by_function_path.insert(
-            function_path,
-            empty_receiver_entry(function_path, source_file, receiver.to_owned()),
-        );
-    }
-
-    let module_origin = StableModuleOriginIdentity::from_portable_path(
+fn projected_receiver_methods_need_a_bound_alias_for_bare_diagnostics_and_never_expose_dispatch_paths()
+ {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
+    let mut path = |text| paths.try_intern_portable_path(text, &mut strings).unwrap();
+    let consumer = path("@entry.moth");
+    let nominal = path("projected/Box");
+    let first_binding = path("shapes/Box");
+    let second_binding = path("reexport/Box");
+    let first_method = path("shapes/Box/size");
+    let second_method = path("reexport/Box/size");
+    let private_nominal = path("generated/Private");
+    let private_method = path("generated/internal");
+    let name = strings.intern("size");
+    let private_name = strings.intern("internal");
+    let nominal_name = strings.intern("Box");
+    let private_nominal_name = strings.intern("Private");
+    let namespace_name = strings.intern("reexport");
+    let receiver = ReceiverKey::Custom(nominal);
+    let module = StableModuleOriginIdentity::from_portable_path(
         StablePackageIdentity::project_local("shapes"),
         "shapes/@mod.moth".to_owned(),
         ModuleRootRole::Normal,
     );
-    let receiver_origin = OriginTypeId::new(
-        module_origin.clone(),
-        "Shape".to_owned(),
-        OriginTypeCategory::Custom,
-    );
-    let first_origin = OriginFunctionId::new_receiver(
-        module_origin.clone(),
-        "reset".to_owned(),
-        receiver_origin.clone(),
-    );
-    let second_module_origin = StableModuleOriginIdentity::from_portable_path(
-        StablePackageIdentity::project_local("other_shapes"),
-        "other_shapes/@mod.moth".to_owned(),
-        ModuleRootRole::Normal,
-    );
-    let second_origin =
-        OriginFunctionId::new_receiver(second_module_origin, "reset".to_owned(), receiver_origin);
-    let aliased = |origin, local_path| ReceiverMethodVisibility {
-        target: SourceFunctionTarget::Imported { origin, local_path },
-        span: None,
-    };
+    let nominal_origin =
+        OriginTypeId::new(module.clone(), "Box".to_owned(), OriginTypeCategory::Custom);
+    let method_origin =
+        OriginFunctionId::new_receiver(module, "size".to_owned(), nominal_origin.clone());
+    let mut catalog = ReceiverMethodCatalog::default();
+    for (function_path, binding) in [
+        (first_method, first_binding),
+        (second_method, second_binding),
+    ] {
+        let mut entry = empty_receiver_entry(function_path, binding, receiver.clone());
+        entry.imported_origin = Some(method_origin.clone());
+        catalog.insert_unique(name, entry);
+    }
+    let private_receiver = ReceiverKey::Custom(private_nominal);
+    let mut entry = empty_receiver_entry(private_method, consumer, private_receiver.clone());
+    entry.value_carried = false;
+    catalog.insert_unique(private_name, entry);
 
-    let mut same_origin_visibility = FxHashMap::default();
-    same_origin_visibility.insert(
-        method_name,
-        vec![
-            aliased(first_origin.clone(), first_path),
-            aliased(first_origin.clone(), second_path),
-        ],
-    );
-    super::environment::validate_visible_receiver_methods(&same_origin_visibility, &catalog)
-        .expect("one method imported through two aliases is not a collision");
-
-    let mut distinct_origin_visibility = FxHashMap::default();
-    distinct_origin_visibility.insert(
-        method_name,
-        vec![
-            aliased(first_origin.clone(), first_path),
-            aliased(second_origin, second_path),
-        ],
-    );
-    let error = super::environment::validate_visible_receiver_methods(
-        &distinct_origin_visibility,
-        &catalog,
-    )
-    .expect_err("different methods visible for one receiver and name must still be rejected");
-    let ExpressionParseError::Diagnostic(diagnostic) = error else {
-        panic!("expected a source diagnostic, got {error:?}");
-    };
-    let diagnostics = compact_bag_for_test(DiagnosticBag::from(diagnostic), None);
-    let diagnostic = diagnostics
-        .first()
-        .expect("the duplicate visible method guard emits one diagnostic");
-    let facts = diagnostic
-        .family_view::<InvalidReceiverDeclarationView>()
-        .expect("the duplicate visible method guard should retain typed declaration facts");
+    let context = context_for_source_file(consumer, catalog, &paths);
+    let factory_only = context
+        .clone()
+        .with_file_visibility(Arc::new(FileVisibility::default()));
     assert_eq!(
-        facts.code,
-        InvalidReceiverDeclarationCode::DuplicateVisibleMethod,
-        "genuinely different receiver methods must keep their diagnostic"
+        factory_only
+            .lookup_receiver_method(&receiver, name)
+            .and_then(|method| method.imported_origin.as_ref()),
+        Some(&method_origin)
+    );
+    assert!(
+        factory_only
+            .lookup_visible_receiver_method_by_name(name)
+            .is_none()
+    );
+
+    let mut namespace = NamespaceRecord::empty(NamespaceRecordSource::SourceFile(second_binding));
+    namespace.type_members.insert(
+        nominal_name,
+        NamespaceTypeMember::SourceDeclaration(SourceDeclarationTarget::Imported {
+            origin: OriginDeclarationId::Type(nominal_origin),
+            local_path: second_binding,
+        }),
+    );
+    let mut visibility = FileVisibility::default();
+    visibility
+        .visible_namespace_records
+        .insert(namespace_name, namespace);
+    visibility.visible_source_names.insert(
+        private_nominal_name,
+        SourceDeclarationTarget::Local(private_nominal),
+    );
+    let with_namespace = context.with_file_visibility(Arc::new(visibility));
+    assert_eq!(
+        with_namespace
+            .lookup_visible_receiver_method_by_name(name)
+            .map(|method| method.function_path),
+        Some(second_method),
+        "diagnostics use the alias this file actually bound"
+    );
+    assert!(
+        with_namespace
+            .lookup_receiver_method(&private_receiver, private_name)
+            .is_none()
+    );
+    assert!(
+        with_namespace
+            .lookup_visible_receiver_method_by_name(private_name)
+            .is_none()
     );
 }
 

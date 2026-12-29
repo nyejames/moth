@@ -563,7 +563,7 @@ fn invalid_trait_conformance_message(
     let requirement = string_table.resolve(names.requirement_name);
     match shape {
         Shape::MissingMethod => format!(
-            "'{target}' cannot conform{trait_text} because same-file runtime receiver method '{}' is missing.",
+            "'{target}' cannot conform{trait_text} because runtime receiver method '{}' is missing.",
             requirement
         ),
         Shape::MethodInsteadOfField { receiver_type } => format!(

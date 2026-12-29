@@ -118,6 +118,7 @@ pub(crate) fn collect_capacity_references_in_parsed_ref(
                 references.push(InitializerReference {
                     name: *name,
                     dot_member: None,
+                    dot_member_called: false,
                     span: *span,
                     followed_by_call: false,
                     followed_by_choice_namespace: false,

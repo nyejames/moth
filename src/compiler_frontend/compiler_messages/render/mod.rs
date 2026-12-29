@@ -1281,6 +1281,11 @@ pub(crate) fn incompatible_choice_comparison_message(
                 "Cannot compare choice '{lhs_name}' with '{rhs_name}'. Choices can only be compared with values of the same choice type."
             )
         }
+        IncompatibleChoiceComparisonCode::PrivateStorageEqualityNotSupported => {
+            format!(
+                "Cannot compare '{lhs_name}' values because a private field does not support equality."
+            )
+        }
         IncompatibleChoiceComparisonCode::PayloadEqualityNotSupported => {
             let field_name = string_table
                 .resolve(field_name.expect("payload-equality code stores its field name"));

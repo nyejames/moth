@@ -67,9 +67,18 @@ listed = sync_navigation(sidebar_id)!
       no `numeric_profile`), plain `cast`, exact-boundary type checking,
       module constants with value-producing `if` and `#` locals, whole-value
       constant Custom Types, field-only and variant-bearing Custom Types
-      (same-file receiver methods travel with values across boundaries,
-      external packages do not expose receiver methods, dot access selects
-      common fields only), anonymous Custom Type literals,
+      (receiver methods can attach across reachable helpers in the same
+      module; root-local types keep methods in that root; facade `$export`
+      lists select which methods travel with values across module boundaries;
+      dot access selects common fields only). A single leading underscore
+      marks a module-private field. Only its module can select it, capture
+      it with a local alias or construct a value that includes it, even
+      when the field has a default. Whole-value copy and equality include
+      private storage. Private fields can store unexported types without
+      making their names available to callers. Public fields and signatures
+      still reject those types. Calling an unexported method and misspelling
+      a method name produce different diagnostics. Other supported forms include
+      anonymous Custom Type literals,
       unified text (`String` aliases `["[Char]"]`, escape decoding limited to
       `\\`, `\"`, `\n`, `\r` and `\t`, `+` never concatenates text), bracket
       construction with one-level `..` spreads, fixed and growable collections
@@ -83,7 +92,10 @@ listed = sync_navigation(sidebar_id)!
       fully applied type against the trait's common fields and methods. A
       type needs no claim. Generic calls can forward a stronger limit to a
       weaker one, even across packages. Named arguments use the requirement's
-      names. Field access follows ordinary borrowing rules. Public builtin
+      names. A field requirement must name a public field. Private methods
+      can supply evidence in their defining module, including for a call
+      to an imported generic. That call doesn't make them available to
+      other callers. Field access follows ordinary borrowing rules. Public builtin
       methods such as `scores.length()` can meet a limit. An active use must
       prove every required method guarantee, even for an uncalled method.
       Exact conversion methods enable explicit casts. A source cannot supply
@@ -266,7 +278,7 @@ listed = sync_navigation(sidebar_id)!
             [: Generic functions and Custom Types]
             [:[status_partial]]
             [: Frontend / HIR / HTML-JS]
-            [$md: HTML-JS runs reusable functions, aligned methods and generic Custom Types. `context_wait_calls_runtime` checks nested calls with an immediate receiver or an independent sibling in either order. `generic_receiver_provenance_runtime` checks that derived receivers keep their selected trait's argument slots and evaluation order through local, imported and re-exported methods. `generic_bound_callback_guarantee_rejected` checks that the selected trait's callback guarantees still apply. Direct construction still requires an applied receiver. HTML-Wasm rejects generated calls, separate from its support for registered scalar projections. See @../generics/ (Generics).]
+            [$md: HTML-JS runs reusable functions, aligned methods and generic Custom Types. `receiver_facade_private_counter_runtime` checks that a caller importing only a factory can read and reset private state through public methods. `context_wait_calls_runtime` checks nested calls with an immediate receiver or an independent sibling in either order. `generic_receiver_provenance_runtime` checks that derived receivers keep their selected trait's argument slots and evaluation order through local, imported and re-exported methods. `generic_bound_callback_guarantee_rejected` checks that the selected trait's callback guarantees still apply. Direct construction still requires an applied receiver. HTML-Wasm can display results folded at compile time but rejects live Custom Type operations and generated calls. See @../generics/ (Generics).]
         ]
 
         [matrix_data:

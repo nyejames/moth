@@ -33,3 +33,6 @@ make_gauge {
 :
     return Gauge(Snapshot(observed), station)
 }
+
+$export
+Gauge.read

@@ -421,6 +421,8 @@ unit_code! {
         CamelCase = 1,
         LowercaseWithUnderscores = 2,
         UppercaseWithUnderscores = 3,
+        LeadingUnderscoreReservedForFields = 4,
+        FieldSnakeCase = 5,
     }
 }
 

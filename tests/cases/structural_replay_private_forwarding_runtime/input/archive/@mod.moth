@@ -13,3 +13,6 @@ stamp {
 :
     return [:[prefix]archive:[this.title][suffix]]
 }
+
+$export
+Revision.stamp

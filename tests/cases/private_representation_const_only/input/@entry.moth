@@ -1,0 +1,13 @@
+@depot manifest, reserved
+@depot/archive previous_manifest
+
+available #= if manifest is previous_manifest then manifest.available else 0
+
+manifest_units {
+    include_reserved Bool -> I32
+:
+    return if include_reserved then reserved else available
+}
+
+$runtime
+[:manifest=[manifest_units(false)]/[manifest_units(true)]]

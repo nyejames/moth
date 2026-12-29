@@ -109,6 +109,7 @@ pub(crate) fn runtime_expr(
         &mut string_table,
         type_environment,
         &path_fork,
+        &|field| !type_environment.is_private_field(field),
         false,
     )
     .unwrap_or_else(|_| panic!("runtime fixture operators should resolve"));
@@ -411,6 +412,7 @@ pub(crate) fn build_ast_with_choices(
         constraint_boundaries: vec![],
         fast_operation_witnesses: vec![],
         function_failure_facts,
+        exported_callable_paths: Default::default(),
         constraint_pruned_regions: vec![],
         const_top_level_fragments: vec![],
         warnings: vec![],

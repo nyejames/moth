@@ -506,7 +506,7 @@ pub(crate) fn resolve_construction_output(
     token_stream: &AstCursor<'_>,
     string_table: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<Option<ConstructionOutput>, InfrastructureFailure> {
+) -> Result<Option<ConstructionOutput>, ExpressionParseError> {
     if let Some(output) = collection_receiver_output(evidence.expected, environment) {
         return Ok(Some(output));
     }
@@ -537,7 +537,7 @@ pub(crate) fn construction_establishes_text(
     token_stream: &AstCursor<'_>,
     string_table: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<bool, ExpressionParseError> {
     let style_directives = &lookup.context.style_directives;
     let source = token_stream.source_tokens();
     let Some(opening) = token_stream.current() else {
@@ -630,7 +630,7 @@ pub(crate) fn control_shares_receiver(
     control: crate::compiler_frontend::utilities::token_scan::BracketControlBody,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<bool, ExpressionParseError> {
     Ok(scan_head_items(
         cursor,
         opening + 1,
@@ -666,7 +666,7 @@ pub(crate) fn resolve_wrapper_application(
     opening: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<Option<PendingWrapper>, InfrastructureFailure> {
+) -> Result<Option<PendingWrapper>, ExpressionParseError> {
     let (None, Some(argument_start)) = (head.body_colon, head.argument_start) else {
         return Ok(None);
     };
@@ -708,7 +708,7 @@ pub(crate) fn head_opens_own_receiver(
     body_colon: usize,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<bool, InfrastructureFailure> {
+) -> Result<bool, ExpressionParseError> {
     Ok(scan_head_items(
         cursor,
         opening + 1,
@@ -748,7 +748,7 @@ fn scan_head_items(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
     scan: HeadScan,
-) -> Result<HeadScanResult, InfrastructureFailure> {
+) -> Result<HeadScanResult, ExpressionParseError> {
     let mut depth = NestingDepth::default();
     let mut item_start = true;
     let mut result = HeadScanResult::default();
@@ -822,7 +822,7 @@ fn scan_grouped_or_reference(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
     scan: HeadScan,
-) -> Result<HeadScanResult, InfrastructureFailure> {
+) -> Result<HeadScanResult, ExpressionParseError> {
     let Some((operand, end)) = complete_head_operand(cursor, position) else {
         return Ok(HeadScanResult::default());
     };
@@ -854,7 +854,7 @@ fn scan_inline_template(
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
     scan: HeadScan,
-) -> Result<HeadScanResult, InfrastructureFailure> {
+) -> Result<HeadScanResult, ExpressionParseError> {
     let closed = HeadScanResult::default();
     let mut head = classify_ast_bracket_at(cursor, opening);
     let Some(close) = head.closing_position else {
@@ -1000,7 +1000,7 @@ pub(crate) fn complete_structural_insert(
     body_end: Option<usize>,
     strings: &mut StringTable,
     lookup: TemplateHeadLookup<'_>,
-) -> Result<Option<StructuralInsertOperand>, InfrastructureFailure> {
+) -> Result<Option<StructuralInsertOperand>, ExpressionParseError> {
     use crate::compiler_frontend::ast::field_access::StoredTemplateUse;
 
     let tag_at = |index| cursor.token_ref_at(index).map(|token| token.tag());

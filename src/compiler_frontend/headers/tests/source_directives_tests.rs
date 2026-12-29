@@ -6,16 +6,17 @@
 //!       authored spans and the recorded attachment fact on one focused owner.
 
 use super::*;
-use crate::compiler_frontend::compiler_messages::PathKind;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api::{
     CaseConflictingPublicExportRouteView, InvalidReceiverDeclarationCode,
-    InvalidReceiverDeclarationView,
+    InvalidReceiverDeclarationView, InvalidTraitKeywordUsageView,
 };
 use crate::compiler_frontend::compiler_messages::diagnostics::families::templates::{
     InvalidTemplateDirectiveCode, InvalidTemplateDirectiveView,
 };
+use crate::compiler_frontend::compiler_messages::{InvalidTraitKeywordUsageReason, PathKind};
 use crate::compiler_frontend::declaration_syntax::declaration_shell::DeclarationSyntax;
 use crate::compiler_frontend::execution_constraints::ExecutionConstraint;
+use crate::compiler_frontend::headers::parse_file_headers::parse_file_headers_with_table;
 use crate::compiler_frontend::module_metadata::DocumentationTarget;
 use crate::compiler_frontend::tests::parse_support::URL_FILE;
 use crate::compiler_frontend::tests::parse_support::{
@@ -417,6 +418,286 @@ fn export_modifier_marks_a_direct_selection_dependency_public() {
         string_table.resolve(selections[1].local_name()),
         "render_button"
     );
+}
+
+#[test]
+fn facade_method_selections_keep_names_and_exact_spans_through_aggregation() {
+    let source = "$export\r\n-- Publish the operations\r\nMeter.measure, Dial.read,\r\n\
+                  -- Continue the list\r\n    Meter.reset\r\n\
+                  $export\r\nvisible #= 1\r\n";
+    let mut strings = StringTable::new();
+    let mut path_fork = PathInternerFork::empty();
+    let mut spans = ExtendedSpanBuilder::new();
+    let provisional_id = SourceId::from_index(0);
+    let provisional_path = path_fork
+        .try_intern_portable_path("src/@package.moth", &mut strings)
+        .expect("logical path should intern");
+    let options = HeaderParseOptions {
+        selected_file: Some((
+            provisional_id,
+            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Support),
+        )),
+        ..Default::default()
+    };
+    let tokens = tokenize(
+        source,
+        provisional_path,
+        TokenizerEntryMode::SourceFile,
+        &StyleDirectiveRegistry::built_ins(),
+        &mut strings,
+        &mut path_fork,
+        provisional_id,
+        &mut spans,
+    )
+    .expect("the support facade should tokenize");
+    let (owner, path_syntax) = canonical_handoff(tokens);
+    let mut output = parse_file_headers_with_table(
+        owner,
+        provisional_path,
+        path_syntax,
+        &options,
+        &mut strings,
+        &mut path_fork,
+        0,
+        0,
+        &mut spans,
+    )
+    .expect("the support facade should retain selections before file identity is finalized");
+
+    assert!(output.authored_dependencies().next().is_none());
+    assert!(output.structural_file_references.references().is_empty());
+    assert!(
+        output
+            .headers
+            .iter()
+            .all(|header| header.local_ordering_hints.is_empty())
+    );
+
+    let mut merged_strings = StringTable::new();
+    merged_strings.intern("earlier_symbol");
+    let remap = merged_strings.merge_from(&strings);
+    let mut merged_paths = PathInternerFork::empty();
+    let path_remap = merged_paths
+        .merge_delta_from(&path_fork, &remap)
+        .expect("prepared paths should remap");
+    output.remap_string_ids(&remap).expect("names should remap");
+    output
+        .remap_path_ids(&path_remap)
+        .expect("paths should remap");
+
+    let final_id = SourceId::from_index(1);
+    let final_path = merged_paths
+        .try_intern_portable_path("lib/@package.moth", &mut merged_strings)
+        .expect("logical path should intern");
+    output
+        .rebind_source_identity(final_id, final_path, &mut merged_paths)
+        .expect("selection spans should rebind with the facade");
+    output
+        .freeze_path_syntax(&merged_strings, &mut merged_paths)
+        .expect("final facade spans should use the final source identity");
+
+    let headers = prepare_and_bind_headers_result(
+        vec![output],
+        std::slice::from_mut(&mut spans),
+        &ExternalPackageRegistry::new(),
+        ExternalImportSourceResolutions::default(),
+        None,
+        &mut merged_strings,
+        &mut merged_paths,
+    )
+    .expect("binding should not treat selections as dependencies or declarations");
+    let symbols = headers.module_symbols;
+    let selections = &symbols.receiver_method_selections_by_source[&final_path];
+    let expected = [
+        ("Meter", 0, "measure"),
+        ("Dial", 0, "read"),
+        ("Meter", 1, "reset"),
+    ];
+    assert_eq!(selections.len(), expected.len());
+    for (selection, (receiver, occurrence, method)) in selections.iter().zip(expected) {
+        assert_eq!(merged_strings.resolve(selection.receiver), receiver);
+        assert_eq!(merged_strings.resolve(selection.method), method);
+        assert_eq!(
+            selection.receiver_span,
+            SourceSpan::new(
+                final_id,
+                source_span_for(source, receiver, occurrence).local(),
+            )
+        );
+        assert_eq!(
+            selection.method_span,
+            SourceSpan::new(final_id, source_span_for(source, method, 0).local())
+        );
+    }
+
+    let [ordinary_header] = headers.headers.as_slice() else {
+        panic!("only the ordinary public declaration should create a header");
+    };
+    let name = merged_paths
+        .component(ordinary_header.declaration_path)
+        .expect("the declaration should have a name");
+    assert_eq!(merged_strings.resolve(name), "visible");
+    assert_eq!(
+        ordinary_header.export_mode,
+        HeaderExportMode::Public { route: None }
+    );
+}
+
+#[test]
+fn facade_method_selections_reject_non_pair_list_syntax() {
+    for (source, unexpected, code) in [
+        ("$export\nMeter.read as get\n", "as", "MOTH-SYNTAX-0001"),
+        ("$export\nMeter. *\n", "*", "MOTH-SYNTAX-0002"),
+        ("$export\nMeter.read,\n", ",", "MOTH-SYNTAX-0003"),
+        (
+            "$export\nMeter.read Dial.read\n",
+            "Dial",
+            "MOTH-SYNTAX-0001",
+        ),
+        (
+            "$export\nMeter.read, Dial as Alias\n",
+            "as",
+            "MOTH-SYNTAX-0001",
+        ),
+        (
+            "$export\nMeter.read,\n@provider Dial\n",
+            "@provider",
+            "MOTH-SYNTAX-0002",
+        ),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
+            "method selections require comma-separated receiver and method pairs",
+        );
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("expected list syntax error");
+        assert_eq!(diagnostic.descriptor().code, code, "{source}");
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, unexpected, 0)),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn facade_method_selections_require_an_attached_bare_export() {
+    for (source, offending, reason) in [
+        (
+            "$export\nMeter.read()\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export\nMeter.value = 1\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export @route\nMeter.read\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export @route\nThis.read\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export $fast_math\nMeter.read\n",
+            "$fast_math",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export $fast_math\nThis.read\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export\nThis\n",
+            "$export",
+            InvalidTemplateDirectiveCode::WrongTarget,
+        ),
+        (
+            "$export\n\nMeter.read\n",
+            "$export",
+            InvalidTemplateDirectiveCode::DanglingModifier,
+        ),
+        (
+            "$export Meter.read\n",
+            "Meter",
+            InvalidTemplateDirectiveCode::InvalidExportRouteOperand,
+        ),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
+            "method selections require bare `$export` on the preceding line",
+        );
+        let diagnostic = assert_directive_reason(&errors, reason);
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, offending, 0)),
+            "{source}"
+        );
+    }
+
+    let source = "$export\nMeter.read\nDial.read\n";
+    let errors = expect_header_error(
+        parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
+        "a newline without a comma ends the export; the next dotted name is unannotated",
+    );
+    let diagnostic = errors
+        .diagnostics
+        .first()
+        .expect("expected facade runtime error");
+    assert!(diagnostic_has_family::<
+        names_declarations::InvalidTopLevelRuntimeStatementView,
+    >(&diagnostic,));
+    assert_eq!(
+        diagnostic_primary_span(diagnostic),
+        Some(source_span_for(source, "Dial", 0))
+    );
+}
+
+#[test]
+fn facade_method_selections_do_not_accept_reserved_trait_keywords() {
+    use InvalidTraitKeywordUsageReason::{MustOutsideTraitSyntax, ThisOutsideTraitSyntax};
+
+    for (source, keyword, reason) in [
+        ("$export\nThis.read\n", "This", ThisOutsideTraitSyntax),
+        (
+            "$export\nMeter.read,\n    This.read\n",
+            "This",
+            ThisOutsideTraitSyntax,
+        ),
+        ("$export\nMeter.This\n", "This", ThisOutsideTraitSyntax),
+        ("$export\nmust.read\n", "must", MustOutsideTraitSyntax),
+    ] {
+        let errors = expect_header_error(
+            parse_single_file_headers_with_entry(source, "src/@mod.moth", "src/@entry.moth"),
+            "reserved trait keywords cannot name a selection",
+        );
+        let diagnostic = errors
+            .diagnostics
+            .first()
+            .expect("expected reserved keyword error");
+        assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0076", "{source}");
+        assert_eq!(
+            diagnostic
+                .family_view::<InvalidTraitKeywordUsageView>()
+                .expect("the diagnostic should retain the keyword reason")
+                .reason,
+            reason,
+            "{source}"
+        );
+        assert_eq!(
+            diagnostic_primary_span(diagnostic),
+            Some(source_span_for(source, keyword, 0)),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -924,14 +1205,16 @@ fn export_modifier_rejects_a_receiver_method() {
 }
 
 #[test]
-fn export_modifier_is_rejected_in_helper_and_config_files() {
-    for (file_path, entry_path) in [
-        ("src/impl.moth", "src/@entry.moth"),
-        ("src/@config.moth", "src/@entry.moth"),
+fn export_modifier_is_rejected_in_helper_config_and_entry_files() {
+    for (file_path, source) in [
+        ("src/impl.moth", "$export\nvalue #= 1\n"),
+        ("src/impl.moth", "$export\nMeter.read\n"),
+        ("src/@config.moth", "$export\nvalue #= 1\n"),
+        ("src/@config.moth", "$export\nMeter.read\n"),
+        ("src/@entry.moth", "$export\nMeter.read\n"),
     ] {
-        let source = "$export\nvalue #= 1\n";
         let errors = expect_header_error(
-            parse_single_file_headers_with_entry(source, file_path, entry_path),
+            parse_single_file_headers_with_entry(source, file_path, "src/@entry.moth"),
             "only an API facade root may author `$export`",
         );
         assert_directive_reason(
@@ -943,7 +1226,7 @@ fn export_modifier_is_rejected_in_helper_and_config_files() {
 
 #[test]
 fn export_modifier_is_allowed_in_a_reached_facade() {
-    let source = "$export\nvalue #= 1\n";
+    let source = "$export\nMeter.read\n$export\nvalue #= 1\n";
     let headers = expect_header_success(
         parse_single_file_headers_with_reached_role(
             source,
@@ -953,9 +1236,22 @@ fn export_modifier_is_allowed_in_a_reached_facade() {
         "a reached facade keeps its export surface",
     );
 
-    assert!(headers.headers.iter().any(|header| {
-        matches!(header.kind, HeaderKind::Constant { .. }) && header.export_mode.is_public()
-    }));
+    let public_header = headers
+        .headers
+        .iter()
+        .find(|header| {
+            matches!(header.kind, HeaderKind::Constant { .. }) && header.export_mode.is_public()
+        })
+        .expect("the reached facade should keep its declaration export");
+    let facade = headers
+        .module_symbols
+        .source_path_for_header(public_header)
+        .expect("the declaration should belong to the reached facade");
+    let selections = &headers.module_symbols.receiver_method_selections_by_source[&facade];
+    let [selection] = selections.as_slice() else {
+        panic!("the reached facade should also retain its method selection");
+    };
+    assert_eq!(selection.method_span, source_span_for(source, "read", 0));
 }
 
 #[test]

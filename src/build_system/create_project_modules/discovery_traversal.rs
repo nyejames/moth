@@ -192,6 +192,7 @@ pub(crate) struct ReachableTraversalOutcome {
     pub(super) resolved_file_references: Vec<SingleFileResolvedReference>,
     pub(super) source_package_dependencies: Vec<ResolvedSourcePackageDependency>,
     pub(super) root_insert_keys: Vec<StringId>,
+    pub(super) reached_module_directories: BTreeSet<PathBuf>,
 }
 
 #[allow(
@@ -262,11 +263,26 @@ fn traverse_reachable_source_files(
         path_fork,
         string_table,
     );
+    let mut reached_module_directories = BTreeSet::new();
     let failure = match outcome {
         Ok(DiscoveryWalkOutcome::Complete) => {
             file_reference_resolver
                 .validate_entry(&canonical_entry_path, string_table)
                 .map_err(SourceDiscoveryError::Premerge)?;
+            // An ordinary selection has no root index. Reuse the module cuts already probed
+            // for its reached helpers, without importing the marker files themselves.
+            if project_path_resolver.module_roots().next().is_none() {
+                for source in &inventory.reachable {
+                    if source.kind == SourceFileKind::Moth
+                        && let Some(directory) = file_reference_resolver
+                            .boundaries
+                            .probed_module_directory(&source.path, root_directory)
+                        && !reached_module_directories.contains(directory)
+                    {
+                        reached_module_directories.insert(directory.to_path_buf());
+                    }
+                }
+            }
             None
         }
         Ok(DiscoveryWalkOutcome::PreparationFailed) => None,
@@ -303,6 +319,7 @@ fn traverse_reachable_source_files(
         resolved_file_references,
         source_package_dependencies,
         root_insert_keys,
+        reached_module_directories,
     })
 }
 
@@ -696,25 +713,6 @@ fn process_reachable_authored_dependency(
                             }
                             Err(error) => return Err(error),
                         };
-                        // Indexed namespaces reject importable local claims on `@core` and
-                        // `@builder`, so synthetic resolution cannot fall back to a local file
-                        // below either root. The claim names the resolved source because that
-                        // file is what would otherwise become importable.
-                        if matches!(provider.target, DependencyTargetKind::Source)
-                            && let Some(root) = reserved_dependency_claim_root(
-                                provider.path,
-                                path_fork,
-                                string_table,
-                            )
-                        {
-                            return Err(SourceDiscoveryError::Diagnostic(
-                                reserved_package_namespace_root_claim_diagnostic(
-                                    &root,
-                                    &resolved.path,
-                                    string_table,
-                                ),
-                            ));
-                        }
                         if !reachable_queue.reachable.contains(&resolved) {
                             context.imports.helpers.push((
                                 resolved.path.clone(),
@@ -776,8 +774,8 @@ fn reserved_dependency_claim_root(
 }
 
 /// Resolve an ordinary synthetic source dependency through its retained module roots and
-/// the filesystem. Registered package dependencies take a separate resolution path. For
-/// local source targets, the caller checks reserved package claims before queueing the result.
+/// the filesystem. A local claim under a reserved root is a provisional diagnostic,
+/// never a queue candidate: a pending provider may still register that package.
 fn resolve_via_filesystem(
     provider: &RetainedDependencyPath,
     boundaries: &mut SyntheticBoundaries,
@@ -786,6 +784,12 @@ fn resolve_via_filesystem(
     project_path_resolver: &ProjectPathResolver,
     string_table: &mut StringTable,
 ) -> Result<ReachableSourceFile, SourceDiscoveryError> {
+    let reserved_claim = match provider.target {
+        DependencyTargetKind::Source => {
+            reserved_dependency_claim_root(provider.path, path_fork, string_table)
+        }
+        _ => None,
+    };
     let relative = is_relative_dependency_path(provider.path, path_fork, string_table);
     let root = project_path_resolver.entry_root();
     let resolved = if relative {
@@ -813,6 +817,7 @@ fn resolve_via_filesystem(
     } else {
         match resolve_module_root_bare_dependency(
             provider.path,
+            reserved_claim.is_some(),
             boundaries,
             path_fork,
             canonical_file,
@@ -836,6 +841,11 @@ fn resolve_via_filesystem(
             imports::cross_module_import_not_exported(provider.path, Some(provider.span)).into(),
         );
     }
+    if let Some(root) = reserved_claim {
+        return Err(SourceDiscoveryError::Diagnostic(
+            reserved_package_namespace_root_claim_diagnostic(&root, &resolved, string_table),
+        ));
+    }
     Ok(resolved_source_file(&resolved, SourceFileKind::Moth))
 }
 
@@ -850,6 +860,7 @@ fn resolve_via_filesystem(
 ///      anchor (normal, then support, then entry) carries no import authority.
 fn resolve_module_root_bare_dependency(
     provider: PathId,
+    reserved_claim: bool,
     boundaries: &mut SyntheticBoundaries,
     path_fork: &mut PathInternerFork,
     canonical_file: &Path,
@@ -869,21 +880,25 @@ fn resolve_module_root_bare_dependency(
         .as_deref()
         .unwrap_or(project_path_resolver.entry_root());
     let root_candidate = join_and_normalize_path(module_root, provider, &*path_fork, string_table);
-    if let Some(root_file) = project_path_resolver
-        .module_root_file_for_directory_surface(&root_candidate, ModuleRootRole::Normal)
+    if let Some(child) = project_path_resolver
+        .prepared_module_roots()
+        .visible_child(module_root, &root_candidate)
     {
-        // The config spelling is importable only as a child module surface. The root of the
-        // candidate's parent chain must be the consumer; an intervening module owns access to
-        // its descendants in directory mode and must do so in the bounded synthetic lane too.
-        if dependency_path_references_config_file(provider, path_fork, string_table)
-            && project_path_resolver
-                .module_root_for_file(&root_candidate)
-                .as_deref()
-                != Some(module_root)
+        if child != root_candidate
+            && dependency_path_references_config_file(provider, path_fork, string_table)
         {
             return Err(imports::direct_special_file_import(provider, None).into());
         }
-        return Ok(Some(root_file));
+        if let Some(surface) = project_path_resolver
+            .module_root_file_for_directory_surface(child, ModuleRootRole::Normal)
+        {
+            return Ok(Some(surface));
+        }
+        // An entry-only child cannot supply a dependency. For a reserved
+        // namespace claim, still resolve the offending file for the diagnostic.
+        if !reserved_claim {
+            return Err(imports::missing_import_target(provider, None).into());
+        }
     }
 
     // A normal facade below a raw directory has its own semantic identity. Only an

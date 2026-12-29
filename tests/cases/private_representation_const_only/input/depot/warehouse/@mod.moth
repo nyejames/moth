@@ -1,0 +1,10 @@
+State = (units I32)
+
+$export
+manifest #= (
+    available = 8,
+    _review = (record = State(13)),
+)
+
+$export
+reserved #= manifest._review.record.units

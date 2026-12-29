@@ -44,9 +44,30 @@ pub(crate) use retained_postfix::{
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::ast_nodes::AstNode;
 use crate::compiler_frontend::ast::expressions::expression_rpn::ExpressionRpnItem;
+use crate::compiler_frontend::compiler_messages::diagnostics::families::calls_data;
+use crate::compiler_frontend::compiler_messages::{DiagnosticDraft, InvalidFieldAccessReason};
+use crate::compiler_frontend::datatypes::environment::TypeEnvironment;
 use crate::compiler_frontend::datatypes::ids::TypeId;
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
+
+/// Keep the declaration label in the provider's domain across imports and re-exports.
+pub(super) fn private_field_error(
+    types: &TypeEnvironment,
+    field: PathId,
+    declaration: Option<SourceSpan>,
+    site: Option<SourceSpan>,
+    reason: InvalidFieldAccessReason,
+) -> DiagnosticDraft {
+    let diagnostic = calls_data::invalid_field_access(reason, None, None, Vec::new(), site);
+    if let Some((span, owner)) = types.imported_field_site(field) {
+        return diagnostic
+            .with_label(Some(*span), None)
+            .with_label_frozen_identity_handle(0, owner.clone());
+    }
+    diagnostic.with_label(declaration, None)
+}
 
 // --------------------------
 //  Types

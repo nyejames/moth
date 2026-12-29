@@ -16,3 +16,6 @@ bump {this Counter  -> I32:
 
 $export @nested/inner
 base #= 5
+
+$export
+Counter.bump

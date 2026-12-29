@@ -148,6 +148,10 @@ fn authored_bindings_reject_reserved_names_at_the_name() {
             "Thing = (: Ready = (field I32))\nrun {:\n    value = Thing::Ready(field = 1)\n    if value {\n        case Ready |field as _into|: io.line(\"ready\")\n    }\n}\n",
             "_into",
         ),
+        (
+            "take {action {value I32}: action(1)}\ntake({_into:})\n",
+            "_into",
+        ),
     ] {
         let failure = parse_single_file_ast_diagnostic(source);
         let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0039", None);
@@ -223,7 +227,7 @@ fn local_limit_declarations_report_placement_before_value_naming() {
 }
 
 #[test]
-fn authored_value_bindings_reject_wrong_case_at_the_name() {
+fn authored_value_bindings_reject_invalid_names_at_the_name() {
     for (source, name) in [
         ("Item = I32\n", "Item"),
         ("Item = none\n", "Item"),
@@ -239,6 +243,15 @@ fn authored_value_bindings_reject_wrong_case_at_the_name() {
         (
             "run {:\n    values = [1]\n    text String = [loop values |BadItem|:[BadItem]]\n}\n",
             "BadItem",
+        ),
+        ("run {:\n    loop 0 to 2 |_item| {}\n}\n", "_item"),
+        (
+            "take {action {value I32}: action(1)}\ntake({_value:})\n",
+            "_value",
+        ),
+        (
+            "take {action {value I32}: action(1)}\ntake({BadValue:})\n",
+            "BadValue",
         ),
         ("run {:\n    value #= (BadField = 1)\n}\n", "BadField"),
         (

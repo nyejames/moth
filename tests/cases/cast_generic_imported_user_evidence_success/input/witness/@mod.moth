@@ -28,3 +28,6 @@ to_string {this WitnessBox of T  -> String:
     item T = this.value
     return item.display()
 }
+
+$export
+WitnessLabel.display, WitnessBox.to_string

@@ -8,3 +8,6 @@ size {
 :
     return [:[this.name] [first] by [second]]
 }
+
+$export
+Frame.size

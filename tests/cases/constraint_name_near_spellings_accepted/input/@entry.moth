@@ -1,10 +1,10 @@
 NotFail = (value I32)
 
-_NOT_FAIL = {
+NOT_FAILS = {
     describe {This -> String},
 }
 
-Item = _NOT_FAIL
+Item = NOT_FAILS
 
 show {item Item -> String:
     return item.describe()

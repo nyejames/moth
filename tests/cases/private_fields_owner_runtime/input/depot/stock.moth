@@ -1,0 +1,65 @@
+Bin = (
+    label I32 = 2,
+    _quantity I32 = 4,
+    _available Bool = true,
+)
+
+Dispatch = (
+    lane I32 = 1,
+    _priority I32 = 7,
+:
+    Idle,
+    Loaded = (_units I32 = 5),
+)
+
+Permit = (:
+    Open,
+    Sealed = (_pin I32 = 3),
+)
+
+Wrapper = (settings = (limits = (width I32 = 6, _reserve I32 = 9)))
+
+Item = {}
+Ticket of Item = (number Item, _stamp I32 = 11)
+
+snapshot #= (limit = 3, _tally = 19)
+stock_sample #= Bin(_quantity = 37)
+snapshot_tally #= snapshot._tally
+review_layout #= (_card = [:<b>[from]</b>])
+review_heading #String = [review_layout._card:stock]
+
+make_bin {
+    label I32 = 2, available Bool = true -> Bin
+:
+    return Bin(label, _available = available)
+}
+
+make_dispatch {
+    -> Dispatch
+:
+    return Dispatch::Loaded(lane = 2, _units = 5)
+}
+
+make_idle {
+    -> Dispatch
+:
+    return Dispatch::Idle()
+}
+
+seal_permit {
+    -> Permit
+:
+    return Permit::Sealed()
+}
+
+make_wrapper {
+    -> Wrapper
+:
+    return Wrapper(settings = (limits = (width = 8, _reserve = 13)))
+}
+
+make_ticket {
+    number I32 -> Ticket of I32
+:
+    return Ticket(number)
+}

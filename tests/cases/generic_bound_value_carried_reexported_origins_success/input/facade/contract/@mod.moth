@@ -22,3 +22,6 @@ show {item Item -> String:
     other = make_label("decoy")
     return [:[item.label()] | [other.label()]]
 }
+
+$export
+Label.label

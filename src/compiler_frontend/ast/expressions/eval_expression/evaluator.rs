@@ -328,6 +328,7 @@ fn evaluate_expression_inner(
         string_table,
         type_interner.environment(),
         path_fork,
+        &|field| context.can_access_field(type_interner.environment(), field),
         context.fast_math_active(),
     )?;
     // Fast-use evidence belongs to the authoring scope, so the evaluating context records it

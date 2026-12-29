@@ -22,16 +22,12 @@
 //!
 //! - [`TransientNominalOriginResolver`]: maps `NominalTypeId` to `OriginTypeId` through
 //!   `TypeEnvironment` nominal paths plus the transient expanded public source-nominal origin
-//!   index of source nominals targeted by retained public exports. Direct public declarations,
-//!   imported project-graph nominals and private normal-file nominals exposed through a public
-//!   alias resolve to their owning module origin; unexported, unregistered and source-package
-//!   nominals without a project-module owner fail through `InfrastructureFailure`.
+//!   index of public nominals and reachable representation dependencies. The index carries
+//!   identities, not bindings or permission to use a type in a source-facing contract.
 //!
 //! - [`TransientGenericParameterOriginResolver`]: maps `GenericParameterId` to
-//!   `ExportedGenericParameterIdentity` from the roots' own generic parameter lists and the
-//!   stable declaration origins. Free functions and struct/choice declarations are the only
-//!   generic declaration owners; receiver methods reuse their receiver nominal's parameters and
-//!   must not become owners.
+//!   [`ExportedGenericParameterIdentity`] from the roots' and representation nominals' generic
+//!   parameter lists. Receiver methods reuse their receiver's parameters.
 
 use super::direct_projection::{FoldedValueJoinContext, PublicInterfaceDraftBuildFailure};
 use super::model::{
@@ -107,11 +103,7 @@ pub(super) struct ProjectedReceiverMethodSignature {
 
 /// Transient resolver that maps module-local `NominalTypeId` to stable `OriginTypeId`.
 ///
-/// WHAT: looks up the nominal's `PathId` through `TypeEnvironment` then resolves it
-/// through the transient expanded public source-nominal origin index. Direct public declarations,
-/// imported project-graph nominals and private normal-file nominals exposed through a public alias
-/// resolve to their owning module origin; unexported, unregistered and source-package nominals
-/// without a project-module owner fail through `InfrastructureFailure`.
+/// Inline origins inherit their named owner's site as well as its module and declaration name.
 pub(super) struct TransientNominalOriginResolver<'a> {
     type_environment: &'a TypeEnvironment,
     public_source_nominal_type_origins: &'a FxHashMap<PathId, OriginTypeId>,
@@ -175,9 +167,8 @@ impl NominalOriginResolver for TransientNominalOriginResolver<'_> {
                 InfrastructureFailure::internal(
                     CompilerStage::AstConstruction,
                     format!(
-                        "defined public type-surface projection: NominalTypeId({}) resolves to a \
-                     path that is not targeted by a retained public source export with a stable \
-                     owning source-module origin",
+                        "type-surface projection: NominalTypeId({}) has no retained source \
+                     origin for its export or representation dependency",
                         nominal_id.0
                     ),
                 )
@@ -192,7 +183,7 @@ impl NominalOriginResolver for TransientNominalOriginResolver<'_> {
 /// Transient resolver that maps module-local `GenericParameterId` to stable
 /// `ExportedGenericParameterIdentity`.
 ///
-/// WHAT: built once from the resolved public type roots and the stable declaration origins.
+/// Built once from resolved public roots and representation nominals with stable origins.
 /// Free functions and struct/choice declarations are the only generic declaration owners.
 /// Receiver methods reuse their receiver nominal's parameters and never add entries.
 /// A `GenericParameterId` with no registered owner fails through `InfrastructureFailure`.
@@ -306,6 +297,16 @@ impl<'a> RootIndex<'a> {
         Ok(Self { roots_by_origin })
     }
 
+    /// Foreign declarations normally come from a completed interface. A
+    /// flattened child instead has an exact resolved root in this compilation.
+    pub(super) fn projects_binding(&self, binding: &ExportBinding) -> bool {
+        binding
+            .origin()
+            .module_origin()
+            .is_same_structural_module(binding.exporting_module())
+            || self.roots_by_origin.contains_key(binding.origin())
+    }
+
     pub(super) fn for_binding(
         &self,
         binding: &ExportBinding,
@@ -348,7 +349,7 @@ fn missing_type_root(binding: &ExportBinding) -> InfrastructureFailure {
 //  Generic-parameter origin registration
 // ---------------------------------------------------------------------------
 
-/// Register generic parameter origins for public free functions and nominal types.
+/// Register generic parameter origins for public free functions and retained nominal definitions.
 /// Receiver methods use the canonical slots already owned by their nominal.
 pub(super) fn register_generic_parameter_origins(
     generic_resolver: &mut TransientGenericParameterOriginResolver,
@@ -405,6 +406,16 @@ pub(super) fn register_generic_parameter_origins(
             ResolvedPublicTypeRootKind::TransparentAlias { .. }
             | ResolvedPublicTypeRootKind::Constant { .. } => {}
         }
+    }
+
+    for &(_, type_id, _) in &root_table.representation_nominals {
+        register_nominal_generic_origins(
+            generic_resolver,
+            type_id,
+            type_environment,
+            nominal_resolver,
+            string_table,
+        )?;
     }
 
     validate_receiver_method_generic_parameter_alignment(
@@ -793,13 +804,13 @@ pub(super) fn project_free_function_semantics(
     reason = "struct projection keeps nominal origin and runtime type identity, retained fields, shared type and canonical projection contexts, trait fact and origin tables, string/path tables and folded-value join context separate"
 )]
 pub(super) fn project_custom_type(
-    type_origin: OriginTypeId,
+    type_origin: &OriginTypeId,
     type_id: TypeId,
     fields: &[Declaration],
     variant_declarations: &[ChoiceVariant],
     type_environment: &TypeEnvironment,
     context: &CanonicalTypeProjectionContext,
-    trait_source_facts: &FxHashMap<TraitId, ResolvedTraitSourceFact>,
+    root_table: &ResolvedPublicTypeRootTable,
     public_source_trait_origins: &FxHashMap<PathId, OriginTraitId>,
     string_table: &StringTable,
     folded_value_context: &FoldedValueJoinContext<'_>,
@@ -836,7 +847,7 @@ pub(super) fn project_custom_type(
     let resolved_origin = context
         .nominal_origins()
         .resolve_nominal_origin(struct_definition.id)?;
-    if resolved_origin != type_origin {
+    if &resolved_origin != type_origin {
         return Err(InfrastructureFailure::internal(
             CompilerStage::AstConstruction,
             format!(
@@ -848,19 +859,14 @@ pub(super) fn project_custom_type(
         .into());
     }
 
-    let generic_owner = OriginTypeId::new(
-        type_origin.module_origin().clone(),
-        type_origin.defining_name().to_owned(),
-        type_origin.category(),
-    );
-    let expected_origin = GenericDeclarationOrigin::nominal_type(generic_owner)?;
+    let expected_origin = GenericDeclarationOrigin::nominal_type(type_origin.named_owner())?;
 
     let generic_parameters = project_exported_generic_parameter_surfaces(
         struct_definition.generic_parameters,
         type_environment,
         context.generic_parameter_origins(),
         &expected_origin,
-        trait_source_facts,
+        &root_table.trait_source_facts,
         public_source_trait_origins,
     )?;
 
@@ -888,6 +894,13 @@ pub(super) fn project_custom_type(
         fields: projected_fields,
         variants,
         receiver_methods,
+        unselected_method_sites: root_table
+            .unselected_method_sites
+            .get(&struct_definition.path)
+            .into_iter()
+            .flatten()
+            .map(|&(name, span)| (string_table.resolve(name).into(), span))
+            .collect(),
     })
 }
 
@@ -1085,6 +1098,7 @@ fn project_fields_with_defaults(
         let (folded_default, default_sites) =
             project_folded_default(declaration.value.default(), folded_value_context)?;
         projected_fields.push(PublicFieldTypeSlot {
+            private: type_environment.is_private_field(canonical_field.name),
             default_sites,
             binding_span: declaration.binding_span,
             name,

@@ -1,54 +1,345 @@
-//! Public module-root export surface validation.
+//! Facade method selection and source nameability validation.
 //!
-//! Rejects exports whose resolved signatures or type surfaces expose private named types or
-//! traits. The AST environment can check nameability against the root's public export map.
+//! Nameability follows only public paths. Interface projection separately retains the complete
+//! representation, including types reachable only through private fields.
+
+mod templates;
 
 use super::builder::AstModuleEnvironmentBuilder;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
-use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::compiler_messages::{
+    CompilerStage, InvalidReceiverDeclarationReason, PublicGenericOwnerKind,
+};
 
+use crate::compiler_frontend::ast::const_values::store::{ConstValueId, ConstValuePayload};
 use crate::compiler_frontend::ast::expressions::error::ExpressionParseError;
+use crate::compiler_frontend::ast::receiver_methods::{
+    AuthoredReceiverAccess, AuthoredReceiverSelection, ReceiverMethodCatalog,
+};
 use crate::compiler_frontend::ast::statements::functions::FunctionSignature;
+use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::generics_traits_api;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::TypeDefinition;
-use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeConstructor, TypeId};
+use crate::compiler_frontend::datatypes::ids::{NominalTypeId, TypeId};
 use crate::compiler_frontend::headers::binding_environment::SourceDeclarationTarget;
 use crate::compiler_frontend::headers::module_symbols::PublicExportTarget;
 use crate::compiler_frontend::headers::parse_file_headers::{Header, HeaderKind};
 use crate::compiler_frontend::instrumentation::{AstCounter, increment_ast_counter};
-use crate::compiler_frontend::semantic_identity::OriginDeclarationId;
-use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, OriginTypeCategory};
+use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::symbols::string_interning::StringId;
 use crate::compiler_frontend::traits::definitions::TraitVisibility;
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub(super) type CompletedReceiverSelections = FxHashMap<PathId, FxHashMap<PathId, SourceSpan>>;
+
+pub(super) struct PublicTypeLeak<'a> {
+    pub(super) type_id: TypeId,
+    pub(super) span: Option<SourceSpan>,
+    span_owner: Option<&'a FrozenIdentityHandle>,
+}
+
+impl PublicTypeLeak<'_> {
+    fn local(type_id: TypeId, span: Option<SourceSpan>) -> Self {
+        Self {
+            type_id,
+            span,
+            span_owner: None,
+        }
+    }
+
+    fn into_diagnostic(self, exported_name: StringId) -> DiagnosticDraft {
+        let mut diagnostic = generics_traits_api::private_type_in_exported_api(
+            exported_name,
+            self.type_id,
+            self.span,
+        );
+        if let Some(owner) = self.span_owner {
+            diagnostic.attach_frozen_identity_handle_if_missing(owner.clone());
+        }
+        diagnostic
+    }
+}
+
+struct PublicSurfaceWalk<'a> {
+    root_file: &'a PathId,
+    visited_types: FxHashSet<TypeId>,
+    visited_template_values: FxHashSet<ConstValueId>,
+}
+
+impl<'a> PublicSurfaceWalk<'a> {
+    fn new(root_file: &'a PathId) -> Self {
+        Self {
+            root_file,
+            visited_types: FxHashSet::default(),
+            visited_template_values: FxHashSet::default(),
+        }
+    }
+}
 
 impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
+    /// Bind facade leaves to canonical source nominals before a signature, default or const
+    /// body first asks for a method. Contract and field checks still belong to the catalogue pass.
+    pub(super) fn prepare_authored_receiver_access(
+        &self,
+    ) -> Result<AuthoredReceiverAccess, ExpressionParseError> {
+        use InvalidReceiverDeclarationReason as Reason;
+        let symbols = &self.module_symbols;
+        let mut access = AuthoredReceiverAccess::from_symbols(symbols);
+        let mut facades = symbols
+            .receiver_method_selections_by_source
+            .iter()
+            .collect::<Vec<_>>();
+        facades.sort_unstable_by_key(|(facade, _)| **facade);
+        for (&facade, selections) in facades {
+            let exports = symbols.module_root_public_exports.get(&facade).or_else(|| {
+                let prefix = symbols.file_package_membership.get(&facade)?;
+                (symbols.source_package_root_files.get(prefix) == Some(&facade))
+                    .then(|| symbols.source_package_public_exports.get(prefix))
+                    .flatten()
+            });
+            // A routed export keeps its local leaf. Ordinary dependency binding already
+            // validates that the same leaf cannot name two distinct declarations in the file.
+            let published_names = exports
+                .into_iter()
+                .flatten()
+                .map(|entry| (entry.export_name, &entry.target))
+                .collect::<FxHashMap<_, _>>();
+            for selection in selections {
+                let receiver_error = |reason| {
+                    generics_traits_api::invalid_receiver_declaration(
+                        reason,
+                        Some(selection.receiver_span),
+                    )
+                };
+                let receiver = match published_names.get(&selection.receiver) {
+                    Some(PublicExportTarget::SourceDeclaration { path }) => *path,
+                    Some(PublicExportTarget::ProviderSelection { .. }) => {
+                        let visibility = self.binding_environment.visibility_for(&facade)?;
+                        let reason = match visibility.visible_source_names.get(&selection.receiver)
+                        {
+                            Some(SourceDeclarationTarget::Imported {
+                                origin: OriginDeclarationId::Type(origin),
+                                ..
+                            }) if origin.category() == OriginTypeCategory::Custom => {
+                                Reason::MethodSelectionForeignNominal
+                            }
+                            _ => Reason::MethodSelectionRequiresPublishedNominal,
+                        };
+                        return Err(receiver_error(reason).into());
+                    }
+                    Some(PublicExportTarget::External(_)) | None => {
+                        let reason = Reason::MethodSelectionRequiresPublishedNominal;
+                        return Err(receiver_error(reason).into());
+                    }
+                };
+                if !symbols.nominal_type_paths.contains(&receiver) {
+                    return Err(
+                        receiver_error(Reason::MethodSelectionRequiresPublishedNominal)
+                            .with_label(
+                                symbols
+                                    .declaration_spans_by_symbol_path
+                                    .get(&receiver)
+                                    .copied(),
+                                None,
+                            )
+                            .into(),
+                    );
+                }
+                let source = symbols.canonical_source_by_symbol_path[&receiver];
+                if !access.sources_share_owner(facade, source) {
+                    return Err(receiver_error(Reason::MethodSelectionForeignNominal).into());
+                }
+                let sites = access
+                    .selections
+                    .entry((receiver, selection.method))
+                    .or_default();
+                if let Some(previous) = sites.iter().find(|row| row.facade == facade) {
+                    return Err(generics_traits_api::invalid_receiver_declaration(
+                        Reason::DuplicateMethodSelection,
+                        Some(selection.method_span),
+                    )
+                    .with_label(Some(previous.span), None)
+                    .into());
+                }
+                sites.push(AuthoredReceiverSelection {
+                    facade,
+                    span: selection.method_span,
+                });
+            }
+        }
+        Ok(access)
+    }
+
+    /// Complete every prepared facade (including reached roots) without publishing reached roots.
+    pub(super) fn complete_public_receiver_selections(
+        &self,
+        catalog: &ReceiverMethodCatalog,
+    ) -> Result<CompletedReceiverSelections, ExpressionParseError> {
+        use InvalidReceiverDeclarationReason as Reason;
+        let mut completed = CompletedReceiverSelections::default();
+        let mut unknown = None;
+        for (&(receiver, name), sites) in &catalog.authored_access.selections {
+            if let Some(method) = catalog.value_carried(&ReceiverKey::Custom(receiver), name) {
+                for site in sites {
+                    completed
+                        .entry(site.facade)
+                        .or_default()
+                        .insert(method.function_path, site.span);
+                }
+            } else {
+                for site in sites {
+                    if unknown.is_none_or(|(first_span, _, _)| site.span < first_span) {
+                        unknown = Some((site.span, receiver, name));
+                    }
+                }
+            }
+        }
+        if let Some((span, receiver, name)) = unknown {
+            let type_id = self.nominal_type_ids_by_path[&receiver];
+            let field = self
+                .type_environment
+                .all_custom_fields(type_id)
+                .find(|field| self.path_fork.component(field.name) == Some(name));
+            let reason = if field.is_some() {
+                Reason::MethodSelectionIsField
+            } else {
+                Reason::MethodSelectionUnknownMethod
+            };
+            return Err(
+                generics_traits_api::invalid_receiver_declaration(reason, Some(span))
+                    .with_label(
+                        field.and_then(|field| field.span).or_else(|| {
+                            self.module_symbols
+                                .declaration_spans_by_symbol_path
+                                .get(&receiver)
+                                .copied()
+                        }),
+                        None,
+                    )
+                    .into(),
+            );
+        }
+
+        let empty = FxHashMap::default();
+        for &(normal, support) in &self.module_symbols.receiver_selection_facade_pairs {
+            self.validate_paired_receiver_selections(
+                catalog,
+                (normal, completed.get(&normal).unwrap_or(&empty)),
+                (support, completed.get(&support).unwrap_or(&empty)),
+            )?;
+        }
+        Ok(completed)
+    }
+
+    /// Compare paired facades by canonical local receiver and method paths, not published names.
+    fn validate_paired_receiver_selections(
+        &self,
+        catalog: &ReceiverMethodCatalog,
+        primary: (PathId, &FxHashMap<PathId, SourceSpan>),
+        support: (PathId, &FxHashMap<PathId, SourceSpan>),
+    ) -> Result<(), ExpressionParseError> {
+        let sites = &self.module_symbols.paired_nominal_export_sites;
+        for ((_, selected), (other_facade, other_selected)) in
+            [(primary, support), (support, primary)]
+        {
+            let Some(other_sites) = sites.get(&other_facade) else {
+                continue;
+            };
+            let mismatch = selected
+                .iter()
+                .filter_map(|(path, &span)| {
+                    if other_selected.contains_key(path) {
+                        return None;
+                    }
+                    let ReceiverKey::Custom(receiver) = &catalog.by_function_path[path].receiver
+                    else {
+                        return None;
+                    };
+                    let other_type_site = *other_sites.get(receiver)?;
+                    Some((span, *receiver, other_type_site))
+                })
+                .min();
+            if let Some((span, receiver, other_type_site)) = mismatch {
+                let other_method_site = other_selected
+                    .iter()
+                    .filter_map(|(path, &other_span)| {
+                        (catalog.by_function_path[path].receiver == ReceiverKey::Custom(receiver))
+                            .then_some(other_span)
+                    })
+                    .min();
+                return Err(generics_traits_api::invalid_receiver_declaration(
+                    InvalidReceiverDeclarationReason::PairedFacadeMethodSelectionMismatch,
+                    Some(span),
+                )
+                .with_label(Some(other_method_site.unwrap_or(other_type_site)), None)
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     /// Check the resolved signatures, fields, variant payloads, aliases and constants that a
     /// module root exposes, including nested type shapes.
-    pub(in crate::compiler_frontend::ast) fn validate_public_export_surfaces(
-        &mut self,
+    pub(super) fn validate_public_export_surfaces(
+        &self,
         sorted_headers: &[Header],
         trait_environment: &TraitEnvironment,
+        selections: &CompletedReceiverSelections,
     ) -> Result<(), ExpressionParseError> {
         for header in sorted_headers {
             if !header.kind.is_authored_public_export_declaration() {
                 continue;
             }
-            // A method has no export of its own. It is public wherever its receiver is.
-            let public_roots = match self
+            if let Some(resolved) = self
                 .resolved_function_signatures_by_path
                 .get(&header.declaration_path)
-                .and_then(|resolved| resolved.receiver.as_ref())
+                && resolved.receiver.is_some()
+                && let HeaderKind::Function {
+                    generic_parameters, ..
+                } = &header.kind
             {
-                Some(ReceiverKey::Custom(receiver)) => {
-                    self.public_export_roots_for_path(receiver, self.header_source_path(header))
+                let mut facades = selections
+                    .iter()
+                    .filter_map(|(&facade, methods)| {
+                        methods
+                            .contains_key(&header.declaration_path)
+                            .then_some(facade)
+                    })
+                    .collect::<Vec<_>>();
+                facades.sort_unstable();
+                for facade in facades {
+                    let name = self.public_generic_declaration_name(header)?;
+                    let parameters = self
+                        .generic_parameter_lists_by_path
+                        .get(&header.declaration_path);
+                    self.validate_public_generic_bounds(
+                        header,
+                        &facade,
+                        PublicGenericOwnerKind::ReceiverMethod,
+                        generic_parameters,
+                        |id| {
+                            let canonical = *parameters?.canonical_by_local.get(&id)?;
+                            self.type_environment
+                                .generic_parameter_limit(canonical)
+                                .copied()
+                        },
+                        trait_environment,
+                    )?;
+                    self.validate_public_function_surface(
+                        name,
+                        &resolved.signature,
+                        &facade,
+                        header_name_span(header),
+                    )?;
                 }
-                _ => self.public_export_roots_for_header(header),
-            };
+                continue;
+            }
+            let public_roots = self.public_export_roots_for_header(header);
             if public_roots.is_empty() {
                 continue;
             }
@@ -76,34 +367,28 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             &resolved_signature.signature,
                             &public_root_file,
                             header_name_span(header),
-                            trait_environment,
                         )?;
                     }
 
-                    HeaderKind::Custom { members, .. } => {
-                        members.visit_definitions(
-                            header.declaration_path,
+                    HeaderKind::Custom { .. } => {
+                        let type_id = self
+                            .nominal_type_ids_by_path
+                            .get(&header.declaration_path)
+                            .copied()
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(
+                                    CompilerStage::AstConstruction,
+                                    "Public Custom Type had no registered nominal identity.",
+                                )
+                            })?;
+                        if let Some(leak) = self.public_field_type_leak(
+                            type_id,
+                            header_name_span(header),
                             None,
-                            &mut |path, _, _| {
-                                for field in self.custom_fields(&path) {
-                                    // A declaration-owned inline field is public through its owner;
-                                    // check the nested member types, not its unnameable path.
-                                    if self.type_environment.nominal_path(field.type_id)
-                                        == Some(&field.id)
-                                    {
-                                        continue;
-                                    }
-                                    self.validate_public_type_id(
-                                        exported_name,
-                                        field.type_id,
-                                        &public_root_file,
-                                        field.binding_span,
-                                        trait_environment,
-                                    )?;
-                                }
-                                Ok::<_, ExpressionParseError>(())
-                            },
-                        )?;
+                            &mut PublicSurfaceWalk::new(&public_root_file),
+                        ) {
+                            return Err(leak.into_diagnostic(exported_name).into());
+                        }
                     }
 
                     HeaderKind::TypeAlias { .. } => {
@@ -119,7 +404,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             alias.target_type_id,
                             &public_root_file,
                             header_name_span(header),
-                            trait_environment,
                         )?;
                     }
 
@@ -130,13 +414,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                             continue;
                         };
 
-                        self.validate_public_type_id(
-                            exported_name,
+                        let value = self
+                            .context
+                            .const_values
+                            .value_for_path(&header.declaration_path);
+                        if let Some(leak) = self.public_type_leak_at(
                             resolved_declaration.type_id,
-                            &public_root_file,
                             declaration.span,
-                            trait_environment,
-                        )?;
+                            value,
+                            &mut PublicSurfaceWalk::new(&public_root_file),
+                        ) {
+                            return Err(leak.into_diagnostic(exported_name).into());
+                        }
                     }
 
                     HeaderKind::Trait { .. } => {}
@@ -155,7 +444,6 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         signature: &FunctionSignature,
         public_root_file: &PathId,
         return_span: Option<SourceSpan>,
-        trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
         for parameter in &signature.parameters {
             self.validate_public_type_id(
@@ -163,27 +451,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 parameter.type_id,
                 public_root_file,
                 parameter.binding_span,
-                trait_environment,
             )?;
         }
 
         if let Some(returns) = signature.return_contract.ordinary() {
-            for type_id in returns.success() {
-                self.validate_public_type_id(
-                    exported_name,
-                    *type_id,
-                    public_root_file,
-                    return_span,
-                    trait_environment,
-                )?;
-            }
-            if let Some(type_id) = returns.error() {
+            for type_id in returns.success().iter().copied().chain(returns.error()) {
                 self.validate_public_type_id(
                     exported_name,
                     type_id,
                     public_root_file,
                     return_span,
-                    trait_environment,
                 )?;
             }
         }
@@ -197,120 +474,120 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         type_id: TypeId,
         public_root_file: &PathId,
         span: Option<SourceSpan>,
-        trait_environment: &TraitEnvironment,
     ) -> Result<(), ExpressionParseError> {
-        increment_ast_counter(AstCounter::PublicSurfaceValidationChecks);
-
-        let mut visited_types = FxHashSet::default();
-        if self.public_type_id_is_nameable(
-            type_id,
-            public_root_file,
-            trait_environment,
-            &mut visited_types,
-        ) {
+        let Some(leak) = self.public_type_leak(type_id, public_root_file, span) else {
             return Ok(());
-        }
-
-        Err(generics_traits_api::private_type_in_exported_api(exported_name, type_id, span).into())
+        };
+        Err(leak.into_diagnostic(exported_name).into())
     }
 
-    pub(in crate::compiler_frontend::ast) fn public_type_id_is_nameable(
+    pub(super) fn public_type_leak(
         &self,
         type_id: TypeId,
         public_root_file: &PathId,
-        _trait_environment: &TraitEnvironment,
-        visited_types: &mut FxHashSet<TypeId>,
-    ) -> bool {
-        if !visited_types.insert(type_id) {
-            return true;
+        span: Option<SourceSpan>,
+    ) -> Option<PublicTypeLeak<'_>> {
+        self.public_type_leak_at(
+            type_id,
+            span,
+            None,
+            &mut PublicSurfaceWalk::new(public_root_file),
+        )
+    }
+
+    fn public_field_type_leak(
+        &self,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+        value: Option<ConstValueId>,
+        walk: &mut PublicSurfaceWalk<'_>,
+    ) -> Option<PublicTypeLeak<'_>> {
+        // Const-literal definitions and folded record payloads share the authored field slots.
+        // Check each public field's ordinary type and stored contract before visiting its sibling.
+        let value_fields = match self.unvisited_template_payload(value, walk) {
+            Some(ConstValuePayload::Record(fields)) => fields.as_slice(),
+            _ => &[],
+        };
+        for (index, field) in self.type_environment.all_custom_fields(type_id).enumerate() {
+            // A private edge cannot mark either its type or its value as visited.
+            if self.type_environment.is_private_field(field.name) {
+                continue;
+            }
+
+            let span = field.span.or(span);
+            let value = value_fields.get(index).map(|field| field.value);
+            let leak = if self.type_environment.nominal_path(field.type_id) == Some(&field.name) {
+                // An inline type is accessible through this field, not as a standalone type.
+                self.public_field_type_leak(field.type_id, span, value, walk)
+            } else {
+                self.public_type_leak_at(field.type_id, span, value, walk)
+            };
+            if leak.is_some() {
+                return leak;
+            }
+        }
+        None
+    }
+
+    fn public_type_leak_at(
+        &self,
+        type_id: TypeId,
+        span: Option<SourceSpan>,
+        value: Option<ConstValueId>,
+        walk: &mut PublicSurfaceWalk<'_>,
+    ) -> Option<PublicTypeLeak<'_>> {
+        increment_ast_counter(AstCounter::PublicSurfaceValidationChecks);
+        let public_root_file = walk.root_file;
+        if !walk.visited_types.insert(type_id)
+            || self.exported_foreign_alias_matches(type_id, public_root_file)
+        {
+            // The type can be shared by ordinary values and distinct stored wrappers.
+            return self.public_value_template_leak(value, walk);
         }
 
-        if self.exported_provider_alias_matches(type_id, public_root_file) {
-            return true;
-        }
-
-        match self.type_environment.get(type_id) {
+        let mut check_child = |child| self.public_type_leak_at(child, span, None, walk);
+        let leak = match self.type_environment.get(type_id) {
             Some(TypeDefinition::Builtin(..))
             | Some(TypeDefinition::External(..))
-            | Some(TypeDefinition::GenericParameter(..)) => true,
+            | Some(TypeDefinition::GenericParameter(..)) => None,
 
             Some(TypeDefinition::Custom(definition)) => {
                 if self.type_environment.is_const_site_type(type_id) {
-                    return definition.fields.iter().all(|field| {
-                        self.public_type_id_is_nameable(
-                            field.type_id,
-                            public_root_file,
-                            _trait_environment,
-                            visited_types,
-                        )
-                    });
+                    return self.public_field_type_leak(type_id, span, value, walk);
                 }
-                self.source_path_is_public_from_root_file(&definition.path, public_root_file)
+                // The named declaration's fields are checked at its own public root.
+                (!self.source_path_is_public_from_root_file(&definition.path, public_root_file))
+                    .then_some(PublicTypeLeak::local(type_id, span))
             }
 
             Some(TypeDefinition::Constructed(definition)) => {
-                self.type_constructor_is_public(&definition.constructor, public_root_file)
-                    && definition.arguments.iter().all(|argument| {
-                        self.public_type_id_is_nameable(
-                            *argument,
-                            public_root_file,
-                            _trait_environment,
-                            visited_types,
-                        )
-                    })
+                definition.arguments.iter().copied().find_map(check_child)
             }
 
-            Some(TypeDefinition::Function(definition)) => {
-                definition.parameters.iter().all(|parameter| {
-                    self.public_type_id_is_nameable(
-                        parameter.type_id,
-                        public_root_file,
-                        _trait_environment,
-                        visited_types,
-                    )
-                }) && definition.return_contract.ordinary().is_none_or(|returns| {
-                    returns.success().iter().all(|return_type| {
-                        self.public_type_id_is_nameable(
-                            *return_type,
-                            public_root_file,
-                            _trait_environment,
-                            visited_types,
-                        )
-                    }) && returns.error().is_none_or(|error_type| {
-                        self.public_type_id_is_nameable(
-                            error_type,
-                            public_root_file,
-                            _trait_environment,
-                            visited_types,
-                        )
-                    })
-                })
-            }
+            Some(TypeDefinition::Function(definition)) => definition
+                .parameters
+                .iter()
+                .find_map(|parameter| check_child(parameter.type_id))
+                .or_else(|| {
+                    let returns = definition.return_contract.ordinary()?;
+                    returns
+                        .success()
+                        .iter()
+                        .copied()
+                        .chain(returns.error())
+                        .find_map(check_child)
+                }),
 
             Some(TypeDefinition::GenericInstance(definition)) => {
-                self.nominal_id_is_public(definition.base, public_root_file)
-                    && definition.arguments.iter().all(|argument| {
-                        self.public_type_id_is_nameable(
-                            *argument,
-                            public_root_file,
-                            _trait_environment,
-                            visited_types,
-                        )
-                    })
+                if !self.nominal_id_is_public(definition.base, public_root_file) {
+                    return Some(PublicTypeLeak::local(type_id, span));
+                }
+                definition.arguments.iter().copied().find_map(check_child)
             }
 
-            None => false,
-        }
-    }
-
-    fn type_constructor_is_public(
-        &self,
-        constructor: &TypeConstructor,
-        _public_root_file: &PathId,
-    ) -> bool {
-        match constructor {
-            TypeConstructor::Builtin(_) => true,
-        }
+            None => Some(PublicTypeLeak::local(type_id, span)),
+        };
+        leak.or_else(|| self.public_value_template_leak(value, walk))
     }
 
     fn nominal_id_is_public(&self, nominal_id: NominalTypeId, public_root_file: &PathId) -> bool {
@@ -343,54 +620,71 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         }
     }
 
-    /// A transparent alias names precisely its resolved target, not every instance of its base.
-    fn exported_provider_alias_matches(&self, type_id: TypeId, public_root_file: &PathId) -> bool {
-        let export_root_file = if self
-            .module_symbols
-            .module_root_public_exports
-            .contains_key(public_root_file)
-        {
-            Some(*public_root_file)
-        } else {
-            self.module_symbols
-                .file_module_membership
-                .get(public_root_file)
-                .and_then(|module_root| {
-                    self.module_symbols
-                        .module_root_boundaries
-                        .iter()
-                        .find(|boundary| &boundary.module_root == module_root)
-                        .map(|boundary| boundary.root_file)
-                })
-        };
-        let Some(root) = export_root_file else {
+    /// A foreign transparent alias names precisely its resolved target, not every instance of
+    /// its base. An alias from this module has to pass validation at its own export site.
+    fn exported_foreign_alias_matches(&self, type_id: TypeId, public_root_file: &PathId) -> bool {
+        let Some(root) = self.public_facade_file(public_root_file) else {
             return false;
         };
         let Some(entries) = self.module_symbols.module_root_public_exports.get(&root) else {
             return false;
         };
-        let Some(visibility) = self
+        let visibility = self
             .binding_environment
             .file_visibility_by_source
-            .get(&root)
-        else {
-            return false;
-        };
-        entries.iter().any(|entry| {
-            if !matches!(entry.target, PublicExportTarget::ProviderSelection { .. }) {
-                return false;
-            }
-            let target = visibility
-                .visible_type_alias_names
-                .get(&entry.export_name)
-                .or_else(|| visibility.visible_source_names.get(&entry.export_name));
-            let Some(SourceDeclarationTarget::Imported { local_path, .. }) = target else {
-                return false;
-            };
+            .get(&root);
+        let alias_matches = |path: &PathId| {
             self.resolved_type_aliases_by_path
-                .get(local_path)
+                .get(path)
                 .is_some_and(|alias| alias.target_type_id == type_id)
+        };
+        entries.iter().any(|entry| match &entry.target {
+            PublicExportTarget::SourceDeclaration { path } => {
+                // A selected-file build keeps reached modules' aliases as source declarations.
+                alias_matches(path)
+                    && self
+                        .module_symbols
+                        .canonical_source_by_symbol_path
+                        .get(path)
+                        .is_some_and(|source| {
+                            !self
+                                .module_symbols
+                                .source_files_share_authored_module(&root, source)
+                        })
+            }
+            PublicExportTarget::ProviderSelection { .. } => {
+                let target = visibility.and_then(|visibility| {
+                    visibility
+                        .visible_type_alias_names
+                        .get(&entry.export_name)
+                        .or_else(|| visibility.visible_source_names.get(&entry.export_name))
+                });
+                let Some(SourceDeclarationTarget::Imported { local_path, .. }) = target else {
+                    return false;
+                };
+                alias_matches(local_path)
+            }
+            PublicExportTarget::External(_) => false,
         })
+    }
+
+    fn public_facade_file(&self, source_file: &PathId) -> Option<PathId> {
+        if self
+            .module_symbols
+            .module_root_public_exports
+            .contains_key(source_file)
+        {
+            return Some(*source_file);
+        }
+        let module_root = self
+            .module_symbols
+            .file_module_membership
+            .get(source_file)?;
+        self.module_symbols
+            .module_root_boundaries
+            .iter()
+            .find(|boundary| &boundary.module_root == module_root)
+            .map(|boundary| boundary.root_file)
     }
 
     pub(in crate::compiler_frontend::ast) fn source_path_is_public_from_root_file(
@@ -421,25 +715,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             return true;
         }
 
-        let export_root_file = if self
-            .module_symbols
-            .module_root_public_exports
-            .contains_key(public_root_file)
-        {
-            Some(*public_root_file)
-        } else {
-            self.module_symbols
-                .file_module_membership
-                .get(public_root_file)
-                .and_then(|module_root| {
-                    self.module_symbols
-                        .module_root_boundaries
-                        .iter()
-                        .find(|boundary| &boundary.module_root == module_root)
-                        .map(|boundary| boundary.root_file)
-                })
-        };
-        if let Some(export_root_file) = export_root_file
+        if let Some(export_root_file) = self.public_facade_file(public_root_file)
             && let Some(entries) = self
                 .module_symbols
                 .module_root_public_exports

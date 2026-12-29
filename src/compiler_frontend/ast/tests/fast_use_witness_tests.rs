@@ -183,6 +183,7 @@ fn recompleting_a_resolved_operation_records_one_witness() {
             &mut strings,
             &types,
             &paths,
+            &|field| context.can_access_field(&types, field),
             true,
         )
         .unwrap_or_else(|_| panic!("the fast addition should resolve on each completion"));

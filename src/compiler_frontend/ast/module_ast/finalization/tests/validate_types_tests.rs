@@ -46,6 +46,7 @@ fn validate_node(
 ) -> Result<(), InfrastructureFailure> {
     validate_roots(
         *context,
+        None,
         |children| {
             push_nodes(std::slice::from_ref(node), context, children);
             Ok(())
@@ -69,6 +70,7 @@ fn validate_expression_counted(
 ) -> Result<(), InfrastructureFailure> {
     validate_roots(
         *context,
+        None,
         |children| {
             push_expression(*expression, context, children);
             Ok(())
@@ -83,6 +85,7 @@ fn validate_owned_runtime_template_handoff(
 ) -> Result<(), InfrastructureFailure> {
     validate_roots(
         *context,
+        None,
         |children| expand_owned_runtime_template_handoff(handoff, context, children),
         &mut || {},
     )
@@ -94,6 +97,7 @@ fn validate_owned_runtime_slot_application_handoff(
 ) -> Result<(), InfrastructureFailure> {
     validate_roots(
         *context,
+        None,
         |children| expand_owned_runtime_slot_application_handoff(handoff, context, children),
         &mut || {},
     )
@@ -105,6 +109,7 @@ fn validate_template_expression_payloads(
 ) -> Result<(), InfrastructureFailure> {
     validate_roots(
         *context,
+        None,
         |children| expand_template(template, context, children),
         &mut || {},
     )

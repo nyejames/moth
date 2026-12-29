@@ -7,7 +7,17 @@ use crate::compiler_frontend::ast::generic_functions::ModuleMaterialisationConte
 use crate::compiler_frontend::headers::SourceTokenOwners;
 use crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment;
 use crate::compiler_frontend::headers::module_symbols::ModuleSymbols;
+use crate::compiler_frontend::semantic_identity::OriginFunctionId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
+use rustc_hash::FxHashSet;
+
+/// A generated body replays local const rows from its declaring context. Only
+/// methods retained as provider calls need to cross the registry boundary.
+pub(in crate::compiler_frontend::ast) struct RetainedConstCallables<'a> {
+    pub context: &'a ModuleMaterialisationContext,
+    pub rows: &'a [(PathId, usize)],
+    pub provider_methods: FxHashSet<&'a OriginFunctionId>,
+}
 
 /// Header-stage outputs consumed by AST environment construction.
 ///
@@ -15,9 +25,8 @@ use crate::compiler_frontend::symbols::path_interner::PathId;
 /// one named contract. WHY: AST should receive header/dependency-sort output as a single type,
 /// not as loose arguments split across `new` and `build`.
 pub(crate) struct AstEnvironmentInput<'a> {
-    /// Private const callable rows the declaring generic template carries into a generated body.
-    pub(crate) declaring_const_callables:
-        Option<(&'a ModuleMaterialisationContext, &'a [(PathId, usize)])>,
+    /// Retained const-callable evidence for a generated body, separate from provider surfaces.
+    pub(crate) declaring_const_callables: Option<RetainedConstCallables<'a>>,
     pub(crate) module_symbols: ModuleSymbols,
     pub(crate) binding_environment: HeaderBindingEnvironment,
     pub(crate) source_token_owners: SourceTokenOwners,

@@ -23,6 +23,7 @@ use crate::compiler_frontend::symbols::path_interner::{
     PathId, PathTable, render_portable_components,
 };
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTableResolver};
+use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
 use std::path::{Path, PathBuf};
 use unicode_width::UnicodeWidthStr;
 
@@ -258,6 +259,7 @@ pub(super) fn resolved_label_fact(
     position: Option<DiagnosticPrimaryPosition<'_>>,
     message: Option<String>,
     root: &Path,
+    primary: Option<&DiagnosticPrimaryPosition<'_>>,
 ) -> Option<ResolvedDiagnosticLabel> {
     let Some(position) = position else {
         let message = message.filter(|message| !message.is_empty())?;
@@ -269,11 +271,24 @@ pub(super) fn resolved_label_fact(
         });
     };
 
+    // Two packages can both call their facade @package.moth. Keep the logical
+    // spelling unless it would hide a different file behind the primary path.
+    let path = if let Some(primary) = primary
+        && primary.path == position.path
+        && let (Some(caller), Some(donor)) = (primary.host_path, position.host_path)
+        && caller != donor
+    {
+        let relative = relative_display_path_from_root(donor, root);
+        if relative == relative_display_path_from_root(&primary.path, root) {
+            portable_path_text(donor)
+        } else {
+            relative
+        }
+    } else {
+        relative_display_path_from_root(&position.path, root)
+    };
     Some(ResolvedDiagnosticLabel {
-        path: Some(relative_display_path_from_root(
-            position.path.as_path(),
-            root,
-        )),
+        path: Some(path),
         line: Some(position.display_line()),
         column: Some(position.display_column()),
         message: message.unwrap_or_default(),

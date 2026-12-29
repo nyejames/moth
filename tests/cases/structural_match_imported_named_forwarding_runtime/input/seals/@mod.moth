@@ -9,3 +9,6 @@ make_seal {code String -> Seal:
 stamp {this Seal, prefix String, suffix String -> String:
     return [:seal [prefix]-[this.code]-[suffix]]
 }
+
+$export
+Seal.stamp

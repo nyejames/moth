@@ -209,6 +209,7 @@ pub(super) struct GeneratedSidecarRequest<'a> {
     pub declaring_context: &'a ModuleMaterialisationContext,
     pub requester_call_span: Option<SourceSpan>,
     pub conversion_probes: &'a [StableConversionProbe],
+    pub closes_failure_boundary: bool,
 }
 
 /// Emit one generated sidecar after its lane-specific environment has been prepared.
@@ -236,6 +237,7 @@ where
         declaring_context,
         requester_call_span,
         conversion_probes,
+        closes_failure_boundary,
     } = request;
     let type_arguments = identity.type_arguments();
     let nominal_source = (primary_source, requester_context);
@@ -350,6 +352,12 @@ where
         )
     })?;
     let instance_path = request.instance_path;
+    if closes_failure_boundary {
+        Rc::get_mut(&mut environment.lookups)
+            .expect("generated lookups are unique before body emission")
+            .exported_callable_paths
+            .extend([function_path, instance_path]);
+    }
     #[cfg(feature = "timers")]
     let timing_context = phase_context.timing_context;
     let emitted = {
@@ -1216,6 +1224,8 @@ where
         };
         let lookups = Rc::get_mut(&mut environment.lookups)
             .expect("AST environment lookups are uniquely owned before materialisation");
+        // Caller evidence includes nested nominal applications. Install the exact dictionaries
+        // and their path-only executables, not receiver candidates in the body's catalogue.
         Rc::make_mut(&mut lookups.trait_evidence_environment).insert(generated_evidence);
         for (path, contract) in imported_contracts {
             lookups

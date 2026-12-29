@@ -20,7 +20,9 @@ use crate::compiler_frontend::source::SourceId;
 use crate::compiler_frontend::symbols::path_interner::PathId;
 use crate::compiler_frontend::synthetic_interface_provenance::SyntheticInterfaceProvenance;
 
-use crate::compiler_frontend::traits::definitions::{ResolvedTraitRequirement, TraitVisibility};
+use crate::compiler_frontend::traits::definitions::{
+    ResolvedTraitDefinition, ResolvedTraitRequirement, TraitVisibility,
+};
 use crate::compiler_frontend::traits::environment::TraitEnvironment;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -33,6 +35,16 @@ pub(crate) struct ResolvedPublicTraitRoot {
     pub(crate) canonical_path: PathId,
     pub(crate) this_type: TypeId,
     pub(crate) requirements: Vec<ResolvedTraitRequirement>,
+}
+
+impl ResolvedPublicTraitRoot {
+    pub(super) fn from_definition(definition: &ResolvedTraitDefinition) -> Self {
+        Self {
+            canonical_path: definition.canonical_path,
+            this_type: definition.this_type,
+            requirements: definition.requirements.clone(),
+        }
+    }
 }
 
 /// The one closed aggregate AST-owned public-interface projection input.
@@ -148,9 +160,5 @@ fn build_trait_root(
         ));
     }
 
-    Ok(ResolvedPublicTraitRoot {
-        canonical_path: canonical_path.to_owned(),
-        this_type: definition.this_type,
-        requirements: definition.requirements.clone(),
-    })
+    Ok(ResolvedPublicTraitRoot::from_definition(definition))
 }

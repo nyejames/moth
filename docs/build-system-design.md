@@ -302,7 +302,7 @@ The prepass follows this order:
 
 A package boundary publishes its own facade routes into its module namespaces and retains its root support facade routes for external consumers, so route resolution does not depend on registration or discovery order. The project boundary attaches its route entries after package inventories, which preserves package-before-project failure ordering. A consumer discovered before its exporter still sees the declared route.
 
-A route summary carries only the owned canonical `(facade, route)` claim and its authored `$export` operand span. It never copies a prepared interface, resolves a provider or publishes a semantic fact. Namespace construction uses the summary for exact edge selection, and the completed compiler interface validates members. Single-file compilation publishes no facade routes and remains route-less.
+A route summary carries only the owned canonical `(facade, route)` claim and its authored `$export` operand span. It never copies a prepared interface, resolves a provider or publishes a semantic fact. Namespace construction uses the summary for exact edge selection, and the completed compiler interface validates members. In single-file compilation the synthetic project boundary has no graph prepublication pass. It resolves routes on the reached child facade, never by treating a grandchild directory as an implicit route. A directly selected facade publishes its own exports with their original declaration identities.
 
 Source IDs and span-table freeze have separate barriers. Workers return live span owners on success and failure, including discarded speculative preparations, before fallible aggregation. The boundary keeps each owner until its last canonical/check-only producer ends. AST lookup borrows end before exclusive table installation and terminal immutable publication. A package interface may publish before its source lookup context freezes if check-only producers still remain.
 
@@ -900,7 +900,7 @@ URL and metadata selection do not read or hash payloads. `Content`, `Utf8` and `
 
 Entry unions include selected entry, reachable source/generated functions, runtime/static fragments, selected builder slot contributions and reachable provider runtime requirements. Preserve authored metadata/use spans for diagnostics.
 
-Package unions include selected exports, resource-bearing exported folded values, reachable implementations and provider runtime requirements allowed by that target. Compute unions from link facts and metadata, without rescanning HIR. Unused private resources contribute nothing.
+Package unions include selected exports, resource-bearing exported folded values, reachable implementations and provider runtime requirements allowed by that target. Preserve defaults in a selected type's stored representation, including private fields. Only a receiver exposed through this facade contributes method roots and parameter defaults merely by publication. Storing a type privately does not select another facade's operations. Compute unions from link facts and metadata, without rescanning HIR. Unused private resources contribute nothing.
 
 ### Output placement
 

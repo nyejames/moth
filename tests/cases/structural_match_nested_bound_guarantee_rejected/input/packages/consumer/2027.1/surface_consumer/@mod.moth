@@ -23,3 +23,6 @@ read {this Inspection of Described -> I32:
     text = consume(this.subject)
     return 0
 }
+
+$export
+Inspection.read

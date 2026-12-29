@@ -218,6 +218,12 @@ impl PublicSemanticInterface {
                     binding.route().as_str()
                 )));
             }
+            if matches!(binding.origin(), OriginDeclarationId::Type(origin) if origin.is_hidden()) {
+                return Err(publication_error(format!(
+                    "export binding '{}' targets a hidden type",
+                    binding.public_name()
+                )));
+            }
             if !declarations_by_origin.contains_key(binding.origin()) {
                 return Err(publication_error(format!(
                     "export binding '{}' references missing declaration origin {:?}",
@@ -424,12 +430,7 @@ fn collect_expected_callable_summaries<'a>(
             if !nominal_parameters.is_empty() {
                 // A declaration-owned anonymous child can carry the enclosing list, never an
                 // independent parameter owner.
-                let generic_owner = OriginTypeId::new(
-                    receiver_origin.module_origin().clone(),
-                    receiver_origin.defining_name().to_owned(),
-                    receiver_origin.category(),
-                );
-                let owner = GenericDeclarationOrigin::nominal_type(generic_owner)?;
+                let owner = GenericDeclarationOrigin::nominal_type(receiver_origin.named_owner())?;
                 validate_generic_parameter_list(&owner, nominal_parameters, false)?;
             }
             validate_receiver_methods_and_collect_summaries(
@@ -1242,7 +1243,7 @@ fn has_canonical_allocation_surface(ty: &CanonicalTypeIdentity) -> bool {
     }
 }
 
-fn visit_declaration_type_identities(
+pub(super) fn visit_declaration_type_identities(
     declaration: &super::model::PublicDeclarationRecord,
     visitor: &mut impl FnMut(&CanonicalTypeIdentity),
 ) {

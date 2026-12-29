@@ -64,6 +64,10 @@
             "named": true
           },
           {
+            "type": "receiver_method_selection_list",
+            "named": true
+          },
+          {
             "type": "select_statement",
             "named": true
           },
@@ -1667,6 +1671,10 @@
         "required": true,
         "types": [
           {
+            "type": "pattern_payload",
+            "named": true
+          },
+          {
             "type": "variant_pattern",
             "named": true
           }
@@ -3011,6 +3019,16 @@
     "type": "export_directive",
     "named": true,
     "fields": {
+      "marker": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "$export",
+            "named": false
+          }
+        ]
+      },
       "operand": {
         "multiple": false,
         "required": false,
@@ -5340,6 +5358,10 @@
             "named": true
           },
           {
+            "type": "pattern_payload",
+            "named": true
+          },
+          {
             "type": "relational_pattern",
             "named": true
           },
@@ -6861,6 +6883,47 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "receiver_method_selection",
+    "named": true,
+    "fields": {
+      "method": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "receiver_method_selection_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "receiver_method_selection",
+          "named": true
+        }
+      ]
     }
   },
   {

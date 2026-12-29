@@ -1,0 +1,22 @@
+@operations
+
+State = (units I32 = 4)
+
+Item = {}
+Parcel of Item = (
+    payload = (candidate Item?),
+)
+
+Stock = (
+    shelf I32,
+    _storage = (
+        _committed State = State(),
+        _pending Parcel of State = Parcel(payload = (candidate = none)),
+    ),
+)
+
+open_stock {
+    shelf I32 -> Stock
+:
+    return Stock(shelf)
+}

@@ -163,18 +163,22 @@ impl InvalidThisUsageCode {
 
 unit_code! {
     pub(crate) enum InvalidReceiverDeclarationCode {
-        UnknownStructTarget = 1,
         NonlocalSourceType = 2,
         BuiltinScalarType = 3,
         ExternalOpaqueType = 4,
         FieldNameConflict = 5,
         DuplicateMethod = 6,
-        DuplicateVisibleMethod = 7,
         GenericReceiverType = 8,
         UnsupportedType = 9,
         ReceiverMethodImportOrExportNotAllowed = 10,
         GenericOwnerAlignment = 11,
         GenericParameterAlignment = 12,
+        MethodSelectionRequiresPublishedNominal = 13,
+        MethodSelectionForeignNominal = 14,
+        MethodSelectionIsField = 15,
+        MethodSelectionUnknownMethod = 16,
+        DuplicateMethodSelection = 17,
+        PairedFacadeMethodSelectionMismatch = 18,
     }
 }
 
@@ -186,13 +190,11 @@ impl InvalidReceiverDeclarationCode {
     fn split(reason: InvalidReceiverDeclarationReason) -> (Self, Option<StringId>, Option<TypeId>) {
         use InvalidReceiverDeclarationReason as Reason;
         match reason {
-            Reason::UnknownStructTarget => (Self::UnknownStructTarget, None, None),
             Reason::NonlocalSourceType => (Self::NonlocalSourceType, None, None),
             Reason::BuiltinScalarType => (Self::BuiltinScalarType, None, None),
             Reason::ExternalOpaqueType => (Self::ExternalOpaqueType, None, None),
             Reason::FieldNameConflict => (Self::FieldNameConflict, None, None),
             Reason::DuplicateMethod => (Self::DuplicateMethod, None, None),
-            Reason::DuplicateVisibleMethod => (Self::DuplicateVisibleMethod, None, None),
             Reason::GenericReceiverType {
                 function_name,
                 type_id,
@@ -210,6 +212,20 @@ impl InvalidReceiverDeclarationCode {
             }
             Reason::GenericOwnerAlignment => (Self::GenericOwnerAlignment, None, None),
             Reason::GenericParameterAlignment => (Self::GenericParameterAlignment, None, None),
+            Reason::MethodSelectionRequiresPublishedNominal => {
+                (Self::MethodSelectionRequiresPublishedNominal, None, None)
+            }
+            Reason::MethodSelectionForeignNominal => {
+                (Self::MethodSelectionForeignNominal, None, None)
+            }
+            Reason::MethodSelectionIsField => (Self::MethodSelectionIsField, None, None),
+            Reason::MethodSelectionUnknownMethod => {
+                (Self::MethodSelectionUnknownMethod, None, None)
+            }
+            Reason::DuplicateMethodSelection => (Self::DuplicateMethodSelection, None, None),
+            Reason::PairedFacadeMethodSelectionMismatch => {
+                (Self::PairedFacadeMethodSelectionMismatch, None, None)
+            }
         }
     }
 }
@@ -831,7 +847,7 @@ diagnostic_family! {
             function_name: OptStringFact,
             type_id: OptTypeFact,
         ],
-        labels: [],
+        labels: [LabelMessageCode::PREVIOUS_DECLARATION],
         extra: None,
         ctor: manual,
         reason_key: code,
@@ -1580,6 +1596,19 @@ pub(crate) fn invalid_receiver_declaration(
         cursor.push::<OptStringFact>(&function_name)?;
         cursor.push::<OptTypeFact>(&type_id)
     })
+}
+
+pub(crate) fn duplicate_receiver_method(
+    first: Option<SourceSpan>,
+    second: Option<SourceSpan>,
+) -> DiagnosticDraft {
+    let (previous, duplicate) = if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    invalid_receiver_declaration(InvalidReceiverDeclarationReason::DuplicateMethod, duplicate)
+        .with_label(previous, Some(LabelDraftMessage::PreviousDeclaration))
 }
 
 pub(crate) fn invalid_function_signature(

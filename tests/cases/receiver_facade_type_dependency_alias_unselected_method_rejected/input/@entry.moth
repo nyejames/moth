@@ -1,0 +1,7 @@
+@widget Counter as Meter
+
+value Meter = Meter(41)
+result = value.read()
+
+$runtime
+[:[result]]

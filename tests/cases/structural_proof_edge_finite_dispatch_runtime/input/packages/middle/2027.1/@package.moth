@@ -17,3 +17,6 @@ make_middle {
 :
     return Middle(value)
 }
+
+$export
+Middle.step

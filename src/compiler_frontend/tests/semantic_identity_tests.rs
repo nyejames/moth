@@ -350,6 +350,21 @@ fn owned_source_identity(
 }
 
 #[test]
+fn private_implementation_roots_keep_their_source_under_member_routes() {
+    let state = |file| {
+        OriginTypeId::from_private_source(owned_source_identity("counters", file), "State".into())
+    };
+    let child = |owner: OriginTypeId| {
+        owner.with_member(CustomTypeMemberRouteSegment::CommonField("cache".into()))
+    };
+    let first = state("stock.moth");
+    let second = state("metrics.moth");
+    assert_ne!(first, struct_type(module_origin("counters"), "State"));
+    assert_ne!(child(first.clone()), child(second));
+    assert_eq!(child(first).named_owner(), state("stock.moth"));
+}
+
+#[test]
 fn owned_source_identity_is_equal_for_equal_module_origin_and_relative_path() {
     let first = owned_source_identity("ui/button", "@entry.moth");
     let second = owned_source_identity("ui/button", "@entry.moth");

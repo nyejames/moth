@@ -132,6 +132,7 @@ fn receiver_interface() -> PublicSemanticInterface {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             variants: Vec::new(),
+            unselected_method_sites: Box::new([]),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 declaration_span: None,
                 constraints: Default::default(),
@@ -469,6 +470,7 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
             semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
                 generic_parameters: Vec::new(),
                 fields: vec![PublicFieldTypeSlot {
+                    private: false,
                     default_sites: Default::default(),
                     binding_span: None,
                     name: "handle".to_owned(),
@@ -477,6 +479,7 @@ fn rejects_nested_external_type_from_same_path_but_different_package_origin() {
                 }],
                 variants: Vec::new(),
                 receiver_methods: Vec::new(),
+                unselected_method_sites: Box::new([]),
             }),
         }],
         concrete_call_summaries: Vec::new(),
@@ -830,6 +833,7 @@ fn rejects_missing_concrete_receiver_summary() {
             generic_parameters: Vec::new(),
             fields: Vec::new(),
             variants: Vec::new(),
+            unselected_method_sites: Box::new([]),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 declaration_span: None,
                 constraints: Default::default(),
@@ -977,6 +981,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
                 limit: GenericLimit::Unrestricted,
             }],
             fields: vec![PublicFieldTypeSlot {
+                private: false,
                 default_sites: Default::default(),
                 binding_span: None,
                 name: "payload".to_owned(),
@@ -987,6 +992,7 @@ fn validates_nested_generic_call_path_ordinals_against_the_closed_layout() {
             }],
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let origin = OriginFunctionId::new_free(module_origin(), "unwrap_first".to_owned());
@@ -1127,6 +1133,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                private: false,
                 default_sites: Default::default(),
                 binding_span: None,
                 name: "field".to_owned(),
@@ -1135,6 +1142,7 @@ fn import_checks_allocation_shape_before_deferring_a_hidden_layout() {
             }],
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let origin = OriginFunctionId::new_free(provider_module.clone(), "select".to_owned());
@@ -1295,6 +1303,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                private: false,
                 default_sites: Default::default(),
                 binding_span: None,
                 name: "field".to_owned(),
@@ -1303,6 +1312,7 @@ fn ordered_writer_defers_only_hidden_provider_layouts() {
             }],
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let mut leaf = structure(
@@ -1685,6 +1695,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                private: false,
                 default_sites: Default::default(),
                 binding_span: None,
                 name: "text".to_owned(),
@@ -1693,6 +1704,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             }],
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let card_record = PublicDeclarationRecord {
@@ -1701,6 +1713,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
         semantics: PublicDeclarationSemantics::Custom(PublicCustomSemantics {
             generic_parameters: Vec::new(),
             fields: vec![PublicFieldTypeSlot {
+                private: false,
                 default_sites: Default::default(),
                 binding_span: None,
                 name: "label".to_owned(),
@@ -1709,6 +1722,7 @@ fn closes_provider_reexport_over_nested_nominal_without_adding_a_public_binding(
             }],
             variants: Vec::new(),
             receiver_methods: Vec::new(),
+            unselected_method_sites: Box::new([]),
         }),
     };
     let make_record = PublicDeclarationRecord {

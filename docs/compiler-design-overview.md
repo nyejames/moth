@@ -306,6 +306,8 @@ AST registers nominal identity and generic parameters early, then completes memb
 
 A declaration-owned anonymous origin consists of its enclosing nominal origin and semantic member route. Routes distinguish common fields from fields under each variant. Concrete enclosing generic arguments qualify every inherited hidden origin, including a child whose own fields are concrete. A const-literal-owned origin belongs to its static required-const literal site and owning declaration or concrete materialisation. Runtime anonymous literals require an established receiving identity and never originate a type, even when their initialisers could fold. Repeated materialisation, aliases and copies preserve the established origin. An exported anonymous constant roots its hidden closure in its stable declaration origin, preserved by imports and re-exports. Local numeric IDs, field shape, consumer aliases and raw source offsets are not portable nominal identities.
 
+A private named type needed for stored representation uses the stable owned source and declaration name. Two helper files can each own a `State`. Repeated references, applied arguments and inline descendants use that same root, not the path by which storage reached it. If either facade publishes the type, use its published origin and selected method set instead. Carrying a definition never creates a binding.
+
 No `TypeId` identifies Never. Divergence is a callable contract, not a type shape. Function types intern an explicit return-contract variant. The function type itself remains an ordinary `TypeId`. Interning, equality, hashing, substitution and display include that variant. There is no `DataType::Never`, parsed Never type or canonical Never identity.
 
 A reusable generic declaration is file-private metadata, not a canonical type or a public symbol. A callable or nominal declaration gives each of its own parameters a canonical owner and slot. A concrete source instance uses that declaration's stable origin and ordered canonical arguments, with evidence identities where required. Import and export spellings, donor-local parameter IDs and pending inference records are not part of that key.
@@ -405,6 +407,8 @@ A direct foreign re-export or a foreign reference in a frozen generic body has n
 Validation transitively covers every interface fact above, including signatures, fields, aliases, constants, generic templates, evidence, receivers and all access/effect/lifetime summaries. AST validates resolved source surfaces. Later analysis completes and validates its summaries before interface publication.
 
 Public closure and interface fingerprints include a wrapper's output and slot types, even when the output type doesn't mention a slot type. Importers rebuild any needed structure with consumer-local identities.
+
+Keep the name and declaration site of an unselected receiver method as diagnostic provenance only. An exact failed lookup can label that declaration without publishing a callable, listing private candidates or changing interface equality. A disconnected file contributes no declaration.
 
 A named Custom Type may expose its declaration-owned anonymous descendants transitively. An exported anonymous constant may expose its literal-owned hidden closure. Interfaces publish the reachable definitions, callback signatures and completed defaults once under their original canonical origins. Importers intern that closure into consumer-local handles without re-inferring shapes or creating another identity for a re-export.
 

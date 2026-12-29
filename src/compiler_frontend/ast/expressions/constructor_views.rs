@@ -104,6 +104,30 @@ impl<'a> ConstructorFieldViews<'a> {
         self.common.has_provisional_types() || self.payload.has_provisional_types()
     }
 
+    /// A constructor writes every effective field, even one supplied by a default.
+    pub(crate) fn first_inaccessible_field(
+        &self,
+        context: &ScopeContext,
+        environment: &TypeEnvironment,
+    ) -> Option<(PathId, Option<SourceSpan>)> {
+        [&self.common, &self.payload]
+            .into_iter()
+            .find_map(|fields| {
+                if let Some(declarations) = fields.declarations {
+                    declarations
+                        .iter()
+                        .find(|field| !context.can_access_field(environment, field.id))
+                        .map(|field| (field.id, field.binding_span))
+                } else {
+                    fields
+                        .definitions
+                        .iter()
+                        .find(|field| !context.can_access_field(environment, field.name))
+                        .map(|field| (field.name, field.span))
+                }
+            })
+    }
+
     pub(crate) fn get(&self, slot: usize) -> Option<ConstructorField> {
         let (fields, slot) = self.field_slice(slot);
         fields.get(slot)

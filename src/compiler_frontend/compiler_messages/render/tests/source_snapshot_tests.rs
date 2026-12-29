@@ -1202,8 +1202,12 @@ fn renderers_include_related_donor_path_and_message_in_terminal_and_html() {
         .next()
         .expect("the compact diagnostic should remain");
     let context = DiagnosticRenderContext::for_report(report);
-    let label_facts =
-        DiagnosticSubject::new(view).resolved_labels(context, primary_directory.path());
+    let subject = DiagnosticSubject::new(view);
+    let label_facts = subject.resolved_labels(
+        context,
+        primary_directory.path(),
+        subject.primary_position(context).as_ref(),
+    );
     assert_eq!(label_facts.len(), 1);
     let label = &label_facts[0];
     assert_eq!(label.path.as_deref(), Some("src/donor.moth"));
@@ -1259,8 +1263,12 @@ fn span_only_secondary_label_surfaces_its_own_location() {
         .expect("the compact diagnostic should remain");
     let context = DiagnosticRenderContext::for_report(report);
 
-    let label_facts =
-        DiagnosticSubject::new(view).resolved_labels(context, temporary_directory.path());
+    let subject = DiagnosticSubject::new(view);
+    let label_facts = subject.resolved_labels(
+        context,
+        temporary_directory.path(),
+        subject.primary_position(context).as_ref(),
+    );
     assert_eq!(label_facts.len(), 1);
     let label = &label_facts[0];
     assert_eq!(label.path.as_deref(), Some("src/main.moth"));

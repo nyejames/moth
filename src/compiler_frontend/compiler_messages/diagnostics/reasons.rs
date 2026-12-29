@@ -253,6 +253,8 @@ pub enum NamingConvention {
     CamelCase,
     LowercaseWithUnderscores,
     UppercaseWithUnderscores,
+    LeadingUnderscoreReservedForFields,
+    FieldSnakeCase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1441,13 +1443,11 @@ pub enum InvalidTraitKeywordUsageReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvalidReceiverDeclarationReason {
-    UnknownStructTarget,
     NonlocalSourceType,
     BuiltinScalarType,
     ExternalOpaqueType,
     FieldNameConflict,
     DuplicateMethod,
-    DuplicateVisibleMethod,
     GenericReceiverType {
         function_name: StringId,
         /// Receiver type identity; rendered through the diagnostic render context.
@@ -1461,6 +1461,12 @@ pub enum InvalidReceiverDeclarationReason {
     ReceiverMethodImportOrExportNotAllowed,
     GenericOwnerAlignment,
     GenericParameterAlignment,
+    MethodSelectionRequiresPublishedNominal,
+    MethodSelectionForeignNominal,
+    MethodSelectionIsField,
+    MethodSelectionUnknownMethod,
+    DuplicateMethodSelection,
+    PairedFacadeMethodSelectionMismatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1726,6 +1732,10 @@ pub enum InvalidFieldAccessReason {
     UnknownExternalMember,
     UnknownMember,
     AmbiguousGenericBoundField,
+    PrivateField,
+    PrivateConstructor,
+    PrivateCaptureNeedsAlias,
+    UnselectedMethod,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2165,6 +2175,7 @@ pub enum IncompatibleChoiceComparisonReason {
         field_name: StringId,
         field_type: TypeId,
     },
+    PrivateStorageEqualityNotSupported,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

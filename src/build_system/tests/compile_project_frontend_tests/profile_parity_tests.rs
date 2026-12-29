@@ -749,6 +749,9 @@ graph_source #= GraphSource(true)
 
 $export
 packaged #= private_graph(true)
+
+$export
+GraphSource.graph
 "#;
 
 #[test]

@@ -13,3 +13,6 @@ render {this Label, heading String -> String:
 caption {this Label -> String:
     return this.text
 }
+
+$export
+Label.render, Label.caption

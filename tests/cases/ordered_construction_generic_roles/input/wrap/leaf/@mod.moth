@@ -41,3 +41,6 @@ describe {show Bool, values [T] -> String:
     output String = [if show:[:count [length]]]
     return output
 }
+
+$export
+Box.rows

@@ -35,8 +35,8 @@ use crate::compiler_frontend::ast::module_ast::environment::{
     AstModuleEnvironment, PreparedConstFunctionBodies,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ContextKind, EnclosingCallableContract, EnclosingCallableOwner, GenericCallSignatures,
-    ScopeContext,
+    ConstBody, ContextKind, EnclosingCallableContract, EnclosingCallableOwner,
+    GenericCallSignatures, ScopeContext,
 };
 use crate::compiler_frontend::ast::statements::body_dispatch::ParsedBody;
 use crate::compiler_frontend::ast::statements::collections::check_entry_bracket;
@@ -1467,7 +1467,7 @@ impl<'context, 'services, 'environment> AstEmitter<'context, 'services, 'environ
             )
             .map_err(FunctionBodyFailure::Diagnosed)?;
         if is_const {
-            context = context.with_const_body(header.name_span);
+            context = context.with_const_body(ConstBody::Authored(header.name_span));
         }
 
         // --------------------------

@@ -1864,7 +1864,7 @@ impl<'a, 'cursor, 'types> TemplateBodyParser<'a, 'cursor, 'types> {
         &mut self,
         context: &ScopeContext,
         mut start: usize,
-    ) -> Result<bool, InfrastructureFailure> {
+    ) -> Result<bool, ExpressionParseError> {
         loop {
             start = self.token_stream.after_newlines(start);
             let Some(token) = self.token_stream.token_ref_at(start) else {

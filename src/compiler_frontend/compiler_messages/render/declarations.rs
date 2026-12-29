@@ -132,16 +132,19 @@ fn identifier_naming_convention_message(
     expected_style: NamingConvention,
     string_table: &dyn StringTableResolver,
 ) -> String {
+    let name = string_table.resolve(name);
     let style_name = match expected_style {
         NamingConvention::CamelCase => "PascalCase",
         NamingConvention::LowercaseWithUnderscores => "snake_case",
         NamingConvention::UppercaseWithUnderscores => "UPPER_CASE",
+        NamingConvention::LeadingUnderscoreReservedForFields => {
+            return format!(
+                "Identifier '{name}' cannot start with '_'; a leading underscore is reserved for private fields"
+            );
+        }
+        NamingConvention::FieldSnakeCase => "snake_case with at most one leading '_'",
     };
-    format!(
-        "Identifier '{}' must use {}",
-        string_table.resolve(name),
-        style_name
-    )
+    format!("Identifier '{name}' must use {style_name}")
 }
 
 pub(crate) fn render_identifier_naming_convention(
@@ -616,11 +619,8 @@ pub(crate) fn invalid_receiver_declaration_message(
     use InvalidReceiverDeclarationCode as Code;
 
     match code {
-        Code::UnknownStructTarget => {
-            "Receiver method targets an unknown receiver type.".to_string()
-        }
         Code::NonlocalSourceType => {
-            "Source-authored receiver methods must be declared in the same file as their user-defined receiver type. Use a free function for values owned by another file or package."
+            "Receiver methods and their types must belong to the same module. A root can attach methods only to types declared in that root."
                 .to_string()
         }
         Code::BuiltinScalarType => {
@@ -635,10 +635,6 @@ pub(crate) fn invalid_receiver_declaration_message(
             "A Custom Type cannot declare a field and a method with the same name.".to_string()
         }
         Code::DuplicateMethod => "Duplicate receiver method for this receiver and name.".to_string(),
-        Code::DuplicateVisibleMethod => {
-            "Visible receiver methods collide for the same receiver type and method name."
-                .to_string()
-        }
         Code::GenericReceiverType => {
             "Receiver methods on instantiated generic receiver types are not supported. Define the method on the generic type declaration using the receiver type's own parameters."
                 .to_string()
@@ -649,7 +645,7 @@ pub(crate) fn invalid_receiver_declaration_message(
             type_name.expect("unsupported receiver type stores its type")
         ),
         Code::ReceiverMethodImportOrExportNotAllowed => {
-            "Receiver methods are not dependency-bound, exported, or aliased independently. Expose the receiver type; its same-file methods travel with values of that type and are called through receiver-call syntax."
+            "Receiver methods are not dependency-bound, exported, or aliased independently. In the defining facade, export the receiver type and list its public methods separately under bare `$export`. Call them through receiver-call syntax."
                 .to_string()
         }
         Code::GenericOwnerAlignment => {
@@ -658,6 +654,28 @@ pub(crate) fn invalid_receiver_declaration_message(
         }
         Code::GenericParameterAlignment => {
             "Generic receiver parameters must match the receiver type's order and limits. A method cannot add independent generic parameters."
+                .to_string()
+        }
+        Code::MethodSelectionRequiresPublishedNominal => {
+            "A receiver method selection must use the facade's exported binding for a named Custom Type, not a transparent type alias."
+                .to_string()
+        }
+        Code::MethodSelectionForeignNominal => {
+            "Select methods only in the module that defines the receiver type. A re-export preserves its original selection."
+                .to_string()
+        }
+        Code::MethodSelectionIsField => {
+            "This selection names a field, not a receiver method.".to_string()
+        }
+        Code::MethodSelectionUnknownMethod => {
+            "This receiver has no reachable method with that name. Check the spelling and that the defining helper is reached by an ordinary dependency."
+                .to_string()
+        }
+        Code::DuplicateMethodSelection => {
+            "This method is already selected on the same receiver in this facade.".to_string()
+        }
+        Code::PairedFacadeMethodSelectionMismatch => {
+            "Paired facades must select the same methods when both publish the same Custom Type."
                 .to_string()
         }
     }

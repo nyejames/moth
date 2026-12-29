@@ -15,3 +15,6 @@ prepend_stock {
 :
     return [..prefix, ..this.contents]
 }
+
+$export
+Crate.prepend_stock

@@ -14,10 +14,7 @@ use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::compiler_messages::diagnostics::draft::DiagnosticDraft;
 use crate::compiler_frontend::compiler_messages::diagnostics::families::names_declarations;
 use crate::compiler_frontend::compiler_messages::{DiagnosticBag, ReservedNameOwner};
-use crate::compiler_frontend::datatypes::parsed::ParsedTypeRef;
-use crate::compiler_frontend::declaration_syntax::signature_members::{
-    FunctionSignatureSyntax, SignatureMemberKind,
-};
+use crate::compiler_frontend::declaration_syntax::signature_members::FunctionSignatureSyntax;
 use crate::compiler_frontend::headers::module_symbols::{
     GenericDeclarationKind, ModuleSymbols, register_declared_symbol,
 };
@@ -28,7 +25,7 @@ use crate::compiler_frontend::symbols::identifier_policy::{
     compiler_owned_name_collision, ensure_not_keyword_shadow_identifier,
 };
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
-use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
+use crate::compiler_frontend::symbols::string_interning::StringTable;
 
 /// Collect all order-independent top-level symbol metadata from parsed (unsorted) headers.
 ///
@@ -128,6 +125,12 @@ pub(super) fn build_module_symbols(
                 std::mem::take(&mut file_output.dependency_selections),
             );
         }
+        if !file_output.receiver_method_selections.is_empty() {
+            module_symbols.receiver_method_selections_by_source.insert(
+                file_output.source_file,
+                std::mem::take(&mut file_output.receiver_method_selections),
+            );
+        }
         if !file_output.reusable_generic_syntax.candidates.is_empty() {
             module_symbols.reusable_generic_syntax_by_file.insert(
                 file_output.source_file,
@@ -213,44 +216,6 @@ pub(super) fn is_receiver_method_candidate(
         .is_some_and(|name| string_table.resolve(name) == "this")
 }
 
-/// Extract the parsed receiver type name from a receiver-method candidate.
-///
-/// WHY: header binding preparation can then bind only methods attached to a provider
-///      nominal type from the same surface instead of every receiver method in that file.
-fn receiver_method_receiver_name(
-    signature: &FunctionSignatureSyntax,
-    string_table: &mut StringTable,
-    path_fork: &PathInternerFork,
-) -> Option<StringId> {
-    let first_parameter = signature.parameters.first()?;
-
-    if !path_fork
-        .component(first_parameter.id)
-        .is_some_and(|name| string_table.resolve(name) == "this")
-    {
-        return None;
-    }
-
-    let annotation = match &first_parameter.kind {
-        SignatureMemberKind::DeclaredType(annotation) => annotation,
-        SignatureMemberKind::Callback(_) | SignatureMemberKind::Inline(_) => return None,
-    };
-    match annotation {
-        ParsedTypeRef::Named { name, .. } => Some(*name),
-        ParsedTypeRef::Qualified { path, .. } => {
-            // Receiver type name is the final segment of a namespace-qualified path.
-            path.last().copied()
-        }
-        // Builtin scalar types are parsed directly; map them to their language-visible names.
-        ParsedTypeRef::BuiltinBool { .. } => Some(string_table.intern("Bool")),
-        ParsedTypeRef::BuiltinChar { .. } => Some(string_table.intern("Char")),
-        ParsedTypeRef::BuiltinFixedScalar { scalar, .. } => {
-            Some(string_table.intern(scalar.name()))
-        }
-        _ => None,
-    }
-}
-
 fn is_dependency_bindable_for_symbol_collection(header: &Header) -> bool {
     if matches!(
         &header.kind,
@@ -283,15 +248,7 @@ fn register_header_symbol(
             if is_receiver_method_candidate(signature, string_table, &*path_fork) {
                 module_symbols
                     .receiver_method_paths
-                    .insert(header.declaration_path.to_owned());
-
-                if let Some(receiver_name) =
-                    receiver_method_receiver_name(signature, string_table, &*path_fork)
-                {
-                    module_symbols
-                        .receiver_method_receiver_names
-                        .insert(header.declaration_path.to_owned(), receiver_name);
-                }
+                    .insert(header.declaration_path);
             }
         }
 

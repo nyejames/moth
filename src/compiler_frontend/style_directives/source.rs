@@ -1206,9 +1206,6 @@ fn statement_declaration_target(
         || context
             .lookup_visible_external_function(symbol_id)
             .is_some()
-        || context
-            .lookup_visible_receiver_method_by_name(symbol_id)
-            .is_some()
     {
         return Ok(None);
     }

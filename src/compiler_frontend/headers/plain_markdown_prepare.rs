@@ -69,6 +69,7 @@ pub(crate) fn prepare_plain_markdown_file(
         structural_file_references: Default::default(),
         qualified_references: Vec::new(),
         dependency_selections: Vec::new(),
+        receiver_method_selections: Vec::new(),
         headers: vec![content_header],
         top_level_const_fragments: Vec::new(),
         documents: Vec::new(),

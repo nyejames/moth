@@ -1,2 +1,5 @@
 $export
 @internal Box, Label, NOMINAL_DISPLAY, STRICT_DISPLAY
+
+$export
+Box.render, Label.display

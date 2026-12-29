@@ -75,7 +75,7 @@ fn root_inventory_file_role(
     root_file_ids
         .present()
         .find(|(_, root_file_id)| **root_file_id == file_id)
-        .and_then(|(role, _)| FileRole::for_standalone_root(role))
+        .and_then(|(role, _)| FileRole::for_active_module_root(role))
 }
 
 /// Derive one reached foreign root's file role from Stage 0's bounded root inventory.

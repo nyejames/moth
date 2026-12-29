@@ -1,0 +1,9 @@
+@relay make_counter
+
+counter ~= make_counter("Visits")
+initial = counter.count()
+~counter.reset()
+total = counter.count()
+
+$runtime
+[:[counter.label] initial=[initial] reset=[total]]

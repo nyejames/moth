@@ -33,7 +33,7 @@ use crate::compiler_frontend::ast::module_ast::environment::constant_resolution:
     ResolvedConstantHeader,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::{
-    ContextKind, EnclosingCallableOwner,
+    ConstBody, ContextKind, EnclosingCallableOwner,
 };
 use crate::compiler_frontend::ast::statements::functions::{
     SignatureDefaultMode, SignatureTypeFallbackPolicy, fold_signature_default,
@@ -88,6 +88,7 @@ enum MemberPass {
 
 struct NominalBoundSurfaceValidationContext<'a> {
     parameters: Option<crate::compiler_frontend::datatypes::ids::GenericParameterListId>,
+    source_file: Option<PathId>,
     trait_environment: &'a TraitEnvironment,
     trait_evidence_environment: &'a TraitEvidenceEnvironment,
     receiver_methods: &'a ReceiverMethodCatalog,
@@ -110,6 +111,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
+        strings: &StringTable,
     ) -> Result<(), InfrastructureFailure> {
         for &declaration_id in &declaration_lanes.nominals {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
@@ -152,6 +154,20 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 header.declaration_path,
                 None,
                 &mut |path, syntax, origin| {
+                    // Defaults and early const bodies can select fields before strict completion.
+                    for field in syntax.all_fields() {
+                        let name = self.path_fork.component(field.id).ok_or_else(|| {
+                            InfrastructureFailure::internal(
+                                CompilerStage::AstConstruction,
+                                "Custom Type field has no declaration name",
+                            )
+                        })?;
+                        self.type_environment.register_authored_field(
+                            field.id,
+                            strings.resolve(name),
+                            source_file,
+                        );
+                    }
                     let definition = CustomTypeDefinition {
                         id: NominalTypeId(0),
                         path,
@@ -268,6 +284,39 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     .constant_header_resolution(),
                 self.context.timing_context
             );
+            // Without a declaration schedule, constants and parameter defaults can
+            // still attempt a private method on a reached facade. Record identities
+            // alone; these must not become callable contracts or wait targets.
+            if declaration_lanes.const_declaration_prerequisites.is_none()
+                && !self.module_symbols.receiver_method_paths.is_empty()
+                && self
+                    .early_const_function_signatures
+                    .borrow()
+                    .authored_receiver_access
+                    .flattened
+                && (!declaration_lanes.constants.is_empty()
+                    || sorted_headers.iter().any(|header| match &header.kind {
+                        HeaderKind::Function { signature, .. } => signature.has_defaults,
+                        HeaderKind::Trait { declaration } => declaration
+                            .requirements
+                            .iter()
+                            .filter_map(|member| member.method())
+                            .any(|signature| signature.has_defaults),
+                        _ => false,
+                    }))
+            {
+                for &id in &declaration_lanes.functions {
+                    let header = declaration_lanes.header(id, sorted_headers)?;
+                    if let HeaderKind::Function { signature, .. } = &header.kind {
+                        self.record_pending_receiver(
+                            header,
+                            signature,
+                            trait_environment,
+                            string_table,
+                        )?;
+                    }
+                }
+            }
             self.walk_stage_three_declarations(
                 declaration_lanes,
                 sorted_headers,
@@ -327,7 +376,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                     &public_root_file,
                     owner_kind,
                     generic_parameters,
-                    &resolved_bounds_by_local,
+                    |id| resolved_bounds_by_local.get(&id).copied(),
                     trait_environment,
                 )?;
             }
@@ -367,17 +416,18 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 .borrow_mut()
                 .deferred_nominal_bounds,
         );
-        let validation_context = NominalBoundSurfaceValidationContext {
-            parameters: None,
-            trait_environment,
-            trait_evidence_environment,
-            receiver_methods,
-            strings,
-        };
-        let mut deferred_evidence = self.nominal_bound_evidence_context(&validation_context);
-        // Declaration-time expressions need signature validation, not runtime invocation proofs.
-        deferred_evidence.lookup = deferred_evidence.lookup.map(BoundLookup::signature_only);
         for application in deferred {
+            let validation_context = NominalBoundSurfaceValidationContext {
+                parameters: None,
+                source_file: application.source_file,
+                trait_environment,
+                trait_evidence_environment,
+                receiver_methods,
+                strings,
+            };
+            let mut deferred_evidence = self.nominal_bound_evidence_context(&validation_context);
+            // Declaration-time expressions validate signatures, not runtime invocation proofs.
+            deferred_evidence.lookup = deferred_evidence.lookup.map(BoundLookup::signature_only);
             validate_nominal_generic_bound_evidence(
                 application.type_id,
                 application.instance_name,
@@ -389,6 +439,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         for &declaration_id in &declaration_lanes.ordered {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
             let validation_context = NominalBoundSurfaceValidationContext {
+                source_file: Some(self.header_source_path(header)),
                 parameters: self
                     .generic_function_templates_by_path
                     .get(&header.declaration_path)
@@ -564,13 +615,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         GenericBoundEvidenceContext {
             type_environment: &self.type_environment,
             trait_environment: Some(validation.trait_environment),
-            lookup: Some(BoundLookup::declarations(
-                validation.trait_evidence_environment,
-                validation.receiver_methods,
-                self.path_fork,
-                &self.generic_function_templates_by_path,
-                validation.parameters,
-            )),
+            lookup: Some(
+                BoundLookup::declarations(
+                    validation.trait_evidence_environment,
+                    validation.receiver_methods,
+                    self.path_fork,
+                    &self.generic_function_templates_by_path,
+                    validation.parameters,
+                )
+                .with_source(validation.source_file),
+            ),
             strings: validation.strings,
         }
     }
@@ -1181,7 +1235,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         if !self.receiver_methods_scanned {
-            self.scan_receiver_method_lane(declaration_lanes, sorted_headers, string_table)?;
+            self.scan_receiver_method_lane(declaration_lanes, sorted_headers)?;
         }
 
         // A method whose default read a constant that has since published may now resolve. Only
@@ -1199,8 +1253,8 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 } = &header.kind
                 && !generic_parameters.is_empty()
             {
-                if probe.pending_key.is_none() {
-                    probe.pending_key = self.record_pending_receiver(
+                if !probe.pending_receiver_registered {
+                    probe.pending_receiver_registered = self.record_pending_receiver(
                         header,
                         signature,
                         trait_environment,
@@ -1227,20 +1281,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                         still_deferred.push(probe);
                         continue;
                     };
-                    let registered = probe.pending_key.as_ref().is_some_and(|key| {
-                        self.early_const_function_signatures
-                            .borrow()
-                            .pending_receivers
-                            .contains_key(key)
-                    });
-                    if !registered {
+                    if !probe.pending_receiver_registered {
                         match self.record_pending_receiver(
                             header,
                             signature,
                             trait_environment,
                             string_table,
                         ) {
-                            Ok(key) => probe.pending_key = key,
+                            Ok(registered) => probe.pending_receiver_registered = registered,
                             Err(error) => {
                                 self.deferred_receiver_methods = still_deferred;
                                 return Err(error);
@@ -1261,17 +1309,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
     /// Perform the module's one-time scan of the function lane for receiver-method declarations.
     ///
-    /// WHAT: records every function whose first parameter is named `this` as a deferred receiver
-    ///       row and marks the lane scanned.
+    /// WHAT: queues runtime receiver candidates identified during header preparation.
     /// WHY: const-body preparation retries only these rows afterwards, so the lane is scanned once
     ///      per module instead of once per const body.
     fn scan_receiver_method_lane(
         &mut self,
         declaration_lanes: &DeclarationPassLanes,
         sorted_headers: &[Header],
-        string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
-        let receiver_name = string_table.intern("this");
         self.receiver_methods_scanned = true;
         for &declaration_id in &declaration_lanes.functions {
             let header = declaration_lanes.header(declaration_id, sorted_headers)?;
@@ -1279,13 +1324,14 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 continue;
             };
             if signature.evaluation == CallableEvaluation::Runtime
-                && signature.parameters.first().is_some_and(|parameter| {
-                    self.path_fork.component(parameter.id) == Some(receiver_name)
-                })
+                && self
+                    .module_symbols
+                    .receiver_method_paths
+                    .contains(&header.declaration_path)
             {
                 self.deferred_receiver_methods.push(DeferredReceiverProbe {
                     declaration_id,
-                    pending_key: None,
+                    pending_receiver_registered: false,
                 });
             }
         }
@@ -1379,7 +1425,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
             .with_receiver_methods(receiver_methods)
             .with_choice_variant_shells_by_path(Rc::clone(&self.choice_variant_shells_by_path))
             .with_source_file_scope(source_file_scope)
-            .with_const_body(header.name_span);
+            .with_const_body(ConstBody::Authored(header.name_span));
         let resuming = directive_resume.is_some();
         if let Some(wait) = directive_resume {
             context.resume_directive(*wait)?;

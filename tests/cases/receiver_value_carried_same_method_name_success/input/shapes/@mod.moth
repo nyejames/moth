@@ -12,3 +12,6 @@ $export
 make_square {  -> Square:
     return Square(3)
 }
+
+$export
+Circle.area, Square.area

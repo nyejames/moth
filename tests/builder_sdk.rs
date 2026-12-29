@@ -859,7 +859,7 @@ fn write_ui_paired_package(package_root: &Path) {
 fn write_ui_support_package(package_root: &Path) {
     fs::write(
         package_root.join("@package.moth"),
-        "$export\n@impl value, Message\n",
+        "$export\n@impl value, Message\n\n$export\nMessage.label\n",
     )
     .expect("should write support package facade");
     fs::write(
@@ -1247,6 +1247,9 @@ display {this Label  -> String:
 T = DISPLAY_TEXT
 $export
 Box of T = (value T)
+
+$export
+Label.display
 "#,
         )
         .unwrap();

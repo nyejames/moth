@@ -14,7 +14,6 @@ use crate::compiler_frontend::external_packages::{
     ExternalPackageId, ExternalPackageRegistry, ExternalSymbolId,
 };
 use crate::compiler_frontend::headers::binding_environment::diagnostics;
-use crate::compiler_frontend::headers::module_symbols::PublicExportEntry;
 use crate::compiler_frontend::source::SourceSpan;
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
@@ -36,17 +35,13 @@ pub(crate) enum ResolvedDependencyTarget {
 
 /// Visibility surface that allowed a source dependency.
 ///
-/// WHY: receiver methods travel with imported receiver types, but the set of methods that may
-/// travel depends on how the type was imported. Internal dependencies keep the module-local behavior,
-/// direct source dependencies use source-file exports, and dependencies through public surfaces use the
-/// explicit public surface that resolved the type.
+/// The selected public surface has already checked its exports. A direct file dependency still
+/// needs the source-file export check.
 #[derive(Clone, Debug)]
 pub(crate) enum SourceDependencyAccess {
     Internal,
     DirectSourceExport,
-    PublicExport {
-        exported_entries: FxHashSet<PublicExportEntry>,
-    },
+    PublicExport,
 }
 
 /// Input bundle for resolving one dependency target.
@@ -485,13 +480,27 @@ fn source_components_match(
 /// WHAT: a namespace dependency resolves to either a source file surface or an external package
 /// surface, producing a shallow field-access-only record in the depending file.
 pub(crate) enum ResolvedNamespaceTarget {
-    SourceFile(PathId),
-    ExternalPackage { package_path: StringId },
+    SourceFile {
+        path: PathId,
+        route: Option<ResolvedNamespaceRoute>,
+    },
+    ExternalPackage {
+        package_path: StringId,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedNamespaceRoute {
+    /// Exact route on the publishing facade.
+    pub(super) route: PathId,
+    /// Full module-relative key shared with direct selections of the same member.
+    pub(super) provider: PathId,
 }
 
 /// Input bundle for resolving one namespace dependency target.
 pub(crate) struct NamespaceTargetResolutionInput<'a> {
     pub(crate) dependency_path: &'a PathId,
+    pub(crate) source_lookup_path: &'a PathId,
     pub(crate) module_file_paths: &'a FxHashSet<PathId>,
     pub(crate) external_package_registry: &'a ExternalPackageRegistry,
     pub(crate) string_table: &'a mut StringTable,
@@ -509,14 +518,17 @@ pub(crate) fn resolve_namespace_target(
 ) -> Option<ResolvedNamespaceTarget> {
     // 1. Try to match as a source file path.
     let file_match = resolve_dependency_target_path(
-        input.dependency_path,
+        input.source_lookup_path,
         input.module_file_paths,
         input.string_table,
         input.path_fork,
     );
 
     if let DependencyPathMatch::Resolved(file_path) = file_match {
-        return Some(ResolvedNamespaceTarget::SourceFile(file_path));
+        return Some(ResolvedNamespaceTarget::SourceFile {
+            path: file_path,
+            route: None,
+        });
     }
 
     // 2. Try to match as an external package (exact path only).

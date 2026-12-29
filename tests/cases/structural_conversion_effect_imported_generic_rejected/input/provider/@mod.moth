@@ -1,2 +1,5 @@
 $export
 @meters Meter, READABLE_METER
+
+$export
+Meter.to_u8

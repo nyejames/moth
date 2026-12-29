@@ -126,6 +126,7 @@ fn receiver_draft_record_with_template(
             generic_parameters: vec![],
             fields: vec![],
             variants: vec![],
+            unselected_method_sites: Box::new([]),
             receiver_methods: vec![PublicReceiverMethodSemantics {
                 declaration_span: None,
                 constraints: Default::default(),

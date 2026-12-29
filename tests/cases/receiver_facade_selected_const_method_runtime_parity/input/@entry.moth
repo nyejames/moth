@@ -1,0 +1,18 @@
+@routes DispatchRoute
+
+-- Only the decision crosses into runtime; the nominal never materialises there.
+express_allowed #Bool = DispatchRoute("express", true).allows_dispatch()
+disabled_allowed #Bool = DispatchRoute("express", false).allows_dispatch()
+local_allowed #Bool = DispatchRoute("local", true).allows_dispatch()
+
+dispatch_status {
+    allowed Bool -> String
+:
+    if allowed {
+        return "dispatched"
+    }
+    return "held"
+}
+
+$runtime
+[:express=[dispatch_status(express_allowed)] disabled=[dispatch_status(disabled_allowed)] local=[dispatch_status(local_allowed)]]

@@ -76,3 +76,7 @@ second_of {first Weighed, second Hefted -> String:
     held = second
     return [:[held.label(unit = "g")] after [first.weigh()]]
 }
+
+$export
+Pair.right_weight, Crate.measure, Pile.weights, WeightedBox.weight, TextBox.text,
+    WeightedLoad.second_weight

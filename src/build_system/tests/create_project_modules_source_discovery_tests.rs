@@ -547,6 +547,15 @@ fn provider_backed_imports_are_resolved_without_becoming_source_inputs() {
 
 #[test]
 fn synthetic_nested_module_provider_resolves_from_owning_module_root() {
+    assert_nested_provider_resolution("builder/test/@resources.moth");
+}
+
+#[test]
+fn synthetic_pending_provider_precedes_a_private_entry_subtree_claim() {
+    assert_nested_provider_resolution("builder/@entry.moth");
+}
+
+fn assert_nested_provider_resolution(private_boundary: &str) {
     let _tmp_root = tempfile::tempdir().expect("should create temp dir");
     let root = _tmp_root.path().to_path_buf();
     let src = root.join("src");
@@ -570,7 +579,13 @@ fn synthetic_nested_module_provider_resolves_from_owning_module_root() {
         .expect("should write nested provider");
     // The dependency binds the provider's package, not this inaccessible local spelling.
     fs::create_dir_all(feature.join("builder/test")).unwrap();
-    fs::write(feature.join("builder/test/@resources.moth"), "").unwrap();
+    fs::write(feature.join(private_boundary), "").unwrap();
+    // A traversal of the private source would try to load the missing dependency.
+    fs::write(
+        feature.join("builder/test/drawing_api.moth"),
+        "@missing value\n",
+    )
+    .unwrap();
 
     let mut config = Config::new(root.clone());
     let style_directives = test_style_directives();

@@ -314,7 +314,7 @@ fn choice_headers_accept_record_payload_variants() {
 }
 
 #[test]
-fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
+fn header_parsing_rejects_invalid_names_in_each_declaration_category() {
     for (source, name) in [
         ("SITE_TITLE #= \"Moth\"\n", "SITE_TITLE"),
         ("Status_type = (: Ready)\n", "Status_type"),
@@ -326,10 +326,25 @@ fn header_parsing_rejects_wrong_case_in_each_declaration_category() {
         ("Display = { text String }\n", "Display"),
         ("wrong = {}\n", "wrong"),
         ("wrong as I32\n", "wrong"),
+        ("_TITLE #= \"Moth\"\n", "_TITLE"),
+        ("_Status = (: Ready)\n", "_Status"),
+        ("Status = (: _Ready)\n", "_Ready"),
+        (
+            "Status = (private_field I32: Ready = (__count I32))\n",
+            "__count",
+        ),
+        ("Status = (settings = (_Count I32))\n", "_Count"),
+        ("_run {:}\n", "_run"),
+        ("run {action {_value I32}:}\n", "_value"),
+        ("DISPLAY = {_show {This}}\n", "_show"),
+        ("DISPLAY = {_text String}\n", "_text"),
+        ("_DISPLAY = { text String }\n", "_DISPLAY"),
+        ("_Item = {}\n", "_Item"),
+        ("_Count as I32\n", "_Count"),
     ] {
         let result =
             parse_single_file_headers_with_entry(source, "src/@entry.moth", "src/@entry.moth");
-        let errors = expect_header_error(result, "wrong-case declaration must fail");
+        let errors = expect_header_error(result, "invalid declaration name must fail");
         let diagnostic = errors
             .diagnostics
             .views()

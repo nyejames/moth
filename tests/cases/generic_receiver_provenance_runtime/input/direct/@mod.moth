@@ -6,3 +6,6 @@ describe {
 :
     return [:direct([this.label],[waypoint],[destination],[origin])]
 }
+
+$export
+DirectStop.describe

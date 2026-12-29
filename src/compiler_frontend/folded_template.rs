@@ -96,6 +96,15 @@ impl<T> TemplateOutput<T> {
         })
     }
 
+    fn contract_type(&self) -> Option<&T> {
+        match self {
+            Self::Text => None,
+            // The element is derived from the collection. A public alias may name
+            // the whole collection without separately naming its element.
+            Self::FixedText(collection) | Self::Ordered { collection, .. } => Some(collection),
+        }
+    }
+
     fn visit(&self, visit: &mut impl FnMut(&T)) {
         match self {
             Self::Text => {}
@@ -441,23 +450,107 @@ impl ConstTemplatePattern<PublicLeaves> {
     /// Visit every canonical type reachable through outputs, receivers, contributions and
     /// defaults, so a private type that only a slot mentions still enters interface closure.
     pub(crate) fn visit_type_identities(&self, visitor: &mut impl FnMut(&CanonicalTypeIdentity)) {
-        self.output.visit(&mut |identity| identity.visit(visitor));
+        self.visit_dependencies(&mut |leaf| match leaf {
+            TemplateDependency::Type(ty) => ty.visit(visitor),
+            TemplateDependency::Value(value) => value.visit_type_identities(visitor),
+        });
+    }
+}
+
+/// Local and published templates have the same dependencies. Only the local
+/// store can follow a value ID; the published graph already owns its children.
+pub(crate) enum TemplateDependency<'a, L: TemplateLeaves> {
+    Type(&'a L::Type),
+    Value(&'a L::Value),
+}
+
+impl<L: TemplateLeaves> ConstTemplatePattern<L> {
+    /// Inspect source contracts in diagnostic order. The receiver index identifies the
+    /// issuing slot, if any. Completed defaults and predicate operands are not inputs.
+    pub(crate) fn find_contract_type<R>(
+        &self,
+        mut check: impl FnMut(&L::Type) -> Option<R>,
+    ) -> Option<(R, Option<usize>)> {
+        for (index, receiver) in self.receivers.iter().enumerate() {
+            let value_match = receiver.value.as_ref().and_then(|value| {
+                check(&value.type_id)
+                    .or_else(|| value.body.as_ref()?.contract_type().and_then(&mut check))
+            });
+            if let Some(found) =
+                value_match.or_else(|| receiver.output.contract_type().and_then(&mut check))
+            {
+                return Some((found, Some(index)));
+            }
+        }
+        self.output
+            .contract_type()
+            .and_then(&mut check)
+            .or_else(|| find_piece_contract(&self.pieces, &mut check))
+            .map(|found| (found, None))
+    }
+
+    pub(crate) fn visit_dependencies(&self, visitor: &mut impl FnMut(TemplateDependency<'_, L>)) {
+        let mut visit_type = |identity: &L::Type| visitor(TemplateDependency::Type(identity));
+        self.output.visit(&mut visit_type);
         for receiver in &self.receivers {
-            receiver
-                .output
-                .visit(&mut |identity| identity.visit(visitor));
+            receiver.output.visit(&mut visit_type);
             if let Some(value) = &receiver.value {
-                value.type_id.visit(visitor);
+                visit_type(&value.type_id);
+                if let Some(body) = &value.body {
+                    body.visit(&mut visit_type);
+                }
             }
         }
         visit_piece_types(&self.pieces, visitor);
     }
 }
 
-fn visit_piece_types(
-    pieces: &[TemplatePiece<PublicLeaves>],
-    visitor: &mut impl FnMut(&CanonicalTypeIdentity),
+fn find_piece_contract<L: TemplateLeaves, R>(
+    pieces: &[TemplatePiece<L>],
+    check: &mut impl FnMut(&L::Type) -> Option<R>,
+) -> Option<R> {
+    pieces.iter().find_map(|piece| match piece {
+        TemplatePiece::SlotLoop {
+            output,
+            source: first,
+            body: second,
+            ..
+        }
+        | TemplatePiece::LoopHead {
+            output,
+            aggregate: first,
+            wrapper: second,
+        } => output
+            .contract_type()
+            .and_then(&mut *check)
+            .or_else(|| find_piece_contract(first, check))
+            .or_else(|| find_piece_contract(second, check)),
+        TemplatePiece::Member { output, body, .. } | TemplatePiece::Group { output, body, .. } => {
+            output
+                .contract_type()
+                .and_then(&mut *check)
+                .or_else(|| find_piece_contract(body, check))
+        }
+        TemplatePiece::InsertChild { body }
+        | TemplatePiece::InsertControl { body }
+        | TemplatePiece::SuppliedGuard { body, .. }
+        | TemplatePiece::BindingTest { body, .. } => find_piece_contract(body, check),
+        TemplatePiece::InsertValue { value, .. } => check(&value.type_id),
+        TemplatePiece::Slot(_)
+        | TemplatePiece::Splice(_)
+        | TemplatePiece::Text(_)
+        | TemplatePiece::Provenance(_)
+        | TemplatePiece::LoopItem { .. }
+        | TemplatePiece::LoopIndex { .. }
+        | TemplatePiece::LoopAggregate => None,
+    })
+}
+
+fn visit_piece_types<L: TemplateLeaves>(
+    pieces: &[TemplatePiece<L>],
+    visitor: &mut impl FnMut(TemplateDependency<'_, L>),
 ) {
+    use TemplateDependency::{Type, Value};
     for piece in pieces {
         match piece {
             TemplatePiece::Text(_)
@@ -469,19 +562,19 @@ fn visit_piece_types(
             }
             | TemplatePiece::LoopIndex { coerced, .. } => {
                 if let Some(type_id) = coerced {
-                    type_id.visit(visitor);
+                    visitor(Type(type_id));
                 }
             }
-            TemplatePiece::Splice(value) => value.visit_type_identities(visitor),
+            TemplatePiece::Splice(value) => visitor(Value(value)),
             TemplatePiece::Slot(slot) => {
                 if let Some(default) = &slot.default {
-                    default.type_id.visit(visitor);
-                    default.value.visit_type_identities(visitor);
+                    visitor(Type(&default.type_id));
+                    visitor(Value(&default.value));
                 }
             }
             TemplatePiece::InsertValue { value, .. } => {
-                value.type_id.visit(visitor);
-                value.value.visit_type_identities(visitor);
+                visitor(Type(&value.type_id));
+                visitor(Value(&value.value));
             }
             TemplatePiece::InsertChild { body }
             | TemplatePiece::InsertControl { body }
@@ -490,21 +583,21 @@ fn visit_piece_types(
             }
             TemplatePiece::Member { output, body, .. }
             | TemplatePiece::Group { output, body, .. } => {
-                output.visit(&mut |identity| identity.visit(visitor));
+                output.visit(&mut |identity| visitor(Type(identity)));
                 visit_piece_types(body, visitor);
             }
             TemplatePiece::BindingTest { read, test, body } => {
                 if let Some(type_id) = &read.coerced {
-                    type_id.visit(visitor);
+                    visitor(Type(type_id));
                 }
                 if let BindingTest::Present(type_id)
                 | BindingTest::ChoiceTag(ChoiceTag { type_id, .. }) = test
                 {
-                    type_id.visit(visitor);
+                    visitor(Type(type_id));
                 }
                 if let Some(constant) = test.constant() {
-                    constant.type_id.visit(visitor);
-                    constant.value.visit_type_identities(visitor);
+                    visitor(Type(&constant.type_id));
+                    visitor(Value(&constant.value));
                 }
                 visit_piece_types(body, visitor);
             }
@@ -519,7 +612,7 @@ fn visit_piece_types(
                 aggregate: first,
                 wrapper: second,
             } => {
-                output.visit(&mut |identity| identity.visit(visitor));
+                output.visit(&mut |identity| visitor(Type(identity)));
                 visit_piece_types(first, visitor);
                 visit_piece_types(second, visitor);
             }

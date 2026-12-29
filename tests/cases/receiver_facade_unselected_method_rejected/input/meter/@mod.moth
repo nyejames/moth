@@ -1,0 +1,11 @@
+$export
+Meter = (count I32)
+
+$export
+make_meter {-> Meter:
+    return Meter(4)
+}
+
+read {this Meter -> I32:
+    return this.count
+}

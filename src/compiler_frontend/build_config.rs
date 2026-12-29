@@ -32,12 +32,13 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceId, SourceSpan};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
-use crate::compiler_frontend::symbols::identifier_policy::is_lowercase_with_underscores_name;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, naming_violation,
+};
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::lexer::{TokenizeFailure, tokenize};
 use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenTag, TokenizerEntryMode};
-use moth_lexical::identifier::is_identifier;
 use moth_lexical::numeric::fixed_scalar::{FixedScalar, FixedScalarClass, FixedScalarValue};
 use moth_lexical::numeric::grammar::NumericLiteralKind;
 use moth_lexical::numeric::parse::{
@@ -735,7 +736,7 @@ impl BuildInputName {
     /// source declaration identifier; keyword-shadow reservation is owned separately by the
     /// canonical keyword policy.
     pub fn new(text: &str) -> Result<Self, BuildInputNameError> {
-        if is_identifier(text) && is_lowercase_with_underscores_name(text) {
+        if naming_violation(text, IdentifierNamingKind::ValueLike).is_none() {
             Ok(Self {
                 text: text.to_owned(),
             })

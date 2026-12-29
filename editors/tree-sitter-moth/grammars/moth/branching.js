@@ -94,10 +94,11 @@ const branchingRules = {
     _match_pattern: $ => choice(
         $._literal, $.option_pattern, $.relational_pattern, $.variant_pattern,
         alias($._bare_variant_pattern, $.variant_pattern),
+        alias($._common_payload, $.pattern_payload),
     ),
-    option_pattern: $ => seq("|",
+    option_pattern: $ => prec(1, seq("|",
         optional(field("qualifier", alias($._exclusive, "~"))),
-        field("name", $.identifier), "|"),
+        field("name", $.identifier), "|")),
     relational_pattern: $ => seq(
         field("operator", alias(choice("<", "<=", ">", ">="), $.symbolic_operator)),
         field("value", choice($.number, $.float, $.character)),

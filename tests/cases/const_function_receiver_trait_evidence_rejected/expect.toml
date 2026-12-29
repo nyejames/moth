@@ -2,7 +2,7 @@
 mode = "failure"
 warnings = "forbid"
 diagnostic_codes = ["MOTH-RULE-0073"]
-message_contains = ["same-file runtime receiver method 'display'"]
+message_contains = ["runtime receiver method 'display' is missing"]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0073"

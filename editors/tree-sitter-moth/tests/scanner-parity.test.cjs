@@ -198,6 +198,19 @@ test("match arm recovery preserves the next guard and root sibling across runtim
     ], /\(binary_expression\b[^]*\(template_text \[3, [^\]]+\][^]*\(binding \[7, 0\]/);
 });
 
+test("facade selections relex reserved prefixes and line boundaries after edits", (t) => {
+    const original = Buffer.from("$export\r\nCounter.count, Counter.returné -- public\r\nkeep = true");
+    const suffix = original.indexOf("é");
+    const method = original.indexOf("return");
+    const selection = /\(receiver_method_selection_list\b/;
+    assertReplay(parserFixture(t, "moth"), original, [
+        [suffix, 2, "", 1],
+        [suffix, 0, "é", 0, selection],
+        [method, 0, "\n", 1],
+        [method, 1, "", 0, selection],
+    ], /\(binding\b/);
+});
+
 test("annotation stacks replay across comment, blank and horizontal boundaries", (t) => {
     const original = Buffer.from("$fast_math $export @forms\r\n-- keep this comment\r\n" +
         'headline #= "OK"\r\nindependent = [:keep]');

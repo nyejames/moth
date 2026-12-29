@@ -2,3 +2,6 @@
 
 $export
 @impl value, Message
+
+$export
+Message.label

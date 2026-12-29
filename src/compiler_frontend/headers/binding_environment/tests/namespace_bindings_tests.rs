@@ -737,6 +737,7 @@ fn source_selection_alias_uses_resolved_category_and_alias_span() {
         ("DISPLAY", "Display", "trait", false),
         ("DISPLAY", "SHOW_TEXT", "trait", true),
         ("value", "Value", "value", false),
+        ("value", "_other_value", "value", false),
         ("value", "other_value", "value", true),
     ] {
         let mut strings = StringTable::new();
@@ -788,7 +789,7 @@ fn source_selection_alias_uses_resolved_category_and_alias_span() {
                 "{source} as {alias} should bind: {result:?}"
             );
         } else {
-            let diagnostics = failure_diagnostics(result.expect_err("wrong-case alias must fail"));
+            let diagnostics = failure_diagnostics(result.expect_err("invalid alias must fail"));
             let diagnostic = diagnostics.first().expect("naming diagnostic");
             assert_eq!(diagnostic.descriptor().code, "MOTH-RULE-0021");
             assert_eq!(primary_span(diagnostic), Some(alias_span));
@@ -1526,8 +1527,8 @@ fn module_root_namespace_uses_prepared_root_file_identity() {
         provider_semantics_registered: Default::default(),
     };
 
-    let Some(ResolvedNamespaceTarget::SourceFile(path)) = builder
-        .resolve_module_root_public_export(&dependency.dependency.path, &source_file)
+    let Some(ResolvedNamespaceTarget::SourceFile { path, route: None }) = builder
+        .resolve_namespace_binding_target(&dependency, &source_file)
         .expect("test path table should intern a module-root public export")
     else {
         panic!("module root namespace should use the prepared root file");
@@ -1927,8 +1928,8 @@ fn nested_module_root_depends_on_child_facade_resolves_child_root() {
         provider_semantics_registered: Default::default(),
     };
 
-    let Some(ResolvedNamespaceTarget::SourceFile(path)) = builder
-        .resolve_module_root_public_export(&dependency.dependency.path, &helper_mod_file)
+    let Some(ResolvedNamespaceTarget::SourceFile { path, route: None }) = builder
+        .resolve_namespace_binding_target(&dependency, &helper_mod_file)
         .expect("test path table should intern a nested module-root public export")
     else {
         panic!(
@@ -2464,6 +2465,7 @@ fn struct_provider_with_receiver_method() -> PublicSemanticInterface {
                 generic_parameters: Vec::new(),
                 fields: Vec::new(),
                 variants: Vec::new(),
+                unselected_method_sites: Box::new([]),
                 receiver_methods: vec![PublicReceiverMethodSemantics {
                     declaration_span: None,
                     constraints: Default::default(),
@@ -2654,7 +2656,6 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
         environment: Default::default(),
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2665,9 +2666,10 @@ fn provider_selection_public_namespace_member_joins_declaration_surface() {
 
     let record = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect("provider-backed public export should build a namespace member");
@@ -2726,7 +2728,6 @@ fn provider_selection_namespace_prefers_source_name_over_facade_alias() {
         path_fork: &mut path_fork,
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2737,9 +2738,10 @@ fn provider_selection_namespace_prefers_source_name_over_facade_alias() {
 
     let record = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect("ambiguous provider namespace export should build");
@@ -2793,7 +2795,6 @@ fn provider_selection_public_namespace_member_joins_binding_surface() {
         environment: Default::default(),
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2804,9 +2805,10 @@ fn provider_selection_public_namespace_member_joins_binding_surface() {
 
     let record = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect("provider-backed binding export should build a namespace member");
@@ -2857,7 +2859,6 @@ fn provider_selection_namespace_binding_prefers_source_name_over_facade_alias() 
         environment: Default::default(),
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2868,9 +2869,10 @@ fn provider_selection_namespace_binding_prefers_source_name_over_facade_alias() 
 
     let record = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect("ambiguous provider binding export should build");
@@ -2912,7 +2914,6 @@ fn provider_selection_public_namespace_member_rejects_missing_shell() {
         environment: Default::default(),
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2923,9 +2924,10 @@ fn provider_selection_public_namespace_member_rejects_missing_shell() {
 
     let error = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect_err("missing provider shell should remain an internal error");
@@ -2976,7 +2978,6 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
         environment: Default::default(),
         provider_semantics_registered: Default::default(),
     };
-    let mut file_visibility = FileVisibility::default();
     let mut exported_entries = FxHashSet::default();
     exported_entries.insert(provider_selection_entry(
         export_name,
@@ -2987,9 +2988,10 @@ fn provider_selection_public_namespace_member_rejects_missing_member() {
 
     let error = builder
         .build_public_export_namespace_record(
-            &mut file_visibility,
             &root_file,
-            &exported_entries,
+            Some(&exported_entries),
+            None,
+            root_file,
             Some(location),
         )
         .expect_err("missing provider member should remain an internal error");
@@ -3645,40 +3647,30 @@ fn receiver_methods_reuse_summary_by_origin_storage() {
 }
 
 #[test]
-fn one_receiver_method_imported_through_two_aliases_has_one_visible_entry() {
-    let mut string_table = StringTable::new();
-    let mut path_fork = PathInternerFork::empty();
+fn nominal_import_and_namespace_project_one_method_origin_without_a_value_binding() {
+    let mut strings = StringTable::new();
+    let mut paths = PathInternerFork::empty();
     let provider = struct_provider_with_receiver_method();
-    let entry_source = intern_path(&["src", "@entry.moth"], &mut string_table, &mut path_fork);
-
-    let mut dependency_selections = Vec::new();
-    let dependencies = [("FirstBox", 0_u32), ("SecondBox", 1_u32)]
-        .into_iter()
-        .map(|(alias, shell_ordinal)| {
-            // Distinct dependency paths mimic two bindings of one provider type; a shared path
-            // would project both aliases onto one consumer-local path.
-            let mut dependency = test_dependency(intern_path(
-                &["shapes", alias],
-                &mut string_table,
-                &mut path_fork,
-            ));
-            dependency.dependency.dependency_shell_id =
-                DependencyShellId::new(SourceId::from_index(0), shell_ordinal);
-            add_selection(
-                &mut dependency,
-                &mut dependency_selections,
-                "Box",
-                Some(alias),
-                &mut string_table,
-            );
-            dependency
-        })
-        .collect();
+    let entry_source = intern_path(&["src", "@entry.moth"], &mut strings, &mut paths);
+    let direct_path = intern_path(&["shapes"], &mut strings, &mut paths);
+    let namespace_path = intern_path(&["reexport"], &mut strings, &mut paths);
+    let mut selections = Vec::new();
+    let mut direct = test_dependency(direct_path);
+    add_selection(
+        &mut direct,
+        &mut selections,
+        "Box",
+        Some("FirstBox"),
+        &mut strings,
+    );
+    let mut namespace = test_dependency(namespace_path);
+    namespace.dependency.dependency_shell_id = DependencyShellId::new(SourceId::from_index(0), 1);
+    set_namespace_alias(&mut namespace, "second", &mut strings);
     let mut module_symbols = single_file_module_symbols(
-        dependencies,
-        dependency_selections,
-        &mut string_table,
-        &mut path_fork,
+        vec![direct, namespace],
+        selections,
+        &mut strings,
+        &mut paths,
     );
     let provider_dependencies = SourceProviderDependencySet::new(
         (0..2)
@@ -3691,55 +3683,45 @@ fn one_receiver_method_imported_through_two_aliases_has_one_visible_entry() {
             })
             .collect(),
     )
-    .expect("two aliases of one provider should collapse to one provider");
+    .expect("the two imports use one provider");
 
     let environment = bind_environment(
         &provider_dependencies,
         &mut module_symbols,
-        &mut string_table,
-        &mut path_fork,
+        &mut strings,
+        &mut paths,
     )
-    .expect("two aliases of one receiver type should bind");
-
-    let visibility = environment
-        .file_visibility_by_source
-        .get(&entry_source)
-        .expect("the entry file should have visibility");
-    let method_name = string_table.intern("size");
-    let methods = visibility
-        .visible_receiver_methods
-        .get(&method_name)
-        .expect("the imported receiver method should be visible");
-    assert_eq!(
-        methods.len(),
-        1,
-        "one method origin imported through two aliases must produce one visible entry"
-    );
-    let mut method_path_for = |alias: &str| {
-        let route_path = intern_path(&["shapes", alias], &mut string_table, &mut path_fork);
-        let selected_path = path_fork
-            .try_intern_child(route_path, string_table.intern("Box"))
-            .expect("test path fits");
-        path_fork
-            .try_intern_child(selected_path, method_name)
-            .expect("test path fits")
+    .expect("both nominal paths must be projected");
+    let visibility = &environment.file_visibility_by_source[&entry_source];
+    let first = strings.intern("FirstBox");
+    let second = strings.intern("second");
+    let nominal_name = strings.intern("Box");
+    let method_name = strings.intern("size");
+    let record = &visibility.visible_namespace_records[&second];
+    let Some(NamespaceTypeMember::SourceDeclaration(namespace_nominal)) =
+        record.type_members.get(&nominal_name)
+    else {
+        panic!("the namespace must retain the exported nominal");
     };
-    let first_alias_method = method_path_for("FirstBox");
-    let second_alias_method = method_path_for("SecondBox");
-    assert_eq!(
-        *methods[0].target.local_path(),
-        first_alias_method,
-        "the visible entry should keep the first deterministic alias binding"
-    );
+
     let expected_origin = &provider.concrete_call_summaries[0].origin;
-    for method_path in [first_alias_method, second_alias_method] {
+    for nominal in [&visibility.visible_source_names[&first], namespace_nominal] {
+        let method_path = paths
+            .try_intern_child(*nominal.local_path(), method_name)
+            .expect("test path fits");
         assert!(matches!(
             &environment.imported_functions_by_local_path[&method_path].target,
             SourceFunctionTarget::Imported { origin, local_path }
                 if origin == expected_origin && *local_path == method_path
         ));
     }
+    assert!(
+        environment
+            .imported_call_summaries_by_origin
+            .contains_key(expected_origin)
+    );
     assert!(!visibility.visible_source_names.contains_key(&method_name));
+    assert!(!record.value_members.contains_key(&method_name));
 }
 
 #[test]

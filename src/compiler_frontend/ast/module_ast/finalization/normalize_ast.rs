@@ -135,133 +135,16 @@ impl AstFinalizer<'_, '_> {
         let generic_function_templates_by_path =
             &self.environment.lookups.generic_function_templates_by_path;
         let type_environment = &self.environment.type_environment;
+        let imported_functions_by_local_path =
+            &self.environment.lookups.imported_functions_by_local_path;
 
-        // Ordinary emitted declarations provide the one normalized root copy. Generic
-        // declarations retain canonical default handles from their declaration boundary.
-        let mut root_table = std::mem::take(&mut self.environment.resolved_public_type_roots);
-        for root in &mut root_table.roots {
-            match &mut root.kind {
-                ResolvedPublicTypeRootKind::Function {
-                    signature,
-                    generic_parameter_list_id,
-                    evaluation,
-                } => {
-                    if let Some(root_generic_parameter_list_id) = generic_parameter_list_id.as_ref()
-                    {
-                        // Generic free function: must have no emitted node.
-                        if normalized_function_signatures_by_path.contains_key(&root.path) {
-                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "public default synchronization: a generic free-function root at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
-                                root.path
-                            ))
-                            .into());
-                        }
-                        let template = generic_function_templates_by_path
-                            .get(&root.path)
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                    "public default synchronization: a generic free-function root at {:?} has no retained generic-template metadata; every generic function must carry its source file",
-                                    root.path
-                                ))
-                            })?;
-                        if template.generic_parameter_list_id != *root_generic_parameter_list_id {
-                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "public default synchronization: a generic free-function root at {:?} has a generic-parameter-list mismatch: root GenericParameterListId({}) vs retained template GenericParameterListId({})",
-                                root.path,
-                                root_generic_parameter_list_id.0,
-                                template.generic_parameter_list_id.0
-                            ))
-                            .into());
-                        }
-                    } else if *evaluation == CallableEvaluation::Const {
-                        // Const functions have no runtime declaration node. Their signature was
-                        // resolved and published before body preparation, so there is nothing to
-                        // synchronize from runtime emission.
-                        if normalized_function_signatures_by_path.contains_key(&root.path) {
-                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "public default synchronization: a const free-function root at {:?} has a runtime declaration node; const functions must not emit runtime bodies",
-                                root.path
-                            ))
-                            .into());
-                        }
-                    } else {
-                        // Non-generic free function: must have exactly one emitted signature.
-                        let normalized = normalized_function_signatures_by_path
-                            .get(&root.path)
-                            .copied()
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                    "public default synchronization: a non-generic free-function root at {:?} has no emitted declaration node; only generic functions may omit an emitted node",
-                                    root.path
-                                ))
-                            })?;
-                        *signature = normalized.clone();
-                    }
-                }
-                ResolvedPublicTypeRootKind::Custom { type_id } => {
-                    let definition = type_environment.get(*type_id).ok_or_else(|| {
-                        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                            "public default synchronization: a struct root at {:?} references TypeId({}) which has no type definition in the type environment",
-                            root.path,
-                            type_id.0
-                        ))
-                    })?;
-                    let struct_definition = match definition {
-                        TypeDefinition::Custom(definition) if definition.has_variants() => continue,
-                        TypeDefinition::Custom(definition) => definition,
-                        _ => {
-                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "public default synchronization: a struct root at {:?} references TypeId({}) which is not a struct definition",
-                                root.path,
-                                type_id.0
-                            ))
-                            .into());
-                        }
-                    };
-                    if struct_definition.generic_parameters.is_some() {
-                        // Generic struct: must have no emitted node.
-                        if normalized_struct_fields_by_path.contains_key(&root.path) {
-                            return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                "public default synchronization: a generic struct root at {:?} (TypeId({})) has an emitted declaration node; generic structs must not emit an ordinary declaration",
-                                root.path,
-                                type_id.0
-                            ))
-                            .into());
-                        }
-                    } else {
-                        // Non-generic struct: must have exactly one emitted declaration.
-                        let _normalized = normalized_struct_fields_by_path
-                            .get(&root.path)
-                            .copied()
-                            .ok_or_else(|| {
-                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
-                                    "public default synchronization: a non-generic struct root at {:?} (TypeId({})) has no emitted declaration node; only generic structs may omit an emitted node",
-                                    root.path,
-                                    type_id.0
-                                ))
-                            })?;
-                        // Strict completion already published folded defaults in the shared field table.
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        // Collect the root receiver path set once: a duplicate is an internal invariant
-        // violation, and the set classifies catalog signatures that join no root entry.
-        let root_receiver_paths = unique_root_receiver_paths(&root_table.receiver_methods)?;
-
-        // Imported, const and generic signatures retain the defaults folded at their
-        // declaration boundary. Local const and generic declarations also own no runtime node.
+        // Both API views use the same normalized declarations. The selected read of each
+        // receiver method retains its own signature copy, not a distinct declaration.
         let uses_retained_defaults =
             |entry: &ReceiverMethodEntry| -> Result<bool, InfrastructureFailure> {
                 let path = entry.function_path;
                 if entry.imported_origin.is_some()
-                    || self
-                        .environment
-                        .lookups
-                        .imported_functions_by_local_path
-                        .contains_key(&path)
+                    || imported_functions_by_local_path.contains_key(&path)
                 {
                     return Ok(true);
                 }
@@ -281,9 +164,126 @@ impl AstFinalizer<'_, '_> {
                 Ok(true)
             };
 
-        for entry in &mut root_table.receiver_methods {
-            if !uses_retained_defaults(entry)? {
-                let normalized = normalized_function_signatures_by_path
+        for root_table in std::iter::once(&mut self.environment.resolved_public_type_roots)
+            .chain(self.environment.support_public_type_roots.as_mut())
+        {
+            for root in &mut root_table.roots {
+                match &mut root.kind {
+                    ResolvedPublicTypeRootKind::Function {
+                        signature,
+                        generic_parameter_list_id,
+                        evaluation,
+                    } => {
+                        if let Some(root_generic_parameter_list_id) =
+                            generic_parameter_list_id.as_ref()
+                        {
+                            // Generic free function: must have no emitted node.
+                            if normalized_function_signatures_by_path.contains_key(&root.path) {
+                                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a generic free-function root at {:?} has an emitted declaration node; generic functions must not emit an ordinary declaration",
+                                root.path
+                            ))
+                            .into());
+                            }
+                            let template = generic_function_templates_by_path
+                            .get(&root.path)
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                    "public default synchronization: a generic free-function root at {:?} has no retained generic-template metadata; every generic function must carry its source file",
+                                    root.path
+                                ))
+                            })?;
+                            if template.generic_parameter_list_id != *root_generic_parameter_list_id
+                            {
+                                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a generic free-function root at {:?} has a generic-parameter-list mismatch: root GenericParameterListId({}) vs retained template GenericParameterListId({})",
+                                root.path,
+                                root_generic_parameter_list_id.0,
+                                template.generic_parameter_list_id.0
+                            ))
+                            .into());
+                            }
+                        } else if *evaluation == CallableEvaluation::Const {
+                            // Const functions have no runtime declaration node. Their signature was
+                            // resolved and published before body preparation, so there is nothing to
+                            // synchronize from runtime emission.
+                            if normalized_function_signatures_by_path.contains_key(&root.path) {
+                                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a const free-function root at {:?} has a runtime declaration node; const functions must not emit runtime bodies",
+                                root.path
+                            ))
+                            .into());
+                            }
+                        } else {
+                            // Non-generic free function: must have exactly one emitted signature.
+                            let normalized = normalized_function_signatures_by_path
+                            .get(&root.path)
+                            .copied()
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                    "public default synchronization: a non-generic free-function root at {:?} has no emitted declaration node; only generic functions may omit an emitted node",
+                                    root.path
+                                ))
+                            })?;
+                            *signature = normalized.clone();
+                        }
+                    }
+                    ResolvedPublicTypeRootKind::Custom { type_id } => {
+                        let definition = type_environment.get(*type_id).ok_or_else(|| {
+                        InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                            "public default synchronization: a struct root at {:?} references TypeId({}) which has no type definition in the type environment",
+                            root.path,
+                            type_id.0
+                        ))
+                    })?;
+                        let struct_definition = match definition {
+                            TypeDefinition::Custom(definition) if definition.has_variants() => {
+                                continue;
+                            }
+                            TypeDefinition::Custom(definition) => definition,
+                            _ => {
+                                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a struct root at {:?} references TypeId({}) which is not a struct definition",
+                                root.path,
+                                type_id.0
+                            ))
+                            .into());
+                            }
+                        };
+                        if struct_definition.generic_parameters.is_some() {
+                            // Generic struct: must have no emitted node.
+                            if normalized_struct_fields_by_path.contains_key(&root.path) {
+                                return Err(InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                "public default synchronization: a generic struct root at {:?} (TypeId({})) has an emitted declaration node; generic structs must not emit an ordinary declaration",
+                                root.path,
+                                type_id.0
+                            ))
+                            .into());
+                            }
+                        } else {
+                            // Non-generic struct: must have exactly one emitted declaration.
+                            let _normalized = normalized_struct_fields_by_path
+                            .get(&root.path)
+                            .copied()
+                            .ok_or_else(|| {
+                                InfrastructureFailure::internal(CompilerStage::AstConstruction, format!(
+                                    "public default synchronization: a non-generic struct root at {:?} (TypeId({})) has no emitted declaration node; only generic structs may omit an emitted node",
+                                    root.path,
+                                    type_id.0
+                                ))
+                            })?;
+                            // Strict completion already published folded defaults in the shared field table.
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            unique_root_receiver_paths(&root_table.receiver_methods)?;
+
+            for entry in &mut root_table.receiver_methods {
+                if !uses_retained_defaults(entry)? {
+                    let normalized = normalized_function_signatures_by_path
                     .get(&entry.function_path)
                     .copied()
                     .ok_or_else(|| {
@@ -292,7 +292,8 @@ impl AstFinalizer<'_, '_> {
                             entry.function_path
                         ))
                     })?;
-                entry.signature = normalized.clone();
+                    entry.signature = normalized.clone();
+                }
             }
         }
         for entry in self
@@ -302,12 +303,8 @@ impl AstFinalizer<'_, '_> {
             .by_function_path
             .values()
         {
-            if !root_receiver_paths.contains(&entry.function_path) {
-                uses_retained_defaults(entry)?;
-            }
+            uses_retained_defaults(entry)?;
         }
-
-        self.environment.resolved_public_type_roots = root_table;
 
         Ok(())
     }
@@ -375,12 +372,10 @@ fn collect_emitted_declaration_defaults(
     })
 }
 
-/// Collect receiver-root paths, rejecting duplicates before joining normalized defaults.
-///
-/// The set also distinguishes private catalog entries from already-normalized roots.
+/// Reject duplicate receiver-root paths before joining normalized defaults.
 fn unique_root_receiver_paths(
     receiver_methods: &[ReceiverMethodEntry],
-) -> Result<FxHashSet<PathId>, InfrastructureFailure> {
+) -> Result<(), InfrastructureFailure> {
     let mut seen_paths: FxHashSet<PathId> = FxHashSet::default();
     for entry in receiver_methods {
         if !seen_paths.insert(entry.function_path) {
@@ -393,7 +388,7 @@ fn unique_root_receiver_paths(
             ));
         }
     }
-    Ok(seen_paths)
+    Ok(())
 }
 
 /// Normalizes templates in an AST node by routing to category-specific handlers.

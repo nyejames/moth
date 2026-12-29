@@ -1,0 +1,25 @@
+State = (units I32)
+
+$export
+Bin = (_state State)
+
+$export
+open_bin {
+    units I32 -> Bin
+:
+    return Bin(State(units))
+}
+
+$export
+share_bin {
+    source Bin -> Bin
+:
+    return Bin(source._state)
+}
+
+$export
+adjust {
+    target ~Bin, units I32
+:
+    ~target._state.units = copy units
+}

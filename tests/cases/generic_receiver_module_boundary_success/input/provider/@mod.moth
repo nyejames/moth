@@ -7,3 +7,6 @@ Box of T = (
 label {this Box of T  -> String:
     return "generic module receiver"
 }
+
+$export
+Box.label

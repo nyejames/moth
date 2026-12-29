@@ -15,7 +15,6 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileFrontendPrepareFailure, FileRole, HeaderParseOptions, SourcePreparationDelta,
 };
 use crate::compiler_frontend::paths::path_resolution::ProjectPathResolver;
-use crate::compiler_frontend::semantic_identity::ModuleRootRole;
 use crate::compiler_frontend::source::{ExtendedSpanBuilder, SourceDatabase, SourceId};
 use crate::compiler_frontend::style_directives::StyleDirectiveRegistry;
 use crate::compiler_frontend::symbols::path_interner::PathInternerFork;
@@ -131,13 +130,14 @@ fn prepare_discovery_output(
     let selected_file = source_files
         .get_by_canonical_path(entry_file_path)
         .map(|identity| {
-            // An ordinary selected file is the synthetic unit's entry root. A selected canonical
-            // root keeps its authored facade role, exactly as final module preparation classifies it.
-            let role = project_path_resolver
-                .module_root_role_for_file(entry_file_path)
-                .unwrap_or(ModuleRootRole::Entry);
-            let file_role = FileRole::for_standalone_root(role)
-                .expect("bounded module roots never carry a shared helper role");
+            let file_role = match project_path_resolver
+                .prepared_module_roots()
+                .root_role_for_standalone_selection(entry_file_path)
+            {
+                Some(role) => FileRole::for_active_module_root(role)
+                    .expect("bounded module roots never carry a shared helper role"),
+                None => FileRole::SyntheticEntryRoot,
+            };
             (identity.id, file_role)
         });
     // Synthetic discovery prepares a reached Moth file before final module preparation exists.

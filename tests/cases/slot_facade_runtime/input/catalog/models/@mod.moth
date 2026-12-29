@@ -9,3 +9,6 @@ keep_count {
 }
 
 Number = NUMERIC
+
+$export
+Manifest.read_payload

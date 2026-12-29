@@ -1,0 +1,64 @@
+@depot Permit, Wrapper, snapshot, snapshot_tally, review_heading, stock_sample, make_bin, make_dispatch, make_idle,
+    seal_permit, make_wrapper, make_ticket, advance, adjust_dispatch, inspect_dispatch,
+    reserve_from, stamp_from, inspect_bin, audit_rows
+@depot/archive archived_snapshot
+
+permit_name {
+    permit Permit -> String
+:
+    return if permit {
+        case Open:
+            then "open"
+        case Sealed:
+            then "sealed"
+    }
+}
+
+stock = make_bin()
+revised ~= copy stock
+initially_equal = stock is revised
+advance(~revised)
+still_equal = stock is revised
+replacement ~= make_bin(99)
+~replacement = copy revised
+replacement_equal = replacement is revised
+retired = make_bin(3, false)
+audit = [audit_rows:[stock][revised][retired]]
+
+$runtime
+[:bins=[stock.quantity()]/[revised.quantity()] equal=[initially_equal]/[still_equal]/[replacement_equal] audit=[audit]]
+
+shipment ~= make_dispatch()
+original_shipment = copy shipment
+adjust_dispatch(~shipment)
+shipment_equal = original_shipment is shipment
+idle = if make_idle() is Idle then true else false
+
+$runtime
+[:dispatch=[inspect_dispatch(shipment)] equal=[shipment_equal] idle=[idle]]
+
+open_permit = Permit::Open
+sealed_permit = seal_permit()
+
+$runtime
+[:permits=[permit_name(open_permit)]/[permit_name(sealed_permit)]]
+
+standard = Wrapper()
+reused = Wrapper(settings = standard.settings)
+custom = make_wrapper()
+
+$runtime
+[:wrappers=[standard.settings.limits.width]/[reserve_from(standard)],[reused.settings.limits.width]/[reserve_from(reused)],[custom.settings.limits.width]/[reserve_from(custom)]]
+
+ticket = make_ticket(27)
+
+$runtime
+[:ticket=[ticket.number]/[stamp_from(ticket)] callback=[inspect_bin(revised)]]
+
+first ~= snapshot
+second = archived_snapshot
+same_origin = first is second
+~first.limit = 5
+
+$runtime
+[:snapshots=[same_origin]/[second.limit]/[first.limit] tally=[snapshot_tally] sample=[stock_sample.quantity()] heading=[review_heading]]

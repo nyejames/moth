@@ -3965,6 +3965,9 @@ make_flags {
 :
     return Envelope(Box(true, 23), Receipt(37))
 }
+
+$export
+Box.read_code, Receipt.receipt_total, Unused.unrelated
 "#,
         ),
         (

@@ -1,0 +1,40 @@
+@model Stock, State, Parcel
+
+units {
+    this Stock -> I32
+:
+    return copy this._storage._committed.units
+}
+
+pending_units {
+    this Stock -> I32
+:
+    if this._storage._pending.payload.candidate is |pending| {
+        return copy pending.units
+    }
+    return 0
+}
+
+stage {
+    this ~Stock, count I32
+:
+    ~this._storage._pending = Parcel(payload = (candidate = State(count)))
+}
+
+revise {
+    this ~Stock, count I32
+:
+    if this._storage._pending.payload.candidate is |~pending| {
+        ~pending.units = copy count
+    }
+}
+
+commit {
+    this ~Stock
+:
+    if this._storage._pending.payload.candidate is |pending| {
+        count = copy pending.units
+        ~this._storage._committed.units = count
+        ~this._storage._pending = Parcel(payload = (candidate = none))
+    }
+}

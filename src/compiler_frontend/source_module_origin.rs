@@ -19,8 +19,9 @@
 
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::CompilerStage;
+use crate::compiler_frontend::paths::module_roots::ModuleRootTable;
 use crate::compiler_frontend::semantic_identity::{
-    StableModuleOriginIdentity, StableOwnedSourceIdentity,
+    ModuleRootRole, StableModuleOriginIdentity, StableOwnedSourceIdentity,
 };
 use crate::compiler_frontend::source::{SourceDatabase, SourceId};
 
@@ -106,10 +107,9 @@ impl SourceModuleOriginTable {
         .as_ref())
     }
 
-    /// Build the table for single-file compilation from the one synthetic normal-module origin.
+    /// Seed the table for single-file compilation with the selected source's synthetic origin.
     ///
-    /// Every physical source file maps to the same synthetic origin. The compilation root is not
-    /// a physical source and is intentionally not included.
+    /// The compilation root is not a physical source and is intentionally not included.
     pub(crate) fn from_synthetic_origin(
         source_files: &SourceDatabase,
         origin: &StableModuleOriginIdentity,
@@ -128,26 +128,49 @@ impl SourceModuleOriginTable {
         self.synthetic
     }
 
-    /// A flattened unit shares a module origin, not a private declaration namespace.
-    /// Use the selected source's canonical root, never a rendered path or discovery index.
+    /// A flattened unit publishes only the selected facade, but its reached modules still own
+    /// distinct source and nominal identities. Use Stage 0's retained module-root inventory.
     pub(crate) fn with_synthetic_sources(
         mut self,
         sources: &SourceDatabase,
         root: &std::path::Path,
+        module_roots: &ModuleRootTable,
     ) -> Result<Self, InfrastructureFailure> {
         for ((slot, origin), owned) in sources
             .iter()
-            .zip(&self.origins)
+            .zip(&mut self.origins)
             .zip(&mut self.owned_sources)
         {
-            if let (Some(path), Some(origin)) = (&slot.canonical_os_path, origin)
-                && let Ok(relative) = path.strip_prefix(root)
+            let (Some(path), Some(origin)) = (&slot.canonical_os_path, origin) else {
+                continue;
+            };
+            let Ok(mut relative_source_path) = path.strip_prefix(root) else {
+                continue;
+            };
+            let module_root = module_roots.module_root_for_file(path);
+            if let Some(module_root) = module_root.as_deref()
+                && let Ok(logical_module_path) = module_root.strip_prefix(root)
+                && !logical_module_path.as_os_str().is_empty()
             {
-                *owned = Some(StableOwnedSourceIdentity::from_relative_source_path(
-                    origin.clone(),
-                    relative,
-                )?);
+                let role = [ModuleRootRole::Normal, ModuleRootRole::Support]
+                    .into_iter()
+                    .find(|&role| {
+                        module_roots.root_file_for_directory_surface(module_root, role)
+                            == Some(path.as_ref())
+                    })
+                    .unwrap_or(ModuleRootRole::Shared);
+                *origin = StableModuleOriginIdentity::from_relative_logical_path(
+                    origin.package().clone(),
+                    logical_module_path,
+                    role,
+                )?;
+                // The inventory finds a module by walking the source file's ancestor directories.
+                relative_source_path = path.strip_prefix(module_root).expect("module ancestor");
             }
+            *owned = Some(StableOwnedSourceIdentity::from_relative_source_path(
+                origin.clone(),
+                relative_source_path,
+            )?);
         }
         Ok(self)
     }

@@ -7,3 +7,6 @@ $export
 make_ready {  -> Status:
     return Status::Ready
 }
+
+$export
+Status.label

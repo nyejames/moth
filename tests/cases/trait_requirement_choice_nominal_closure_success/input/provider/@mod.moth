@@ -45,3 +45,6 @@ kind {this Maker  -> Kind:
     return Kind::Large
 }
 
+$export
+Kind.label, Maker.kind
+

@@ -11,6 +11,7 @@
 
 use crate::compiler_frontend::canonical_type_identity::CanonicalTypeIdentity;
 use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::folded_value::{
     OwnedFoldedString, OwnedFoldedStringPiece, PublicConstTemplatePiece, PublicConstTemplateSlot,
     PublicFoldedField, PublicFoldedValue,
@@ -22,8 +23,7 @@ use crate::compiler_frontend::module_compilation::artefact::{
 };
 use crate::compiler_frontend::paths::resource_identity::StableResourceOriginId;
 use crate::compiler_frontend::public_interface::{
-    PublicConstantSemantics, PublicDeclarationRecord, PublicDeclarationSemantics,
-    PublicSemanticInterface,
+    PublicCustomSemantics, PublicDeclarationSemantics, PublicSemanticInterface,
 };
 use crate::compiler_frontend::semantic_identity::{OriginDeclarationId, StablePackageIdentity};
 use crate::compiler_frontend::source::SourceSpan;
@@ -205,114 +205,86 @@ pub(crate) fn append_entry_module_resources(
     Ok(())
 }
 
-/// Append every resource-bearing folded value selected by one public interface's exports.
+/// Append resource-bearing folded values from the exports and their selected representation.
 ///
-/// The interface's `declarations` vector is a closed semantic surface and may contain provider
-/// records that are not themselves selected by this interface. Walking `export_bindings` first is
-/// therefore essential: private/unselected closed records must not enter a package union.
-/// Missing declarations indicate compiler-owned interface corruption and return `InfrastructureFailure`.
+/// Field defaults follow representation type references, including types published by another
+/// facade. Method defaults follow the source-exposed receiver surface instead.
 pub(crate) fn append_exported_interface_resources(
     union: &mut ResourceOriginUnion,
     interface: &PublicSemanticInterface,
 ) -> Result<(), InfrastructureFailure> {
     let mut pending = Vec::new();
-    for binding in &interface.export_bindings {
-        let origin = binding.origin();
-        let declaration = interface.declaration(origin).ok_or_else(|| {
-            InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!("export binding {origin:?} has no matching public declaration"),
-            )
-        })?;
-        append_exported_declaration_resources(union, declaration);
-        enqueue_hidden_member_types(declaration, &mut pending);
-    }
-
-    // Hidden records are part of the selected type's surface, even when a required sibling
-    // prevents its parent field from having a folded default of its own.
-    let mut seen = FxHashSet::default();
-    while let Some(origin) = pending.pop() {
-        if !seen.insert(origin.clone()) {
-            continue;
+    let mut seen_types = FxHashSet::default();
+    interface.visit_exposed_declarations(|declaration| {
+        match &declaration.semantics {
+            PublicDeclarationSemantics::Function(function) => {
+                for parameter in &function.parameters {
+                    parameter.visit_defaults(&mut |value| append_public_folded_value(union, value));
+                }
+            }
+            PublicDeclarationSemantics::Constant(constant) => {
+                append_public_folded_value(union, &constant.folded_value)
+            }
+            PublicDeclarationSemantics::Custom(custom) => {
+                seen_types.insert(&declaration.origin);
+                append_storage_defaults(union, custom, &mut pending, true);
+                for method in &custom.receiver_methods {
+                    for parameter in &method.parameters {
+                        parameter
+                            .visit_defaults(&mut |value| append_public_folded_value(union, value));
+                    }
+                }
+            }
+            PublicDeclarationSemantics::TransparentAlias(_)
+            | PublicDeclarationSemantics::Trait(_) => {}
         }
+        Ok(())
+    })?;
+
+    // The exposed walk already followed public fields and every callable contract.
+    // Finish through private edges without selecting the stored types' methods.
+    while let Some(origin) = pending.pop() {
         let declaration = interface.declaration(&origin).ok_or_else(|| {
             InfrastructureFailure::internal(
-                crate::compiler_frontend::compiler_messages::CompilerStage::ProjectBuildAssembly,
-                format!("hidden member {origin:?} has no matching public declaration"),
+                CompilerStage::ProjectBuildAssembly,
+                format!("representation type {origin:?} has no matching public declaration"),
             )
         })?;
-        append_exported_declaration_resources(union, declaration);
-        enqueue_hidden_member_types(declaration, &mut pending);
+        if seen_types.insert(&declaration.origin)
+            && let PublicDeclarationSemantics::Custom(custom) = &declaration.semantics
+        {
+            append_storage_defaults(union, custom, &mut pending, false);
+        }
     }
-
     Ok(())
 }
 
-fn enqueue_hidden_member_types(
-    declaration: &PublicDeclarationRecord,
+fn append_storage_defaults(
+    union: &mut ResourceOriginUnion,
+    custom: &PublicCustomSemantics,
     pending: &mut Vec<OriginDeclarationId>,
+    exposed: bool,
 ) {
-    let mut enqueue = |identity: &CanonicalTypeIdentity| {
-        identity.visit(&mut |nested| {
+    for field in custom.fields.iter().chain(
+        custom
+            .variants
+            .iter()
+            .flat_map(|variant| &variant.payload_fields),
+    ) {
+        if let Some(default) = &field.folded_default {
+            append_public_folded_value(union, default);
+        }
+        if exposed && !field.private {
+            continue;
+        }
+        field.type_identity.visit(&mut |nested| {
             let origin = match nested {
                 CanonicalTypeIdentity::SourceNominal(origin) => origin,
                 CanonicalTypeIdentity::GenericInstance { base, .. } => base,
                 _ => return,
             };
-            if !origin.member_route().is_empty() || origin.const_site().is_some() {
-                pending.push(OriginDeclarationId::Type(origin.clone()));
-            }
+            pending.push(OriginDeclarationId::Type(origin.clone()));
         });
-    };
-    match &declaration.semantics {
-        PublicDeclarationSemantics::Custom(custom) => {
-            for field in custom.fields.iter().chain(
-                custom
-                    .variants
-                    .iter()
-                    .flat_map(|variant| &variant.payload_fields),
-            ) {
-                enqueue(&field.type_identity);
-            }
-        }
-        PublicDeclarationSemantics::Constant(constant) => enqueue(&constant.type_identity),
-        PublicDeclarationSemantics::TransparentAlias(alias) => enqueue(&alias.target_type_identity),
-        PublicDeclarationSemantics::Function(_) | PublicDeclarationSemantics::Trait(_) => {}
-    }
-}
-
-fn append_exported_declaration_resources(
-    union: &mut ResourceOriginUnion,
-    declaration: &PublicDeclarationRecord,
-) {
-    match &declaration.semantics {
-        PublicDeclarationSemantics::Function(function) => {
-            for parameter in &function.parameters {
-                parameter.visit_defaults(&mut |default| append_public_folded_value(union, default));
-            }
-        }
-        PublicDeclarationSemantics::Custom(custom) => {
-            for field in custom.fields.iter().chain(
-                custom
-                    .variants
-                    .iter()
-                    .flat_map(|variant| &variant.payload_fields),
-            ) {
-                if let Some(default) = &field.folded_default {
-                    append_public_folded_value(union, default);
-                }
-            }
-            for method in &custom.receiver_methods {
-                for parameter in &method.parameters {
-                    parameter
-                        .visit_defaults(&mut |default| append_public_folded_value(union, default));
-                }
-            }
-        }
-        PublicDeclarationSemantics::Constant(PublicConstantSemantics { folded_value, .. }) => {
-            append_public_folded_value(union, folded_value);
-        }
-        PublicDeclarationSemantics::TransparentAlias(_) | PublicDeclarationSemantics::Trait(_) => {}
     }
 }
 

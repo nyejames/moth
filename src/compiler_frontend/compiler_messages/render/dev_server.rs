@@ -215,15 +215,16 @@ fn render_diagnostic_card(
 
     body.push_str(&source_frame);
 
-    let primary_display_path = subject
-        .primary_position(context)
+    let primary = subject.primary_position(context);
+    let primary_display_path = primary
+        .as_ref()
         .map(|position| relative_display_path_from_root(position.path.as_path(), project_root));
     for ResolvedDiagnosticLabel {
         path,
         line,
         column,
         message,
-    } in subject.resolved_labels(context, project_root)
+    } in subject.resolved_labels(context, project_root, primary.as_ref())
     {
         let escaped_message = escaped_html_text(&message);
         let rendered_label = match (path.as_deref(), line, column) {

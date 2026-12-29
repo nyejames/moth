@@ -390,6 +390,9 @@ pub struct Ast {
     ///      projects them instead of reclassifying the frozen AST, so validation and HIR publish
     ///      the same contributors and the same witness order.
     pub(crate) function_failure_facts: HashMap<AstFunctionIdentity, SelectedFunctionFailureFacts>,
+    /// Facade contracts close implicit failures even when standalone compilation gives the
+    /// callable no public link origin.
+    pub(crate) exported_callable_paths: rustc_hash::FxHashSet<PathId>,
 
     /// Inactive static-`if` branches, retained so HIR projection can drop their evidence rows.
     ///

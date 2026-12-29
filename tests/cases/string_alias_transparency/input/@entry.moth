@@ -1,14 +1,15 @@
 @labels Label, ExportText, duplicate
 
 Text as String
+Ending = (_string ExportText)
 
 render {value String -> [Char]:
     return duplicate(value)
 }
 
 string Text = ['M', 'o', 't', 'h']
-_string ExportText = "!"
+ending = Ending(_string = "!")
 label = Label(render(string))
-result [Char] = [..label.text, .._string]
+result [Char] = [..label.text, ..ending._string]
 $runtime
 [:[result]]

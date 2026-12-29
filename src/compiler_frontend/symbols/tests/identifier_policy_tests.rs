@@ -46,6 +46,15 @@ fn naming_categories_accept_uncased_letters_and_reject_wrong_case() {
         ("É_Const", IdentifierNamingKind::Trait, false),
         ("ǅ", IdentifierNamingKind::Trait, false),
         ("_٢", IdentifierNamingKind::Trait, false),
+        ("_café_٢", IdentifierNamingKind::Field, true),
+        ("_漢字", IdentifierNamingKind::Field, true),
+        ("__café", IdentifierNamingKind::Field, false),
+        ("_Café", IdentifierNamingKind::Field, false),
+        ("_2fields", IdentifierNamingKind::Field, false),
+        ("_", IdentifierNamingKind::Field, false),
+        ("_café", IdentifierNamingKind::ValueLike, false),
+        ("_DATA", IdentifierNamingKind::Trait, false),
+        ("_Data", IdentifierNamingKind::TypeLike, false),
     ] {
         let id = strings.intern(name);
         assert_eq!(

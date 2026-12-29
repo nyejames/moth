@@ -49,6 +49,14 @@ use moth_lexical::numeric::fixed_scalar::FixedScalar;
 //  Supporting Types
 // -----------------------------------------------------------
 
+/// Field paths survive substitution and are available even on provisional member shells.
+/// Projected fields use the local handle for their canonical declaring type, never a donor path.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PrivateFieldOwner {
+    Source(PathId),
+    Projected(TypeId),
+}
+
 /// The resolved shape of a collection type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CollectionShape {
@@ -154,6 +162,8 @@ pub struct TypeEnvironment {
     parameter_owners: FxHashMap<GenericParameterId, (GenericParameterListId, u32)>,
 
     nominal_by_path: FxHashMap<PathId, NominalTypeId>,
+
+    private_fields: FxHashMap<PathId, PrivateFieldOwner>,
 
     /// Provider field sites are separate from local field definitions and their substitutions.
     imported_field_sites: FxHashMap<PathId, (SourceSpan, FrozenIdentityHandle)>,
@@ -308,6 +318,7 @@ impl TypeEnvironment {
             generic_parameter_ids: FxHashMap::default(),
             parameter_owners: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
+            private_fields: FxHashMap::default(),
             imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: 0,
             next_generic_parameter_list_id: 0,
@@ -386,6 +397,7 @@ impl TypeEnvironment {
             generic_parameter_ids: FxHashMap::default(),
             parameter_owners: FxHashMap::default(),
             nominal_by_path: FxHashMap::default(),
+            private_fields: FxHashMap::default(),
             imported_field_sites: FxHashMap::default(),
             next_generic_parameter_id: self.next_generic_parameter_id,
             next_generic_parameter_list_id: self.next_generic_parameter_list_id,
@@ -1956,6 +1968,30 @@ impl TypeEnvironment {
             .find(|field| path_fork.component(field.name) == Some(field_name))
     }
 
+    pub(crate) fn register_authored_field(&mut self, field: PathId, name: &str, source: PathId) {
+        if name.starts_with('_') {
+            self.private_fields
+                .insert(field, PrivateFieldOwner::Source(source));
+        }
+    }
+
+    pub(crate) fn register_projected_private_field(&mut self, field: PathId, owner: TypeId) {
+        self.private_fields
+            .insert(field, PrivateFieldOwner::Projected(owner));
+    }
+
+    pub(crate) fn private_field_owner(&self, field: PathId) -> Option<PrivateFieldOwner> {
+        self.private_fields.get(&field).copied().or_else(|| {
+            self.base
+                .as_ref()
+                .and_then(|base| base.private_field_owner(field))
+        })
+    }
+
+    pub(crate) fn is_private_field(&self, field: PathId) -> bool {
+        self.private_field_owner(field).is_some()
+    }
+
     pub(crate) fn register_imported_field_site(
         &mut self,
         field: PathId,
@@ -2374,6 +2410,15 @@ impl TypeEnvironment {
         self.nominal_by_path = previous
             .into_iter()
             .map(|(path, nominal_id)| (remap.get(path), nominal_id))
+            .collect();
+        self.private_fields = std::mem::take(&mut self.private_fields)
+            .into_iter()
+            .map(|(path, mut owner)| {
+                if let PrivateFieldOwner::Source(source) = &mut owner {
+                    *source = remap.get(*source);
+                }
+                (remap.get(path), owner)
+            })
             .collect();
         self.imported_field_sites = std::mem::take(&mut self.imported_field_sites)
             .into_iter()

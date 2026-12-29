@@ -36,3 +36,6 @@ edit {value ~T, change {must NOT_FAIL, target ~T}:
 map {this Box of T, change {must NOT_FAIL, item T -> T} -> T:
     return change(this.item)
 }
+
+$export
+Box.map

@@ -8,3 +8,6 @@ read {this Ratio -> I32:
     assert(this.bottom > 0)
     return this.top
 }
+
+$export
+Ratio.read

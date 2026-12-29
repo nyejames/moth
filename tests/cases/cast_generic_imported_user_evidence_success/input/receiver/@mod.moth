@@ -3,3 +3,6 @@ $export
 
 $export
 @generic show_ticket
+
+$export
+Ticket.to_string

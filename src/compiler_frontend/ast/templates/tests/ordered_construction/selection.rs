@@ -1111,7 +1111,7 @@ fn compile_multi_file_receiver_fixture(
 }
 
 #[test]
-fn finding_b_wrong_file_receiver_attachment_reports_nonlocal_source_type() {
+fn finding_b_root_attachment_to_shared_type_reports_nonlocal_source_type() {
     for (label, method_decl) in [
         ("ready", "show #{this Point -> I32: return 1}"),
         (
@@ -1130,7 +1130,7 @@ fn finding_b_wrong_file_receiver_attachment_reports_nonlocal_source_type() {
             ("types.moth", "Point = (value I32)\n"),
         ])
         .err()
-        .expect("wrong-file attachment should fail");
+        .expect("root attachment to a shared type should fail");
         assert_eq!(ast_error_count(&failure), 1, "{label}: {entry}");
         assert_ast_diagnostic(
             &failure,
@@ -1179,6 +1179,99 @@ fn task_5_imported_only_scheduled_receiver_resolves_and_validates() {
         "wrong",
         5,
     );
+}
+
+#[test]
+fn split_const_receiver_uses_the_pending_helper_contract() {
+    let entry = "@types Point\nanswer #I32 = Point(1).show([1, 2])\nresult = answer\n";
+    let ast = compile_multi_file_receiver_fixture(&[
+        ("@entry.moth", entry),
+        ("types.moth", "@methods\nPoint = (value I32)\n"),
+        (
+            "methods.moth",
+            "@types Point as Target\n\
+             width #I32 = 2\n\
+             show #{this Target, items [width I32] -> I32: return items.length()}\n",
+        ),
+    ])
+    .expect("a reachable helper may attach a const method through an alias");
+    assert_eq!(folded_result_i32(&ast), i32_value(2));
+    assert!(
+        ast.const_values
+            .execution_meter()
+            .borrow()
+            .declaration_wait_resumptions
+            > 0
+    );
+}
+
+#[test]
+fn split_const_receiver_reports_a_signature_capacity_cycle() {
+    let entry = "@types answer\nresult = answer\n";
+    let types = "@methods\nPoint = (value I32)\nanswer #I32 = Point(1).show([1, 2])\n";
+    let methods = "@types Point, answer\n\
+                   show #{this Point, items [answer I32] -> I32: return items.length()}\n";
+    let failure = compile_multi_file_receiver_fixture(&[
+        ("@entry.moth", entry),
+        ("types.moth", types),
+        ("methods.moth", methods),
+    ])
+    .err()
+    .expect("the capacity depends on the call that needs the method signature");
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(&failure, "MOTH-RULE-0033", None);
+    let primary = ast_error_primary_span(diagnostic).expect("authored cycle declaration");
+    assert!(
+        ast_error_label_spans(diagnostic)
+            .into_iter()
+            .flatten()
+            .any(|label| label.source() != primary.source()),
+        "cycle evidence must reach the other helper"
+    );
+}
+
+#[test]
+fn split_duplicate_receivers_label_ready_and_pending_declarations() {
+    let entry = "@types answer\nresult = answer\n";
+    let types = "@first\n@second\nPoint = (value I32)\nanswer #I32 = Point(1).show([1, 2])\n";
+    let first = "@types Point as Target\nshow {this ~Target -> I32: return this.value}\n";
+    // Waiting for this contract would cycle back to `answer` instead of diagnosing the duplicate.
+    let second = "@types Point, answer\n\
+                  show #{this Point, items [answer I32] -> I32: return items.length()}\n";
+    let failure = compile_multi_file_receiver_fixture(&[
+        ("@entry.moth", entry),
+        ("types.moth", types),
+        ("first.moth", first),
+        ("second.moth", second),
+    ])
+    .err()
+    .expect("a runtime declaration and a pending const declaration cannot share a method name");
+    assert_eq!(ast_error_count(&failure), 1);
+    let diagnostic = assert_ast_diagnostic(
+        &failure,
+        "MOTH-RULE-0041",
+        Some("invalid_receiver_declaration.duplicate_method"),
+    );
+    let primary = ast_error_primary_span(diagnostic).expect("duplicate method site");
+    let secondary = ast_error_label_spans(diagnostic);
+    let [Some(previous)] = secondary.as_slice() else {
+        panic!("expected the previous method site");
+    };
+    assert_ne!(primary.source(), previous.source());
+    let span_start = |span: SourceSpan| {
+        span.local()
+            .inline_range()
+            .expect("short test span")
+            .start()
+    };
+    let mut starts = [span_start(primary), span_start(*previous)];
+    starts.sort_unstable();
+    let mut expected = [
+        first.find("show").expect("first method") as u32,
+        second.find("show").expect("second method") as u32,
+    ];
+    expected.sort_unstable();
+    assert_eq!(starts, expected);
 }
 
 #[test]

@@ -31,3 +31,6 @@ caption {this Wrapper of T  -> String:
     selected Pick of Label = Pick::Some(Label(this.name))
     return if selected is Some |value| then value.display() else "missing"
 }
+
+$export
+Wrapper.caption

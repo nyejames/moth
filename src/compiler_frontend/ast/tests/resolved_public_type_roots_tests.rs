@@ -2,9 +2,9 @@
 //!
 //! WHAT: validates that `build_resolved_public_type_roots` admits only directly-defined
 //! active-root public declarations, retains every required root category with resolved
-//! `TypeId` facts, keeps deterministic sorted-header order, selects receiver methods in a
-//! separate pass by public nominal receiver ownership (ignoring the method's own export
-//! mode), and reports missing resolved facts as internal `InfrastructureFailure` invariants.
+//! `TypeId` facts, keeps deterministic sorted-header order, joins explicitly selected methods
+//! to their public nominal receivers, and reports missing resolved facts as internal
+//! `InfrastructureFailure` invariants.
 //! WHY: the root table is a hidden side-table consumed immediately before HIR lowering;
 //! integration output cannot expose its contents or ordering.
 
@@ -22,6 +22,7 @@ use crate::compiler_frontend::ast::type_resolution::{
     ResolvedFunctionSignature, ResolvedTypeAlias,
 };
 use crate::compiler_frontend::compiler_errors::{InfrastructureFailure, InfrastructureFailureKind};
+use crate::compiler_frontend::compiler_messages::CompilerStage;
 use crate::compiler_frontend::datatypes::CallableEvaluation;
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::datatypes::definitions::{
@@ -40,7 +41,7 @@ use crate::compiler_frontend::headers::parse_file_headers::{
     FileRole, Header, HeaderExportMode, HeaderKind,
 };
 use crate::compiler_frontend::semantic_identity::ModuleRootRole;
-use crate::compiler_frontend::source::SourceId;
+use crate::compiler_frontend::source::{LocalSpan, SourceId, SourceSpan};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::StringTable;
 use crate::compiler_frontend::tokenizer::tokens::{TokenIndex, TokenRange};
@@ -138,10 +139,10 @@ fn resolved_free_signature(int_type_id: TypeId) -> ResolvedFunctionSignature {
     }
 }
 
-fn receiver_signature(int_type_id: TypeId) -> FunctionSignature {
+fn receiver_signature(receiver_type_id: TypeId) -> FunctionSignature {
     let parameter = FunctionParameter {
         id: PathId::ROOT,
-        type_id: int_type_id,
+        type_id: receiver_type_id,
         value_mode: ValueMode::default(),
         default: None,
         binding_span: None,
@@ -205,7 +206,7 @@ fn build_table(
     aliases: FxHashMap<PathId, ResolvedTypeAlias>,
     declarations: Vec<Declaration>,
     struct_fields: FxHashMap<PathId, Vec<Declaration>>,
-    receiver_methods: ReceiverMethodCatalog,
+    receiver_surface: (ReceiverMethodCatalog, &[PathId]),
     type_environment: &TypeEnvironment,
     trait_environment: &TraitEnvironment,
     string_table: &StringTable,
@@ -217,6 +218,9 @@ fn build_table(
         .find(|header| header.file_role.is_active_module_root())
         .map(|header| header.tokens.source())
         .unwrap_or(crate::compiler_frontend::source::SourceId::COMPILATION_ROOT);
+    let (receiver_methods, selected) = receiver_surface;
+    let site = SourceSpan::new(active_root_file_id, LocalSpan::exact_inline(0, 0).unwrap());
+    let selected_receiver_methods = selected.iter().map(|&path| (path, site)).collect();
     build_resolved_public_type_roots(BuildResolvedPublicTypeRootsInput {
         sorted_headers: &headers,
         resolved_struct_fields_by_path: &std::rc::Rc::new(struct_fields),
@@ -229,10 +233,41 @@ fn build_table(
         receiver_methods: &receiver_methods,
         trait_environment,
         type_environment,
+        const_values: &Default::default(),
+        trait_roots: &[],
+        trait_reexported_at_owner: &|_| false,
+        path_fork,
         string_table,
         reexport_target_paths: &FxHashSet::default(),
+        selected_receiver_methods: &selected_receiver_methods,
+        reached_methods: &FxHashSet::default(),
         active_root_file_id,
     })
+}
+
+#[track_caller]
+fn internal_root_failure(
+    result: Result<ResolvedPublicTypeRootTable, InfrastructureFailure>,
+) -> Box<str> {
+    let Err(error) = result else {
+        panic!("malformed public root input should fail");
+    };
+    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
+    assert_eq!(error.stage, CompilerStage::AstConstruction);
+    error.message
+}
+
+#[track_caller]
+fn assert_missing_root_fact(
+    result: Result<ResolvedPublicTypeRootTable, InfrastructureFailure>,
+    fact: &str,
+    path: PathId,
+) {
+    let message = internal_root_failure(result);
+    assert!(
+        message.contains(&format!("{fact} '{path:?}' was not published")),
+        "unexpected root-table failure: {message}"
+    );
 }
 
 #[test]
@@ -337,7 +372,7 @@ fn retains_every_public_root_category_in_sorted_header_order() {
         aliases,
         vec![constant_declaration(int_type_id, const_path.to_owned())],
         struct_fields,
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
@@ -454,7 +489,7 @@ fn excludes_imported_root_private_and_non_declaration_headers() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
@@ -475,12 +510,11 @@ fn excludes_imported_root_private_and_non_declaration_headers() {
 }
 
 #[test]
-fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_independent_pass() {
+fn retains_explicitly_selected_receiver_methods_even_before_the_receiver_header() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
     let mut type_environment = TypeEnvironment::new();
     let trait_environment = TraitEnvironment::new();
-    let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
     let public_struct = path("public_struct", &mut string_table, &mut path_fork);
     let private_struct = path("private_struct", &mut string_table, &mut path_fork);
@@ -505,10 +539,8 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
             variants: Box::new([]),
         });
 
-    // The private method header for the public receiver precedes the public struct in
-    // sorted-header order. This proves the two-pass design collects the complete public
-    // nominal set before selecting methods, so order does not affect method admission.
-    // Real methods on a public receiver are normally private headers without `$export`.
+    // Method implementations are private headers. The selected method precedes the public
+    // receiver header, so the join needs the completed public nominal set.
     let headers = vec![
         header(
             function_kind(),
@@ -547,46 +579,28 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
     let public_receiver = ReceiverKey::Custom(public_struct.to_owned());
     let private_receiver = ReceiverKey::Custom(private_struct.to_owned());
 
-    let mut signatures = FxHashMap::default();
-    signatures.insert(
-        public_method_path.to_owned(),
-        ResolvedFunctionSignature {
-            receiver: Some(public_receiver.clone()),
-            signature: receiver_signature(int_type_id),
-            evaluation: CallableEvaluation::Runtime,
-        },
-    );
-    signatures.insert(
-        private_method_path.to_owned(),
-        ResolvedFunctionSignature {
-            receiver: Some(private_receiver.clone()),
-            signature: receiver_signature(int_type_id),
-            evaluation: CallableEvaluation::Runtime,
-        },
-    );
-
     let mut nominal_ids = FxHashMap::default();
     nominal_ids.insert(public_struct.to_owned(), public_struct_type_id);
     nominal_ids.insert(private_struct.to_owned(), private_struct_type_id);
 
     let mut receiver_catalog = ReceiverMethodCatalog::default();
     let public_entry = receiver_entry(
-        public_method_path.to_owned(),
+        public_method_path,
         public_receiver,
-        receiver_signature(int_type_id),
+        receiver_signature(public_struct_type_id),
         &mut string_table,
         &mut path_fork,
     );
     let private_entry = receiver_entry(
-        private_method_path.to_owned(),
+        private_method_path,
         private_receiver,
-        receiver_signature(int_type_id),
+        receiver_signature(private_struct_type_id),
         &mut string_table,
         &mut path_fork,
     );
     receiver_catalog
         .by_function_path
-        .insert(public_method_path.to_owned(), public_entry.clone());
+        .insert(public_method_path, public_entry);
     receiver_catalog
         .by_function_path
         .insert(private_method_path.to_owned(), private_entry);
@@ -596,12 +610,12 @@ fn retains_private_receiver_methods_for_public_nominal_receivers_in_order_indepe
 
     let table = build_table(
         headers,
-        signatures,
+        FxHashMap::default(),
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
         struct_fields,
-        receiver_catalog,
+        (receiver_catalog, &[public_method_path]),
         &type_environment,
         &trait_environment,
         &string_table,
@@ -653,23 +667,14 @@ fn missing_alias_entry_is_internal_error() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    let error = match result {
-        Err(error) => error,
-        Ok(_) => panic!("a public alias without a completed alias fact must be an internal error"),
-    };
-    assert_eq!(error.kind, InfrastructureFailureKind::Internal);
-    assert!(
-        error.message.contains("active-root transparent alias"),
-        "the error must name the missing fact, got: {}",
-        error.message
-    );
+    assert_missing_root_fact(result, "active-root transparent alias", alias_path);
 }
 
 #[test]
@@ -696,17 +701,14 @@ fn missing_resolved_function_signature_is_internal_error() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "a public function without a resolved signature must be an internal error"
-    );
+    assert_missing_root_fact(result, "active-root function signature", func_path);
 }
 
 #[test]
@@ -733,17 +735,14 @@ fn missing_nominal_type_id_is_internal_error() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "a public struct without a canonical TypeId must be an internal error"
-    );
+    assert_missing_root_fact(result, "active-root nominal type handle", struct_path);
 }
 
 #[test]
@@ -770,31 +769,32 @@ fn missing_resolved_constant_is_internal_error() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "a public constant without a resolved declaration must be an internal error"
-    );
+    assert_missing_root_fact(result, "active-root constant declaration", const_path);
 }
 
 #[test]
-fn missing_receiver_catalog_entry_is_internal_error() {
+fn missing_selected_receiver_catalog_entry_is_internal_error() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let type_environment = TypeEnvironment::new();
+    let mut type_environment = TypeEnvironment::new();
     let trait_environment = TraitEnvironment::new();
-    let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
     let public_struct = path("public_struct", &mut string_table, &mut path_fork);
     let method_path = path("orphan_method", &mut string_table, &mut path_fork);
-
-    // The method is a private header, as real receiver methods normally are.
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: public_struct,
+        fields: Box::new([]),
+        generic_parameters: None,
+        variants: Box::new([]),
+    });
     let headers = vec![
         header(
             struct_kind(),
@@ -814,118 +814,85 @@ fn missing_receiver_catalog_entry_is_internal_error() {
         ),
     ];
 
-    let receiver = ReceiverKey::Custom(public_struct.to_owned());
-    let mut signatures = FxHashMap::default();
-    signatures.insert(
-        method_path.to_owned(),
+    // A resolved method signature cannot substitute for the selected method's catalogue row.
+    let signatures = FxHashMap::from_iter([(
+        method_path,
         ResolvedFunctionSignature {
-            receiver: Some(receiver),
-            signature: receiver_signature(int_type_id),
+            receiver: Some(ReceiverKey::Custom(public_struct)),
+            signature: receiver_signature(struct_type_id),
             evaluation: CallableEvaluation::Runtime,
         },
-    );
-
-    let mut nominal_ids = FxHashMap::default();
-    nominal_ids.insert(public_struct.to_owned(), int_type_id);
-
-    // The receiver catalog is empty on purpose: the resolved signature claims a receiver
-    // but no catalog entry exists, so the invariant that the catalog owns every receiver
-    // method must fire.
+    )]);
     let result = build_table(
         headers,
         signatures,
-        nominal_ids,
+        FxHashMap::from_iter([(public_struct, struct_type_id)]),
         FxHashMap::default(),
         Vec::new(),
-        [(public_struct, Vec::new())].into_iter().collect(),
-        ReceiverMethodCatalog::default(),
+        FxHashMap::from_iter([(public_struct, Vec::new())]),
+        (ReceiverMethodCatalog::default(), &[method_path]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "a receiver method missing from the catalog must be an internal error"
-    );
+    assert_missing_root_fact(result, "receiver method catalog entry", method_path);
 }
 
 #[test]
-fn missing_active_root_function_signature_in_method_pass_is_internal_error() {
+fn missing_header_for_selected_receiver_catalog_entry_is_internal_error() {
     let mut string_table = StringTable::new();
     let mut path_fork = PathInternerFork::empty();
-    let type_environment = TypeEnvironment::new();
+    let mut type_environment = TypeEnvironment::new();
     let trait_environment = TraitEnvironment::new();
-    let int_type_id = builtin_type_ids::fixed_scalar(FixedScalar::I32);
 
     let public_struct = path("public_struct", &mut string_table, &mut path_fork);
     let method_path = path("orphan_method", &mut string_table, &mut path_fork);
-    let imported_func = path("imported_func", &mut string_table, &mut path_fork);
-    let start_path = path("start", &mut string_table, &mut path_fork);
+    let (_, struct_type_id) = type_environment.register_nominal_custom(CustomTypeDefinition {
+        id: NominalTypeId(0),
+        path: public_struct,
+        fields: Box::new([]),
+        generic_parameters: None,
+        variants: Box::new([]),
+    });
+    let struct_header = header(
+        struct_kind(),
+        public_struct,
+        FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
+        HeaderExportMode::Public { route: None },
+        &mut string_table,
+        &mut path_fork,
+    );
 
-    // An imported module-root function and an active-root start function are excluded by the
-    // method pass via their file role and declaration kind; they must NOT trigger the
-    // missing-signature invariant. The active-root private method is a function in the active
-    // module root, and AST environment construction resolves every function signature before
-    // this table, so its absence from the signature table is an internal error rather than a
-    // skip. This distinguishes the missing-signature invariant from normal exclusion.
-    let headers = vec![
-        header(
-            function_kind(),
-            imported_func.to_owned(),
-            FileRole::Normal,
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-        header(
-            HeaderKind::StartFunction { runs: Vec::new() },
-            start_path.to_owned(),
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-        header(
-            struct_kind(),
-            public_struct.to_owned(),
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Public { route: None },
-            &mut string_table,
-            &mut path_fork,
-        ),
-        header(
-            function_kind(),
-            method_path.to_owned(),
-            FileRole::ActiveApiOnlyModuleRoot(ModuleRootRole::Normal),
-            HeaderExportMode::Private,
-            &mut string_table,
-            &mut path_fork,
-        ),
-    ];
-
-    let mut nominal_ids = FxHashMap::default();
-    nominal_ids.insert(public_struct.to_owned(), int_type_id);
-
-    // The method signature is intentionally absent from the signature table.
+    // The catalogue owns the selected method's resolved signature, but there is no header
+    // to join the selected path to.
+    let mut receiver_catalog = ReceiverMethodCatalog::default();
+    let entry = receiver_entry(
+        method_path,
+        ReceiverKey::Custom(public_struct),
+        receiver_signature(struct_type_id),
+        &mut string_table,
+        &mut path_fork,
+    );
+    receiver_catalog.by_function_path.insert(method_path, entry);
     let result = build_table(
-        headers,
+        vec![struct_header],
         FxHashMap::default(),
-        nominal_ids,
+        FxHashMap::from_iter([(public_struct, struct_type_id)]),
         FxHashMap::default(),
         Vec::new(),
-        [(public_struct, Vec::new())].into_iter().collect(),
-        ReceiverMethodCatalog::default(),
+        FxHashMap::from_iter([(public_struct, Vec::new())]),
+        (receiver_catalog, &[method_path]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "an active-root function missing its resolved signature in the method pass must be an internal error, not skipped"
+    assert_eq!(
+        internal_root_failure(result).as_ref(),
+        "A selected receiver method did not join exactly one module header."
     );
 }
 
@@ -1033,7 +1000,7 @@ fn retains_source_trait_fact_for_generic_struct_bound() {
         FxHashMap::default(),
         Vec::new(),
         struct_fields,
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
@@ -1099,7 +1066,7 @@ fn retains_core_trait_fact_for_generic_struct_bound() {
         FxHashMap::default(),
         Vec::new(),
         struct_fields,
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
@@ -1158,17 +1125,21 @@ fn missing_trait_definition_for_bound_is_infrastructure_failure() {
         nominal_ids,
         FxHashMap::default(),
         Vec::new(),
-        FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        FxHashMap::from_iter([(struct_path, Vec::new())]),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
+    let message = internal_root_failure(result);
     assert!(
-        matches!(result, Err(InfrastructureFailure { .. })),
-        "a bound TraitId with no trait definition and no core classification must be an InfrastructureFailure"
+        message.contains(&format!(
+            "TraitId({}) has no resolved trait definition and is not a core trait",
+            unknown_trait_id.0,
+        )),
+        "unexpected root-table failure: {message}"
     );
 }
 
@@ -1210,23 +1181,12 @@ fn missing_resolved_struct_fields_is_internal_error() {
         FxHashMap::default(),
         Vec::new(),
         FxHashMap::default(),
-        ReceiverMethodCatalog::default(),
+        (ReceiverMethodCatalog::default(), &[]),
         &type_environment,
         &trait_environment,
         &string_table,
         &path_fork,
     );
 
-    let InfrastructureFailure { message, .. } = match result {
-        Err(error) => error,
-        Ok(_) => {
-            panic!(
-                "a public struct missing resolved field declarations must be an InfrastructureFailure"
-            )
-        }
-    };
-    assert!(
-        message.contains("struct field declarations") && message.contains("was not published"),
-        "expected a missing-struct-fields diagnostic, got: {message}"
-    );
+    assert_missing_root_fact(result, "struct field declarations", struct_path);
 }

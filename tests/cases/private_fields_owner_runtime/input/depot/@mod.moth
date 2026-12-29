@@ -1,0 +1,12 @@
+$export
+@stock Bin, Dispatch, Permit, Wrapper, Ticket, snapshot, snapshot_tally, review_heading, stock_sample,
+    make_bin, make_dispatch, make_idle, seal_permit, make_wrapper, make_ticket
+
+$export @archive
+@stock snapshot as archived_snapshot
+
+$export
+@operations advance, adjust_dispatch, inspect_dispatch, reserve_from, stamp_from, inspect_bin, audit_rows
+
+$export
+Bin.quantity

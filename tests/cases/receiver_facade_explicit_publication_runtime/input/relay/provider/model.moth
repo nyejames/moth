@@ -1,0 +1,17 @@
+@operations
+
+Meter = (count I32)
+
+frozen #= Meter(12)
+
+make_meter {
+    -> Meter
+:
+    return Meter(4)
+}
+
+hidden_count {
+    this Meter -> I32
+:
+    return this.count
+}

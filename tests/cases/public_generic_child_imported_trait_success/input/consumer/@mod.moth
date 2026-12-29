@@ -1,2 +1,5 @@
 $export
 @box identity, Label
+
+$export
+Label.display

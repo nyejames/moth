@@ -133,6 +133,30 @@ fn write_project_fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
     temporary_directory
 }
 
+fn assert_html_output(project: &Path, expected: &str) {
+    use crate::compiler_frontend::compiler_messages::DiagnosticDiscoveryStops;
+    use crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test;
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let mut built = successful_compilation_value(
+        build_project(
+            &HtmlProjectBuilder::new(),
+            project.to_str().expect("UTF-8 fixture path"),
+            &[],
+            &BuildConfigInputSet::new(),
+            &mut discovery_stops,
+        )
+        .unwrap_or_else(|never| match never {}),
+    );
+    let rendered = execute_html_harness_for_test(&mut built).expect("HTML fixture must execute");
+    assert_eq!(
+        rendered.runtime_error_message(),
+        None,
+        "{:?}",
+        rendered.events()
+    );
+    assert_eq!(rendered.combined_output(), expected);
+}
+
 /// Compiles one directory project from the given `(relative path, source text)` files.
 fn compile_fixture(files: &[(&str, &str)]) -> ProjectFrontendCompilation {
     successful_compilation_value(compile_fixture_result(files, false))
@@ -246,12 +270,18 @@ mod const_alias_signature_identity_tests;
 mod entry_api_stability_tests;
 #[path = "package_materialisation_tests.rs"]
 mod package_materialisation_tests;
+#[path = "private_representation_tests.rs"]
+mod private_representation_tests;
 #[path = "profile_parity_tests.rs"]
 mod profile_parity_tests;
 #[path = "provider_sources_tests.rs"]
 mod provider_sources_tests;
 #[path = "public_export_route_tests.rs"]
 mod public_export_route_tests;
+#[path = "receiver_facade_visibility_tests.rs"]
+mod receiver_facade_visibility_tests;
+#[path = "receiver_replay_visibility_tests.rs"]
+mod receiver_replay_visibility_tests;
 #[path = "root_receiver_tests.rs"]
 mod root_receiver_tests;
 #[path = "scheduling_budget_tests.rs"]

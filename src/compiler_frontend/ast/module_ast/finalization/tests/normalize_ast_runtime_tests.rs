@@ -1619,13 +1619,9 @@ fn value_match_discard_reports_pattern_and_body_before_scrutinee() {
 // End-to-end coverage for `synchronize_normalized_public_defaults` through the real
 // single-file frontend pipeline: environment build, emission and finalization all run, so the
 // resolved public root table is the post-finalization table the public-interface draft reads.
-// Root receiver entries carry the emitted normalized signature copy, retained generic defaults
-// normalize in place, private methods join by receiver ownership, and private-receiver methods
-// stay out of the public table while their call sites still fill retained defaults. Defaulted
-// parameters use authored foldable constant template joins so the joined value must read as one
-// folded string. Aligned generic receivers cannot yet author an extra defaulted parameter (the
-// `of` argument list consumes the following comma), so the retained generic default is covered
-// through an exported generic free function sharing `synchronize_normalized_public_defaults`.
+// Selected ordinary methods carry the normalized signature from emission. Unselected methods
+// remain callable without entering the public table. Template joins make it possible to distinguish
+// a folded default from the authored template on both emitted and retained signatures.
 
 use crate::compiler_frontend::datatypes::ReceiverKey;
 use crate::compiler_frontend::tests::parse_support::parse_single_file_ast_build_result_with_path;
@@ -1696,8 +1692,34 @@ fn signature_parameter<'a>(
 
 #[test]
 fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature() {
-    // Receiver ownership publishes this private method through Counter's public surface.
-    let source = "$export\nCounter = ( count I32 = 0 )\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\nbump {this Counter, label String = [:[\"joined \"][\"default\"]]  -> I32:\n    return this.count\n}\n";
+    let source = r#"
+$export
+Counter = (count I32 = 0)
+
+$export
+run {
+    -> I32
+:
+    counter = Counter()
+    counter.bump()
+    return counter.read_count()
+}
+
+bump {
+    this Counter, label String = [:["joined "]["default"]] -> I32
+:
+    return this.count
+}
+
+read_count {
+    this Counter -> I32
+:
+    return this.count
+}
+
+$export
+Counter.bump
+"#;
     let (build_result, path_fork, mut string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth")
             .expect("an ordinary receiver method with a template default should finalize");
@@ -1710,15 +1732,9 @@ fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature
     let struct_path = emitted_nominal_path(nodes, &path_fork, &string_table, "Counter")
         .expect("the public struct should emit a declaration node");
 
-    // The free `run` function is a root, not a receiver entry: an extra vector row would
-    // admit non-method callables into this vector.
-    assert_eq!(
-        receiver_entries.len(),
-        1,
-        "only the receiver method joins the root table receiver vector"
-    );
-    let entry = root_receiver_entry(receiver_entries, &path_fork, &string_table, "bump")
-        .expect("the public receiver method must join the root table");
+    let [entry] = receiver_entries.as_slice() else {
+        panic!("only the selected method, not run or read_count, must join the root table");
+    };
     assert_eq!(entry.receiver, ReceiverKey::Custom(struct_path));
     assert!(
         !entry.receiver_mutable,
@@ -1727,8 +1743,10 @@ fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature
 
     // The sync contract, semantically: the root entry carries the emitted signature's
     // once-normalized parameter facts, not an independent interpretation.
-    let (_, emitted_signature, _) = emitted_function(nodes, &path_fork, &string_table, "bump")
-        .expect("the non-generic receiver method must emit an ordinary declaration node");
+    let (emitted_method, emitted_signature, _) =
+        emitted_function(nodes, &path_fork, &string_table, "bump")
+            .expect("the non-generic receiver method must emit an ordinary declaration node");
+    assert_eq!(entry.function_path, emitted_method);
     assert_eq!(
         entry.signature.parameters.len(),
         emitted_signature.parameters.len(),
@@ -1818,13 +1836,32 @@ fn finalization_synchronizes_ordinary_receiver_root_entry_with_emitted_signature
 
 #[test]
 fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_default() {
-    // Generic declarations do not emit ordinary declaration nodes, so their root-table
-    // signatures are the retained normalization owner. Aligned generic receivers cannot yet
-    // author an extra defaulted parameter, so the retained template default rides the
-    // supported exported generic free function sharing `synchronize_normalized_public_defaults`.
-    let source = "T = {}\n$export\nCell of T = (\n    value T,\n)\n$export\npick {value T, tag String = [:[\"joined \"][\"n/a\"]]  -> T:\n    return value\n}\ncell_value {this Cell of T  -> T:\n    return this.value\n}\n";
+    // The receiver's `of` list consumes the following comma, so exercise retained generic
+    // defaults on a free function alongside the selected generic receiver method.
+    let source = r#"
+T = {}
+
+$export
+Cell of T = (value T)
+
+$export
+pick {
+    value T, tag String = [:["joined "]["n/a"]] -> T
+:
+    return value
+}
+
+cell_value {
+    this Cell of T -> T
+:
+    return this.value
+}
+
+$export
+Cell.cell_value
+"#;
     let (build_result, path_fork, mut string_table) =
-        parse_single_file_ast_build_result_with_path(source, "@mod.moth")
+        parse_single_file_ast_build_result_with_path(source, "@package.moth")
             .expect("generic receiver and function roots with retained defaults should finalize");
     let nodes = &build_result.ast.nodes;
     let root_table = &build_result.public_interface_projection_input.root_table;
@@ -1902,7 +1939,24 @@ fn finalization_normalizes_generic_receiver_root_entry_and_retained_function_def
 
 #[test]
 fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_call_defaults() {
-    let source = "Counter = ( count I32 = 0 )\nbump {this Counter, step I32 = 7  -> I32:\n    return this.count + step\n}\n$export\nrun {  -> I32:\n    counter = Counter()\n    counter.bump()\n    return counter.count\n}\n";
+    let source = r#"
+Counter = (count I32 = 0)
+
+bump {
+    this Counter, step I32 = 7 -> I32
+:
+    return step
+}
+
+$export
+run {
+    -> I32
+:
+    counter = Counter()
+    counter.bump()
+    return counter.count
+}
+"#;
     let (build_result, path_fork, string_table) =
         parse_single_file_ast_build_result_with_path(source, "@mod.moth").expect(
             "a private receiver method on a private struct should finalize and stay callable",
@@ -1913,8 +1967,6 @@ fn finalization_keeps_private_receiver_methods_out_of_public_roots_and_fills_cal
         .root_table
         .receiver_methods;
 
-    // The private struct's receiver is not a public nominal, so the method never joins the
-    // root table receiver vector.
     assert!(
         receiver_entries.is_empty(),
         "a method on a private receiver must stay out of the public root table"

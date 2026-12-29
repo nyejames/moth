@@ -33,3 +33,6 @@ heading {
 :
     return this.label
 }
+
+$export
+Folder.heading

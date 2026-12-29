@@ -1,0 +1,8 @@
+@types Point
+@extensions
+
+point #Point = Point(1, 2)
+description #String = point.describe()
+
+$runtime
+[:point=[description]]

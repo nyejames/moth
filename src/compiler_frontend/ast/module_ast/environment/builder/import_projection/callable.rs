@@ -317,6 +317,7 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
 
     pub(in crate::compiler_frontend::ast::module_ast::environment::builder) fn project_imported_receiver_method_declarations(
         &mut self,
+        retained_provider_methods: Option<&FxHashSet<&OriginFunctionId>>,
         string_table: &mut StringTable,
     ) -> Result<(), ExpressionParseError> {
         let imported = self
@@ -402,6 +403,16 @@ impl<'context, 'services> AstModuleEnvironmentBuilder<'context, 'services> {
                 })
                 .or(self.binding_environment.imported_projection_request_span);
             for method in methods {
+                // A retained nominal can describe a selected const method whose body belongs
+                // to this compilation. Only the replay template's retained provider references
+                // are imported here. Its declaring methods use the selected local const rows.
+                if method.evaluation == CallableEvaluation::Const
+                    && retained_provider_methods
+                        .is_some_and(|methods| !methods.contains(&method.method_origin))
+                {
+                    continue;
+                }
+
                 let method_name = string_table.intern(method.method_origin.defining_name());
                 let method_path = self
                     .path_fork

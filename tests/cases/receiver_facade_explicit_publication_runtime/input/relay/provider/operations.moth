@@ -1,0 +1,19 @@
+@model Meter
+
+read {
+    this Meter -> I32
+:
+    return this.hidden_count()
+}
+
+reset {
+    this ~Meter
+:
+    ~this.count = 0
+}
+
+limit #{
+    this Meter -> I32
+:
+    return this.count
+}

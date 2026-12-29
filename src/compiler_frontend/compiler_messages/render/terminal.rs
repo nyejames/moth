@@ -157,10 +157,11 @@ fn format_label_messages_from_subject(
     context: DiagnosticRenderContext<'_>,
     root: &Path,
 ) -> Vec<String> {
-    let primary_display_path = subject
-        .primary_position(context)
+    let primary = subject.primary_position(context);
+    let primary_display_path = primary
+        .as_ref()
         .map(|position| relative_display_path_from_root(position.path.as_path(), root));
-    let labels = subject.resolved_labels(context, root);
+    let labels = subject.resolved_labels(context, root, primary.as_ref());
     let mut rendered_labels = Vec::with_capacity(labels.len());
 
     for ResolvedDiagnosticLabel {

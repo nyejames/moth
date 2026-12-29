@@ -62,9 +62,9 @@ use super::{
     ExternalPackageSymbolResolutionInput, FileVisibility, HeaderBindingEnvironment,
     ModuleBoundaryCheckInput, NamespaceRecord, NamespaceRecordSource,
     NamespaceTargetResolutionInput, NamespaceTypeMember, NamespaceValueMember,
-    PublicExportLookupResult, PublicExportResolutionInput, ReceiverMethodVisibility,
-    ResolvedDependencyTarget, ResolvedNamespaceTarget, ResolvedQualifiedReference,
-    ResolvedQualifiedTarget, SourceDeclarationTarget, SourceDependencyAccess, SourceFunctionTarget,
+    PublicExportLookupResult, PublicExportResolutionInput, ResolvedDependencyTarget,
+    ResolvedNamespaceTarget, ResolvedQualifiedReference, ResolvedQualifiedTarget,
+    SourceDeclarationTarget, SourceDependencyAccess, SourceFunctionTarget,
     SourcePackageBoundaryCheckInput, VisibleNameBinding, VisibleNameRegistry,
     check_module_boundary, check_source_package_boundary, resolve_dependency_target,
     resolve_external_package_symbol, resolve_namespace_target, resolve_public_export_boundary,
@@ -205,35 +205,11 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         // A declaration authored directly in an active root file is internal only to that file.
         // Neither a sibling root nor an ordinary helper shares its dependency boundary, so this
         // answer gates direct selections, receiver-method travel and namespace records before AST.
-        if !self
-            .module_symbols
+        self.module_symbols
             .authored_declarations_visible_from(consumer_file, target_file)
-        {
-            return false;
-        }
-
-        let consumer_package = self
-            .module_symbols
-            .file_package_membership
-            .get(consumer_file);
-        let target_package = self.module_symbols.file_package_membership.get(target_file);
-        if consumer_package == target_package && consumer_package.is_some() {
-            return true;
-        }
-
-        let consumer_module = self
-            .module_symbols
-            .file_module_membership
-            .get(consumer_file);
-        let target_module = self.module_symbols.file_module_membership.get(target_file);
-        if consumer_module == target_module && consumer_module.is_some() {
-            return true;
-        }
-
-        let consumer_has_explicit_module = consumer_package.is_some() || consumer_module.is_some();
-        let target_has_explicit_module = target_package.is_some() || target_module.is_some();
-
-        !consumer_has_explicit_module && !target_has_explicit_module
+            && self
+                .module_symbols
+                .source_files_share_authored_module(consumer_file, target_file)
     }
 
     /// Validate a Stage 0-resolved same-module edge before binding uses the retained path.
@@ -298,6 +274,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
 
         let Some(namespace_target) = resolve_namespace_target(NamespaceTargetResolutionInput {
             dependency_path: &dependency.path,
+            source_lookup_path: &dependency.path,
             module_file_paths: &self.module_symbols.module_file_paths,
             external_package_registry: self.external_package_registry,
             string_table: self.string_table,
@@ -309,7 +286,10 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             )
             .into());
         };
-        let ResolvedNamespaceTarget::SourceFile(target_path) = namespace_target else {
+        let ResolvedNamespaceTarget::SourceFile {
+            path: target_path, ..
+        } = namespace_target
+        else {
             return Err(InfrastructureFailure::internal(
                 CompilerStage::HeaderParsing,
                 "retained local dependency path resolves to a non-source namespace target",
@@ -356,6 +336,10 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         // 1. Register same-file declarations.
         if let Some(declared_paths) = self.module_symbols.declared_paths_by_file.get(source_file) {
             for path in declared_paths {
+                // An attached method reserves no ordinary binding name or lookup path.
+                if self.module_symbols.receiver_method_paths.contains(path) {
+                    continue;
+                }
                 file_visibility
                     .visible_declaration_paths_mut()
                     .insert(*path);
@@ -363,23 +347,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 let Some(name) = self.path_fork.component(*path) else {
                     continue;
                 };
-
-                if self.module_symbols.receiver_method_paths.contains(path) {
-                    // Source receiver methods are receiver-call-only declarations. They do not
-                    // reserve ordinary value/dependency names, because dispatch includes the receiver
-                    // type and `method(value)` is diagnosed from the receiver catalog instead.
-                    Self::add_visible_receiver_method(
-                        &mut file_visibility,
-                        name,
-                        path,
-                        self.module_symbols
-                            .declaration_spans_by_symbol_path
-                            .get(path)
-                            .copied(),
-                    );
-                    continue;
-                }
-
                 let is_type_alias = self.module_symbols.type_alias_paths.contains(path);
                 let is_trait = self.module_symbols.trait_paths.contains(path);
                 let binding = if is_type_alias {
@@ -529,7 +496,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         // 5b. Resolve expression-qualified occurrences through the same direct-selection target
         // resolution. The resolved target joins the per-occurrence lookup without publishing a
         // visible local name, so occurrences never collide with declarations or dependency names.
-        self.bind_qualified_reference_occurrences(&mut file_visibility, source_file)?;
+        self.bind_qualified_reference_occurrences(source_file)?;
 
         // 6. Inject unshadowed prelude symbols into visible maps.
         // Prelude entries that are still registered as Prelude were not shadowed by dependencies
@@ -585,25 +552,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         )?;
 
         self.bind_reusable_generics(source_file, &mut file_visibility, &mut registry)?;
-
-        // Sort receiver method paths for deterministic lookup ordering.
-        // WHY: same method name from different sources must resolve consistently
-        //      across compilations; lexicographic order by function path is stable.
-        for paths in file_visibility.visible_receiver_methods.values_mut() {
-            paths.sort_by(|a, b| {
-                let a_str = self.path_fork.render_portable(
-                    *a.target.local_path(),
-                    self.string_table,
-                    &mut Vec::new(),
-                );
-                let b_str = self.path_fork.render_portable(
-                    *b.target.local_path(),
-                    self.string_table,
-                    &mut Vec::new(),
-                );
-                a_str.cmp(&b_str)
-            });
-        }
 
         self.environment
             .file_visibility_by_source
@@ -1075,7 +1023,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         };
         if let Some(receiver_methods) = receiver_methods {
             self.register_imported_receiver_methods(
-                file_visibility,
                 local_path,
                 receiver_methods,
                 provider_id,
@@ -1164,7 +1111,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                         .type_members
                         .insert(name, NamespaceTypeMember::SourceDeclaration(target.clone()));
                     self.register_imported_receiver_methods(
-                        file_visibility,
                         &local_path,
                         &custom.receiver_methods,
                         provider_id,
@@ -1261,9 +1207,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         Ok(())
     }
 
+    /// Register executable paths for a bound provider nominal without binding method names.
     pub(super) fn register_imported_receiver_methods(
         &mut self,
-        file_visibility: &mut FileVisibility,
         imported_type_path: &PathId,
         methods: &[crate::compiler_frontend::public_interface::PublicReceiverMethodSemantics],
         provider_id: ProviderInterfaceId,
@@ -1272,6 +1218,14 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         self.register_provider_semantics_once(provider_id, dependency_span)?;
 
         for method in methods {
+            // Const and generic methods project directly from the nominal surface in AST.
+            if !self
+                .environment
+                .imported_call_summaries_by_origin
+                .contains_key(&method.method_origin)
+            {
+                continue;
+            }
             let method_name = self
                 .string_table
                 .intern(method.method_origin.defining_name());
@@ -1283,32 +1237,9 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                 origin: method.method_origin.clone(),
                 local_path: method_path,
             };
-
-            // One declaration can be visible through several consumer-local aliases. The method
-            // origin is the shared identity; the local path names only one alias binding.
-            let methods = file_visibility
-                .visible_receiver_methods
-                .entry(method_name)
-                .or_default();
-            if !methods
-                .iter()
-                .any(|method| method.target.same_function_declaration(&target))
-            {
-                methods.push(ReceiverMethodVisibility {
-                    target: target.clone(),
-                    span: dependency_span,
-                });
-            }
-
-            if self
-                .environment
-                .imported_call_summaries_by_origin
-                .contains_key(&method.method_origin)
-            {
-                self.environment
-                    .imported_functions_by_local_path
-                    .insert(method_path, super::ImportedFunctionContract { target });
-            }
+            self.environment
+                .imported_functions_by_local_path
+                .insert(method_path, super::ImportedFunctionContract { target });
         }
 
         Ok(())
@@ -1848,7 +1779,12 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             return Ok(target);
         }
 
-        self.resolve_public_or_source_selected_target(selection, source_file, &selected_path)
+        self.resolve_public_or_source_selected_target(
+            dependency,
+            selection,
+            source_file,
+            &selected_path,
+        )
     }
 
     /// Resolve one selection against a completed provider interface.
@@ -2055,6 +1991,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     /// Resolve one selection through public-export boundaries and ordinary source targets.
     fn resolve_public_or_source_selected_target(
         &mut self,
+        dependency: &RetainedDependencyPath,
         selection: &DependencySelection,
         source_file: &PathId,
         selected_path: &PathId,
@@ -2062,6 +1999,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         let dependency_bindable_symbol_paths =
             &self.module_symbols.dependency_bindable_source_symbol_paths;
 
+        let mut source_path = *selected_path;
         let mut public_export_input = PublicExportResolutionInput {
             consumer_file: source_file,
             header_path: selected_path,
@@ -2078,20 +2016,17 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             resolve_public_export_boundary(&mut public_export_input)?
         {
             match public_export_result {
-                PublicExportLookupResult::ExportedSource {
-                    path,
-                    exported_entries,
-                } => {
+                PublicExportLookupResult::ExportedSource { path } => {
                     return Ok(ResolvedSelectedTarget::Source {
                         symbol_path: path,
-                        access: SourceDependencyAccess::PublicExport { exported_entries },
+                        access: SourceDependencyAccess::PublicExport,
                     });
                 }
                 PublicExportLookupResult::ExportedProviderSelection {
                     selection: provider_selection,
                     source_name: provider_source_name,
                     diagnostic_path,
-                    ..
+                    local_path,
                 } => {
                     let resolved_clause = self
                         .source_provider_dependencies
@@ -2105,7 +2040,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     return self.resolve_provider_selected_target(
                         resolved_clause.provider,
                         provider_source_name,
-                        selected_path,
+                        &local_path,
                         selection,
                         resolved_clause.route,
                     );
@@ -2134,12 +2069,19 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                     )
                     .into());
                 }
-                PublicExportLookupResult::NotAPublicExportBoundary => {}
+                PublicExportLookupResult::UnpublishedRoute => {
+                    return Err(imports::cross_module_import_not_exported(
+                        dependency.path,
+                        Some(dependency.span),
+                    )
+                    .into());
+                }
+                PublicExportLookupResult::NotAPublicExportBoundary(path) => source_path = path,
             }
         }
 
         let target = resolve_dependency_target(DependencyTargetResolutionInput {
-            dependency_path: selected_path,
+            dependency_path: &source_path,
             span: Some(selection.source_span),
             module_file_paths: &self.module_symbols.module_file_paths,
             dependency_bindable_symbol_paths,
@@ -2213,11 +2155,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     /// WHY: occurrence semantics must be exactly direct-selection semantics minus local-name
     ///       publication; recording the resolved target here lets AST and Stage 3 consume it
     ///       without re-resolving a name or reopening provider state.
-    fn bind_qualified_reference_occurrences(
-        &mut self,
-        file_visibility: &mut FileVisibility,
-        source_file: &PathId,
-    ) -> BuilderResult<()> {
+    fn bind_qualified_reference_occurrences(&mut self, source_file: &PathId) -> BuilderResult<()> {
         let Some(occurrences) = self
             .module_symbols
             .qualified_references_by_source
@@ -2255,7 +2193,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
                         ..
                     } => {
                         self.register_imported_qualified_target(
-                            file_visibility,
                             provider_id,
                             &origin,
                             local_path,
@@ -2337,7 +2274,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
     ///       selected name itself is still never published.
     fn register_imported_qualified_target(
         &mut self,
-        file_visibility: &mut FileVisibility,
         provider_id: ProviderInterfaceId,
         origin: &OriginDeclarationId,
         local_path: PathId,
@@ -2399,7 +2335,6 @@ impl<'a> BindingEnvironmentBuilder<'a> {
         };
         if let Some(receiver_methods) = receiver_methods {
             self.register_imported_receiver_methods(
-                file_visibility,
                 &local_path,
                 receiver_methods,
                 provider_id,
@@ -2463,22 +2398,7 @@ impl<'a> BindingEnvironmentBuilder<'a> {
             return Ok(resolved);
         }
 
-        // Try namespace resolution first. Public-surface namespaces must be checked before
-        // concrete file/package resolution so `@module` exposes the module root's public
-        // surface, not a private implementation path or a missing direct symbol.
-        let namespace_target = self
-            .resolve_public_export_namespace_target(dependency, source_file)?
-            .or_else(|| {
-                resolve_namespace_target(NamespaceTargetResolutionInput {
-                    dependency_path: &dependency.dependency.path,
-                    module_file_paths: &self.module_symbols.module_file_paths,
-                    external_package_registry: self.external_package_registry,
-                    string_table: self.string_table,
-                    path_fork: &*self.path_fork,
-                })
-            });
-
-        if let Some(target) = namespace_target {
+        if let Some(target) = self.resolve_namespace_binding_target(dependency, source_file)? {
             if let ResolvedNamespaceTarget::ExternalPackage { package_path } = &target {
                 // A bare clause names the package surface itself, which an implicit package does
                 // not publish either.

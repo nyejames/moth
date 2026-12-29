@@ -167,7 +167,8 @@ const expressionRules = {
         field("name", $.identifier), "|",
     )),
     choice_condition: $ => prec.dynamic(1, prec.left(3, seq(
-        field("value", $._operator_expression), "is", field("pattern", $.variant_pattern),
+        field("value", $._operator_expression), "is",
+        field("pattern", choice($.variant_pattern, alias($._common_payload, $.pattern_payload))),
     ))),
     // Only `case` disambiguates a bare name. In a producing or header condition,
     // leave `value is name` to ordinary equality unless the pattern has
@@ -177,6 +178,9 @@ const expressionRules = {
         seq(field("variant", $.identifier), field("payload", $.pattern_payload)),
     ),
     pattern_payload: $ => seq(alias($._capture_open, "|"), commaList($.payload_capture), "|"),
+    // A single bare name keeps the existing option shape. A rename or a list
+    // unambiguously selects common fields, with no variant before the pipes.
+    _common_payload: $ => seq("|", commaList($.payload_capture), "|"),
     payload_capture: $ => seq(
         optional(field("qualifier", alias($._exclusive, "~"))),
         field("field", $.identifier),

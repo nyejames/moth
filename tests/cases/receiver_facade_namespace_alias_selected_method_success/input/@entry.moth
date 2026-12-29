@@ -1,0 +1,6 @@
+@widget as controls
+
+value controls.Counter = controls.make_counter()
+
+$runtime
+[:selected namespace method value=[value.tick()]]

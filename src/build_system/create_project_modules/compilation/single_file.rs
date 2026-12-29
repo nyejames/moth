@@ -331,7 +331,7 @@ fn compile_single_file_frontend_with_target(
     let prepared_source_package_roots = source_package_indexes.prepared_source_package_roots();
     let entry_file_name = utf8_entry_file_name(&entry_path)?;
 
-    utf8_entry_file_name(&config.entry_dir)?;
+    let authored_entry_file_name = utf8_entry_file_name(&config.entry_dir)?;
     validate_selected_source(&config.entry_dir, string_table)?;
     validate_selected_source(&entry_path, string_table)?;
 
@@ -346,10 +346,13 @@ fn compile_single_file_frontend_with_target(
     // Synthetic single-file selection may name a support or entry root directly, and its reached
     // root roles need every present root surface. Deriving the normal-only table would silently
     // drop the selected file's own module.
-    let module_roots = bounded_index
+    let mut module_roots = bounded_index
         .as_ref()
         .map(|index| index.module_identities().derive_compilation_root_table())
         .unwrap_or_else(ModuleRootTable::empty);
+    if module_root_role_for_file_name(authored_entry_file_name) == Some(ModuleRootRole::Entry) {
+        module_roots = module_roots.with_authored_entry_selection();
+    }
     // Preparation needs the same bounded root inventory to classify every module root this
     // synthetic unit reaches. The resolver owns that table, so borrow it back instead of
     // keeping a second snapshot.
@@ -411,6 +414,8 @@ fn compile_single_file_frontend_with_target(
             return Err(failure.into());
         }
     };
+    let project_path_resolver =
+        project_path_resolver.with_reached_module_directories(collected.reached_module_directories);
     let source_package_dependencies = collected.source_package_dependencies;
     let demands_root_receiver = collected.root_insert_keys.iter().any(|key| {
         builder_surface
@@ -543,7 +548,7 @@ fn compile_single_file_frontend_with_target(
         // The synthetic unit always has exactly one module slot. Declare it before preparation so
         // a command whose project threshold was already met by source-package work refuses its
         // admission at boundary entry instead of preparing a module it could never compile.
-        let graph = ProjectModuleGraph::from_standalone_roots(vec![(
+        let mut graph = ProjectModuleGraph::from_standalone_roots(vec![(
             stable_origin.clone(),
             entry_path.clone(),
         )]);
@@ -606,6 +611,12 @@ fn compile_single_file_frontend_with_target(
             source_byte_count,
         );
         let mut prepared = prepare_result?;
+        if origin_role == ModuleRootRole::Support {
+            graph.register_flattened_origins(
+                &prepared.semantic.source_module_origins,
+                &prepared.semantic.candidate_source_ids,
+            )?;
+        }
         attach_single_file_resolved_references(
             &mut prepared,
             source_files,

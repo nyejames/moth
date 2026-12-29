@@ -13,3 +13,6 @@ make_box {value T  -> Box of T:
 label {this Box of T  -> String:
     return "generic namespace receiver"
 }
+
+$export
+Box.label

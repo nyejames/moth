@@ -4,8 +4,8 @@
 //! nearest-root lookups for the frontend resolver.
 //! WHY: filesystem discovery and durable module identity belong to Stage 0. The frontend
 //! consumes this lookup table without discovering project structure or owning module identity,
-//! roles or ancestry. Directory compilation includes normal, support and entry roots; synthetic
-//! single-file compilation includes every present root in its bounded source tree.
+//! roles or ancestry. Directory and bounded single-file compilation include each root surface.
+//! Unindexed single-file discovery supplies directory membership only for reached sources.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,7 +68,9 @@ impl ModuleRootRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ModuleRootTable {
     records: Vec<ModuleRootRecord>,
-    by_directory: HashMap<PathBuf, ModuleRootId>,
+    // Unindexed standalone discovery can establish ownership without admitting a facade.
+    by_directory: HashMap<PathBuf, Option<ModuleRootId>>,
+    authored_entry_selection: bool,
 }
 
 impl ModuleRootTable {
@@ -93,14 +95,48 @@ impl ModuleRootTable {
 
         for (index, record) in table.records.iter().enumerate() {
             let id = ModuleRootId(index);
-            table.by_directory.insert(record.root_directory.clone(), id);
+            table
+                .by_directory
+                .insert(record.root_directory.clone(), Some(id));
         }
 
         table
     }
 
+    pub(crate) fn retain_reached_module_directories(
+        &mut self,
+        directories: impl IntoIterator<Item = PathBuf>,
+    ) {
+        for directory in directories {
+            self.by_directory.entry(directory).or_insert(None);
+        }
+    }
+
+    /// Retain Stage 0's authored entry selection even when its symlink target has no root role
+    /// in the bounded inventory. This fact does not admit any sources or namespace entries.
+    pub(crate) fn with_authored_entry_selection(mut self) -> Self {
+        self.authored_entry_selection = true;
+        self
+    }
+
+    pub(crate) fn root_role_for_standalone_selection(&self, file: &Path) -> Option<ModuleRootRole> {
+        self.root_role_for_file(file).or(self
+            .authored_entry_selection
+            .then_some(ModuleRootRole::Entry))
+    }
+
     pub(crate) fn root_directories(&self) -> impl Iterator<Item = &PathBuf> {
         self.records.iter().map(|record| &record.root_directory)
+    }
+
+    /// A consumer sees only the first child module on a dependency path. The
+    /// remaining components name a route, not a physical grandchild provider.
+    pub(crate) fn visible_child<'a>(&self, consumer: &Path, target: &'a Path) -> Option<&'a Path> {
+        target
+            .ancestors()
+            .take_while(|path| *path != consumer)
+            .filter(|path| self.by_directory.contains_key(*path))
+            .last()
     }
 
     /// The root file for one explicit surface, when that surface exists in the directory.
@@ -109,7 +145,7 @@ impl ModuleRootTable {
         directory: &Path,
         role: ModuleRootRole,
     ) -> Option<&Path> {
-        let module_root_id = self.by_directory.get(directory)?;
+        let module_root_id = self.by_directory.get(directory)?.as_ref()?;
         self.records[module_root_id.0].root_file_for_surface(role)
     }
 
@@ -136,8 +172,8 @@ impl ModuleRootTable {
     ///      preparation pass runs, so it needs the Stage 0 root-role fact keyed by canonical path
     ///      rather than by the traversal-local source identity.
     pub(crate) fn root_role_for_file(&self, file: &Path) -> Option<ModuleRootRole> {
-        let root_directory = self.module_root_for_file(file)?;
-        let module_root_id = self.by_directory.get(&root_directory)?;
+        let (_, module_root_id) = self.module_root_entry_for_file(file)?;
+        let module_root_id = module_root_id.as_ref()?;
         self.records[module_root_id.0]
             .root_files
             .present()
@@ -145,16 +181,13 @@ impl ModuleRootTable {
     }
 
     pub(crate) fn module_root_for_file(&self, file: &Path) -> Option<PathBuf> {
-        let mut current = file.parent();
+        let (directory, _) = self.module_root_entry_for_file(file)?;
+        Some(directory.clone())
+    }
 
-        while let Some(directory) = current {
-            if let Some(module_root_id) = self.by_directory.get(directory) {
-                return Some(self.records[module_root_id.0].root_directory.clone());
-            }
-
-            current = directory.parent();
-        }
-
-        None
+    fn module_root_entry_for_file(&self, file: &Path) -> Option<(&PathBuf, &Option<ModuleRootId>)> {
+        file.parent()?
+            .ancestors()
+            .find_map(|directory| self.by_directory.get_key_value(directory))
     }
 }

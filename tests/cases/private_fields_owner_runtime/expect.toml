@@ -1,0 +1,11 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = """bins=4/12 equal=true/false/true audit=2=4+;2=12+;3=4;
+dispatch=lane=2 units=10 equal=false idle=true
+permits=open/sealed
+wrappers=6/9,6/9,8/13
+ticket=27/11 callback=12
+snapshots=true/3/5 tally=19 sample=37 heading=<b>stock</b>"""

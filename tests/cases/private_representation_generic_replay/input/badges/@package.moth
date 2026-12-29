@@ -1,0 +1,38 @@
+State = (serial I32 = 3)
+
+Item = {}
+
+$export
+Badge of Item = (
+    label Item,
+    _state State = State(),
+)
+
+$export
+Badge.serial
+
+serial {
+    this Badge of Item -> I32
+:
+    return copy this._state.serial
+}
+
+set_serial {
+    this ~Badge of Item, code I32
+:
+    ~this._state = State(code)
+}
+
+$export
+make_badge {
+    label Item -> Badge of Item
+:
+    return Badge(label)
+}
+
+$export
+stamp_badge {
+    badge ~Badge of Item, code I32 = 27
+:
+    ~badge.set_serial(code)
+}

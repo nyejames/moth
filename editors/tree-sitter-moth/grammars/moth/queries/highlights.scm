@@ -236,6 +236,10 @@
 (send_statement ">>" @operator)
 (send_expression ">>" @operator)
 
+(receiver_method_selection
+  receiver: (identifier) @type
+  method: (identifier) @function.method)
+
 (dependency_clause alias: (identifier) @module)
 (dependency_selection name: (identifier) @variable)
 (dependency_selection alias: (identifier) @variable)

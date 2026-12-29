@@ -1,0 +1,5 @@
+$export
+@provider frozen, make_meter
+
+$export
+limit #= frozen.limit()

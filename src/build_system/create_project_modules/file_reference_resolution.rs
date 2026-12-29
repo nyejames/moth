@@ -2132,6 +2132,29 @@ impl SyntheticBoundaries {
         )
     }
 
+    /// The retained semantic cut of a reached canonical helper, without probing other inputs.
+    ///
+    /// Source dependency resolution has already checked this ancestry through `is_raw_source`.
+    /// The standalone root itself stays implicit, and an alias's listed path supplies no owner.
+    pub(super) fn probed_module_directory<'a>(
+        &self,
+        source: &'a Path,
+        root: &Path,
+    ) -> Option<&'a Path> {
+        for directory in source
+            .ancestors()
+            .skip(1)
+            .take_while(|directory| *directory != root && directory.starts_with(root))
+        {
+            match self.directories.get(directory)? {
+                DirectoryBoundary::Ordinary => {}
+                DirectoryBoundary::Semantic => return Some(directory),
+                DirectoryBoundary::Resource => return None,
+            }
+        }
+        None
+    }
+
     fn nearest_boundary(
         &mut self,
         path: &Path,

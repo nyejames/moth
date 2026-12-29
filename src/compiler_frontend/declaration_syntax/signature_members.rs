@@ -115,6 +115,10 @@ impl SignatureMemberContext {
         matches!(self, Self::CallbackParameter | Self::TraitCallbackParameter)
     }
 
+    fn is_stored_field(self) -> bool {
+        matches!(self, Self::StructField | Self::ChoicePayloadField)
+    }
+
     fn hands_back_callback_interruption(self, tag: TokenTag) -> bool {
         (self.is_callback() || self == Self::TraitRequirement) && callback_head_interrupted(tag)
     }
@@ -1051,27 +1055,18 @@ fn parse_signature_member_syntax(
 ) -> SignatureMemberParseResult<Option<SignatureMemberSyntax>> {
     let member_span = current_source_span(token_stream);
     let member_name = outputs.path_fork.component(full_name);
+    let is_stored_field = member_context.is_stored_field();
     if !allow_reserved_this && let Some(name_id) = member_name {
-        match member_context {
-            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField => {
-                ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
-            }
-            SignatureMemberContext::FunctionParameter
-            | SignatureMemberContext::CallbackParameter
-            | SignatureMemberContext::TraitCallbackParameter
-            | SignatureMemberContext::TraitRequirement => {
-                ensure_bindable_name(name_id, member_span, string_table)?;
-            }
+        if is_stored_field {
+            ensure_not_keyword_shadow_identifier(name_id, member_span, string_table)?;
+        } else {
+            ensure_bindable_name(name_id, member_span, string_table)?;
         }
     }
 
     token_stream.advance();
     token_stream.skip_newlines();
-    if matches!(
-        member_context,
-        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
-    ) && token_stream.current_tag() == TokenTag::ASSIGN
-    {
+    if is_stored_field && token_stream.current_tag() == TokenTag::ASSIGN {
         let mut rhs = token_stream.canonical_cursor();
         rhs.advance();
         let rhs_tag = advance_to_non_newline(&mut rhs);
@@ -1124,20 +1119,17 @@ fn parse_signature_member_syntax(
         }
     }
     if let Some(name_id) = member_name {
-        validate_identifier_naming(
-            name_id,
-            member_span,
-            IdentifierNamingKind::ValueLike,
-            string_table,
-        )?;
+        let naming_kind = if is_stored_field {
+            IdentifierNamingKind::Field
+        } else {
+            IdentifierNamingKind::ValueLike
+        };
+        validate_identifier_naming(name_id, member_span, naming_kind, string_table)?;
     }
 
     let mut value_mode = ValueMode::ImmutableOwned;
     if token_stream.current_tag() == TokenTag::MUTABLE {
-        if matches!(
-            member_context,
-            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
-        ) {
+        if is_stored_field {
             return Err(names_declarations::invalid_signature_member(
                 InvalidSignatureMemberReason::MutableField,
                 current_source_span(token_stream),
@@ -1158,11 +1150,7 @@ fn parse_signature_member_syntax(
 
     token_stream.skip_newlines();
 
-    if matches!(
-        member_context,
-        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
-    ) && token_stream.current_tag() == TokenTag::ASSIGN
-    {
+    if is_stored_field && token_stream.current_tag() == TokenTag::ASSIGN {
         token_stream.advance();
         token_stream.skip_newlines();
         if token_stream.current_tag() != TokenTag::OPEN_PARENTHESIS {
@@ -1202,10 +1190,7 @@ fn parse_signature_member_syntax(
         }));
     }
 
-    let type_annotation = if matches!(
-        member_context,
-        SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
-    ) {
+    let type_annotation = if is_stored_field {
         super::type_syntax::parse_field_type_annotation_cursor(token_stream, string_table)?
     } else {
         parse_type_annotation_cursor(
@@ -1361,10 +1346,7 @@ fn parse_callback_slot(
                 "callback retention keyword has no source span",
             )
         })?;
-        if matches!(
-            receiving_context,
-            SignatureMemberContext::StructField | SignatureMemberContext::ChoicePayloadField
-        ) {
+        if receiving_context.is_stored_field() {
             return Err(super::declaration_shell_token_error(token_stream, string_table)?.into());
         }
         token_stream.advance();

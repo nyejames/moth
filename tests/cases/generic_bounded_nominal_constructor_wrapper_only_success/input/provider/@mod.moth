@@ -30,3 +30,6 @@ caption {this Wrapper of T  -> String:
     boxed Box of Label = Box(Label(this.name))
     return boxed.value.display()
 }
+
+$export
+Wrapper.caption

@@ -22,7 +22,8 @@ use crate::compiler_frontend::ast::field_access::{
     retained_operand_result,
 };
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
-    DeclaredCustomSubject, declared_capture_shape, declared_custom_subject, optional_subject_inner,
+    DeclaredCustomSubject, declared_custom_subject, declared_projection_shape,
+    optional_subject_inner,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::AuthoredBindingFacts;
 use crate::compiler_frontend::ast::place_access::{
@@ -955,10 +956,10 @@ fn build_pending_choice_arm_scope(
 
         let shape = {
             let mut numeric_state = match_context.numeric_state_mut();
-            declared_capture_shape(
+            declared_projection_shape(
                 &mut numeric_state,
                 type_interner.environment_mut_for_derived_types(),
-                subject,
+                subject.bindings,
                 capture.type_id,
                 capture.span,
             )?

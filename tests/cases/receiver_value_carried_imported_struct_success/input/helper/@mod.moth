@@ -11,3 +11,6 @@ make_helper {label String  -> Helper:
 text {this Helper  -> String:
     return this.label
 }
+
+$export
+Helper.text

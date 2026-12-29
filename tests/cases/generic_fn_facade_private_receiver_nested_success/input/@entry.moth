@@ -11,4 +11,4 @@ display {this Label  -> String:
 value = make(Label("private generic receiver evidence"))
 
 $runtime
-[: [value]]
+[:[value]]

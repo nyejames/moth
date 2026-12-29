@@ -153,6 +153,10 @@ unit_code! {
         UnknownExternalMember = 5,
         UnknownMember = 6,
         AmbiguousGenericBoundField = 7,
+        PrivateField = 8,
+        PrivateConstructor = 9,
+        PrivateCaptureNeedsAlias = 10,
+        UnselectedMethod = 11,
     }
 }
 

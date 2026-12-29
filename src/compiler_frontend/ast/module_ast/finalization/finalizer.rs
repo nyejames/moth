@@ -235,11 +235,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                         string_table,
                     )
                 })?;
-            self.validate_no_unresolved_executable_types(
-                static_candidate.ast(),
-                &self.context.const_values,
-            )
-            .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
+            self.validate_no_unresolved_executable_types(static_candidate.ast(), None)
+                .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
         }
 
         // Const bodies never reach the runtime-template materialization pass, so promote their
@@ -258,7 +255,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         // resolved before compile-time execution consumes them.
         self.validate_no_unresolved_executable_types(
             &emitted.const_function_bodies,
-            &self.context.const_values,
+            Some((&self.environment.lookups, self.path_fork)),
         )
         .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
 
@@ -419,16 +416,10 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     )
                 };
                 let template_bodies = emitted.validated_generic_template_bodies.iter();
-                let public_paths = std::iter::once(&self.environment.resolved_public_type_roots)
-                    .chain(self.environment.support_public_type_roots.as_ref())
-                    .flat_map(|surface| {
-                        surface.roots.iter().map(|root| root.path).chain(
-                            surface
-                                .receiver_methods
-                                .iter()
-                                .map(|method| method.function_path),
-                        )
-                    })
+                let public_paths = lookups
+                    .exported_callable_paths
+                    .iter()
+                    .copied()
                     .filter(|path| {
                         lookups
                             .generic_function_templates_by_path
@@ -578,8 +569,14 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 &self.context,
                 &owned_lookups,
                 &type_environment,
-                resolved_public_trait_roots.clone(),
-                support_public_trait_roots.as_deref(),
+                &[
+                    &resolved_public_trait_roots,
+                    &resolved_public_type_roots.representation_traits,
+                    support_public_trait_roots.as_deref().unwrap_or_default(),
+                    support_public_type_roots
+                        .as_ref()
+                        .map_or(&[], |roots| roots.representation_traits.as_slice()),
+                ],
                 string_table,
             ))
         } else {
@@ -609,8 +606,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         // their validation-only AST roots are released.
         let callable_body_provenance = collect_callable_body_provenance(
             &self.context,
-            &owned_lookups.binding_environment,
-            &owned_lookups.receiver_methods,
+            &owned_lookups,
+            self.path_fork,
             &emitted.ast,
             &emitted.validated_generic_template_bodies,
             &emitted.const_function_bodies,
@@ -680,6 +677,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                 constraint_boundaries,
                 fast_operation_witnesses,
                 function_failure_facts,
+                exported_callable_paths: owned_lookups.exported_callable_paths,
                 constraint_pruned_regions,
                 synthesizes_entry_start,
                 const_top_level_fragments,
@@ -742,8 +740,21 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     &self.context,
                     &self.environment.lookups,
                     &self.environment.type_environment,
-                    self.environment.resolved_public_trait_roots,
-                    self.environment.support_public_trait_roots.as_deref(),
+                    &[
+                        &self.environment.resolved_public_trait_roots,
+                        &self
+                            .environment
+                            .resolved_public_type_roots
+                            .representation_traits,
+                        self.environment
+                            .support_public_trait_roots
+                            .as_deref()
+                            .unwrap_or_default(),
+                        self.environment
+                            .support_public_type_roots
+                            .as_ref()
+                            .map_or(&[], |roots| roots.representation_traits.as_slice()),
+                    ],
                     string_table,
                 ),
                 constants: self.context.const_values,
@@ -805,18 +816,26 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
         services: &AstPhaseContext<'_>,
         lookups: &AstModuleLookups,
         type_environment: &TypeEnvironment,
-        mut public_trait_roots: Vec<ResolvedPublicTraitRoot>,
-        support_trait_roots: Option<&[ResolvedPublicTraitRoot]>,
+        public_trait_roots: &[&[ResolvedPublicTraitRoot]],
         string_table: &StringTable,
     ) -> ModuleMaterialisationPreparationBuilder {
-        if let Some(support_trait_roots) = support_trait_roots {
-            public_trait_roots.extend_from_slice(support_trait_roots);
-        }
         ModuleMaterialisationPreparationBuilder::from_environment(
             ModuleMaterialisationEnvironmentInput {
                 lookups,
                 type_environment,
-                public_trait_roots: &public_trait_roots,
+                public_trait_paths: public_trait_roots
+                    .iter()
+                    .flat_map(|roots| roots.iter().map(|root| root.canonical_path))
+                    .collect(),
+                synthetic_origins: services
+                    .file_value_resolution
+                    .as_ref()
+                    .and_then(|services| match services.literal_domain.as_ref()? {
+                        crate::compiler_frontend::ast::LiteralDomain::Source {
+                            origins, ..
+                        } if origins.is_synthetic() => Some(Arc::clone(origins)),
+                        _ => None,
+                    }),
                 module_origin: services
                     .file_value_resolution
                     .as_ref()
@@ -870,7 +889,7 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
                     string_table,
                 )
             })?;
-        self.validate_no_unresolved_executable_types(&emitted.ast, &self.context.const_values)
+        self.validate_no_unresolved_executable_types(&emitted.ast, None)
             .map_err(|error| self.error_messages(error, &mut emitted.warnings, string_table))?;
         Ok(candidate)
     }
@@ -1582,8 +1601,8 @@ impl<'context, 'services> AstFinalizer<'context, 'services> {
 /// in HIR link-fact reachability (const functions and generic templates).
 fn collect_callable_body_provenance(
     context: &AstPhaseContext<'_>,
-    binding_environment: &crate::compiler_frontend::headers::binding_environment::HeaderBindingEnvironment,
-    receiver_methods: &crate::compiler_frontend::ast::receiver_methods::ReceiverMethodCatalog,
+    lookups: &AstModuleLookups,
+    paths: &crate::compiler_frontend::symbols::path_interner::PathInternerFork,
     runtime_nodes: &[AstNode],
     generic_nodes: &[AstNode],
     const_nodes: &[AstNode],
@@ -1618,8 +1637,10 @@ fn collect_callable_body_provenance(
         }
     }
 
+    let binding_environment = &lookups.binding_environment;
     let imported_provenance = |callee: PathId| -> Option<&SyntheticInterfaceProvenance> {
-        let origin = receiver_methods
+        let origin = lookups
+            .receiver_methods
             .by_function_path
             .get(&callee)
             .and_then(|method| method.imported_origin.as_ref())
@@ -1665,30 +1686,28 @@ fn collect_callable_body_provenance(
                 {
                     direct.merge(&facts.provenance);
                 }
+                let mut merge_value = |value| {
+                    if let Some(metadata) = const_values.metadata(value)
+                        && !metadata.synthetic_interface_provenance.is_empty()
+                    {
+                        direct.merge(&metadata.synthetic_interface_provenance);
+                    }
+                };
                 match view.operation() {
-                    ExpressionOperationView::Constant(value_id) => {
-                        if let Some(metadata) = const_values.metadata(value_id)
-                            && !metadata.synthetic_interface_provenance.is_empty()
-                        {
-                            direct.merge(&metadata.synthetic_interface_provenance);
+                    ExpressionOperationView::Constant(value) => merge_value(value),
+                    ExpressionOperationView::Reference(path) => {
+                        if let Some(value) = const_values.value_for_path(&path) {
+                            merge_value(value);
                         }
                     }
-                    ExpressionOperationView::Reference(ref_path)
-                    | ExpressionOperationView::PendingDefault(ref_path) => {
-                        if let Some(value_id) = const_values.value_for_path(&ref_path)
-                            && let Some(metadata) = const_values.metadata(value_id)
-                            && !metadata.synthetic_interface_provenance.is_empty()
-                        {
-                            direct.merge(&metadata.synthetic_interface_provenance);
+                    ExpressionOperationView::PendingDefault(path) => {
+                        if let Some(value) = lookups.published_field_default(path, paths) {
+                            merge_value(value);
                         }
                     }
                     ExpressionOperationView::Copy(place) => {
-                        let ref_path = place.metadata().root;
-                        if let Some(value_id) = const_values.value_for_path(&ref_path)
-                            && let Some(metadata) = const_values.metadata(value_id)
-                            && !metadata.synthetic_interface_provenance.is_empty()
-                        {
-                            direct.merge(&metadata.synthetic_interface_provenance);
+                        if let Some(value) = const_values.value_for_path(&place.metadata().root) {
+                            merge_value(value);
                         }
                     }
                     ExpressionOperationView::Call(call)

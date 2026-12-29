@@ -24,7 +24,6 @@ use crate::compiler_frontend::compiler_errors::InfrastructureFailure;
 use crate::compiler_frontend::compiler_messages::prepared_batch::PreparedDiagnosticBatch;
 use crate::compiler_frontend::compiler_messages::{CompilerStage, DiagnosticBag, PreparedFailure};
 use crate::compiler_frontend::execution_constraints::{SelectedMethod, SelectedMethodConstraint};
-use crate::compiler_frontend::hir::failure_facts::HirBuiltinFailureBoundary;
 use crate::compiler_frontend::hir::functions::HirFunctionOriginLookup;
 use crate::compiler_frontend::hir::reachability::{
     collect_module_function_link_facts, collect_reachability_from_function_link_facts,
@@ -55,9 +54,7 @@ use crate::compiler_frontend::module_compilation::generated::transaction::{
 use crate::compiler_frontend::module_compilation::stages::{lower_hir, seed_call_summaries};
 use crate::compiler_frontend::module_metadata::HirLoweringResult;
 use crate::compiler_frontend::paths::module_resources::ModuleResourceTable;
-use crate::compiler_frontend::semantic_identity::{
-    GeneratedDeclarationIdentity, GeneratedFunctionIdentity,
-};
+use crate::compiler_frontend::semantic_identity::GeneratedFunctionIdentity;
 use crate::compiler_frontend::source::{FrozenIdentityHandle, SourceSpan};
 
 use crate::compiler_frontend::symbols::path_interner::PathId;
@@ -854,22 +851,6 @@ fn complete_generated_body(
         hir_module
             .function_ids_by_generated
             .insert(identity.clone(), function_id);
-        let root_failure_facts = hir_module
-            .function_failure_facts
-            .get_mut(&function_id)
-            .ok_or_else(|| {
-                PreparedFailure::from(InfrastructureFailure::internal(
-                    CompilerStage::ProjectBuildAssembly,
-                    "Generated HIR omitted its requested root failure facts",
-                ))
-            })?;
-        if matches!(
-            identity.declaration(),
-            GeneratedDeclarationIdentity::Public(_)
-        ) && root_failure_facts.boundary == HirBuiltinFailureBoundary::InferPrivate
-        {
-            root_failure_facts.boundary = HirBuiltinFailureBoundary::ExportedNoSlot;
-        }
         let borrow_analysis = seed_call_summaries(
             compiler,
             &hir_module,

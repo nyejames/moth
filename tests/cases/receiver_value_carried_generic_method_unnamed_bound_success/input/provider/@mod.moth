@@ -52,3 +52,6 @@ identity {value Labeled -> String:
 render {this RenderBox of Labeled -> String:
     return identity(this.value)
 }
+
+$export
+Label.label, RenderBox.render

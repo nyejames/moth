@@ -1,2 +1,5 @@
 $export
 @internal HELPER_SOURCE, Helper, Box, Maker, make_maker, make_box
+
+$export
+Box.render, Maker.helper_for

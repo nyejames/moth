@@ -30,6 +30,7 @@ use crate::compiler_frontend::ast::module_ast::environment::builder::import_proj
 };
 use crate::compiler_frontend::ast::module_ast::environment::{
     AstEnvironmentInput, AstModuleEnvironment, AstModuleEnvironmentBuilder, AstModuleLookups,
+    RetainedConstCallables,
 };
 use crate::compiler_frontend::ast::module_ast::scope_context::ReceiverMethodEntry;
 use crate::compiler_frontend::ast::statements::functions::{
@@ -625,7 +626,22 @@ impl GenericTemplateArtefact {
             &[],
             AstEnvironmentInput {
                 module_symbols,
-                declaring_const_callables: Some((context, &self.const_callable_rows)),
+                declaring_const_callables: Some(RetainedConstCallables {
+                    context,
+                    rows: &self.const_callable_rows,
+                    provider_methods: self
+                        .receiver_methods
+                        .iter()
+                        .filter_map(|method| match &method.target {
+                            StableFunctionTarget::Imported(origin)
+                                if method.evaluation == CallableEvaluation::Const =>
+                            {
+                                Some(origin)
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                }),
                 binding_environment,
                 source_token_owners: FxHashMap::default(),
             },
@@ -657,6 +673,7 @@ impl GenericTemplateArtefact {
                 declaring_context: context,
                 requester_call_span,
                 conversion_probes: &self.conversion_probes,
+                closes_failure_boundary: self.closes_failure_boundary,
             },
             self,
             path_fork_ref,
@@ -1040,7 +1057,7 @@ impl GenericTemplateArtefact {
             )?;
         }
 
-        for method in &self.visibility.receiver_methods {
+        for method in &self.receiver_methods {
             // A nested generic can expose a conversion conflict for the first time
             // during replay. Keep both original sites even if the method body is dormant.
             if let Some((span, owner)) = &method.declaration {
@@ -1152,7 +1169,7 @@ impl GenericTemplateArtefact {
                     receiver,
                     signature.clone(),
                     path_fork,
-                    true,
+                    method.value_carried,
                     CallableEvaluation::Runtime,
                 )?;
             }
@@ -1177,6 +1194,7 @@ impl GenericTemplateArtefact {
         }
 
         let mut selected_paths = self.visibility.materialised_selected_paths();
+        selected_paths.extend(self.receiver_methods.iter().map(|method| method.local_path));
         // A qualified call installs no name in the file's visibility.
         selected_paths.extend(
             self.body
@@ -1395,14 +1413,11 @@ impl GenericTemplateArtefact {
                 },
             );
             if let Some(receiver) = receiver.clone() {
-                // WHY: a nested method is value-carried only when this materialisation captured it
-                // through a receiver value. Every other nested method stays reachable by path alone,
-                // so a provider-private method cannot widen value lookup in the consumer.
+                // Replaying an exact method path does not grant another receiver lookup.
                 let value_carried = self
-                    .visibility
                     .receiver_methods
                     .iter()
-                    .any(|method| method.local_path == nested_path);
+                    .any(|method| method.local_path == nested_path && method.value_carried);
                 // The nominal projection can already own the catalog entry. Its canonical
                 // public origin stays intact while the retained body replaces the stub above.
                 let projected = lookups
@@ -1635,12 +1650,7 @@ pub(super) fn materialised_receiver_key(
 
 /// Installs a materialised receiver method so generic bodies can dispatch it by function path.
 ///
-/// WHAT: `value_carried` decides whether a value of `receiver` also reaches the method. Callers
-/// pass true only for a method the materialised body captured, by name or through a value; every
-/// captured method was value-carried where the body was declared.
-/// WHY: a materialised body may call provider-private methods that no receiver value carries.
-/// Admitting those to value-carried lookup would make them callable from any file holding such
-/// a value.
+/// Only a method from the declaring body's value-carried surface also participates in lookup.
 fn register_materialised_receiver_method(
     lookups: &mut AstModuleLookups,
     function_path: PathId,

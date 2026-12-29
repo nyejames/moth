@@ -9,10 +9,10 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::MemberStepContext;
 use super::parse_chain::{
     StoredTemplateUse, expression_template_escape, with_stored_insert_declaration,
 };
+use super::{MemberStepContext, private_field_error};
 use crate::compiler_frontend::ast::ast_nodes::{AstNode, Declaration, NodeKind};
 use crate::compiler_frontend::ast::const_values::resolver::classify_template_from_effective_tir;
 use crate::compiler_frontend::ast::const_values::store::{
@@ -221,7 +221,7 @@ fn project_constant_expression_fields(
     path_fork: &PathInternerFork,
     const_values: &ConstValueStore,
 ) -> Result<Option<ProjectedField>, InfrastructureFailure> {
-    if fields.is_empty() {
+    if fields.is_empty() && !matches!(current.operation(), ExpressionOperationView::Reference(_)) {
         return Ok(Some(ProjectedField::Expression(current.id())));
     }
     match current.operation() {
@@ -286,6 +286,9 @@ fn project_constant_expression_fields(
             else {
                 return Ok(None);
             };
+            if fields.is_empty() {
+                return Ok(Some(value));
+            }
             match value {
                 ProjectedField::Constant { id, .. } => {
                     Ok(
@@ -574,7 +577,7 @@ fn resolve_field_member(
                 .iter()
                 .enumerate()
                 .find(|(_, field)| path_fork.component(field.name) == Some(field_name))
-                .map(|(index, field)| (index, field.type_id))
+                .map(|(index, field)| (index, field.name, field.span, field.type_id))
         })
         .or_else(|| {
             if type_environment.custom_members_published(receiver_type_id) {
@@ -586,13 +589,25 @@ fn resolve_field_member(
                 .iter()
                 .enumerate()
                 .find(|(_, field)| path_fork.component(field.id) == Some(field_name))
-                .map(|(index, field)| (index, field.type_id))
+                .map(|(index, field)| (index, field.id, field.binding_span, field.type_id))
         });
     if type_environment.custom_type_for(receiver_type_id).is_some() && common_field.is_none() {
         return Ok(None);
     }
+    if let Some((_, field, declaration, _)) = common_field
+        && scope_context.is_some_and(|scope| !scope.can_access_field(type_environment, field))
+    {
+        return Err(private_field_error(
+            type_environment,
+            field,
+            declaration,
+            member_span,
+            InvalidFieldAccessReason::PrivateField,
+        )
+        .into());
+    }
     let common_field = common_field
-        .map(|(index, type_id)| u32::try_from(index).map(|index| (index, type_id)))
+        .map(|(index, _, _, type_id)| u32::try_from(index).map(|index| (index, type_id)))
         .transpose()
         .map_err(|_| {
             InfrastructureFailure::internal(
@@ -922,6 +937,41 @@ pub(super) fn parse_field_member_access_typed(
     };
 
     let Some(field) = field else {
+        // A dot-call consumes the entire receiver only after ruling out a field selection.
+        // Until then an inaccessible field takes precedence over a stored wrapper escape.
+        if token_stream.peek_next_tag() == Some(TokenTag::OPEN_PARENTHESIS)
+            && let Some(receiver) = receiver_value
+        {
+            let view = expression_builder.view(receiver)?;
+            let (root, path) = match view.operation() {
+                ExpressionOperationView::FieldAccess { base, field, .. } => {
+                    constant_root_and_field_path(base, field)
+                }
+                _ => (view, Vec::new()),
+            };
+            if let Some(value) = project_constant_expression_fields(
+                root,
+                &path,
+                Some(scope_context),
+                path_fork,
+                const_values,
+            )? {
+                let classify = |include_members| {
+                    projected_field_template_escape(
+                        value,
+                        scope_context,
+                        expression_builder,
+                        const_values,
+                        include_members,
+                    )
+                };
+                StoredTemplateUse::ORDINARY.validate(
+                    classify(true)?,
+                    receiver_node.span,
+                    || classify(false),
+                )?;
+            }
+        }
         return Ok(None);
     };
 

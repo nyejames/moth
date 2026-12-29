@@ -40,6 +40,10 @@ use crate::compiler_frontend::public_interface::{
 use crate::compiler_frontend::semantic_identity::{ModuleRootRole, OriginDeclarationId};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::utilities::portable_path_display::portable_path_text;
+use crate::compiler_tests::integration_test_runner::assertions::validate_success_result;
+use crate::compiler_tests::integration_test_runner::{
+    BackendId, ExpectedOutcome, SuccessExpectation, TestCaseSpec, WarningExpectation,
+};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
 fn check_only_oversized_selected_source(package: bool) {
@@ -528,30 +532,8 @@ fn render_registered_packages_html_with_flags(
     project_entry: &str,
     flags: &[crate::compiler_frontend::Flag],
 ) -> String {
-    let (temp, package_roots) =
-        write_registered_packages_project(packages, project_entry, "@entry.moth", &[]);
-    let builder = RegisteredPackagesHtmlBuilder {
-        packages: packages
-            .iter()
-            .zip(package_roots)
-            .map(|((package_prefix, _, _), package_root)| {
-                ((*package_prefix).to_owned(), package_root)
-            })
-            .collect(),
-    };
-    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
-    let mut built = successful_compilation_value(
-        build_project(
-            &builder,
-            temp.path()
-                .to_str()
-                .expect("temporary project path should be UTF-8"),
-            flags,
-            &BuildConfigInputSet::new(),
-            &mut discovery_stops,
-        )
-        .unwrap_or_else(|never| match never {}),
-    );
+    let (_temp, result) = build_registered_packages_html(packages, project_entry, false, flags);
+    let mut built = successful_compilation_value(result);
     let rendered =
         crate::compiler_tests::integration_test_runner::assertions::execute_html_harness_for_test(
             &mut built,
@@ -564,6 +546,341 @@ fn render_registered_packages_html_with_flags(
         rendered.events()
     );
     rendered.combined_output()
+}
+
+/// Use the same registered package roots for directory and explicitly selected entry builds.
+fn build_registered_packages_html(
+    packages: &[RegisteredPackageFixture<'_>],
+    project_entry: &str,
+    direct_entry: bool,
+    flags: &[crate::compiler_frontend::Flag],
+) -> (tempfile::TempDir, CompilationResult<BuildResult>) {
+    let (temp, package_roots) =
+        write_registered_packages_project(packages, project_entry, "@entry.moth", &[]);
+    let builder = RegisteredPackagesHtmlBuilder {
+        packages: packages
+            .iter()
+            .zip(package_roots)
+            .map(|((package_prefix, _, _), package_root)| {
+                ((*package_prefix).to_owned(), package_root)
+            })
+            .collect(),
+    };
+    let entry_file = temp.path().join("@entry.moth");
+    let entry = if direct_entry {
+        entry_file.as_path()
+    } else {
+        temp.path()
+    };
+    let mut discovery_stops = DiagnosticDiscoveryStops::NONE;
+    let result = build_project(
+        &builder,
+        entry
+            .to_str()
+            .expect("temporary project path should be UTF-8"),
+        flags,
+        &BuildConfigInputSet::new(),
+        &mut discovery_stops,
+    )
+    .unwrap_or_else(|never| match never {});
+    (temp, result)
+}
+
+const COUNTER_PACKAGE: &str = "builder/test/counterpkg";
+const COUNTER_MODEL: &str = include_str!(
+    "../../../../tests/cases/receiver_facade_private_counter_runtime/input/relay/counters/model.moth"
+);
+const COUNTER_PACKAGE_FILES: &[(&str, &str)] = &[
+    (
+        "@package.moth",
+        include_str!(
+            "../../../../tests/cases/receiver_facade_private_counter_runtime/input/relay/@mod.moth"
+        ),
+    ),
+    (
+        "counters/@mod.moth",
+        include_str!(
+            "../../../../tests/cases/receiver_facade_private_counter_runtime/input/relay/counters/@mod.moth"
+        ),
+    ),
+    ("counters/model.moth", COUNTER_MODEL),
+    (
+        "counters/operations.moth",
+        include_str!(
+            "../../../../tests/cases/receiver_facade_private_counter_runtime/input/relay/counters/operations.moth"
+        ),
+    ),
+    (
+        "counters/disconnected.moth",
+        "@model Counter\n\nparked_count {this Counter -> I32: return this._state.value}\n",
+    ),
+];
+const COUNTER_PACKAGES: &[RegisteredPackageFixture<'_>] = &[(
+    COUNTER_PACKAGE,
+    PackageOrigin::Builder,
+    COUNTER_PACKAGE_FILES,
+)];
+
+const COUNTER_ENTRY: &str = include_str!(
+    "../../../../tests/cases/receiver_facade_private_counter_runtime/input/@entry.moth"
+);
+
+#[test]
+fn scoped_support_private_counter_renders_selected_methods_through_reexport() {
+    let project = write_project_fixture(&[("@entry.moth", COUNTER_ENTRY)]);
+    let relay = project.path().join("relay");
+    fs::create_dir_all(relay.join("counters")).unwrap();
+    for (file, text) in COUNTER_PACKAGE_FILES {
+        fs::write(relay.join(file), text).unwrap();
+    }
+    assert_html_output(project.path(), "Visits initial=4 reset=0");
+}
+
+#[test]
+fn registered_private_counter_renders_selected_methods_through_reexport() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    let runtime_entry = COUNTER_ENTRY.replacen("@relay ", &format!("@{COUNTER_PACKAGE} "), 1);
+    // Wasm cannot execute mutable receivers, cross-module calls or live Custom Type storage.
+    // Fold the private state update and selected getter before emitting the same runtime fragment.
+    let folded_entry = format!(
+        "@{COUNTER_PACKAGE} snapshot_counter\n\
+         \n\
+         before #= snapshot_counter(\"Visits\")\n\
+         after #= snapshot_counter(\"Visits\", cleared = true)\n\
+         label #= after.label\n\
+         initial #= before.snapshot_count()\n\
+         total #= after.snapshot_count()\n\
+         \n\
+         $runtime\n\
+         [:[label] initial=[initial] reset=[total]]\n"
+    );
+    let mut expectation = SuccessExpectation {
+        warnings: WarningExpectation::Forbid,
+        success_contract: None,
+        artifact_assertions: Vec::new(),
+        golden: Default::default(),
+        rendered_output: Default::default(),
+        artifacts_must_not_exist: Vec::new(),
+    };
+    expectation.rendered_output.exact = Some("Visits initial=4 reset=0".to_owned());
+
+    for (backend, source) in [
+        (BackendId::Html, runtime_entry.as_str()),
+        (BackendId::HtmlWasm, folded_entry.as_str()),
+    ] {
+        for direct_entry in [false, true] {
+            let flags = backend.default_flags();
+            let (temp, result) =
+                build_registered_packages_html(COUNTER_PACKAGES, source, direct_entry, &flags);
+            let built = successful_compilation_value(result);
+            let (built, warnings) = match built.finish_output(Ok(())) {
+                Ok(CompilationOutcome::Success { value, warnings }) => (value, warnings),
+                _ => panic!("counter build should finalise its diagnostics"),
+            };
+            let case = TestCaseSpec {
+                display_name: "registered private counter".to_owned(),
+                case_id: "registered_private_counter".to_owned(),
+                manifest_relative_path: String::new(),
+                fixture_root: temp.path().to_owned(),
+                tags: Vec::new(),
+                contract: None,
+                role: None,
+                backend_id: backend,
+                entry_path: temp.path().join("@entry.moth"),
+                flags,
+                expected: ExpectedOutcome::Success(expectation.clone()),
+            };
+            let rendered = validate_success_result(&case, built, warnings, &expectation);
+            assert!(
+                rendered.passed,
+                "{backend:?} {direct_entry:?}: {:?}",
+                rendered.failure_reason
+            );
+        }
+    }
+}
+
+#[test]
+fn private_member_labels_distinguish_same_named_package_facades() {
+    use crate::compiler_frontend::compiler_messages::render::terminal::format_terminal_locations_for_test;
+    let provider = "$export\nMeter = (_active Bool)\nsecret {this Meter -> Bool:\n    return this._active\n}\n\
+        $export\nmake_meter { -> Meter:\n    return Meter(true)\n}\n";
+    for (access, reason, declaration) in [
+        ("secret()", "invalid_field_access.unselected_method", "3:1"),
+        ("_active", "invalid_field_access.private_field", "2:10"),
+    ] {
+        let caller = format!(
+            "@builder/test/meters make_meter\n$export\nread {{ -> Bool:\n    meter = make_meter()\n    return meter.{access}\n}}\n"
+        );
+        let (project, result) = compile_registered_packages_project_retained(
+            &[
+                (
+                    "builder/test/meters",
+                    PackageOrigin::Builder,
+                    &[("@package.moth", provider)],
+                ),
+                (
+                    "builder/test/readers",
+                    PackageOrigin::Builder,
+                    &[("@package.moth", &caller)],
+                ),
+            ],
+            "@builder/test/readers read\n[:unused]\n",
+        );
+        let root = project.path().canonicalize().unwrap();
+        let reports = super::super::create_project_modules_tests::diagnosed_reports(&result);
+        let (report, view) = reports
+            .iter_severity(DiagnosticSeverity::Error)
+            .next()
+            .unwrap();
+        let html = render_compilation_result_html(&result, &root);
+        assert_eq!(
+            view.reason_key(),
+            Some(reason),
+            "{}: {html}",
+            view.descriptor().code
+        );
+        let context = DiagnosticRenderContext::for_report(report);
+        let terminal = format_terminal_locations_for_test(view, context, &root);
+        let location = format!("info: packages/builder/test/meters/@package.moth:{declaration}");
+        assert_eq!(terminal[1], location);
+        assert!(html.contains(&location), "{html}");
+        let donor_root = root.join("packages/builder/test/meters");
+        let terminal = format_terminal_locations_for_test(view, context, &donor_root);
+        let absolute = portable_path_text(donor_root.join("@package.moth"));
+        assert_eq!(terminal[1], format!("info: {absolute}:{declaration}"));
+    }
+}
+
+#[test]
+fn registered_private_counter_rejects_each_external_access_before_target_validation() {
+    let _test_guard = crate::compiler_frontend::instrumentation::lock_counter_test();
+    const FIELD_ACCESS: &str = "MOTH-RULE-0048";
+    let rejections = [
+        (
+            "make_counter",
+            "value = counter._state",
+            "_state",
+            FIELD_ACCESS,
+            Some("invalid_field_access.private_field"),
+            Some("_state"),
+        ),
+        (
+            "make_counter",
+            "~counter._state.value = 0",
+            "_state",
+            FIELD_ACCESS,
+            Some("invalid_field_access.private_field"),
+            Some("_state"),
+        ),
+        (
+            "make_counter",
+            "~counter.set_count(2)",
+            "set_count",
+            FIELD_ACCESS,
+            Some("invalid_field_access.unselected_method"),
+            Some("set_count"),
+        ),
+        (
+            "make_counter",
+            "value = counter.misspelled_count()",
+            "misspelled_count",
+            FIELD_ACCESS,
+            Some("invalid_field_access.unknown_member"),
+            None,
+        ),
+        (
+            "make_counter",
+            "value = counter.parked_count()",
+            "parked_count",
+            FIELD_ACCESS,
+            Some("invalid_field_access.unknown_member"),
+            None,
+        ),
+        ("State", "", "State", "MOTH-IMPORT-0011", None, None),
+        (
+            "Counter",
+            "replacement = Counter(\"Bypass\")",
+            "Counter",
+            FIELD_ACCESS,
+            Some("invalid_field_access.private_constructor"),
+            Some("_state"),
+        ),
+    ];
+
+    for (selection, action, token, code, reason, declaration) in rejections {
+        let setup = if selection == "make_counter" {
+            "counter ~= make_counter(\"Visits\")\n"
+        } else {
+            ""
+        };
+        let source = format!("@{COUNTER_PACKAGE} {selection}\n\n{setup}{action}\n");
+
+        for backend in [BackendId::Html, BackendId::HtmlWasm] {
+            for direct_entry in [false, true] {
+                let (temp, result) = build_registered_packages_html(
+                    COUNTER_PACKAGES,
+                    &source,
+                    direct_entry,
+                    &backend.default_flags(),
+                );
+                let case = (selection, action, backend, direct_entry);
+                let reports =
+                    super::super::create_project_modules_tests::diagnosed_reports(&result);
+                let mut errors = reports.iter_severity(DiagnosticSeverity::Error);
+                let (report, diagnostic) = errors.next().expect("expected an access diagnostic");
+                assert!(errors.next().is_none(), "{case:?}");
+                assert_eq!(
+                    (diagnostic.descriptor().code, diagnostic.reason_key()),
+                    (code, reason),
+                    "{case:?}"
+                );
+                if code == FIELD_ACCESS {
+                    assert!(
+                        diagnostic.string_ids().iter().all(|candidate| !matches!(
+                            report.context().strings().resolve(*candidate),
+                            "_state" | "set_count" | "parked_count"
+                        )),
+                        "{case:?}: suggestions must not expose private members"
+                    );
+                }
+
+                let context = DiagnosticRenderContext::for_report(report);
+                let primary = context
+                    .site_position(diagnostic.primary_site())
+                    .expect("expected the consumer's offending token");
+                let root = temp
+                    .path()
+                    .canonicalize()
+                    .expect("canonical temporary project");
+                let entry = root.join("@entry.moth");
+                assert_eq!(primary.host_path, Some(entry.as_path()), "{case:?}");
+                let range = primary.byte_range.start as usize..primary.byte_range.end as usize;
+                let start = source.rfind(token).expect("offending use after any import");
+                assert_eq!(range, start..start + token.len(), "{case:?}");
+                let mut related = diagnostic
+                    .durable_labels()
+                    .filter_map(|label| context.site_position(label.site));
+                if let Some(declaration) = declaration {
+                    let model = root
+                        .join("packages")
+                        .join(COUNTER_PACKAGE)
+                        .join("counters/model.moth");
+                    let site = related
+                        .next()
+                        .expect("expected the package declaration label");
+                    assert_eq!(site.host_path, Some(model.as_path()), "{case:?}");
+                    let range = site.byte_range.start as usize..site.byte_range.end as usize;
+                    let start = COUNTER_MODEL
+                        .find(declaration)
+                        .expect("declaration before uses");
+                    assert_eq!(range, start..start + declaration.len(), "{case:?}");
+                } else {
+                    assert!(related.next().is_none(), "{case:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -2922,7 +3239,7 @@ second_text {this Box of Item -> String:
     .expect("should write requester-owned public generic declarations");
     fs::write(
         source_root.join("@mod.moth"),
-        "@impl Label, Box\n\n$export\n@impl Label, Box\n",
+        "@impl Label, Box\n\n$export\n@impl Label, Box\n\n$export\nLabel.left_text, Label.right_text, Box.first_text, Box.second_text\n",
     )
     .expect("should write the API facade");
     fs::write(

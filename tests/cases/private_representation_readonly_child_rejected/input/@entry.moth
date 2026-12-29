@@ -1,0 +1,5 @@
+@stock open_bin, share_bin, adjust
+
+original = open_bin(4)
+shared ~= share_bin(original)
+adjust(~shared, 9)

@@ -10,3 +10,6 @@ Note = (text String)
 describe {this Note -> String:
     return [:note [this.text]]
 }
+
+$export
+Note.describe

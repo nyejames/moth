@@ -25,3 +25,6 @@ relay {value Item -> I32:
     boxed Box of Item = Box(value)
     return inspect(boxed)
 }
+
+$export
+Box.read

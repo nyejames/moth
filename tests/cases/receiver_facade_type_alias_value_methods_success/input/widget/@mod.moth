@@ -10,3 +10,6 @@ $export
 make_counter {  -> PublicCounter:
     return make_counter_impl()
 }
+
+$export
+Counter.tick

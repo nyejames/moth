@@ -17,3 +17,6 @@ $export
 fixed_size {item T -> String:
     return item.size(width = 1, height = 2)
 }
+
+$export
+Frame.size

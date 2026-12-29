@@ -183,6 +183,16 @@ impl ProjectPathResolver {
         &self.module_roots
     }
 
+    /// Supply ownership found by the standalone source walk without adding facade surfaces.
+    pub(crate) fn with_reached_module_directories(
+        mut self,
+        directories: impl IntoIterator<Item = PathBuf>,
+    ) -> Self {
+        self.module_roots
+            .retain_reached_module_directories(directories);
+        self
+    }
+
     pub(crate) fn module_root_file_for_directory_surface(
         &self,
         directory: &Path,

@@ -13,3 +13,6 @@ make_done {
 :
     return Done(value)
 }
+
+$export
+Done.step

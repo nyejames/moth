@@ -18,7 +18,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::PostfixChainAccess;
 use super::builtin_call_args::{
     BuiltinCallSite, builtin_argument_expectations, builtin_result_type_ids,
     builtin_success_type_ids, concrete_shape_type, intern_concrete_shape,
@@ -35,8 +34,7 @@ use super::map_builtin::{
     MapBuiltinReceiver, map_builtin_assignment_reason, resolve_map_builtin_member,
 };
 use super::parse_chain::{
-    collect_known_member_names, pending_numeric_member_access_error, previous_token_span,
-    unknown_member_reason,
+    pending_numeric_member_access_error, previous_token_span, unknown_member_diagnostic,
 };
 use super::receiver_access::{
     ReceiverAccessDiagnostic, reject_temporary_receiver_access, validate_place_receiver_access,
@@ -47,6 +45,7 @@ use super::receiver_calls::{
     pending_selected_receiver, recover_pending_producer, replayed_bound_receiver_type,
     replays_bound_method, resume_deferred_receiver_call,
 };
+use super::{PostfixChainAccess, private_field_error};
 use crate::compiler_frontend::ast::ScopeContext;
 use crate::compiler_frontend::ast::const_values::store::ConstValueStore;
 use crate::compiler_frontend::ast::cursor::AstCursor;
@@ -72,7 +71,7 @@ use crate::compiler_frontend::ast::expressions::expression_types::FallibleHandli
 use crate::compiler_frontend::ast::expressions::parse_expression::validate_completed_typed_errors;
 use crate::compiler_frontend::ast::generic_functions::GenericRequestTicket;
 use crate::compiler_frontend::ast::generic_functions::numeric_origins::{
-    GenericErrorReturn, GenericNumericSignatureInput, declared_field_shape,
+    GenericErrorReturn, GenericNumericSignatureInput, declared_projection_shape,
     link_generic_numeric_signature,
 };
 use crate::compiler_frontend::ast::generic_functions::{
@@ -3091,28 +3090,30 @@ fn parse_retained_postfix_steps(
             }) if !replayed_bound => Some((declared_type_id, bindings)),
             _ => None,
         };
-        // The declared owner stays addressable after the substitution moves into its field lookup,
-        // so a generic method on the same envelope resolves from it as well.
-        let declared_owner = declared_substitution
-            .as_ref()
-            .map(|(declared_type_id, _)| *declared_type_id);
-        let declared_field = match declared_substitution {
-            Some((declared_type_id, bindings)) => {
-                let mut numeric_state = scope_context.numeric_state_mut();
-                declared_field_shape(
-                    &mut numeric_state,
-                    type_interner.environment_mut_for_derived_types(),
-                    path_fork,
-                    declared_type_id,
-                    member_name,
-                    bindings,
+        let declared_owner = declared_substitution.map(|(declared_type_id, _)| declared_type_id);
+        let environment = type_interner.environment();
+        if let Some((declared_type_id, bindings)) = declared_substitution
+            && let Some(field) = environment.field_for(declared_type_id, member_name, path_fork)
+        {
+            if !scope_context.can_access_field(environment, field.name) {
+                return Err(private_field_error(
+                    environment,
+                    field.name,
+                    field.span,
                     member_span,
-                )?
-                .map(|field_shape| (declared_type_id, field_shape))
+                    InvalidFieldAccessReason::PrivateField,
+                )
+                .into());
             }
-            None => None,
-        };
-        if let Some((declared_type_id, field_shape)) = declared_field {
+            let field_type = field.type_id;
+            let field_span = field.span.or(member_span);
+            let field_shape = declared_projection_shape(
+                &mut scope_context.numeric_state_mut(),
+                type_interner.environment_mut_for_derived_types(),
+                bindings,
+                field_type,
+                field_span,
+            )?;
             consume_field_member(
                 token_stream,
                 scope_context,
@@ -3670,41 +3671,6 @@ fn parse_retained_postfix_steps(
     }
 
     Ok(())
-}
-
-/// The ordinary member diagnostic one known receiver type reports for a member it does not carry.
-///
-/// WHAT: classifies the rejection as a choice payload, an external member, or an unknown member,
-///       and lists the receiver type's own member names.
-/// WHY: the parse-time rejection of a known receiver and the completion-time rejection of a
-///      declared envelope's concrete owner must report the same diagnostic.
-fn unknown_member_diagnostic(
-    receiver_type_id: TypeId,
-    member_name: StringId,
-    member_span: Option<SourceSpan>,
-    next_token: Option<TokenTag>,
-    scope_context: &ScopeContext,
-    type_interner: &AstTypeInterner<'_>,
-    path_fork: &PathInternerFork,
-) -> ExpressionParseError {
-    let reason = unknown_member_reason(
-        receiver_type_id,
-        member_name,
-        next_token,
-        scope_context,
-        type_interner,
-        path_fork,
-    );
-
-    let known_fields = collect_known_member_names(receiver_type_id, type_interner, path_fork);
-    calls_data::invalid_field_access(
-        reason,
-        Some(member_name),
-        Some(receiver_type_id),
-        known_fields,
-        member_span,
-    )
-    .into()
 }
 
 /// Build one retained field step from its resolved facts.

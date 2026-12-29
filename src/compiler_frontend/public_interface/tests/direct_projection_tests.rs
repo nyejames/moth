@@ -340,8 +340,7 @@ fn builder_produces_declaration_centric_draft_covering_every_category() {
             alias_root,
             constant_root,
         ],
-        receiver_methods: vec![],
-        trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let this_id = this_type(&mut env, &mut string_table);
@@ -1528,8 +1527,7 @@ fn custom_common_and_payload_defaults_are_published() {
             .collect(),
         ),
         roots: vec![root],
-        receiver_methods: vec![],
-        trait_source_facts: FxHashMap::default(),
+        ..Default::default()
     };
 
     let binding = ExportBinding::new(

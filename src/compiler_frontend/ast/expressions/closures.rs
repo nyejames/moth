@@ -41,6 +41,9 @@ use crate::compiler_frontend::execution_constraints::{
     ConstraintObligations, ExecutionConstraint, RequiredConstraints,
 };
 use crate::compiler_frontend::source::SourceSpan;
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, ensure_bindable_name, validate_identifier_naming,
+};
 use crate::compiler_frontend::symbols::path_interner::{PathId, PathInternerFork};
 use crate::compiler_frontend::symbols::string_interning::{StringId, StringTable};
 use crate::compiler_frontend::tokenizer::tokens::{TokenRange, TokenRef, TokenTag};
@@ -80,6 +83,7 @@ fn parse_closure_syntax(
             )
             .into());
         };
+        ensure_bindable_name(name, Some(span), strings)?;
         let earlier = match context.get_reference(&name) {
             Some(previous) => Some(previous.binding_span()),
             None => binders
@@ -95,6 +99,7 @@ fn parse_closure_syntax(
         if let Some(error) = context.check_body_binding_visibility(name, Some(span), strings) {
             return Err(error.into());
         }
+        validate_identifier_naming(name, Some(span), IdentifierNamingKind::ValueLike, strings)?;
         binders.push((name, span));
         cursor.advance();
         cursor.skip_newlines();

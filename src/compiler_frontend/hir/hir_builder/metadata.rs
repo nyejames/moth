@@ -236,6 +236,9 @@ impl<'a> HirBuilder<'a> {
                         HirBuiltinFailureBoundary::BuiltinErrorSlot
                     }
                     Some(error_type) => HirBuiltinFailureBoundary::CustomErrorSlot(error_type),
+                    None if matches!(identity, AstFunctionIdentity::Authored(path) if ast.exported_callable_paths.contains(&path)) => {
+                        HirBuiltinFailureBoundary::ExportedNoSlot
+                    }
                     None => HirBuiltinFailureBoundary::InferPrivate,
                 }
             };

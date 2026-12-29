@@ -6,3 +6,6 @@ describe {
 :
     return [:relay([this.label],[waypoint],[destination],[origin])]
 }
+
+$export
+ProviderStop.describe

@@ -108,7 +108,7 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         validate_identifier_naming(
             field_name,
             binding_span,
-            IdentifierNamingKind::ValueLike,
+            IdentifierNamingKind::Field,
             string_table,
         )?;
 
@@ -126,6 +126,15 @@ pub(super) fn parse_parenthesized_anonymous_const_record_expression(
         let type_id = expression_builder
             .view_owned(argument.value)?
             .require_single(ValueReceiverContext::ConstructorArgument)?;
+        let source = context.source_file_scope.ok_or_else(|| {
+            crate::compiler_frontend::compiler_errors::InfrastructureFailure::internal(
+                CompilerStage::AstConstruction,
+                "anonymous constant field has no authored scope",
+            )
+        })?;
+        type_interner
+            .environment_mut_for_derived_types()
+            .register_authored_field(field_id, string_table.resolve(field_name), source);
         definitions.push(FieldDefinition {
             name: field_id,
             type_id,

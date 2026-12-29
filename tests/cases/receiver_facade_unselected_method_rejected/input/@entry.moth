@@ -1,0 +1,7 @@
+@meter make_meter
+
+value = make_meter()
+result = value.read()
+
+$runtime
+[:[result]]

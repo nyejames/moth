@@ -174,6 +174,7 @@ impl Hash for PublicGenericParameterSurface {
 /// One common field or variant payload field in a public Custom Type.
 #[derive(Clone, Debug)]
 pub(crate) struct PublicFieldTypeSlot {
+    pub(crate) private: bool,
     pub(crate) default_sites: crate::compiler_frontend::folded_value::FoldedSites,
     /// Diagnostic sites in the defining type's source domain, never part of its contract.
     pub(crate) binding_span: Option<SourceSpan>,
@@ -192,6 +193,7 @@ pub(crate) struct PublicFieldTypeSlot {
 impl PartialEq for PublicFieldTypeSlot {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+            && self.private == other.private
             && self.type_identity == other.type_identity
             && self.folded_default == other.folded_default
     }
@@ -458,13 +460,27 @@ impl PublicReceiverMethodSemantics {
 }
 
 /// The semantic facts for one exported nominal Custom Type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublicCustomSemantics {
     pub(crate) generic_parameters: Vec<PublicGenericParameterSurface>,
     pub(crate) fields: Vec<PublicFieldTypeSlot>,
     pub(crate) variants: Vec<PublicChoiceVariantSurface>,
     pub(crate) receiver_methods: Vec<PublicReceiverMethodSemantics>,
+    /// Diagnostic provenance in the declaring package. Neither dispatch nor interface
+    /// comparison sees the owner's unselected methods.
+    pub(crate) unselected_method_sites: Box<[(Box<str>, SourceSpan)]>,
 }
+
+impl PartialEq for PublicCustomSemantics {
+    fn eq(&self, other: &Self) -> bool {
+        self.generic_parameters == other.generic_parameters
+            && self.fields == other.fields
+            && self.variants == other.variants
+            && self.receiver_methods == other.receiver_methods
+    }
+}
+
+impl Eq for PublicCustomSemantics {}
 
 /// The semantic facts for one exported transparent alias: the resolved target type identity.
 #[derive(Clone, Debug, PartialEq, Eq)]

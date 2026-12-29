@@ -12,3 +12,6 @@ helper {this Box of T  -> String:
 label {this Box of T  -> String:
     return this.helper()
 }
+
+$export
+Box.label

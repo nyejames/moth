@@ -13,3 +13,6 @@ stamp {this Card, before String, after String -> String:
 caption {this Card -> String:
     return "archive"
 }
+
+$export
+Card.stamp, Card.caption

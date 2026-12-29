@@ -18,6 +18,9 @@ use crate::compiler_frontend::external_packages::{
     ExternalNumericContract, ExternalParameter, ExternalReturnSlot, ExternalSignatureType,
     ExternalSuspension, external_returns,
 };
+use crate::compiler_frontend::symbols::identifier_policy::{
+    IdentifierNamingKind, naming_violation,
+};
 use moth_host::{HostFunction, HostType};
 use moth_lexical::numeric::fixed_scalar::FixedScalar;
 
@@ -113,6 +116,9 @@ const HOST_LEAF_MAPPINGS: &[HostLeafMapping] = &[
 pub(super) fn external_function_spec(
     function: &HostFunction,
 ) -> Result<ExternalFunctionSpec, &'static str> {
+    if naming_violation(function.name(), IdentifierNamingKind::ValueLike).is_some() {
+        return Err("must have a snake_case Moth name without a leading underscore");
+    }
     let signature = function.signature();
     if signature.success_values().len() > 1 {
         return Err("declares several success values, but host functions return at most one");

@@ -10,3 +10,6 @@ $export
 number {value I32 -> Number:
     return Number(value)
 }
+
+$export
+Number.read
