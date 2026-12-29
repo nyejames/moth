@@ -1,0 +1,87 @@
+@direct DirectStop
+@relay RelayedStop
+
+-- All three contracts use the same names in different slots, so wrong routing still compiles.
+OUTBOUND = {
+    must NOT_SUSPEND,
+    describe {This, origin I32, waypoint I32, destination I32 -> String},
+}
+INBOUND = {
+    must NOT_SUSPEND,
+    describe {This, destination I32, origin I32, waypoint I32 -> String},
+}
+Outbound = OUTBOUND
+Inbound = INBOUND
+
+LocalStop = (label String)
+
+describe {
+    this LocalStop, waypoint I32, destination I32, origin I32 -> String
+:
+    return [:local([this.label],[waypoint],[destination],[origin])]
+}
+
+Route of Inbound = (
+    terminal Inbound,
+:
+    Ready = (transfer Inbound),
+)
+
+with_stop {
+    stop Inbound, read {received Inbound -> String} -> String
+:
+    return read(stop)
+}
+
+stamp {
+    counter ~I32 -> I32
+:
+    ~counter += 1
+    return counter
+}
+
+report_route {
+    outbound Outbound, inbound Inbound, stops [Inbound], route Route of Inbound -> String
+:
+    outbound_direct = outbound.describe(origin = 1, destination = 2, waypoint = -1)
+    inbound_direct = inbound.describe(origin = 3, destination = 4, waypoint = -1)
+
+    held = outbound
+    counter ~= 0
+    -- Evaluate destination first, but route its result to the last slot.
+    alias_label = held.describe(destination = stamp(~counter), origin = stamp(~counter), waypoint = -1)
+
+    loop_label ~= "no stop"
+    loop stops |item, index| {
+        if index is 0 {
+            continue
+        }
+        ~loop_label = item.describe(origin = 5, destination = 6, waypoint = -1)
+        break
+    }
+
+    transfer_label = if route {
+        case Ready |transfer|:
+            then transfer.describe(origin = 7, destination = 8, waypoint = -1)
+    }
+    closure_labels = with_stop(inbound, {input:
+        input_label = input.describe(origin = 9, destination = 0, waypoint = -1)
+        capture_label = held.describe(destination = 0, origin = 1, waypoint = -1)
+        return [:input=[input_label]|capture=[capture_label]]
+    })
+    terminal_label = route.terminal.describe(origin = 2, destination = 3, waypoint = -1)
+
+    controls = [:direct=[outbound_direct]/[inbound_direct]|alias=[alias_label]|calls=[counter]]
+    return [:[controls]|loop=[loop_label]|payload=[transfer_label]|[closure_labels]|field=[terminal_label]]
+}
+
+local_route Route of LocalStop = Route::Ready(LocalStop("field"), LocalStop("payload"))
+direct_route Route of DirectStop = Route::Ready(DirectStop("field"), DirectStop("payload"))
+relayed_route Route of RelayedStop = Route::Ready(RelayedStop("field"), RelayedStop("payload"))
+
+$runtime
+[:[report_route(LocalStop("out"), LocalStop("in"), [LocalStop("skip"), LocalStop("loop")], local_route)]]
+$runtime
+[:[report_route(DirectStop("out"), DirectStop("in"), [DirectStop("skip"), DirectStop("loop")], direct_route)]]
+$runtime
+[:[report_route(RelayedStop("out"), RelayedStop("in"), [RelayedStop("skip"), RelayedStop("loop")], relayed_route)]]

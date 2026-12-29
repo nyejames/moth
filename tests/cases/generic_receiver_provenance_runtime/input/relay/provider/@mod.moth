@@ -1,0 +1,8 @@
+$export
+ProviderStop = (label String)
+
+describe {
+    this ProviderStop, waypoint I32, destination I32, origin I32 -> String
+:
+    return [:relay([this.label],[waypoint],[destination],[origin])]
+}

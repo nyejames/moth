@@ -1,0 +1,11 @@
+$export
+@source RemoteHolder as ReexportedHolder
+
+$export
+ImportedHolder = (value I32)
+
+apply {
+    this ImportedHolder, change {n I32 -> I32} -> I32
+:
+    return change(this.value) catch then this.value
+}

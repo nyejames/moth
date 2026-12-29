@@ -367,16 +367,6 @@ On Darwin arm64 with a debug compiler, 256 text keys produced 66,817 overlap cal
 - Observed: with `w #= [:<[from value]>]` and `i #[I32] = [in value:[from z]]`, `[[w:[i]]:[in z:abc]]` renders `<abc>` at home and is refused with `MOTH-RULE-0052` when `i` is imported. An `[I32]` constant for `z` is refused at home and renders its items when imported.
 - Investigate: decide whether the receiving slot or the insert's annotation types the inner slot, then use that in both forms.
 
-### A generated body forgets which generic parameter a receiver came from
-
-- Found: 2026-12 post-closures hardening review. It predates that work.
-- Where: `receiver_calls/mod.rs` and `receiver_calls/generic_bound_methods.rs` in `src/compiler_frontend/ast/field_access`. A generated body has concrete types, so only a direct read of a parameter still names its generic parameter.
-- Observed: requirements name a call's inputs, and those names can differ between traits and from the method.
-  - Two parameters with one concrete type and different bounds report `MOTH-RULE-0047` for `held = y` then `held.size(...)`, if the traits name the inputs differently or take a callback. `y.size(...)` works.
-  - Wherever the generic body can see the method, the method's own names win for the same `held` form, for a loop item, a `case` capture, a closure input or a field such as `b.v.weigh(...)`. With `A = {weigh {This, a I32, b I32 -> String}}` and `weigh {this L, b I32, a I32 ...}`, `held.weigh(a = 1, b = 2)` swaps the two values. **This is silent wrong output.** `x.weigh(...)` on the parameter itself is correct.
-  - The same receivers skip a guarantee that only the requirement's callback asks for: `h.w({n: return n + 1})` against `must NOT_FAIL` compiles where the method is visible and reports `MOTH-RULE-0091` when it's imported.
-- Investigate: recheck the cases in the delivered syntax. Preserve the requirement selected while checking the generic body and resolve only its implementation in each instance. The roadmap queues receiver provenance before bounded generic scaling.
-
 ### A trait requirement accepts a mistyped default on a callback's input
 
 - Found: 2026-12 post-closures hardening review. It predates that work.

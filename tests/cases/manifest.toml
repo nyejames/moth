@@ -2724,7 +2724,7 @@ role = "primary"
 [[case]]
 id = "structural_match_callback_names_runtime"
 path = "structural_match_callback_names_runtime"
-tags = ["integration", "generics", "traits", "structural-match", "receivers", "closures", "runtime"]
+tags = ["integration", "generics", "traits", "structural-match", "receivers", "receiver-provenance", "closures", "runtime"]
 contract = "language.generics.structural_match.preserves_nested_callback_requirement_names"
 role = "primary"
 
@@ -30116,7 +30116,7 @@ role = "primary"
 [[case]]
 id = "generic_bound_callback_guarantee_rejected"
 path = "generic_bound_callback_guarantee_rejected"
-tags = ["integration", "diagnostics", "generics", "traits", "calls"]
+tags = ["integration", "diagnostics", "generics", "traits", "calls", "receiver-provenance", "closures"]
 contract = "language.generics.bound_callback_keeps_requirement_guarantee"
 role = "primary"
 
@@ -30126,6 +30126,13 @@ path = "generic_bound_call_uses_requirement_names"
 tags = ["integration", "generics", "traits", "calls"]
 contract = "language.generics.bound_call_uses_requirement_input_names"
 role = "primary"
+
+[[case]]
+id = "generic_receiver_provenance_runtime"
+path = "generic_receiver_provenance_runtime"
+tags = ["integration", "generics", "traits", "calls", "receiver-provenance", "closures", "runtime"]
+contract = "language.generics.bound_call_uses_requirement_input_names"
+role = "boundary"
 
 [[case]]
 id = "generic_receiver_method_bound_imported"

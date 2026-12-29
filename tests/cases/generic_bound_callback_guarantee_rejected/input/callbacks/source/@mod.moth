@@ -1,0 +1,8 @@
+$export
+RemoteHolder = (value I32)
+
+apply {
+    this RemoteHolder, change {n I32 -> I32} -> I32
+:
+    return change(this.value) catch then this.value
+}

@@ -1,18 +1,55 @@
--- The bound's callback promises not to fail. The method that satisfies it asks for nothing.
+@callbacks ImportedHolder, ReexportedHolder
+
+-- Only the requirement asks the callback not to fail.
 APPLIES = {
+    must NOT_SUSPEND,
     apply {This, change {must NOT_FAIL, n I32 -> I32} -> I32},
 }
 
 Holder = (value I32)
 
-apply {this Holder, change {n I32 -> I32} -> I32:
+apply {
+    this Holder, change {n I32 -> I32} -> I32
+:
     return change(this.value)
 }
 
-T = APPLIES
+Local = APPLIES
+Imported = APPLIES
+Reexported = APPLIES
 
-raise {item T -> I32:
-    return item.apply({n: return n + 1})
+Bundle of Reexported = (
+    value Reexported,
+:
+    Ready = (payload Reexported),
+)
+
+visit {
+    item Imported, read {value Imported -> I32} -> I32
+:
+    return read(item)
 }
 
-raised = raise(Holder(1))
+raise {
+    item Local, items [Imported], bundle Bundle of Reexported
+:
+    direct = item.apply({n: return n + 1})
+    held = item
+    local = held.apply({n: return n + 1})
+    loop items |member| {
+        looped = member.apply({n: return n + 1})
+        through_closure = visit(member, {input:
+            from_input = input.apply({n: return n + 1})
+            return held.apply({n: return n + 1})
+        })
+    }
+    matched = if bundle {
+        case Ready |payload|:
+            then payload.apply({n: return n + 1})
+    }
+    field = bundle.value.apply({n: return n + 1})
+}
+
+-- Instantiate the same body with all three method visibility paths.
+bundle Bundle of ReexportedHolder = Bundle::Ready(ReexportedHolder(2), ReexportedHolder(3))
+raise(Holder(1), [ImportedHolder(4)], bundle)

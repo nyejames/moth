@@ -266,7 +266,7 @@ listed = sync_navigation(sidebar_id)!
             [: Generic functions and Custom Types]
             [:[status_partial]]
             [: Frontend / HIR / HTML-JS]
-            [$md: HTML-JS runs reusable functions, aligned methods and generic Custom Types. `context_wait_calls_runtime` checks nested calls with an immediate receiver or an independent sibling in either order. Direct construction still requires an applied receiver. HTML-Wasm rejects generated calls, separate from its support for registered scalar projections. See @../generics/ (Generics).]
+            [$md: HTML-JS runs reusable functions, aligned methods and generic Custom Types. `context_wait_calls_runtime` checks nested calls with an immediate receiver or an independent sibling in either order. `generic_receiver_provenance_runtime` checks that derived receivers keep their selected trait's argument slots and evaluation order through local, imported and re-exported methods. `generic_bound_callback_guarantee_rejected` checks that the selected trait's callback guarantees still apply. Direct construction still requires an applied receiver. HTML-Wasm rejects generated calls, separate from its support for registered scalar projections. See @../generics/ (Generics).]
         ]
 
         [matrix_data:

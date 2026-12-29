@@ -1,10 +1,61 @@
 [backends.html]
 mode = "failure"
 warnings = "forbid"
-diagnostic_codes = ["MOTH-RULE-0091"]
+diagnostic_codes = [
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+    "MOTH-RULE-0091",
+]
 
 [[backends.html.diagnostic_assertions]]
 code = "MOTH-RULE-0091"
+occurrence = 1
 reason = "invalid_source_constraint.escaping_error"
 path = "input/@entry.moth"
-line = 15
+line = 36
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 2
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 38
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 3
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 40
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 4
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 42
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 5
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 43
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 6
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 48
+
+[[backends.html.diagnostic_assertions]]
+code = "MOTH-RULE-0091"
+occurrence = 7
+reason = "invalid_source_constraint.escaping_error"
+path = "input/@entry.moth"
+line = 50

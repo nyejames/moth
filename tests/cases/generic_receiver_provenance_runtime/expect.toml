@@ -1,0 +1,8 @@
+entry = "."
+
+[backends.html]
+mode = "success"
+warnings = "forbid"
+rendered_output_exact = '''direct=local(out,1,-1,2)/local(in,4,3,-1)|alias=local(out,2,-1,1)|calls=2|loop=local(loop,6,5,-1)|payload=local(payload,8,7,-1)|input=local(in,0,9,-1)|capture=local(out,1,-1,0)|field=local(field,3,2,-1)
+direct=direct(out,1,-1,2)/direct(in,4,3,-1)|alias=direct(out,2,-1,1)|calls=2|loop=direct(loop,6,5,-1)|payload=direct(payload,8,7,-1)|input=direct(in,0,9,-1)|capture=direct(out,1,-1,0)|field=direct(field,3,2,-1)
+direct=relay(out,1,-1,2)/relay(in,4,3,-1)|alias=relay(out,2,-1,1)|calls=2|loop=relay(loop,6,5,-1)|payload=relay(payload,8,7,-1)|input=relay(in,0,9,-1)|capture=relay(out,1,-1,0)|field=relay(field,3,2,-1)'''
