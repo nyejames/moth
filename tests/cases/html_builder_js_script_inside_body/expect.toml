@@ -7,5 +7,15 @@ warnings = "forbid"
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = ["<script>"]
+# The classic bundle and its startup script both follow the authored content.
+must_contain_in_order = [
+    "<body style=",
+    "<main>Script placement</main>",
+    "<script>",
+    "</script>",
+    "<script>",
+    "</script>",
+    "</body>",
+]
+must_contain_exactly_once = ["<main>Script placement</main>"]
 must_not_contain = ["</html>\n<script>"]

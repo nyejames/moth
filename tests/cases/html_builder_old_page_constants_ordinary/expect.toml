@@ -11,25 +11,21 @@ warnings = "forbid"
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    "<title>test_project</title>",
-    "Old title sentinel",
-    "Old description sentinel",
-    "old-lang",
-    "old-favicon.ico",
-    "outline: 1px solid red;",
-    "<meta name=\"old-head\" content=\"old-head-sentinel\">",
-]
 must_contain_in_order = [
+    "<head>",
     "<title>test_project</title>",
+    "</head>",
+    "<body style=",
     "Old title sentinel",
     "Old description sentinel",
     "old-lang",
     "old-favicon.ico",
     "outline: 1px solid red;",
     "<meta name=\"old-head\" content=\"old-head-sentinel\">",
+    "</body>",
 ]
 must_contain_exactly_once = [
+    "<title>",
     "Old title sentinel",
     "Old description sentinel",
     "old-lang",
@@ -52,25 +48,21 @@ warnings = "forbid"
 [[backends.html_wasm.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = [
-    "<title>test_project</title>",
-    "Old title sentinel",
-    "Old description sentinel",
-    "old-lang",
-    "old-favicon.ico",
-    "outline: 1px solid red;",
-    "<meta name=\"old-head\" content=\"old-head-sentinel\">",
-]
 must_contain_in_order = [
+    "<head>",
     "<title>test_project</title>",
+    "</head>",
+    "<body style=",
     "Old title sentinel",
     "Old description sentinel",
     "old-lang",
     "old-favicon.ico",
     "outline: 1px solid red;",
     "<meta name=\"old-head\" content=\"old-head-sentinel\">",
+    "</body>",
 ]
 must_contain_exactly_once = [
+    "<title>",
     "Old title sentinel",
     "Old description sentinel",
     "old-lang",

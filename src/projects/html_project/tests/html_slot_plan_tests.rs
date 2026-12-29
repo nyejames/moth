@@ -257,26 +257,19 @@ fn stylesheet_classification_rejects_every_invalid_contribution_shape() {
 
 #[test]
 fn head_keeps_first_identical_complete_contribution_in_order() {
-    let fragments = vec![
-        named_fragment(
-            "head",
-            OwnedFoldedString::Text(String::from("<meta name=\"a\">")),
-        ),
-        named_fragment(
-            "head",
-            OwnedFoldedString::Text(String::from("<meta name=\"a\">")),
-        ),
-        named_fragment(
-            "head",
-            OwnedFoldedString::Text(String::from("<meta name=\"a\"><meta name=\"a\">")),
-        ),
-    ];
+    let fragments = [
+        "<meta name=\"a\">",
+        "<meta name=\"b\">",
+        "<meta name=\"a\">",
+        "<meta name=\"a\"><meta name=\"a\">",
+    ]
+    .map(|text| named_fragment("head", OwnedFoldedString::Text(String::from(text))));
 
     let plan = plan_text_slots(&fragments).expect("head contributions should plan");
 
     assert_eq!(
         plan.extra_head_html,
-        "<meta name=\"a\"><meta name=\"a\"><meta name=\"a\">"
+        "<meta name=\"a\"><meta name=\"b\"><meta name=\"a\"><meta name=\"a\">"
     );
 }
 

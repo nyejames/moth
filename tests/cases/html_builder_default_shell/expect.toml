@@ -7,4 +7,22 @@ warnings = "forbid"
 [[backends.html.artifact_assertions]]
 path = "index.html"
 kind = "html"
-must_contain = ["<html lang=\"en\">", "<main>Hello</main>"]
+must_contain_in_order = [
+    "<html lang=\"en\">",
+    "<head>",
+    "<meta charset=\"UTF-8\">",
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+    "<meta name=\"color-scheme\" content=\"light dark\">",
+    "<title>test_project</title>",
+    "</head>",
+    "<body style=\"\">",
+    "<main>Hello</main>",
+    "</body>",
+]
+must_contain_exactly_once = [
+    "<meta charset=",
+    "<meta name=\"viewport\"",
+    "<meta name=\"color-scheme\"",
+    "<title>",
+    "<main>Hello</main>",
+]

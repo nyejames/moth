@@ -181,21 +181,24 @@ fn renderer_escapes_all_html_sensitive_metadata_bytes() {
 
 #[test]
 fn renderer_keeps_script_inside_body() {
+    let content = "<div>content</div>\n";
     let script = "<script>const message = `first\n    nested`;\nbootstrap(message)</script>\n";
     let html = render_shell(
         &HtmlDocumentConfig::default(),
         &HtmlSlotPlan::default(),
         &root_route(),
         "",
-        "<div>content</div>\n",
+        content,
         script,
     );
 
-    assert_fragment_before_body_close(
-        &html,
-        "<script>const message = `first\n    nested`;\nbootstrap(message)</script>",
-    );
-    assert!(html.contains(script));
+    let (before, after) = html
+        .split_once(content)
+        .expect("body content should render");
+    assert!(before.contains("<body style="));
+    assert_fragment_before_body_close(after, script);
+    assert_eq!(html.matches(content).count(), 1);
+    assert_eq!(html.matches(script).count(), 1);
 }
 
 #[test]
